@@ -83,7 +83,6 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
         FROM payment_record pr
         JOIN billing b ON b.id = pr.billing_id AND b.tenant_id = pr.tenant_id
         WHERE pr.tenant_id = %s
-          AND pr.status = 'confirmed'
         GROUP BY b.customer_id
         """,
         (tenant_id,),

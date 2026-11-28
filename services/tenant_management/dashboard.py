@@ -72,7 +72,6 @@ def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
         SELECT COALESCE(SUM(amount_ngn), 0) AS collected_this_month_ngn
         FROM payment_record
         WHERE tenant_id = %s
-          AND status = 'confirmed'
           AND created_at >= %s
         """,
         (tenant_id, month_start),
@@ -121,7 +120,6 @@ def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
                COALESCE(SUM(amount_ngn), 0) AS collected_ngn
         FROM payment_record
         WHERE tenant_id = %s
-          AND status = 'confirmed'
           AND created_at >= %s
         GROUP BY 1
         ORDER BY 1 ASC
@@ -260,9 +258,9 @@ def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
     invite_rows = execute_with_tenant(
         tenant_id,
         """
-        SELECT COUNT(DISTINCT a.tenant_user_id) AS cnt
+        SELECT COUNT(DISTINCT a.user_id) AS cnt
         FROM tenant_user_activation a
-        JOIN tenant_user tu ON tu.id = a.tenant_user_id AND tu.tenant_id = a.tenant_id
+        JOIN tenant_user tu ON tu.id = a.user_id AND tu.tenant_id = a.tenant_id
         WHERE a.tenant_id = %s
           AND a.consumed_at IS NULL
           AND a.created_at < NOW() - INTERVAL '24 hours'

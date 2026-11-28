@@ -69,7 +69,7 @@ def get_customer_statement(
                pr.billing_id,
                pr.amount_ngn,
                pr.payment_method,
-               pr.payment_reference,
+               pr.reference_number,
                pr.receipt_number,
                pr.created_at,
                b.invoice_number
@@ -77,7 +77,6 @@ def get_customer_statement(
         JOIN billing b ON b.id = pr.billing_id AND b.tenant_id = pr.tenant_id
         WHERE pr.tenant_id = %s
           AND b.customer_id = %s
-          AND pr.status = 'confirmed'
           AND b.status NOT IN ('cancelled', 'waived')
         ORDER BY pr.created_at ASC
         """,
@@ -96,6 +95,7 @@ def get_customer_statement(
         JOIN billing b ON b.id = bca.billing_id AND b.tenant_id = bca.tenant_id
         WHERE bca.tenant_id = %s
           AND b.customer_id = %s
+          AND bca.reversed_at IS NULL
           AND b.status NOT IN ('cancelled', 'waived')
         ORDER BY bca.created_at ASC
         """,
@@ -152,7 +152,7 @@ def get_customer_statement(
         amt = Decimal(str(p.get("amount_ngn") or "0"))
         total_paid += amt
         method = str(p.get("payment_method") or "payment").replace("_", " ")
-        ref = p.get("receipt_number") or p.get("payment_reference") or str(p["id"])[:8]
+        ref = p.get("receipt_number") or p.get("reference_number") or str(p["id"])[:8]
         inv_ref = f" for {p['invoice_number']}" if p.get("invoice_number") else ""
         events.append(
             {

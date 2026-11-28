@@ -153,7 +153,7 @@ class TestTC07CustomerStatement:
                 "billing_id": "b1",
                 "amount_ngn": Decimal("120000"),
                 "payment_method": "bank_transfer",
-                "payment_reference": "REF-1",
+                "reference_number": "REF-1",
                 "receipt_number": "RCP-001",
                 "created_at": datetime(2026, 11, 5, tzinfo=UTC),
                 "invoice_number": "INV-001",
