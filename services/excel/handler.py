@@ -406,6 +406,31 @@ def _dispatch(
         )
         return success(result, request_id=request_id)
 
+    # GET /v1/customers/{id}/statement/pdf — customer running-balance statement PDF (Phase 2, TC-07)
+    if resource == "customers" and len(parts) == 5 and parts[3] == "statement" and parts[4] == "pdf" and method == "GET":
+        ctx.assert_role(*_BILLING_SINGLE_EXPORT_ROLES)
+        customer_user_id = _customer_user_id(ctx, *_BILLING_SINGLE_EXPORT_ROLES)
+        result = service.export_customer_statement_pdf(
+            tenant_id,
+            parts[2],
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+            customer_user_id=customer_user_id,
+        )
+        return success(result, request_id=request_id)
+
+    # GET /v1/billing/receivables/export — formula-safe receivables ageing export (Phase 2, TC-06)
+    if resource == "billing" and len(parts) == 4 and parts[2] == "receivables" and parts[3] == "export" and method == "GET":
+        ctx.assert_role(*_BILLING_EXPORT_ROLES)
+        fmt = _resolve_format(event)
+        result = service.export_receivables_list(
+            tenant_id,
+            fmt=fmt,
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
     # GET /v1/billing/export — the invoice list, filtered and sorted as on screen
     if resource == "billing" and len(parts) == 3 and parts[2] == "export" and method == "GET":
         ctx.assert_role(*_BILLING_LIST_EXPORT_ROLES)

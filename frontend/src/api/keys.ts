@@ -55,6 +55,7 @@ export const billingKeys = {
   stats: () => [...billingKeys.all, 'stats'] as const,
   unbilled: () => [...billingKeys.all, 'unbilled'] as const,
   report: (params?: Record<string, unknown>) => [...billingKeys.all, 'report', params ?? {}] as const,
+  receivables: () => [...billingKeys.all, 'receivables'] as const,
   detail: (id: string) => [...billingKeys.all, 'detail', id] as const,
   forCustomer: (customerId: string) => [...billingKeys.all, 'customer', customerId] as const,
   // GET /v1/billing/carryovers — a child of billingKeys.all, which the
@@ -148,6 +149,8 @@ export const customerKeys = {
   all: ['customers'] as const,
   list: (params?: Record<string, unknown>) => [...customerKeys.all, 'list', params ?? {}] as const,
   detail: (id: string) => [...customerKeys.all, 'detail', id] as const,
+  statement: (id: string) => [...customerKeys.all, 'statement', id] as const,
+  notes: (id: string) => [...customerKeys.all, 'notes', id] as const,
   stats: () => [...customerKeys.all, 'stats'] as const,
   // A flat one-shot read (a dashboard queue, a picker). Not `list()`: see releaseNoteKeys.lookup.
   lookup: (params?: Record<string, unknown>) => [...customerKeys.all, 'lookup', params ?? {}] as const,
@@ -185,6 +188,7 @@ export const configKeys = {
   // GET /v1/tenant/policies & GET /v1/tenant/permissions (Tenant Admin Phase 1)
   policies: () => [...configKeys.all, 'policies'] as const,
   permissions: () => [...configKeys.all, 'permissions'] as const,
+  adminDashboard: () => [...configKeys.all, 'admin-dashboard'] as const,
 }
 
 // ─── Tenant approvals inbox (Tenant Admin Phase 1, TC-02) ────────────────────

@@ -507,6 +507,14 @@ export const billingApi = {
 
   waiveStorageFees: (billingId: string, reason: string) =>
     apiRequest<Billing>({ method: 'POST', path: `/v1/billing/${billingId}/storage-fees/waive`, body: { reason } }),
+
+  /** Receivables ageing buckets and per-customer debtor list (Phase 2, TC-06). */
+  receivables: () =>
+    apiRequest<ReceivablesResponse>({ method: 'GET', path: '/v1/billing/receivables' }),
+
+  /** Formula-safe Excel/CSV export of the receivables debtor list (Phase 2, TC-06). */
+  exportReceivables: (format: Exclude<ExportFormat, 'pdf'>) =>
+    apiDownloadFile('/v1/billing/receivables/export', format, `receivables.${format}`),
 }
 
 /**
@@ -611,6 +619,39 @@ export const disputeApi = {
       path: `/v1/billing/disputes/${disputeId}/reject`,
       body: { reason },
     }),
+}
+
+export interface ReceivablesBucket {
+  key: '0_30' | '31_60' | '61_90' | '90_plus'
+  label: string
+  amount_ngn: string
+  invoice_count: number
+}
+
+export interface ReceivablesDebtor {
+  customer_id: string
+  customer_name: string
+  customer_phone: string | null
+  total_owed_ngn: string
+  invoice_count: number
+  oldest_invoice_date: string | null
+  oldest_days_overdue: number
+  goods_on_credit_count: number
+  credit_carryover_ngn: string
+  earliest_credit_due_date: string | null
+  past_due_credit: boolean
+  last_payment_at: string | null
+  effective_credit_limit_ngn: string
+  over_limit: boolean
+}
+
+export interface ReceivablesResponse {
+  as_of_date: string
+  total_outstanding_ngn: string
+  total_invoices: number
+  total_debtors: number
+  buckets: ReceivablesBucket[]
+  debtors: ReceivablesDebtor[]
 }
 
 export const carryoverApi = {

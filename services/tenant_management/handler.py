@@ -43,6 +43,7 @@ from .models import (
     ActivateAccountRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
+    CreateCustomerNoteRequest,
     CreateOnboardingRequest,
     CreateTenantRequest,
     CreateTenantUserRequest,
@@ -900,6 +901,12 @@ def _tenant_admin_routes(
         data = service.get_tenant_report(tenant_id)
         return success(data, request_id=request_id)
 
+    # GET /v1/tenant/dashboard — aggregated admin dashboard KPIs, 12w trend, attention rules (Phase 2, TC-08/09)
+    if resource == "dashboard" and method == "GET":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        data = service.get_admin_dashboard(tenant_id, actor_id=ctx.user_id)
+        return success(data, request_id=request_id)
+
     # GET/PUT /v1/tenant/policies — effective-dated business policies (Phase 1, TC-01, D4)
     if resource == "policies":
         if method == "GET":
@@ -1405,6 +1412,52 @@ def _customer_routes(
                     ip_address=ip_address,
                 )
                 return success(result, request_id=request_id)
+
+            # GET /v1/customers/{id}/statement — running-balance ledger (Phase 2, TC-07)
+            if action == "statement" and len(parts) == 4 and method == "GET":
+                ctx.assert_role(*customer_read_staff, UserRole.CUSTOMER)
+                is_cust = ctx.must_scope_to_customer(*customer_read_staff)
+                result = service.get_customer_statement(
+                    tenant_id,
+                    customer_id,
+                    requesting_user_id=ctx.user_id,
+                    is_customer_role=is_cust,
+                )
+                return success(result, request_id=request_id)
+
+            # GET/POST /v1/customers/{id}/notes & DELETE /v1/customers/{id}/notes/{note_id} (Phase 2, TC-10)
+            if action == "notes":
+                note_id = parts[4] if len(parts) > 4 else None
+                if note_id is None:
+                    if method == "GET":
+                        ctx.assert_role(*customer_read_staff)
+                        return success(service.list_customer_notes(tenant_id, customer_id), request_id=request_id)
+                    if method == "POST":
+                        ctx.assert_role(*customer_write_staff)
+                        note_req = parse_validated(CreateCustomerNoteRequest, _parse_body(event))
+                        result = service.create_customer_note(
+                            tenant_id,
+                            customer_id,
+                            note_req.body,
+                            actor_id=ctx.user_id,
+                            actor_role=ctx.role.value,
+                            ip_address=ip_address,
+                        )
+                        return created(
+                            result,
+                            location=f"/v1/customers/{customer_id}/notes/{result['id']}",
+                            request_id=request_id,
+                        )
+                elif method == "DELETE":
+                    ctx.assert_role(*customer_write_staff)
+                    service.delete_customer_note(
+                        tenant_id,
+                        customer_id,
+                        note_id,
+                        ctx=ctx,
+                        ip_address=ip_address,
+                    )
+                    return no_content(request_id=request_id)
 
             # POST /v1/customers/{id}/invite — office staff & tenant admin only;
             # issues a new invite, or resends (which invalidates any prior unconsumed one).

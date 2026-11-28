@@ -9,10 +9,10 @@ import { useQuery } from '@tanstack/react-query'
 import { billingApi } from '../../api/billing'
 import { claimsApi } from '../../api/claims'
 import { } from '../../api/containerRules'
-import { billingKeys, claimKeys, containerKeys, customerKeys } from '../../api/keys'
+import { billingKeys, claimKeys, configKeys, containerKeys, customerKeys } from '../../api/keys'
 import { formatNgnCompact, formatDate, formatNgn } from '../../lib/format'
 import { ARRIVED_IN_NG } from '../../api/manifestRules'
-import { customersApi } from '../../api/tenantManagement'
+import { configApi, customersApi } from '../../api/tenantManagement'
 import { containersApi } from '../../api/tracking'
 import { useSession } from '../../auth/useSession'
 import {
@@ -66,6 +66,11 @@ export function Dashboard(): JSX.Element {
     queryFn: customersApi.stats,
     enabled: isAdmin,
   })
+  const { data: adminDash } = useQuery({
+    queryKey: configKeys.adminDashboard(),
+    queryFn: configApi.getAdminDashboard,
+    enabled: isAdmin,
+  })
 
   // Admin "Recent containers" table — a bounded visual sample. (Nigeria's
   // pipeline section fetches its own complete, stage-filtered list.)
@@ -94,6 +99,14 @@ export function Dashboard(): JSX.Element {
     : null
   const attentionItems = useMemo(() => {
     if (!isAdmin) return []
+    if (adminDash?.attention && adminDash.attention.length > 0) {
+      return adminDash.attention.map((a) => ({
+        label: a.label,
+        detail: a.detail,
+        to: a.to,
+        tone: a.severity,
+      }))
+    }
     const items: Array<{ label: string; detail: string; to: string; tone: 'warning' | 'error' | 'info' }> = []
     if ((claimStats?.open ?? 0) > 0) {
       items.push({
@@ -107,7 +120,7 @@ export function Dashboard(): JSX.Element {
       items.push({
         label: `${billingStats!.overdue} overdue ${billingStats!.overdue === 1 ? 'invoice' : 'invoices'}`,
         detail: `${formatNgnCompact(billingStats!.outstanding_ngn)} outstanding across unpaid & partial bills`,
-        to: '/billing',
+        to: '/admin/receivables',
         tone: 'warning',
       })
     }
@@ -120,7 +133,16 @@ export function Dashboard(): JSX.Element {
       })
     }
     return items
-  }, [isAdmin, claimStats, billingStats, customsAwaiting])
+  }, [isAdmin, adminDash, claimStats, billingStats, customsAwaiting])
+
+  const maxTrendValue = useMemo(() => {
+    const pts = adminDash?.weekly_trend ?? []
+    let maxVal = 0
+    for (const p of pts) {
+      maxVal = Math.max(maxVal, Number(p.billed_ngn), Number(p.collected_ngn))
+    }
+    return maxVal || 1
+  }, [adminDash])
 
   return (
     <div>
@@ -172,10 +194,29 @@ export function Dashboard(): JSX.Element {
           sublabel="unpaid + partial"
           onSelect={() => navigate('/billing')}
         />
+        {isAdmin && adminDash && (
+          <StatCard
+            label="Collected this month"
+            value={formatNgnCompact(adminDash.kpis.collected_this_month_ngn)}
+            icon="check"
+            sublabel={`of ${formatNgnCompact(adminDash.kpis.billed_this_month_ngn)} billed`}
+            onSelect={() => navigate('/admin/reports')}
+          />
+        )}
+        {isAdmin && adminDash && (
+          <StatCard
+            label="Approvals waiting"
+            value={adminDash.kpis.approvals_waiting}
+            icon="check"
+            sublabel={adminDash.kpis.approvals_waiting ? 'needs your review' : 'all caught up'}
+            accentColor={adminDash.kpis.approvals_waiting > 0 ? 'var(--color-primary)' : undefined}
+            onSelect={() => navigate('/admin/approvals')}
+          />
+        )}
         {isAdmin && (
           <StatCard
             label="Active customers"
-            value={customerStats?.active ?? '—'}
+            value={adminDash?.kpis.active_customers ?? customerStats?.active ?? '—'}
             icon="users"
             onSelect={() => navigate('/admin/customers')}
           />
@@ -183,13 +224,71 @@ export function Dashboard(): JSX.Element {
         {isAdmin && (
           <StatCard
             label="Open claims"
-            value={claimStats?.open ?? '—'}
+            value={adminDash?.kpis.open_claims ?? claimStats?.open ?? '—'}
             icon="warn"
-            sublabel={claimStats?.open ? 'needs attention' : 'no active disputes'}
+            sublabel={(adminDash?.kpis.open_claims ?? claimStats?.open) ? 'needs attention' : 'no active disputes'}
             onSelect={() => navigate('/claims')}
           />
         )}
       </div>
+
+      {isAdmin && adminDash && adminDash.weekly_trend.length > 0 && (
+        <Card padding="default" style={{ marginBottom: 'var(--space-5)' }}>
+          <SectionHead
+            title="12-week revenue & collection trend"
+            sub="Weekly invoiced vs confirmed payments"
+            action={
+              <Button variant="ghost" size="sm" trailingIcon="arrowright" onClick={() => navigate('/admin/receivables')}>
+                Open receivables
+              </Button>
+            }
+          />
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+              gap: 'var(--space-2)',
+              alignItems: 'end',
+              height: 120,
+              marginTop: 'var(--space-4)',
+            }}
+          >
+            {adminDash.weekly_trend.map((pt) => {
+              const billedPct = Math.max(Math.round((Number(pt.billed_ngn) / maxTrendValue) * 100), 4)
+              const collPct = Math.max(Math.round((Number(pt.collected_ngn) / maxTrendValue) * 100), 4)
+              return (
+                <div
+                  key={pt.week_start}
+                  title={`Week of ${pt.week_start}: Billed ${formatNgn(Number(pt.billed_ngn))}, Collected ${formatNgn(Number(pt.collected_ngn))}`}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', gap: 'var(--space-1)' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-1)', width: '100%', height: '100%' }}>
+                    <div
+                      style={{
+                        flex: 1,
+                        height: `${billedPct}%`,
+                        background: 'var(--color-primary-soft)',
+                        borderRadius: 'var(--radius-sm)',
+                      }}
+                    />
+                    <div
+                      style={{
+                        flex: 1,
+                        height: `${collPct}%`,
+                        background: 'var(--color-primary)',
+                        borderRadius: 'var(--radius-sm)',
+                      }}
+                    />
+                  </div>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-4)' }}>
+                    {pt.week_start.slice(5)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+      )}
 
       {isAdmin && attentionItems.length > 0 && (
         <Card padding="default" style={{ marginBottom: 'var(--space-5)' }}>

@@ -284,6 +284,15 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
             return success(service.list_unbilled_customers(ctx.tenant_id), request_id=request_id)
         raise ResourceNotFoundError("route", path)
 
+    # GET /v1/billing/receivables — ageing buckets and debtor list (Phase 2, TC-06)
+    if segment == "receivables":
+        if method == "GET":
+            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            from . import receivables
+
+            return success(receivables.get_receivables(ctx.tenant_id), request_id=request_id)
+        raise ResourceNotFoundError("route", path)
+
     # GET /v1/billing/report?created_after=&created_before= — period report
     # aggregates for the TenantReports page (revenue, CBM, by-status, top
     # customers, per-container billing). Tenant-admin only; SQL-computed.

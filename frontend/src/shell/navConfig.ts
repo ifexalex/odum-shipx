@@ -118,12 +118,33 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
       ],
     },
     OPERATIONS_GROUP,
-    BILLING_CLAIMS_GROUP,
     {
-      group: 'Admin',
+      group: 'Money',
+      items: [
+        { icon: 'coin', label: 'Billing', path: '/billing' },
+        { icon: 'card', label: 'Receivables', path: '/admin/receivables' },
+        { icon: 'refresh', label: 'Refunds', path: '/refunds' },
+        { icon: 'qr', label: 'Release notes', path: '/release-notes' },
+      ],
+    },
+    {
+      group: 'Claims',
+      items: [
+        { icon: 'alert', label: 'Damage claims', path: '/claims' },
+        { icon: 'search', label: 'Missing items', path: '/claims/missing-items' },
+        { icon: 'shield', label: 'Seized items', path: '/claims/seized-items' },
+      ],
+    },
+    {
+      group: 'People',
       items: [
         { icon: 'users', label: 'Staff', path: '/admin/users' },
         { icon: 'user', label: 'Customers', path: '/admin/customers' },
+      ],
+    },
+    {
+      group: 'Admin',
+      items: [
         { icon: 'bell', label: 'Announcements', path: '/announcements' },
         { icon: 'mail', label: 'Notification log', path: '/admin/notifications/log' },
         { icon: 'settings', label: 'Settings', path: '/admin/config' },

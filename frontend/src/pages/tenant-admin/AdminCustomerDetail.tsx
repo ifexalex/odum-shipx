@@ -17,7 +17,14 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX, type ReactNode } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import {
+  CustomerRefundsSection,
+  MessagesTab,
+  NotesTab,
+  ReleaseNotesTab,
+  StatementTab,
+} from './Customer360Tabs'
 import { ApiError } from '../../api/client'
 import { billingApi, type Billing } from '../../api/billing'
 import { claimsApi, type Claim } from '../../api/claims'
@@ -643,9 +650,13 @@ function PrivacyTab({ customer, exporting, readOnly, onExport, onAnonymise }: Pr
 
 const TABS = [
   { key: 'profile', label: 'Profile' },
+  { key: 'statement', label: 'Statement' },
   { key: 'shipments', label: 'Shipments' },
   { key: 'billing', label: 'Billing' },
-  { key: 'claims', label: 'Claims' },
+  { key: 'release_notes', label: 'Release notes' },
+  { key: 'claims', label: 'Claims & refunds' },
+  { key: 'messages', label: 'Messages' },
+  { key: 'notes', label: 'Notes' },
   { key: 'privacy', label: 'Data & privacy' },
 ]
 
@@ -653,6 +664,7 @@ export function AdminCustomerDetail(): JSX.Element {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { session } = useSession()
   const stateCustomer = (location.state as { customer?: Customer } | null)?.customer ?? null
 
@@ -668,7 +680,10 @@ export function AdminCustomerDetail(): JSX.Element {
   // Names this record in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(customer?.name)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [tab, setTab] = useState('profile')
+  const initialTab = searchParams.get('tab')
+  const [tab, setTab] = useState(
+    initialTab && TABS.some((t) => t.key === initialTab) ? initialTab : 'profile',
+  )
   const [showEdit, setShowEdit] = useState(false)
   const [showAnonymise, setShowAnonymise] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -888,6 +903,7 @@ export function AdminCustomerDetail(): JSX.Element {
           onSaved={(updated) => qc.setQueryData(customerKeys.detail(id ?? ''), updated)}
         />
       )}
+      {tab === 'statement' && id && <StatementTab customerId={id} />}
       {tab === 'shipments' && (
         <ShipmentsTab
           customer={customer}
@@ -905,14 +921,20 @@ export function AdminCustomerDetail(): JSX.Element {
           onOpen={(b) => navigate(`/billing/${b.id}`, { state: { billing: b } })}
         />
       )}
+      {tab === 'release_notes' && id && <ReleaseNotesTab customerId={id} />}
       {tab === 'claims' && (
-        <ClaimsTab
-          claims={claims}
-          error={claimsQ.error}
-          onRetry={() => void claimsQ.refetch()}
-          onOpen={(c) => navigate(`/claims/${c.id}`, { state: { claim: c } })}
-        />
+        <>
+          <ClaimsTab
+            claims={claims}
+            error={claimsQ.error}
+            onRetry={() => void claimsQ.refetch()}
+            onOpen={(c) => navigate(`/claims/${c.id}`, { state: { claim: c } })}
+          />
+          {id && <CustomerRefundsSection customerId={id} />}
+        </>
       )}
+      {tab === 'messages' && id && <MessagesTab customerId={id} />}
+      {tab === 'notes' && id && <NotesTab customerId={id} readOnly={!!session?.readOnly} />}
       {tab === 'privacy' && (
         <PrivacyTab
           customer={customer}

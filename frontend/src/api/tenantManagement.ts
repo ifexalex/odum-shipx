@@ -1,4 +1,4 @@
-import { apiRequest, apiRequestList } from './client'
+import { apiDownloadFile, apiRequest, apiRequestList } from './client'
 import type { ProtectedOutcome } from './platformSecurity'
 
 // ---------------------------------------------------------------------------
@@ -116,6 +116,62 @@ export const customersApi = {
   /** Set or reset a customer's per-customer credit limit and payment terms (tenant_admin only, TC-04). */
   updateCredit: (id: string, body: { credit_limit_ngn: number | null; credit_terms_days: number | null }) =>
     apiRequest<Customer>({ method: 'PATCH', path: `/v1/customers/${id}/credit`, body }),
+
+  /** Customer running-balance statement (Phase 2, TC-07). */
+  statement: (id: string) =>
+    apiRequest<CustomerStatement>({ method: 'GET', path: `/v1/customers/${id}/statement` }),
+
+  statementPdf: (id: string) =>
+    apiDownloadFile(`/v1/customers/${id}/statement/pdf`, 'pdf', `customer-statement-${id}.pdf`),
+
+  /** Internal customer notes (Phase 2, TC-10). */
+  listNotes: (id: string) =>
+    apiRequest<CustomerNote[]>({ method: 'GET', path: `/v1/customers/${id}/notes` }),
+
+  createNote: (id: string, body: string) =>
+    apiRequest<CustomerNote>({ method: 'POST', path: `/v1/customers/${id}/notes`, body: { body } }),
+
+  deleteNote: (customerId: string, noteId: string) =>
+    apiRequest<void>({ method: 'DELETE', path: `/v1/customers/${customerId}/notes/${noteId}` }),
+}
+
+export interface CustomerStatementEntry {
+  date: string
+  type: 'invoice' | 'payment' | 'credit' | 'refund'
+  reference: string
+  description: string
+  debit_ngn: string
+  credit_ngn: string
+  running_balance_ngn: string
+  entity_id: string
+}
+
+export interface CustomerStatement {
+  customer: {
+    id: string
+    name: string | null
+    email: string | null
+    phone: string | null
+    credit_summary?: CustomerCreditSummary | null
+  }
+  summary: {
+    total_invoiced_ngn: string
+    total_paid_ngn: string
+    total_credits_ngn: string
+    total_refunded_ngn: string
+    closing_balance_ngn: string
+    open_invoice_balance_ngn: string
+  }
+  entries: CustomerStatementEntry[]
+}
+
+export interface CustomerNote {
+  id: string
+  customer_id: string
+  author_id: string | null
+  author_name: string | null
+  body: string
+  created_at: string
 }
 
 // ---------------------------------------------------------------------------
@@ -646,6 +702,45 @@ export const configApi = {
   /** Server-served role-to-capability matrix (Phase 1, TC-05). */
   getPermissions: () =>
     apiRequest<TenantPermissionsResponse>({ method: 'GET', path: '/v1/tenant/permissions' }),
+
+  /** Aggregated Tenant Admin Dashboard summary (Phase 2, TC-08 & TC-09). */
+  getAdminDashboard: () =>
+    apiRequest<AdminDashboardSummary>({ method: 'GET', path: '/v1/tenant/dashboard' }),
+}
+
+export interface AdminDashboardAttentionItem {
+  code: string
+  severity: 'error' | 'warning' | 'info'
+  label: string
+  detail: string
+  to: string
+  count: number
+}
+
+export interface AdminDashboardSummary {
+  kpis: {
+    billed_this_month_ngn: string
+    collected_this_month_ngn: string
+    outstanding_ngn: string
+    overdue_30d_ngn: string
+    overdue_30d_count: number
+    approvals_waiting: number
+    active_customers: number
+    open_claims: number
+  }
+  approvals: {
+    total: number
+    credit_release: number
+    refund: number
+    claim: number
+    announcement: number
+  }
+  weekly_trend: {
+    week_start: string
+    billed_ngn: string
+    collected_ngn: string
+  }[]
+  attention: AdminDashboardAttentionItem[]
 }
 
 export type PolicyKey =

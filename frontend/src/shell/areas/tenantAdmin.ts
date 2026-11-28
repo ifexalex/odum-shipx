@@ -18,6 +18,7 @@ export { NotificationTemplates } from '../../pages/tenant-admin/NotificationTemp
 export { PaymentGatewayConfig } from '../../pages/tenant-admin/PaymentGatewayConfig'
 export { PoliciesConfig } from '../../pages/tenant-admin/PoliciesConfig'
 export { ApprovalsInbox } from '../../pages/tenant-admin/ApprovalsInbox'
+export { Receivables } from '../../pages/tenant-admin/Receivables'
 export { TenantReports } from '../../pages/tenant-admin/TenantReports'
 export { WebhookConfig } from '../../pages/tenant-admin/WebhookConfig'
 export { AnnouncementsPage } from '../../pages/staff/AnnouncementsPage'
