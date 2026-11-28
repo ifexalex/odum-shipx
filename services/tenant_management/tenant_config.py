@@ -242,6 +242,9 @@ def _update_webhook_config(
         "secret": existing_secret,
         "events": [e.value for e in req.events],
     }
+    if not req.enabled and existing_wh.get("auto_paused_reason"):
+        new_wh["auto_paused_at"] = existing_wh.get("auto_paused_at")
+        new_wh["auto_paused_reason"] = existing_wh.get("auto_paused_reason")
     repo.upsert_config(tenant_id, "webhook_config", new_wh, updated_by=actor_id)
     log_audit(
         tenant_id=tenant_id,

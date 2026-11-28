@@ -168,6 +168,7 @@ export const staffKeys = {
   all: ['staff-users'] as const,
   list: () => [...staffKeys.all, 'list'] as const,
   detail: (id: string) => [...staffKeys.all, 'detail', id] as const,
+  sessions: (id: string) => [...staffKeys.all, 'sessions', id] as const,
 }
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -176,6 +177,8 @@ export const configKeys = {
   dollar: () => [...configKeys.all, 'dollar-rate'] as const,
   cbm: () => [...configKeys.all, 'cbm-rate'] as const,
   webhook: () => [...configKeys.all, 'webhook'] as const,
+  webhookDeliveries: () => [...configKeys.all, 'webhook-deliveries'] as const,
+  security: () => [...configKeys.all, 'security'] as const,
   notifications: () => [...configKeys.all, 'notification-templates'] as const,
   chargeTypes: () => [...configKeys.all, 'charge-types'] as const,
   // GET /v1/tenant/rate-history — a child of `all`, so saving either rate refreshes its history table.

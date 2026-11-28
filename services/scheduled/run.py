@@ -35,6 +35,7 @@ JOBS: tuple[str, ...] = (
     "storage_fee",
     "storage_reminders",
     "usage_aggregation",
+    "webhook_retry",
 )
 
 

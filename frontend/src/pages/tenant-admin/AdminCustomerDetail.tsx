@@ -25,6 +25,7 @@ import {
   ReleaseNotesTab,
   StatementTab,
 } from './Customer360Tabs'
+import { CustomerMergeModal } from './CustomerMergeModal'
 import { ApiError } from '../../api/client'
 import { billingApi, type Billing } from '../../api/billing'
 import { claimsApi, type Claim } from '../../api/claims'
@@ -685,6 +686,7 @@ export function AdminCustomerDetail(): JSX.Element {
     initialTab && TABS.some((t) => t.key === initialTab) ? initialTab : 'profile',
   )
   const [showEdit, setShowEdit] = useState(false)
+  const [showMerge, setShowMerge] = useState(false)
   const [showAnonymise, setShowAnonymise] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [invitingAccount, setInvitingAccount] = useState(false)
@@ -832,6 +834,15 @@ export function AdminCustomerDetail(): JSX.Element {
                     {customer.pending_invite_expires_at ? 'Resend account invite' : 'Send account invite'}
                   </Action>
                 )}
+                {session?.role === 'tenant_admin' && (
+                  <Action
+                    variant="secondary"
+                    disabled={!!session?.readOnly}
+                    onClick={() => setShowMerge(true)}
+                  >
+                    Merge duplicate
+                  </Action>
+                )}
               </>
             )
           }
@@ -952,6 +963,17 @@ export function AdminCustomerDetail(): JSX.Element {
           onSaved={(updated) => {
             qc.setQueryData(customerKeys.detail(id ?? ''), updated)
             setShowEdit(false)
+          }}
+        />
+      )}
+
+      {showMerge && (
+        <CustomerMergeModal
+          sourceCustomer={customer}
+          onCancel={() => setShowMerge(false)}
+          onMerged={(targetId) => {
+            setShowMerge(false)
+            navigate(`/admin/customers/${targetId}`)
           }}
         />
       )}

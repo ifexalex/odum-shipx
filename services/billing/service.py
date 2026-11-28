@@ -29,6 +29,7 @@ from shared.observability import record_failure
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 from shared.validation import parse_validated
+from shared.webhook import fire_tenant_webhook
 
 from . import repository as repo
 from .models import AddMiscChargeRequest, FileCBMDisputeRequest
@@ -253,6 +254,19 @@ def handle_payment_due(
             "container_number": container_number,
             "invoice_number": invoice_number,
             "total_ngn": str(total_ngn),
+        },
+        request_id=request_id,
+    )
+    fire_tenant_webhook(
+        tenant_id=tenant_id,
+        event_type="billing.payment_due",
+        payload={
+            "billing_id": billing_id,
+            "customer_id": customer_id,
+            "container_id": container_id,
+            "invoice_number": invoice_number,
+            "total_ngn": str(total_ngn),
+            "status": status,
         },
         request_id=request_id,
     )

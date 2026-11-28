@@ -50,6 +50,7 @@ from .models import (
     CustomerRegistrationRequest,
     InvitePlatformAdminRequest,
     LogoUploadRequest,
+    MergeCustomersRequest,
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
@@ -65,6 +66,7 @@ from .models import (
     UpdatePolicyRequest,
     UpdateTenantConfigRequest,
     UpdateTenantRequest,
+    UpdateTenantSecurityRequest,
     UpdateTenantUserRequest,
     UpsertNotificationTemplateRequest,
 )
@@ -942,6 +944,59 @@ def _tenant_admin_routes(
 
         return success(get_role_permissions_payload(), request_id=request_id)
 
+    # GET/PUT /v1/tenant/security — tenant MFA & session policy (Phase 3, TC-13, D6)
+    if resource == "security":
+        if method == "GET":
+            ctx.assert_role(UserRole.TENANT_ADMIN)
+            return success(service.get_tenant_security_settings(tenant_id), request_id=request_id)
+        if method == "PUT":
+            ctx.assert_role(UserRole.TENANT_ADMIN)
+            req_sec = parse_validated(UpdateTenantSecurityRequest, _parse_body(event))
+            result = service.update_tenant_security_settings(
+                tenant_id,
+                req_sec,
+                actor_id=ctx.user_id,
+                ip_address=ip_address,
+            )
+            return success(result, request_id=request_id)
+
+    # POST /v1/tenant/auth/step-up — tenant admin re-authentication (Phase 3/4, TC-13, TC-21, D7)
+    if resource == "auth" and len(parts) == 4 and parts[3] == "step-up" and method == "POST":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        req_su = parse_validated(StepUpRequest, _parse_body(event))
+        caller = service.get_user(tenant_id, ctx.user_id)
+        result = step_up.tenant_step_up(
+            ctx,
+            str(caller.get("email") or ""),
+            password=req_su.password,
+            mfa_code=req_su.mfa_code,
+            id_token=req_su.id_token,
+            ip_address=ip_address,
+        )
+        return success(result, request_id=request_id)
+
+    # /v1/tenant/webhooks/deliveries[/{id}/retry] — delivery log & retry (Phase 3, TC-16)
+    if resource == "webhooks" and len(parts) >= 4 and parts[3] == "deliveries":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        delivery_id = parts[4] if len(parts) > 4 else None
+        delivery_action = parts[5] if len(parts) > 5 else None
+        if not delivery_id and method == "GET":
+            raw_limit = _qp(event, "limit")
+            try:
+                limit = int(raw_limit) if raw_limit else 50
+            except (TypeError, ValueError):
+                limit = 50
+            items = service.list_webhook_deliveries(
+                tenant_id,
+                limit=limit,
+                event_type=_qp(event, "event_type") or None,
+                status=_qp(event, "status") or None,
+            )
+            return success(items, request_id=request_id)
+        if delivery_id and delivery_action == "retry" and method == "POST":
+            result = service.retry_webhook_delivery(tenant_id, delivery_id, request_id=request_id)
+            return success(result, request_id=request_id)
+
     # GET /v1/tenant/activity — tenant-scoped audit feed (audit gap B6).
     # ?actor_id= narrows to one staff member (staff-profile 3.4).
     # ?entity_type= narrows to one or more kinds of record — comma-separated
@@ -1140,6 +1195,17 @@ def _tenant_admin_routes(
                     ip_address=ip_address,
                 )
                 return success(result, request_id=request_id)
+            if action == "sessions" and method == "GET":
+                result = service.get_user_sessions(tenant_id, user_id)
+                return success(result, request_id=request_id)
+            if action == "sign-out" and method == "POST":
+                result = service.sign_out_user_everywhere(
+                    tenant_id,
+                    user_id,
+                    actor_id=ctx.user_id,
+                    ip_address=ip_address,
+                )
+                return success(result, request_id=request_id)
             if action is None:
                 if method == "GET":
                     return success(service.get_user(tenant_id, user_id), request_id=request_id)
@@ -1293,6 +1359,22 @@ def _customer_routes(
         UserRole.CHINA_OFFICE_STAFF,
         UserRole.NIGERIA_OFFICE_STAFF,
     )
+
+    # POST /v1/customers/merge — preview or execute duplicate customer merge (Phase 3, TC-11)
+    if customer_id == "merge" and action is None:
+        if method == "POST":
+            ctx.assert_role(UserRole.TENANT_ADMIN)
+            req_merge = parse_validated(MergeCustomersRequest, _parse_body(event))
+            result = service.merge_customers(
+                tenant_id,
+                req_merge.source_customer_id,
+                req_merge.target_customer_id,
+                dry_run=req_merge.dry_run,
+                actor_id=ctx.user_id,
+                ip_address=ip_address,
+            )
+            return success(result, request_id=request_id)
+        raise ResourceNotFoundError("route", "/".join(parts))
 
     # GET /v1/customers/stats — tenant-wide customer aggregates for the list
     # stats row (SQL-computed). Staff only; checked before the {id} branch.

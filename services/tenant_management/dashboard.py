@@ -281,6 +281,34 @@ def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
             }
         )
 
+    # Webhook delivery failures in the last 24h (Phase 3, TC-09 & TC-16)
+    try:
+        wh_rows = execute_with_tenant(
+            tenant_id,
+            """
+            SELECT COUNT(*) AS cnt
+            FROM webhook_delivery
+            WHERE tenant_id = %s
+              AND status IN ('failed', 'retrying', 'exhausted')
+              AND created_at >= NOW() - INTERVAL '24 hours'
+            """,
+            (tenant_id,),
+        )
+        wh_fail_cnt = int((wh_rows[0] if wh_rows else {}).get("cnt") or 0)
+        if wh_fail_cnt > 0:
+            attention.append(
+                {
+                    "code": "webhook_failures",
+                    "severity": "warning",
+                    "label": f"{wh_fail_cnt} failed webhook {'delivery' if wh_fail_cnt == 1 else 'deliveries'} (24h)",
+                    "detail": "Check endpoint health and retry failed deliveries",
+                    "to": "/admin/config/webhooks",
+                    "count": wh_fail_cnt,
+                }
+            )
+    except Exception:
+        logger.debug("Skipping webhook failure attention check for tenant %s", tenant_id)
+
     if open_claims > 0:
         attention.append(
             {

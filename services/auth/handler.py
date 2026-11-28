@@ -303,6 +303,16 @@ def _session_context(id_token: str) -> dict[str, Any]:
         if resolved is None:
             return {}
         tenant_id, role, roles = resolved
+        try:
+            from services.tenant_management.security import record_user_sign_in, token_proves_tenant_mfa
+
+            record_user_sign_in(
+                tenant_id,
+                subject,
+                mfa_used=token_proves_tenant_mfa(claims, providers.AUTH_PROVIDER),
+            )
+        except Exception as exc:  # noqa: BLE001 - sign-in timestamp is best-effort
+            logger.debug("Skipping last_sign_in_at update for subject %s: %s", subject, exc)
         return {"tenant_id": tenant_id, "role": role, "roles": roles}
     except Exception as exc:  # noqa: BLE001 - never fail a login over an enrichment
         logger.warning("Could not resolve the session context for the issued token: %s", exc)

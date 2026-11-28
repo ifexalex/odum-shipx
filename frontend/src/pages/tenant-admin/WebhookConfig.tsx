@@ -1,23 +1,31 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
+import { configKeys } from '../../api/keys'
 import {
   configApi,
   type WebhookConfig as WebhookConfigType,
   type WebhookEventType,
   type WebhookTestResult,
 } from '../../api/tenantManagement'
-import { Banner, Button, Card, ConfirmDialog, Field, Icon, Mono, ToggleSwitch, IconButton, PageSkeleton } from '../../design/components'
+import { Banner, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Mono, StatusBadge, Table, ToggleSwitch, IconButton, PageSkeleton } from '../../design/components'
 import { useTenantConfig } from '../../hooks/useConfig'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
+import { formatDateTime } from '../../lib/format'
+import { STALE_30S } from '../../lib/queryClient'
 import { SectionHead } from '../../shell/SectionHead'
 import styles from './WebhookConfig.module.css'
 import { toast } from '../../design/toast'
 import { PageHeader } from '../../shell/PageHeader'
 
 // ─── Event toggle row ──────────────────────────────────────────────────────────
-// Only events that have an active backend sender are offered (TA-01 / D1).
+// Every offered event has an active backend sender (verified by test_tenant_admin_phase0.py,
+// TC-15 / D1) and carries IDs & statuses only — never customer personal data.
 const WEBHOOK_EVENTS: Array<{ type: WebhookEventType; label: string }> = [
   { type: 'container.status_updated', label: 'Container status updated' },
+  { type: 'billing.payment_due', label: 'Invoice issued (payment due)' },
+  { type: 'release_note.generated', label: 'Release note generated' },
+  { type: 'packing_list.approved', label: 'Packing list approved' },
 ]
 
 interface EventToggleProps {
@@ -105,12 +113,20 @@ function maskSecret(raw: string): string {
 }
 
 export function WebhookConfig(): JSX.Element {
+  const qc = useQueryClient()
   const [config, setConfig] = useState<WebhookConfigType>(EMPTY_CONFIG)
   const tenantConfig = useTenantConfig({ freshOnOpen: true })
   // A failed read shows the empty form, as before, not an endless "Loading…".
   const loading = !tenantConfig.isFetchedAfterMount && !tenantConfig.isError
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
+
+  const deliveriesQ = useQuery({
+    queryKey: configKeys.webhookDeliveries(),
+    queryFn: () => configApi.listWebhookDeliveries({ limit: 30 }),
+    staleTime: STALE_30S,
+  })
 
   const [showRotateModal, setShowRotateModal] = useState(false)
   const [rotating, setRotating] = useState(false)
@@ -183,11 +199,37 @@ export function WebhookConfig(): JSX.Element {
     }
   }
 
+  async function handleRetryDelivery(deliveryId: string): Promise<void> {
+    setRetryingId(deliveryId)
+    try {
+      const updated = await configApi.retryWebhookDelivery(deliveryId)
+      void qc.invalidateQueries({ queryKey: configKeys.webhookDeliveries() })
+      if (updated.status === 'delivered') {
+        toast.success('Webhook delivered', `HTTP ${updated.status_code ?? 200}`)
+      } else {
+        toast.error('Retry failed', updated.error_message ?? 'Endpoint did not accept delivery')
+      }
+    } catch (err) {
+      toast.error('Retry failed', err instanceof ApiError ? err.message : 'Could not retry webhook delivery.')
+    } finally {
+      setRetryingId(null)
+    }
+  }
+
   if (loading) return <PageSkeleton kind="form" label="Loading the page" />
+
+  const deliveries = deliveriesQ.data ?? []
 
   return (
     <div>
-      <PageHeader title="Webhooks" meta="Send ShipX events to your own systems as they happen." />
+      <PageHeader title="Webhooks" meta="Send ShipX events to your own systems as they happen. Payloads carry IDs and statuses only — never customer personal data." />
+      {config.auto_paused_reason && (
+        <div style={{ marginBottom: 'var(--space-4)' }}>
+          <Banner variant="warning" title="Webhook auto-paused after repeated failures">
+            {config.auto_paused_reason}. Fix your endpoint, turn Outbound webhook back on, and save to resume deliveries.
+          </Banner>
+        </div>
+      )}
       {error && (
         <div style={{ marginBottom: 'var(--space-4)' }}>
           <Banner variant="error">{error}</Banner>
@@ -293,6 +335,80 @@ export function WebhookConfig(): JSX.Element {
           Save webhook
         </Button>
       </div>
+
+      {/* Card 3 — Delivery log & retries (Phase 3, TC-16) */}
+      <Card padding="large" style={{ marginTop: 'var(--space-5)' }}>
+        <SectionHead
+          title="Recent deliveries"
+          sub="Every outbound attempt with HTTP status, latency, and backoff retries."
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="refresh"
+              onClick={() => void deliveriesQ.refetch()}
+            >
+              Refresh
+            </Button>
+          }
+        />
+        <Table
+          columns={[
+            { title: 'Time', width: '150px' },
+            { title: 'Event' },
+            { title: 'Host' },
+            { title: 'Status', type: 'status', width: '115px' },
+            { title: 'HTTP', width: '80px' },
+            { title: 'Latency', type: 'number', width: '90px' },
+            { title: 'Attempt', type: 'number', width: '80px' },
+            { title: '', type: 'action', width: '95px' },
+          ]}
+          rows={deliveries.map((d) => ({
+            cells: [
+              <span key="t" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                {d.created_at ? formatDateTime(d.created_at) : '—'}
+              </span>,
+              <Mono key="ev" color="var(--color-ink-2)">{d.event_type}</Mono>,
+              <span key="host" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                {d.endpoint_host}
+              </span>,
+              <StatusBadge key="st" kind="webhookDelivery" status={d.status} />,
+              <Mono key="code" color={d.status === 'delivered' ? 'var(--color-success)' : 'var(--color-error)'}>
+                {d.status_code ?? '—'}
+              </Mono>,
+              <span key="lat" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                {d.latency_ms != null ? `${d.latency_ms} ms` : '—'}
+              </span>,
+              <span key="att" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                #{d.attempt_number}
+              </span>,
+              d.status !== 'delivered' ? (
+                <Button
+                  key="retry"
+                  variant="secondary"
+                  size="sm"
+                  loading={retryingId === d.id}
+                  onClick={() => void handleRetryDelivery(d.id)}
+                >
+                  Retry
+                </Button>
+              ) : (
+                <span key="done" />
+              ),
+            ],
+          }))}
+          loading={deliveriesQ.isPending}
+          emptyState={
+            !deliveriesQ.isPending && deliveries.length === 0 ? (
+              <EmptyState
+                compact
+                title="No webhook deliveries yet"
+                body="Attempts will appear here as subscribed events fire."
+              />
+            ) : undefined
+          }
+        />
+      </Card>
 
       {showRotateModal && (
         <RotateModal
