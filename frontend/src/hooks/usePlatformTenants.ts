@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { platformApi } from '../api/tenantManagement'
-import { platformAuditKeys, platformDashboardKeys, platformTenantKeys } from '../api/keys'
+import { platformAuditKeys, platformDashboardKeys, platformOverviewKeys, platformTenantKeys } from '../api/keys'
 import { STALE_30S, STALE_5_MIN } from '../lib/queryClient'
 
 /**
@@ -78,3 +78,13 @@ export function useOffboardingExport(tenantId: string, enabled: boolean) {
     },
   })
 }
+
+/** The Overview's KPIs, attention queue and trends in one call (platform audit Phase 2a). */
+export function usePlatformOverview() {
+  return useQuery({
+    queryKey: platformOverviewKeys.all,
+    queryFn: () => platformApi.overview(),
+    staleTime: STALE_30S,
+  })
+}
+

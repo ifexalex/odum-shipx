@@ -1,4 +1,4 @@
-import { apiDownloadFile, apiRequest, apiRequestList } from './client'
+import { apiDownloadFile, apiRequest, apiRequestList, apiRequestText } from './client'
 import type { ProtectedOutcome } from './platformSecurity'
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1064,57 @@ export interface Tenant {
   user_count?: number
   /** Effective users limit (tier ⊕ plan ⊕ tenant override) — list endpoint only. */
   users_limit?: number | null
+  // List endpoint only, since platform audit Phase 2a:
+  /** 0–100 (shared/tenant_health.py); null until the hourly job has scored the tenant. */
+  health_score?: number | null
+  health_band?: TenantHealthBand | null
+  health_factors?: TenantHealthFactor[] | null
+  last_activity_at?: string | null
+  containers_this_month?: number
+  storage_bytes?: number
+  deletion_scheduled_at?: string | null
+  /** The tenant's latest offboarding data export, if any. */
+  export_status?: string | null
+}
+
+export type TenantHealthBand = 'healthy' | 'watch' | 'at_risk'
+
+/** One reason a tenant's health score is below 100, shown beside the score. */
+export interface TenantHealthFactor {
+  key: 'inactivity' | 'usage_drop' | 'delivery_failures' | 'limit_pressure'
+  label: string
+  /** Points taken off (negative). */
+  impact: number
+  detail: string
+}
+
+export type TenantListSort = 'created_at' | 'company_name' | 'health_score' | 'last_activity_at' | 'deletion_scheduled_at'
+
+/** GET /v1/platform/overview (services/tenant_management/overview.py). */
+export interface PlatformOverview {
+  generated_at: string
+  kpis: {
+    active_tenants: number
+    suspended_tenants: number
+    offboarded_tenants: number
+    at_risk_tenants: number
+    open_leads: number
+    open_approvals: number
+    staff_seats: number
+    containers_30d: number
+    api_calls_30d: number
+    failed_jobs: number
+  }
+  /** Every rule, including those at zero; `link` opens the filtered list behind the count. */
+  attention: {
+    rule: string
+    label: string
+    count: number
+    link: string | null
+    items?: { job: string; started_at: string }[]
+  }[]
+  /** One point per day for the last 90 days, oldest first. */
+  trends: { date: string; api_calls: number; containers_created: number; messages_failed: number; active_tenants: number }[]
 }
 
 // Matches services/tenant_management/models.py CreateTenantRequest — note the
@@ -1101,6 +1152,10 @@ export interface TenantListParams {
   status?: TenantStatus
   tier?: SubscriptionTier
   q?: string
+  health?: TenantHealthBand
+  factor?: TenantHealthFactor['key']
+  sort?: TenantListSort
+  direction?: 'asc' | 'desc'
   cursor?: string
   limit?: number
 }
@@ -1217,6 +1272,17 @@ export const platformApi = {
     apiRequest<{ session_id: string; ended_at?: string }>({
       method: 'DELETE',
       path: `/v1/platform/impersonation/${sessionId}`,
+    }),
+
+  /** KPIs, attention queue and 90-day trends for the Overview, in one call (platform audit Phase 2a). */
+  overview: () => apiRequest<PlatformOverview>({ method: 'GET', path: '/v1/platform/overview' }),
+
+  /** The tenant list's rows for its filters as CSV text (up to 5,000; formulas neutralised by the server). */
+  exportTenantsCsv: (params: Omit<TenantListParams, 'cursor' | 'limit'> = {}) =>
+    apiRequestText({
+      method: 'GET',
+      path: '/v1/platform/tenants/export',
+      query: params as Record<string, string | number | undefined>,
     }),
 
   /** Cross-tenant aggregates for the platform dashboard (2.1). */

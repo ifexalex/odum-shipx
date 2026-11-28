@@ -22,7 +22,7 @@ import type { PackingListStatus } from '../api/packingList'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
 import type { ApprovalStatus, PlatformAdminStatus } from '../api/platformSecurity'
-import type { OffboardingExportStatus, OnboardingRequestStatus, TenantStatus, WebhookDeliveryStatus } from '../api/tenantManagement'
+import type { OffboardingExportStatus, OnboardingRequestStatus, TenantHealthBand, TenantStatus, WebhookDeliveryStatus } from '../api/tenantManagement'
 import type { ContainerStatus } from '../api/tracking'
 import type { BadgeVariant } from './components/Badge'
 import { roleColors } from './theme'
@@ -191,6 +191,13 @@ const platformApproval = {
   expired: { label: 'Expired', variant: 'neutral' },
 } as const satisfies Record<ApprovalStatus, StatusEntry>
 
+// A tenant's health band (shared/tenant_health.py, platform audit Phase 2a).
+const tenantHealth = {
+  healthy: { label: 'Healthy', variant: 'success' },
+  watch: { label: 'Watch', variant: 'warning' },
+  at_risk: { label: 'At risk', variant: 'error' },
+} as const satisfies Record<TenantHealthBand, StatusEntry>
+
 const platformAdmin = {
   invited: { label: 'Invited', variant: 'warning' },
   active: { label: 'Active', variant: 'success' },
@@ -232,6 +239,7 @@ export const STATUS_REGISTRY = {
   platformAdmin,
   webhookDelivery,
   mfaStatus,
+  tenantHealth,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

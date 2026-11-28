@@ -167,11 +167,20 @@ class TestUsageJobRunsTheMetrics:
         with (
             patch.object(job, "_get_active_tenants", return_value=[]),
             patch.object(job.tenant_metrics, "refresh_recent", return_value={"metric_rows": 4, "metric_errors": 0}),
+            patch.object(job.tenant_metrics, "refresh_health", return_value={"health_scored": 3, "health_errors": 0}),
             patch.object(job.tenant_metrics, "prune_job_runs", return_value=2),
             patch("shared.job_runs._start", return_value=None),
         ):
             result = job.lambda_handler({}, None)
-        assert result == {"groups_aggregated": 0, "errors": 0, "metric_rows": 4, "metric_errors": 0, "job_runs_pruned": 2}
+        assert result == {
+            "groups_aggregated": 0,
+            "errors": 0,
+            "metric_rows": 4,
+            "metric_errors": 0,
+            "health_scored": 3,
+            "health_errors": 0,
+            "job_runs_pruned": 2,
+        }
 
 
 class TestBackfillScript:

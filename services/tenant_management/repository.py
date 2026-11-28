@@ -162,10 +162,19 @@ def _like_pattern(text: str) -> str:
     return f"%{escaped}%"
 
 
-def _tenant_list_filters(status: str | None, tier: str | None, q: str | None) -> tuple[str, dict[str, Any]]:
-    """WHERE conditions (on alias ``t``) and their parameters for the platform tenant list and its count."""
+def _tenant_list_filters(
+    status: str | None, tier: str | None, q: str | None, health: str | None = None, factor: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    """WHERE conditions (on aliases ``t`` and ``h``, the tenant's health row) and their parameters for the platform
+    tenant list and its count."""
     conditions = ""
     params: dict[str, Any] = {}
+    if health:
+        conditions += " AND h.band = %(health)s"
+        params["health"] = health
+    if factor:
+        conditions += " AND h.factors @> jsonb_build_array(jsonb_build_object('key', %(factor)s::text))"
+        params["factor"] = factor
     if status:
         conditions += " AND t.status = %(status)s"
         params["status"] = status
@@ -181,47 +190,87 @@ def _tenant_list_filters(status: str | None, tier: str | None, q: str | None) ->
     return conditions, params
 
 
+# The platform tenant list's row: the tenant, its staff seats, health, recent usage and, once offboarded, the state of
+# its data export (platform audit Phase 2a). Module constants only are spliced in; every value is a parameter.
+_TENANT_LIST_INNER = f"""
+    SELECT t.*, u.user_count,
+           h.score AS health_score, h.band AS health_band, h.factors AS health_factors,
+           m.last_activity_at, COALESCE(m.containers_this_month, 0) AS containers_this_month,
+           COALESCE(m.storage_bytes, 0) AS storage_bytes,
+           e.status AS export_status
+    FROM tenant t
+    LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS user_count
+        FROM tenant_user tu
+        WHERE tu.tenant_id = t.id AND {staff_seat_condition("tu")}
+    ) u ON TRUE
+    LEFT JOIN tenant_health h ON h.tenant_id = t.id
+    LEFT JOIN LATERAL (
+        SELECT MAX(md.last_activity_at) AS last_activity_at,
+               SUM(md.containers_created) FILTER (WHERE md.metric_date >= date_trunc('month', CURRENT_DATE)::date)
+                   AS containers_this_month,
+               (ARRAY_AGG(md.storage_bytes ORDER BY md.metric_date DESC))[1] AS storage_bytes
+        FROM tenant_metrics_daily md
+        WHERE md.tenant_id = t.id AND md.metric_date > CURRENT_DATE - 35
+    ) m ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT x.status FROM tenant_offboarding_export x
+        WHERE x.tenant_id = t.id ORDER BY x.requested_at DESC LIMIT 1
+    ) e ON TRUE
+"""
+
+
 def list_tenants(
     limit: int = 50,
     cursor: dict[str, Any] | None = None,
     status: str | None = None,
     tier: str | None = None,
     q: str | None = None,
+    *,
+    health: str | None = None,
+    factor: str | None = None,
+    sort: str = "created_at",
+    direction: str = "desc",
 ) -> tuple[list[dict[str, Any]], str | None, bool, int]:
-    """One page of tenants, newest first, with each tenant's staff-seat count.
+    """One page of tenants with each one's staff seats, health and recent usage.
+
+    ``sort`` is a ``TenantListSort`` value (validated by the model and by the pagination allowlist).
 
     Returns:
         ``(page, next_cursor, has_more, total_count)``; ``total_count`` counts every tenant matching the filters.
     """
     from shared.pagination import build_paginated_query, extract_page
 
-    conditions, extra = _tenant_list_filters(status, tier, q)
+    conditions, extra = _tenant_list_filters(status, tier, q, health, factor)
     # user_count uses the same seat rule as the quota check (shared.seats), so "users x/limit" on the platform list
     # matches what the tenant sees on its own plan page (audit PA-03).
-    inner = f"""
-        SELECT t.*, u.user_count
-        FROM tenant t
-        LEFT JOIN LATERAL (
-            SELECT COUNT(*) AS user_count
-            FROM tenant_user tu
-            WHERE tu.tenant_id = t.id AND {staff_seat_condition("tu")}
-        ) u ON TRUE
-        WHERE 1=1{conditions}
-    """
+    inner = f"{_TENANT_LIST_INNER} WHERE 1=1{conditions}"
     # Wrapped so the pagination cursor compares unambiguous outer columns.
     base = f"SELECT * FROM ({inner}) AS paged WHERE 1=1"
-    query, params = build_paginated_query(base, cursor, limit, sort_field="created_at")
+    query, params = build_paginated_query(base, cursor, limit, sort_field=sort, sort_direction=direction.upper())
     params.update(extra)
     rows = execute_with_tenant(PLATFORM_TENANT_ID, query, params)
-    page, next_cursor, has_more = extract_page(rows, limit)
+    page, next_cursor, has_more = extract_page(rows, limit, sort_field=sort)
 
     count_rows = execute_with_tenant(
         PLATFORM_TENANT_ID,
-        f"SELECT COUNT(*) AS cnt FROM tenant t WHERE 1=1{conditions}",
+        f"SELECT COUNT(*) AS cnt FROM tenant t LEFT JOIN tenant_health h ON h.tenant_id = t.id WHERE 1=1{conditions}",
         extra,
     )
     total = int(count_rows[0]["cnt"]) if count_rows else 0
     return page, next_cursor, has_more, total
+
+
+def list_tenants_for_export(
+    status: str | None, tier: str | None, q: str | None, health: str | None, factor: str | None, cap: int
+) -> list[dict[str, Any]]:
+    """Every tenant matching the list's filters (up to ``cap``), for the CSV export, newest first."""
+    conditions, extra = _tenant_list_filters(status, tier, q, health, factor)
+    return execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        f"{_TENANT_LIST_INNER} WHERE 1=1{conditions} ORDER BY t.created_at DESC LIMIT %(cap)s",
+        {**extra, "cap": cap},
+    )
 
 
 def update_tenant(tenant_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:

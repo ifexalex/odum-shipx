@@ -440,24 +440,74 @@ def list_tenants(
     status: str | None = None,
     tier: str | None = None,
     q: str | None = None,
+    *,
+    health: str | None = None,
+    factor: str | None = None,
+    sort: str = "created_at",
+    direction: str = "desc",
 ) -> tuple[list[dict[str, Any]], str | None, bool, int]:
-    """One page of the platform tenant list, filtered on the server (audit PA-02).
+    """One page of the platform tenant list, filtered and sorted on the server (audit PA-02, Phase 2a).
 
     Returns:
         ``(page, next_cursor, has_more, total_count)``.
     """
-    from shared.tier_limits import get_effective_limits
-
-    tenants, next_cursor, has_more, total = repo.list_tenants(limit=limit, cursor=cursor, status=status, tier=tier, q=q)
-    # Effective (tier ⊕ plan-override ⊕ tenant-override) users limit per row,
-    # so the platform list can render "users x/limit" honestly (audit gap B2).
-    for t in tenants:
-        try:
-            t["users_limit"] = get_effective_limits(t.get("subscription_tier", ""), str(t["id"]))["users"]
-        except Exception:  # limits are decorative here — never fail the list for them
-            logger.warning("Could not resolve effective limits for tenant %s", t.get("id"))
-            t["users_limit"] = None
+    tenants, next_cursor, has_more, total = repo.list_tenants(
+        limit=limit, cursor=cursor, status=status, tier=tier, q=q, health=health, factor=factor, sort=sort, direction=direction
+    )
+    _attach_users_limit(tenants)
     return tenants, next_cursor, has_more, total
+
+
+def _attach_users_limit(tenants: list[dict[str, Any]]) -> None:
+    """Each row's effective users limit (tier ⊕ plan ⊕ tenant override), in two settings reads for the whole page, so
+    the list can render "users x/limit" honestly (audit gap B2)."""
+    from shared.tier_limits import effective_limits_for
+
+    try:
+        limits = effective_limits_for([(str(t["id"]), str(t.get("subscription_tier") or "")) for t in tenants])
+    except Exception:  # limits are decorative here — never fail the list for them
+        logger.warning("Could not resolve effective limits for the tenant list")
+        limits = {}
+    for t in tenants:
+        t["users_limit"] = limits.get(str(t["id"]), {}).get("users")
+
+
+_EXPORT_CAP = 5000
+_EXPORT_COLUMNS = (
+    ("company_name", "Company"),
+    ("slug", "Slug"),
+    ("id", "Tenant ID"),
+    ("status", "Status"),
+    ("subscription_tier", "Plan"),
+    ("health_score", "Health"),
+    ("health_band", "Health band"),
+    ("user_count", "Staff seats"),
+    ("users_limit", "Seat limit"),
+    ("containers_this_month", "Containers this month"),
+    ("storage_bytes", "Storage (bytes)"),
+    ("last_activity_at", "Last active"),
+    ("primary_contact_email", "Primary contact"),
+    ("created_at", "Created"),
+    ("deletion_scheduled_at", "Deletion date"),
+    ("export_status", "Data export"),
+)
+
+
+def export_tenants_csv(status: str | None, tier: str | None, q: str | None, health: str | None, factor: str | None = None) -> str:
+    """The tenant list's rows for its filters as CSV (up to 5,000), with spreadsheet formulas neutralised."""
+    import csv
+    import io
+
+    from shared.csv_safety import csv_safe
+
+    rows = repo.list_tenants_for_export(status, tier, q, health, factor, _EXPORT_CAP)
+    _attach_users_limit(rows)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([label for _, label in _EXPORT_COLUMNS])
+    for row in rows:
+        writer.writerow([csv_safe(row.get(key)) for key, _ in _EXPORT_COLUMNS])
+    return buffer.getvalue()
 
 
 def get_tenant(tenant_id: str) -> dict[str, Any]:

@@ -322,6 +322,10 @@ locals {
     "POST /v1/platform/tenants/{id}/offboarding-export/link" = "tenant_management"
     "DELETE /v1/platform/impersonation/{id}"                 = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
+    # Overview, metrics and the tenant list's CSV export (platform audit Phase 2a)
+    "GET /v1/platform/overview"                   = "tenant_management"
+    "GET /v1/platform/metrics"                    = "tenant_management"
+    "GET /v1/platform/tenants/export"             = "tenant_management"
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"
     "GET /v1/platform/admins"                     = "tenant_management"

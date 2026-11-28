@@ -150,3 +150,78 @@ def prune_job_runs() -> int:
         {"days": JOB_RUN_RETENTION_DAYS},
     )
     return len(deleted)
+
+
+# ---------------------------------------------------------------------------
+# Tenant health (platform audit Phase 2a, C-08; scoring in shared/tenant_health.py)
+# ---------------------------------------------------------------------------
+
+_HEALTH_INPUTS_SQL = """
+    SELECT
+        t.id AS tenant_id, t.subscription_tier, t.created_at AS tenant_created_at,
+        MAX(m.last_activity_at) AS last_activity_at,
+        COALESCE(SUM(m.api_calls) FILTER (WHERE m.metric_date > %(today)s - 14), 0) AS api_calls_recent,
+        COALESCE(SUM(m.api_calls) FILTER (WHERE m.metric_date <= %(today)s - 14 AND m.metric_date > %(today)s - 28), 0)
+            AS api_calls_prior,
+        COALESCE(SUM(m.sms_sent + m.whatsapp_sent + m.email_sent) FILTER (WHERE m.metric_date > %(today)s - 14), 0)
+            AS messages_sent,
+        COALESCE(SUM(m.sms_failed + m.whatsapp_failed + m.email_failed) FILTER (WHERE m.metric_date > %(today)s - 14), 0)
+            AS messages_failed,
+        COALESCE(SUM(m.containers_created) FILTER (WHERE m.metric_date >= date_trunc('month', %(today)s)::date), 0)
+            AS containers_this_month,
+        COALESCE((ARRAY_AGG(m.staff_seats ORDER BY m.metric_date DESC))[1], 0) AS staff_seats,
+        COALESCE((ARRAY_AGG(m.storage_bytes ORDER BY m.metric_date DESC))[1], 0) AS storage_bytes
+    FROM tenant t
+    LEFT JOIN tenant_metrics_daily m ON m.tenant_id = t.id AND m.metric_date > %(today)s - 28
+    WHERE t.status IN ('active', 'suspended')
+    GROUP BY t.id, t.subscription_tier, t.created_at
+"""
+
+_HEALTH_UPSERT_SQL = """
+    INSERT INTO tenant_health (tenant_id, score, band, factors, computed_at)
+    VALUES (%(tenant_id)s, %(score)s, %(band)s, %(factors)s::jsonb, NOW())
+    ON CONFLICT (tenant_id) DO UPDATE SET
+        score = EXCLUDED.score, band = EXCLUDED.band, factors = EXCLUDED.factors, computed_at = NOW()
+    RETURNING tenant_id
+"""
+
+
+def refresh_health(now: datetime | None = None) -> dict[str, int]:
+    """Score every active or suspended tenant from its last 28 days of metrics and its effective limits."""
+    import json
+
+    from shared.tenant_health import HealthInputs, score_tenant
+    from shared.tier_limits import effective_limits_for
+
+    moment = now or datetime.now(UTC)
+    rows = execute_with_tenant(PLATFORM_TENANT_ID, _HEALTH_INPUTS_SQL, {"today": moment.date()})
+    limits = effective_limits_for([(str(r["tenant_id"]), str(r["subscription_tier"] or "")) for r in rows])
+    scored = errors = 0
+    for row in rows:
+        tenant_id = str(row["tenant_id"])
+        try:
+            score, band, factors = score_tenant(
+                HealthInputs(
+                    now=moment,
+                    tenant_created_at=row["tenant_created_at"],
+                    last_activity_at=row["last_activity_at"],
+                    api_calls_recent=int(row["api_calls_recent"]),
+                    api_calls_prior=int(row["api_calls_prior"]),
+                    messages_sent=int(row["messages_sent"]),
+                    messages_failed=int(row["messages_failed"]),
+                    staff_seats=int(row["staff_seats"]),
+                    containers_this_month=int(row["containers_this_month"]),
+                    storage_bytes=int(row["storage_bytes"]),
+                    limits=limits.get(tenant_id, {}),
+                )
+            )
+            execute_write_with_tenant(
+                PLATFORM_TENANT_ID,
+                _HEALTH_UPSERT_SQL,
+                {"tenant_id": tenant_id, "score": score, "band": band, "factors": json.dumps(factors)},
+            )
+            scored += 1
+        except Exception:
+            logger.exception("Tenant health failed for tenant %s", tenant_id)
+            errors += 1
+    return {"health_scored": scored, "health_errors": errors}

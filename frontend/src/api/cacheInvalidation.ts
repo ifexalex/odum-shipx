@@ -61,6 +61,7 @@ import {
   platformAuditKeys,
   platformDashboardKeys,
   platformMeKeys,
+  platformOverviewKeys,
   platformSettingsKeys,
   platformTenantKeys,
   refundKeys,
@@ -193,6 +194,7 @@ const RULES: Rule[] = [
       platformDashboardKeys.all,
       platformAuditKeys.all,
       platformApprovalKeys.all,
+      platformOverviewKeys.all,
     ],
   },
   // Plan limits change every tenant's effective limits (the tenant list shows users x/limit). A new gateway key or

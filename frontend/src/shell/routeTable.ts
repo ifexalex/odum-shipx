@@ -57,7 +57,7 @@ export const routeTable: RouteDef[] = [
   { path: '/auth/callback', allow: 'public', title: 'Signing in', layout: 'none' },
 
   // Platform admin
-  { path: '/platform/dashboard', allow: ['platform_admin'], title: 'Platform dashboard', layout: 'staff' },
+  { path: '/platform/dashboard', allow: ['platform_admin'], title: 'Overview', layout: 'staff' },
   { path: '/platform/onboarding-requests', allow: ['platform_admin'], title: 'Onboarding requests', layout: 'staff' },
   { path: '/platform/tenants', allow: ['platform_admin'], title: 'Tenants', layout: 'staff', crumb: 'Tenants' },
   { path: '/platform/tenants/new', allow: ['platform_admin'], title: 'New tenant', layout: 'staff', parent: '/platform/tenants', crumb: 'New tenant' },

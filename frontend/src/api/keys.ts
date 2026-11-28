@@ -283,6 +283,11 @@ export const platformAuditKeys = {
   forTenant: (tenantId: string) => [...platformAuditKeys.all, 'tenant', tenantId] as const,
 }
 
+// ─── Platform Overview (Phase 2a) ──────────────────────────────────────────────
+export const platformOverviewKeys = {
+  all: ['platform-overview'] as const,
+}
+
 // ─── Platform security: the caller, the admin directory, approvals (Phase 1) ──
 export const platformMeKeys = {
   all: ['platform-me'] as const,

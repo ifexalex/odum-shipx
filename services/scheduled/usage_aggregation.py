@@ -60,6 +60,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     # Daily tenant metrics (platform audit Phase 1c): yesterday's and today's rows, after the usage records above are
     # consolidated, then the job-run history beyond its retention window.
     metrics = tenant_metrics.refresh_recent()
+    # Then each tenant's health score from those metrics (platform audit Phase 2a).
+    metrics.update(tenant_metrics.refresh_health())
     pruned = 0
     try:
         pruned = tenant_metrics.prune_job_runs()
@@ -68,11 +70,13 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         errors += 1
 
     logger.info(
-        "Usage aggregation job done: groups_aggregated=%d errors=%d metric_rows=%d metric_errors=%d job_runs_pruned=%d",
+        "Usage aggregation job done: groups_aggregated=%d errors=%d metric_rows=%d metric_errors=%d health_scored=%d "
+        "job_runs_pruned=%d",
         aggregated,
         errors,
         metrics["metric_rows"],
         metrics["metric_errors"],
+        metrics["health_scored"],
         pruned,
     )
     return {"groups_aggregated": aggregated, "errors": errors, **metrics, "job_runs_pruned": pruned}
