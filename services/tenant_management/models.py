@@ -286,10 +286,28 @@ class UpdateTenantUserRequest(BaseModel):
 
 
 class WebhookEventType(StrEnum):
-    # Only events with an active backend dispatcher are offered (TA-01 / D1).
-    # Additional events (billing.payment_due, release_note.generated,
-    # packing_list.approved) are added in Phase 3 alongside their senders.
+    # Every event listed here has an active backend dispatcher verified by
+    # tests/unit/test_tenant_admin_phase0.py (TA-01 / TC-15 / D1).
     container_status_updated = "container.status_updated"
+    billing_payment_due = "billing.payment_due"
+    release_note_generated = "release_note.generated"
+    packing_list_approved = "packing_list.approved"
+
+
+class UpdateTenantSecurityRequest(BaseModel):
+    """PUT /v1/tenant/security — tenant MFA and session policy (TC-13 / D6)."""
+
+    require_mfa_admins: bool = True
+    require_mfa_staff: bool = False
+    session_timeout_minutes: int = Field(default=480, ge=15, le=1440)
+
+
+class MergeCustomersRequest(BaseModel):
+    """POST /v1/customers/merge — preview or execute duplicate customer merge (TC-11)."""
+
+    source_customer_id: str = Field(min_length=1)
+    target_customer_id: str = Field(min_length=1)
+    dry_run: bool = False
 
 
 class WebhookConfigRequest(BaseModel):

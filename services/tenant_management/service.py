@@ -18,12 +18,20 @@ re-exported here is a separate binding.
 
 # The repository, as ``service.repo``: one module object shared by every sub-domain module, so patching an attribute
 # on it reaches all of them.
+from shared.webhook import (
+    list_webhook_deliveries,
+    retry_webhook_delivery,
+)
+
 from . import repository as repo
 from .activation import (
     activate_account,
     get_activation_preview,
     issue_activation,
     resend_activation,
+)
+from .customer_merge import (
+    merge_customers,
 )
 from .customers import (
     SELF_REGISTRATION_CONFIG_KEY,
@@ -82,6 +90,12 @@ from .rates import (
     update_charge_type,
     update_container_capacity,
     update_dollar_rate,
+)
+from .security import (
+    get_tenant_security_settings,
+    get_user_sessions,
+    sign_out_user_everywhere,
+    update_tenant_security_settings,
 )
 from .statement import (
     create_customer_note,
@@ -182,8 +196,10 @@ __all__ = [
     "get_tenant_policies",
     "get_tenant_quota",
     "get_tenant_report",
+    "get_tenant_security_settings",
     "get_user",
     "get_user_by_cognito_sub",
+    "get_user_sessions",
     "issue_activation",
     "issue_customer_invite",
     "list_charge_types",
@@ -197,6 +213,8 @@ __all__ = [
     "list_tenant_activity",
     "list_tenants",
     "list_users",
+    "list_webhook_deliveries",
+    "merge_customers",
     "offboard_tenant",
     "queue_offboarding_export",
     "reactivate_tenant",
@@ -204,12 +222,14 @@ __all__ = [
     "resend_activation",
     "resend_user_invite",
     "reset_user_password",
+    "retry_webhook_delivery",
     "rotate_webhook_secret",
     "SELF_REGISTRATION_CONFIG_KEY",
     "get_self_registration_setting",
     "set_self_registration_enabled",
     "self_register_customer",
     "set_quota_override",
+    "sign_out_user_everywhere",
     "suspend_tenant",
     "test_gateway",
     "test_paystack_connection",
@@ -228,6 +248,7 @@ __all__ = [
     "update_tenant",
     "update_tenant_config",
     "update_tenant_policy",
+    "update_tenant_security_settings",
     "update_user",
     "upsert_notification_template",
 ]

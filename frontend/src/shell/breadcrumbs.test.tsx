@@ -40,6 +40,7 @@ const EXPECTED: Record<string, (string | [string, string])[]> = {
   '/admin/config/webhooks': [['Settings', '/admin/config'], 'Webhooks'],
   '/admin/config/payments': [['Settings', '/admin/config'], 'Payments'],
   '/admin/config/policies': [['Settings', '/admin/config'], 'Policies'],
+  '/admin/config/security': [['Settings', '/admin/config'], 'Security'],
   '/containers/new': [['Containers', '/containers'], 'New container'],
   '/containers/:id': [['Containers', '/containers'], 'Container'],
   '/packing-lists/new': [['Packing lists', '/packing-lists'], 'New packing list'],

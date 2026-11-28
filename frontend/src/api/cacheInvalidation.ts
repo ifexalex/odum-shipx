@@ -166,6 +166,9 @@ const RULES: Rule[] = [
   { test: /^\/v1\/tenant\/(cbm-rate|dollar-rate)$/, roots: [configKeys.all, billingKeys.all] },
   { test: /^\/v1\/tenant\/notification-templates(\/|$)/, roots: [configKeys.all] },
   { test: /^\/v1\/tenant\/policies(\/|$)/, roots: [configKeys.all, tenantApprovalKeys.all] },
+  { test: /^\/v1\/tenant\/security(\/|$)/, roots: [configKeys.all, staffKeys.all] },
+  { test: /^\/v1\/tenant\/auth\/step-up$/, roots: [configKeys.all] },
+  { test: /^\/v1\/tenant\/webhooks\/deliveries(\/|$)/, roots: [configKeys.all] },
   { test: /^\/v1\/tenant\/config(\/|$)/, roots: [configKeys.all] },
   // Toggling the public signup link is tenant configuration; the card
   // showing it reads through the same config root.

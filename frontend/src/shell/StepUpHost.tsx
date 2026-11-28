@@ -6,10 +6,12 @@
  * Cognito: password, then the authenticator code when the pool asks for it. Entra: a fresh Microsoft sign-in in a small
  * window (auth/EntraClient.beginStepUpSignIn), whose ID token the server checks.
  */
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useContext, useEffect, useRef, useState, type JSX } from 'react'
 import { ApiError } from '../api/client'
 import { platformSecurityApi } from '../api/platformSecurity'
+import { configApi } from '../api/tenantManagement'
 import { authProvider, beginStepUpSignIn } from '../auth/authClient'
+import { SessionContext } from '../auth/SessionContext'
 import { registerStepUpHandler, setStepUpGrant } from '../auth/stepUp'
 import { Banner, Button, Field, Modal } from '../design/components'
 
@@ -19,6 +21,8 @@ interface Pending {
 }
 
 export function StepUpHost(): JSX.Element | null {
+  const sessionCtx = useContext(SessionContext)
+  const isTenantAdmin = sessionCtx?.session?.role === 'tenant_admin'
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -53,7 +57,8 @@ export function StepUpHost(): JSX.Element | null {
     setSubmitting(true)
     setError(null)
     try {
-      const grant = await platformSecurityApi.stepUp({ password, ...(needsCode && code ? { mfa_code: code } : {}) })
+      const body = { password, ...(needsCode && code ? { mfa_code: code } : {}) }
+      const grant = isTenantAdmin ? await configApi.stepUp(body) : await platformSecurityApi.stepUp(body)
       setStepUpGrant(grant.step_up_token, grant.expires_at)
       setOpen(false)
       pending.current?.resolve()
@@ -79,7 +84,8 @@ export function StepUpHost(): JSX.Element | null {
     const signedIn = beginStepUpSignIn()
     setSubmitting(true)
     try {
-      const grant = await platformSecurityApi.stepUp({ id_token: await signedIn })
+      const body = { id_token: await signedIn }
+      const grant = isTenantAdmin ? await configApi.stepUp(body) : await platformSecurityApi.stepUp(body)
       setStepUpGrant(grant.step_up_token, grant.expires_at)
       setOpen(false)
       pending.current?.resolve()

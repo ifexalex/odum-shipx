@@ -216,6 +216,8 @@ export function StaffUserList(): JSX.Element {
             { title: 'Name' },
             { title: 'Email' },
             { title: 'Roles' },
+            { title: 'MFA', type: 'status' },
+            { title: 'Last sign-in', type: 'date' },
             { title: 'Status', type: 'status' },
             { title: 'Created', type: 'date' },
           ]}
@@ -231,6 +233,17 @@ export function StaffUserList(): JSX.Element {
                     <RoleBadge key={r} role={r} />
                   ))}
                 </div>,
+                <StatusBadge
+                  key="mfa"
+                  kind="mfaStatus"
+                  status={u.mfa_enrolled ? 'enrolled' : 'not_enrolled'}
+                />,
+                <span
+                  key="signin"
+                  style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}
+                >
+                  {u.last_sign_in_at ? formatDate(u.last_sign_in_at) : 'Never'}
+                </span>,
                 <StatusBadge key="status" kind="staffUser" status={u.status} />,
                 <span
                   key="created"

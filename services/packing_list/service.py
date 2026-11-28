@@ -711,6 +711,21 @@ def _apply_approval_side_effects(
     """Everything that must happen when a packing list becomes approved."""
     manifest_id, tracking_codes, carton_count = _apply_approval_db_writes(tenant_id, pl)
     _emit_approval_notifications(tenant_id, pl, manifest_id, tracking_codes, carton_count, actor_id, request_id)
+    from shared.webhook import fire_tenant_webhook
+
+    fire_tenant_webhook(
+        tenant_id=tenant_id,
+        event_type="packing_list.approved",
+        payload={
+            "packing_list_id": str(pl["id"]),
+            "manifest_id": manifest_id,
+            "container_id": str(pl["container_id"]),
+            "customer_id": str(pl["customer_id"]),
+            "carton_count": carton_count,
+            "status": "approved",
+        },
+        request_id=request_id,
+    )
     return manifest_id, tracking_codes
 
 
@@ -810,6 +825,21 @@ def approve_packing_list(
         manifest_id, tracking_codes, carton_count = _apply_approval_db_writes(tenant_id, pl)
 
     _emit_approval_notifications(tenant_id, pl, manifest_id, tracking_codes, carton_count, actor_id, request_id)
+    from shared.webhook import fire_tenant_webhook
+
+    fire_tenant_webhook(
+        tenant_id=tenant_id,
+        event_type="packing_list.approved",
+        payload={
+            "packing_list_id": str(pl["id"]),
+            "manifest_id": manifest_id,
+            "container_id": str(pl["container_id"]),
+            "customer_id": str(pl["customer_id"]),
+            "carton_count": carton_count,
+            "status": "approved",
+        },
+        request_id=request_id,
+    )
     items = repo.get_items_by_packing_list(tenant_id, pl_id)
 
     log_audit(

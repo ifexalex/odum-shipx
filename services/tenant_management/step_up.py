@@ -161,6 +161,49 @@ def step_up(
     return mint_step_up_token(ctx.user_id)
 
 
+def tenant_step_up(
+    ctx: TenantContext,
+    email: str,
+    *,
+    password: str | None,
+    mfa_code: str | None,
+    id_token: str | None,
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Re-authenticate a tenant admin and mint a 5-minute step-up token (Phase 3/4, TC-13, TC-21, D7)."""
+    from shared.audit import log_audit
+    from shared.providers import AUTH_PROVIDER
+
+    rate_key = f"step_up:{ctx.user_id}"
+    rate_limit.peek(rate_limit.LOGIN_FAILURES, rate_key)
+    try:
+        if _local_password() is not None:
+            _verify_local(password)
+        elif AUTH_PROVIDER == "azure":
+            _verify_entra(ctx, id_token)
+        else:
+            _verify_cognito(ctx, email, password, mfa_code)
+    except StepUpFailedError:
+        rate_limit.record_failure(rate_limit.LOGIN_FAILURES, rate_key)
+        raise
+    rate_limit.clear(rate_limit.LOGIN_FAILURES, rate_key)
+
+    try:
+        log_audit(
+            tenant_id=ctx.tenant_id,
+            entity_type="tenant_user",
+            entity_id=ctx.user_id,
+            action="STEP_UP_VERIFIED",
+            actor_id=ctx.user_id,
+            actor_role="tenant_admin",
+            after_state={"method": "entra" if AUTH_PROVIDER == "azure" else "password"},
+            ip_address=ip_address,
+        )
+    except Exception as exc:
+        logger.warning("Tenant audit insert failed for step-up: %s", exc)
+    return mint_step_up_token(ctx.user_id)
+
+
 def _local_password() -> str | None:
     if os.environ.get("ENVIRONMENT", "").strip().lower() not in ("local", "test"):
         return None

@@ -11,7 +11,7 @@ import { PageHeader } from '../../shell/PageHeader'
 import { ActivityFeed } from '../../shell/ActivityFeed'
 import { RoleCheckboxList } from './RoleCheckboxList'
 import styles from './admin.module.css'
-import { formatDate } from '../../lib/format'
+import { formatDate, formatDateTime } from '../../lib/format'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { roleLabel } from '../../design/status'
 import { toast } from '../../design/toast'
@@ -45,6 +45,12 @@ export function StaffUserDetail(): JSX.Element {
     queryFn: () => configApi.getPermissions(),
     staleTime: STALE_30S,
   })
+  const { data: sessionsData } = useQuery({
+    queryKey: staffKeys.sessions(id ?? ''),
+    queryFn: () => usersApi.getSessions(id!),
+    enabled: !!id,
+    staleTime: STALE_30S,
+  })
   // Names this record in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(user?.full_name)
 
@@ -52,6 +58,7 @@ export function StaffUserDetail(): JSX.Element {
   const [editPrimaryRole, setEditPrimaryRole] = useState<TenantUserRole | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmDeactivate, setConfirmDeactivate] = useState(false)
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
   const [savingLocale, setSavingLocale] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -97,7 +104,7 @@ export function StaffUserDetail(): JSX.Element {
   }
 
   async function handleAction(
-    action: 'resend' | 'activate' | 'reset' | 'deactivate' | 'reactivate',
+    action: 'resend' | 'activate' | 'reset' | 'deactivate' | 'reactivate' | 'sign_out',
   ): Promise<void> {
     if (!user) return
     setSaving(true)
@@ -112,6 +119,10 @@ export function StaffUserDetail(): JSX.Element {
       } else if (action === 'reset') {
         await usersApi.resetPassword(user.id)
         toast.success('Password reset email sent.')
+      } else if (action === 'sign_out') {
+        await usersApi.signOutEverywhere(user.id)
+        void qc.invalidateQueries({ queryKey: staffKeys.sessions(user.id) })
+        toast.success('Signed out of all devices.')
       } else if (action === 'reactivate') {
         const updated = await usersApi.reactivate(user.id)
         applyUser({ ...user, ...updated })
@@ -268,6 +279,33 @@ export function StaffUserDetail(): JSX.Element {
           }
         />
         <Kvp label="Status" value={<StatusBadge kind="staffUser" status={user.status} />} />
+        <Kvp
+          label="Multi-factor auth"
+          value={
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <StatusBadge
+                kind="mfaStatus"
+                status={(sessionsData?.mfa_enrolled ?? user.mfa_enrolled) ? 'enrolled' : 'not_enrolled'}
+              />
+              {sessionsData?.mfa_required_for_user && !sessionsData.mfa_enrolled && (
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-warning)' }}>
+                  Required by company security policy
+                </span>
+              )}
+            </div>
+          }
+        />
+        <Kvp
+          label="Last sign-in"
+          value={
+            sessionsData?.last_sign_in_at ?? user.last_sign_in_at
+              ? formatDateTime(sessionsData?.last_sign_in_at ?? user.last_sign_in_at ?? '')
+              : 'Never signed in'
+          }
+        />
+        {sessionsData?.last_sign_out_at && (
+          <Kvp label="Last forced sign-out" value={formatDateTime(sessionsData.last_sign_out_at)} />
+        )}
         <Kvp label="Member since" value={formatDate(user.created_at)} divider={false} />
       </Section>
 
@@ -386,6 +424,14 @@ export function StaffUserDetail(): JSX.Element {
                 variant="danger-ghost"
                 size="sm"
                 loading={saving}
+                onClick={() => setConfirmSignOut(true)}
+              >
+                Sign out everywhere
+              </Button>
+              <Button
+                variant="danger-ghost"
+                size="sm"
+                loading={saving}
                 onClick={() => setConfirmDeactivate(true)}
               >
                 Deactivate user
@@ -419,6 +465,21 @@ export function StaffUserDetail(): JSX.Element {
           </Action>
         </div>
       </Section>
+      <ConfirmDialog
+        open={confirmSignOut}
+        title={`Sign ${user.full_name} out of every device?`}
+        confirmLabel="Sign out everywhere"
+        undo={false}
+        busy={saving}
+        error={actionError}
+        onConfirm={async () => {
+          await handleAction('sign_out')
+          setConfirmSignOut(false)
+        }}
+        onCancel={() => setConfirmSignOut(false)}
+      >
+        All active refresh tokens and sessions for {user.email} will be revoked immediately. They will have to sign in again on every device.
+      </ConfirmDialog>
       <ConfirmDialog
         open={confirmDeactivate}
         title={`Deactivate ${user.full_name}?`}

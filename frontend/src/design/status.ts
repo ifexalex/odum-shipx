@@ -22,7 +22,7 @@ import type { PackingListStatus } from '../api/packingList'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
 import type { ApprovalStatus, PlatformAdminStatus } from '../api/platformSecurity'
-import type { OffboardingExportStatus, OnboardingRequestStatus, TenantStatus } from '../api/tenantManagement'
+import type { OffboardingExportStatus, OnboardingRequestStatus, TenantStatus, WebhookDeliveryStatus } from '../api/tenantManagement'
 import type { ContainerStatus } from '../api/tracking'
 import type { BadgeVariant } from './components/Badge'
 import { roleColors } from './theme'
@@ -197,6 +197,18 @@ const platformAdmin = {
   disabled: { label: 'Disabled', variant: 'neutral' },
 } as const satisfies Record<PlatformAdminStatus, StatusEntry>
 
+const webhookDelivery = {
+  delivered: { label: 'Delivered', variant: 'success' },
+  retrying: { label: 'Retrying', variant: 'warning' },
+  failed: { label: 'Failed', variant: 'error' },
+  exhausted: { label: 'Exhausted', variant: 'error' },
+} as const satisfies Record<WebhookDeliveryStatus, StatusEntry>
+
+const mfaStatus = {
+  enrolled: { label: 'MFA on', variant: 'success' },
+  not_enrolled: { label: 'No MFA', variant: 'warning' },
+} as const satisfies Record<'enrolled' | 'not_enrolled', StatusEntry>
+
 export const STATUS_REGISTRY = {
   container,
   invoice,
@@ -218,6 +230,8 @@ export const STATUS_REGISTRY = {
   staffUser,
   platformApproval,
   platformAdmin,
+  webhookDelivery,
+  mfaStatus,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

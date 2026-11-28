@@ -94,6 +94,7 @@ export const routeTable: RouteDef[] = [
   { path: '/admin/config/webhooks', allow: ['tenant_admin'], title: 'Webhooks', layout: 'staff', parent: '/admin/config', crumb: 'Webhooks' },
   { path: '/admin/config/payments', allow: ['tenant_admin'], title: 'Payments', layout: 'staff', parent: '/admin/config', crumb: 'Payments' },
   { path: '/admin/config/policies', allow: ['tenant_admin'], title: 'Policies', layout: 'staff', parent: '/admin/config', crumb: 'Policies' },
+  { path: '/admin/config/security', allow: ['tenant_admin'], title: 'Security', layout: 'staff', parent: '/admin/config', crumb: 'Security' },
   { path: '/admin/approvals', allow: ['tenant_admin'], title: 'Tenant approvals', layout: 'staff' },
   { path: '/admin/receivables', allow: ['tenant_admin', 'nigeria_office_staff'], title: 'Receivables', layout: 'staff' },
   { path: '/admin/reports', allow: ['tenant_admin'], title: 'Reports', layout: 'staff' },

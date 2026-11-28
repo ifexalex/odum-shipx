@@ -133,6 +133,10 @@ export const customersApi = {
 
   deleteNote: (customerId: string, noteId: string) =>
     apiRequest<void>({ method: 'DELETE', path: `/v1/customers/${customerId}/notes/${noteId}` }),
+
+  /** Preview (dry_run: true) or execute duplicate customer merge (Phase 3, TC-11). */
+  merge: (body: { source_customer_id: string; target_customer_id: string; dry_run?: boolean }) =>
+    apiRequest<CustomerMergeResult>({ method: 'POST', path: '/v1/customers/merge', body }),
 }
 
 export interface CustomerStatementEntry {
@@ -252,7 +256,73 @@ export interface TenantUser {
   status: 'active' | 'deactivated'
   /** Notification template language — 'en' (default) or 'zh'. Only relevant for China Office Staff. */
   locale: 'en' | 'zh' | null
+  /** Last recorded sign-in timestamp (Phase 3, TC-12). */
+  last_sign_in_at?: string | null
+  /** Whether the user has enrolled multi-factor authentication (Phase 3, TC-13). */
+  mfa_enrolled?: boolean
   created_at: string
+}
+
+export interface UserSessionEvent {
+  id: string
+  action: string
+  actor_id: string | null
+  ip_address: string | null
+  created_at: string | null
+}
+
+export interface UserSessionsResponse {
+  user_id: string
+  email: string | null
+  status: string
+  last_sign_in_at: string | null
+  mfa_enrolled: boolean
+  mfa_required_for_user: boolean
+  session_timeout_minutes: number
+  last_sign_out_at: string | null
+  recent_events: UserSessionEvent[]
+}
+
+export interface TenantSecuritySettings {
+  require_mfa_admins: boolean
+  require_mfa_staff: boolean
+  session_timeout_minutes: number
+  updated_at?: string | null
+  mfa_enforcement_active?: boolean
+  coverage?: {
+    admins_total: number
+    admins_with_mfa: number
+    staff_total: number
+    staff_with_mfa: number
+  }
+}
+
+export type WebhookDeliveryStatus = 'delivered' | 'retrying' | 'failed' | 'exhausted'
+
+export interface WebhookDelivery {
+  id: string
+  event_type: string
+  endpoint_host: string
+  attempt_number: number
+  status_code: number | null
+  latency_ms: number | null
+  error_message: string | null
+  status: WebhookDeliveryStatus
+  next_retry_at: string | null
+  delivered_at: string | null
+  created_at: string | null
+}
+
+export interface CustomerMergeResult {
+  dry_run: boolean
+  source_customer_id?: string
+  target_customer_id?: string
+  source_customer?: { id: string; name: string | null; phone: string | null; email: string | null }
+  target_customer?: { id: string; name: string | null; phone: string | null; email: string | null }
+  moved_counts: Record<string, number>
+  total_moved: number
+  portal_login_action: string
+  backfill_fields: string[]
 }
 
 // Breaking change (2026-07-20): `role` (singular) → `roles` + `primary_role` —
@@ -318,6 +388,18 @@ export const usersApi = {
   /** Self-service: update the calling user's own locale. Uses PATCH /v1/tenant/me. */
   updateMe: (locale: 'en' | 'zh') =>
     apiRequest<TenantUser>({ method: 'PATCH', path: '/v1/tenant/me', body: { locale } }),
+
+  /** Sign-in history, MFA status, and recent session audit events (Phase 3, TC-12). */
+  getSessions: (id: string) =>
+    apiRequest<UserSessionsResponse>({ method: 'GET', path: `/v1/tenant/users/${id}/sessions` }),
+
+  /** Revoke every active session for this user across all devices (Phase 3, TC-12). */
+  signOutEverywhere: (id: string) =>
+    apiRequest<{ user_id: string; signed_out_at: string; message: string }>({
+      method: 'POST',
+      path: `/v1/tenant/users/${id}/sign-out`,
+      body: {},
+    }),
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +524,8 @@ export interface WebhookConfig {
   events: WebhookEventType[]
   /** Always `"****"` from the API — only the last 4 chars of the real secret are shown. */
   secret: string
+  auto_paused_at?: string | null
+  auto_paused_reason?: string | null
 }
 
 /**
@@ -706,6 +790,44 @@ export const configApi = {
   /** Aggregated Tenant Admin Dashboard summary (Phase 2, TC-08 & TC-09). */
   getAdminDashboard: () =>
     apiRequest<AdminDashboardSummary>({ method: 'GET', path: '/v1/tenant/dashboard' }),
+
+  /** Tenant MFA & session security settings (Phase 3, TC-13, D6). */
+  getSecurity: () =>
+    apiRequest<TenantSecuritySettings>({ method: 'GET', path: '/v1/tenant/security' }),
+
+  updateSecurity: (body: {
+    require_mfa_admins: boolean
+    require_mfa_staff: boolean
+    session_timeout_minutes: number
+  }) =>
+    apiRequest<TenantSecuritySettings>({ method: 'PUT', path: '/v1/tenant/security', body }),
+
+  /** Tenant admin re-authentication for step-up protected actions (Phase 3/4). */
+  stepUp: (body: { password?: string; mfa_code?: string; id_token?: string }) =>
+    apiRequest<{ step_up_token: string; expires_at: number }>({
+      method: 'POST',
+      path: '/v1/tenant/auth/step-up',
+      body,
+    }),
+
+  /** Outbound webhook delivery log & manual retry (Phase 3, TC-16). */
+  listWebhookDeliveries: (params: { limit?: number; event_type?: string; status?: string } = {}) =>
+    apiRequest<WebhookDelivery[]>({
+      method: 'GET',
+      path: '/v1/tenant/webhooks/deliveries',
+      query: {
+        limit: params.limit,
+        event_type: params.event_type,
+        status: params.status,
+      },
+    }),
+
+  retryWebhookDelivery: (deliveryId: string) =>
+    apiRequest<WebhookDelivery>({
+      method: 'POST',
+      path: `/v1/tenant/webhooks/deliveries/${deliveryId}/retry`,
+      body: {},
+    }),
 }
 
 export interface AdminDashboardAttentionItem {

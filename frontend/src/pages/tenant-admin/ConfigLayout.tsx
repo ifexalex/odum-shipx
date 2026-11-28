@@ -62,6 +62,12 @@ const SUB_NAV_GROUPS: SubNavGroup[] = [
     ],
   },
   {
+    title: 'Team & security',
+    items: [
+      { icon: 'lock', label: 'Security', desc: 'MFA policy & session timeout', path: '/admin/config/security' },
+    ],
+  },
+  {
     title: 'Messaging & integrations',
     items: [
       { icon: 'bell', label: 'Notifications', desc: 'SMS · WhatsApp · Email', path: '/admin/config/notifications' },

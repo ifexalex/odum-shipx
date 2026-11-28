@@ -958,6 +958,24 @@ def generate_release_note(
 
     _issue_pickup_code(tenant_id, note, request_id)
 
+    from shared.webhook import fire_tenant_webhook
+
+    fire_tenant_webhook(
+        tenant_id=tenant_id,
+        event_type="release_note.generated",
+        payload={
+            "release_note_id": str(note["id"]),
+            "reference_number": reference_number,
+            "billing_id": req.billing_id,
+            "customer_id": str(billing["customer_id"]),
+            "container_id": str(billing["container_id"]),
+            "total_cartons": total_cartons,
+            "is_on_credit": is_on_credit,
+            "status": "active",
+        },
+        request_id=request_id,
+    )
+
     publish_event(
         source="logistics.payment_release",
         detail_type="ReleaseNoteGenerated",
