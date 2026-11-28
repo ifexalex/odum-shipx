@@ -118,6 +118,7 @@ export const refundKeys = {
   all: ['refunds'] as const,
   list: (params?: Record<string, unknown>) => [...refundKeys.all, 'list', params ?? {}] as const,
   detail: (id: string) => [...refundKeys.all, 'detail', id] as const,
+  lookup: (params?: Record<string, unknown>) => [...refundKeys.all, 'lookup', params ?? {}] as const,
 }
 
 // ─── Release notes ────────────────────────────────────────────────────────────

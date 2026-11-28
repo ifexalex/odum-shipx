@@ -26,6 +26,7 @@ import {
   ErrorState,
   Field,
   Mono,
+  PageSkeleton,
   StatCard,
   StatusBadge,
   Table,
@@ -176,7 +177,7 @@ export function ReleaseNotesTab({ customerId }: { customerId: string }): JSX.Ele
 export function CustomerRefundsSection({ customerId }: { customerId: string }): JSX.Element {
   const navigate = useNavigate()
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: refundKeys.list({ customer_id: customerId }),
+    queryKey: refundKeys.lookup({ customer_id: customerId }),
     queryFn: () => refundsApi.list({ customer_id: customerId, limit: 50 }),
     staleTime: STALE_30S,
   })
@@ -249,12 +250,7 @@ export function MessagesTab({ customerId }: { customerId: string }): JSX.Element
               )}
             </div>,
             <Badge key="ch" variant="neutral">{msg.channel.toUpperCase()}</Badge>,
-            <Badge
-              key="st"
-              variant={msg.status === 'delivered' || msg.status === 'sent' ? 'success' : msg.status === 'failed' ? 'error' : 'info'}
-            >
-              {msg.status}
-            </Badge>,
+            <StatusBadge key="st" kind="notification" status={msg.status} />,
             <span key="dt" className={styles.smallMuted}>{formatDateTime(msg.created_at)}</span>,
           ],
         }))}
@@ -352,7 +348,7 @@ export function NotesTab({ customerId, readOnly }: { customerId: string; readOnl
       <Card padding="default">
         <SectionHead title="Internal notes" sub={`${notes.length} recorded`} />
         {isLoading ? (
-          <p className={styles.smallMuted}>Loading notes…</p>
+          <PageSkeleton kind="list" label="Loading notes" />
         ) : notes.length === 0 ? (
           <EmptyState compact title="No internal notes yet" />
         ) : (
@@ -374,7 +370,7 @@ export function NotesTab({ customerId, readOnly }: { customerId: string; readOnl
                     </span>
                     {canDelete && (
                       <Button
-                        variant="ghost"
+                        variant="danger-ghost"
                         size="sm"
                         loading={deletingId === n.id}
                         onClick={() => void handleDelete(n.id)}
