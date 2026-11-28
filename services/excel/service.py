@@ -1385,6 +1385,68 @@ def export_invoice_pdf(
     )
 
 
+def export_customer_statement_pdf(
+    tenant_id: str,
+    customer_id: str,
+    actor_id: str,
+    actor_role: str,
+    customer_user_id: str | None = None,
+) -> dict[str, Any]:
+    """Render a customer's running-balance statement PDF (Phase 2, TC-07)."""
+    from services.tenant_management.statement import get_customer_statement
+
+    from .export_statement_pdf import generate_statement_pdf
+
+    statement = get_customer_statement(
+        tenant_id,
+        customer_id,
+        requesting_user_id=customer_user_id,
+        is_customer_role=customer_user_id is not None,
+    )
+    brand = _brand(tenant_id)
+    buf = generate_statement_pdf(brand, statement)
+    cust_name = (statement.get("customer") or {}).get("name") or customer_id
+    return _publish_pdf(
+        tenant_id,
+        buf,
+        _stem(brand, "statement", str(cust_name)),
+        entity_type="customer",
+        entity_id=customer_id,
+        actor_id=actor_id,
+        actor_role=actor_role,
+    )
+
+
+def export_receivables_list(
+    tenant_id: str,
+    *,
+    fmt: str,
+    actor_id: str | None,
+    actor_role: str,
+) -> dict[str, Any]:
+    """Formula-safe Excel/CSV export of the receivables debtor list (Phase 2, TC-06)."""
+    from services.billing.receivables import get_receivables
+
+    from .export_statement_pdf import RECEIVABLES_COLUMNS
+
+    data = get_receivables(tenant_id)
+    debtors = list(data.get("debtors") or [])
+    return _list_export(
+        tenant_id,
+        entity_type="billing",
+        noun="debtors",
+        sheet_title="Receivables",
+        columns=list(RECEIVABLES_COLUMNS),
+        rows=debtors[:EXPORT_ROW_LIMIT],
+        truncated=len(debtors) > EXPORT_ROW_LIMIT,
+        fmt=fmt,
+        filters={},
+        actor_id=actor_id,
+        actor_role=actor_role,
+        stem_noun="receivables",
+    )
+
+
 def export_manifest_pdf(tenant_id: str, manifest_id: str, actor_id: str, actor_role: str) -> dict[str, Any]:
     """The manifest as its one PDF (FD-39), behind a five-minute link."""
     manifest = repo.get_manifest_for_export(tenant_id, manifest_id)

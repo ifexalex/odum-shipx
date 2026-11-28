@@ -43,6 +43,9 @@ from .customers import (
     update_customer,
     update_customer_credit,
 )
+from .dashboard import (
+    get_admin_dashboard,
+)
 from .offboarding_export import (
     EXPORT_LINK_SECONDS,
     create_offboarding_export_link,
@@ -79,6 +82,12 @@ from .rates import (
     update_charge_type,
     update_container_capacity,
     update_dollar_rate,
+)
+from .statement import (
+    create_customer_note,
+    delete_customer_note,
+    get_customer_statement,
+    list_customer_notes,
 )
 from .tenant_approvals import (
     get_tenant_approvals,
@@ -140,6 +149,7 @@ __all__ = [
     "create_charge_type",
     "create_container_capacity",
     "create_customer",
+    "create_customer_note",
     "create_offboarding_export_link",
     "create_onboarding_request",
     "create_tenant",
@@ -147,13 +157,16 @@ __all__ = [
     "deactivate_charge_type",
     "deactivate_user",
     "delete_container_capacity",
+    "delete_customer_note",
     "delete_paystack_config",
     "export_customer_data",
     "get_activation_preview",
+    "get_admin_dashboard",
     "get_cbm_rate",
     "get_customer",
     "get_customer_for_user",
     "get_customer_invite_public",
+    "get_customer_statement",
     "get_customer_stats",
     "get_dollar_rate",
     "get_gateway_settings",
@@ -175,6 +188,7 @@ __all__ = [
     "issue_customer_invite",
     "list_charge_types",
     "list_container_capacities",
+    "list_customer_notes",
     "list_customers",
     "list_notification_templates",
     "list_onboarding_requests",

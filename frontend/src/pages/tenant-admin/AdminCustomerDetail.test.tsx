@@ -35,6 +35,16 @@ vi.mock('../../api/packingList', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/packingList')>()
   return { ...original, packingListApi: { ...original.packingListApi, list: vi.fn() } }
 })
+vi.mock('../../api/refunds', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/refunds')>()
+  return {
+    ...original,
+    refundsApi: {
+      ...original.refundsApi,
+      list: vi.fn().mockResolvedValue({ data: [], meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } } }),
+    },
+  }
+})
 
 const CUSTOMER = {
   id: 'c1',
@@ -209,7 +219,7 @@ describe('AdminCustomerDetail — tabbed profile (A2)', () => {
     renderPage()
     await screen.findByRole('heading', { name: 'Ngozi Okonkwo' })
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Claims' }))
+    await userEvent.click(screen.getByRole('tab', { name: /Claims & refunds/i }))
     expect(await screen.findByText('DC-20260728-001')).toBeInTheDocument()
   })
 

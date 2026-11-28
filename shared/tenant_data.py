@@ -80,6 +80,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("container_event"),  # → container
     TenantTable("container_document"),  # → container
     TenantTable("customer"),  # → tenant_user
+    TenantTable("customer_note"),  # → customer, tenant_user
     TenantTable("customer_invite", omit=frozenset({"token_hash"})),  # → customer
     TenantTable("manifest"),  # → container
     TenantTable("manifest_evidence", via=("manifest_id", "manifest")),

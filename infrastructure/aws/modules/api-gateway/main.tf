@@ -88,6 +88,7 @@ locals {
     "GET /v1/billing/stats"                        = "billing"
     "GET /v1/billing/unbilled"                     = "billing"
     "GET /v1/billing/report"                       = "billing"
+    "GET /v1/billing/receivables"                  = "billing"
     "GET /v1/billing/payments"                     = "billing"
     "GET /v1/billing/carryovers"                   = "billing"
     "PATCH /v1/billing/carryovers/{id}/exempt"     = "billing"
@@ -165,9 +166,11 @@ locals {
     "GET /v1/containers/{id}/billing/export"      = "excel"
     "GET /v1/containers/{id}/events/export"       = "excel"
     # Whole-list exports: a literal segment beats the {id} routes on the same path.
-    "GET /v1/billing/export"        = "excel"
-    "GET /v1/containers/export"     = "excel"
-    "GET /v1/billing/report/export" = "excel"
+    "GET /v1/billing/export"               = "excel"
+    "GET /v1/containers/export"            = "excel"
+    "GET /v1/billing/report/export"        = "excel"
+    "GET /v1/billing/receivables/export"   = "excel"
+    "GET /v1/customers/{id}/statement/pdf" = "excel"
 
     # --- Customers (6 routes) -----------------------------------------------
     "POST /v1/customers"            = "tenant_management"
@@ -277,8 +280,13 @@ locals {
     "PUT /v1/tenant/policies"                                 = "tenant_management"
     "GET /v1/tenant/approvals"                                = "tenant_management"
     "GET /v1/tenant/permissions"                              = "tenant_management"
+    "GET /v1/tenant/dashboard"                                = "tenant_management"
     "POST /v1/customers/{id}/invite"                          = "tenant_management"
     "PATCH /v1/customers/{id}/credit"                         = "tenant_management"
+    "GET /v1/customers/{id}/statement"                        = "tenant_management"
+    "GET /v1/customers/{id}/notes"                            = "tenant_management"
+    "POST /v1/customers/{id}/notes"                           = "tenant_management"
+    "DELETE /v1/customers/{id}/notes/{note-id}"               = "tenant_management"
 
     # --- Platform admin: plans, gateways, per-tenant ops, impersonation -----
     "GET /v1/platform/plans"                        = "tenant_management"

@@ -30,6 +30,7 @@ const LIST_PAGES = [
   './tenant-admin/AdminCustomerList.tsx',
   './tenant-admin/ApprovalsInbox.tsx',
   './tenant-admin/NotificationLog.tsx',
+  './tenant-admin/Receivables.tsx',
   './tenant-admin/StaffUserList.tsx',
 ]
 

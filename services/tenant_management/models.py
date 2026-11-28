@@ -549,3 +549,9 @@ class UpdateCustomerCreditRequest(BaseModel):
 
     credit_limit_ngn: Decimal | None = Field(default=None, ge=Decimal("0"), allow_inf_nan=False)
     credit_terms_days: int | None = Field(default=None, ge=0, le=365)
+
+
+class CreateCustomerNoteRequest(BaseModel):
+    """POST /v1/customers/{id}/notes — add an internal customer note (Phase 2, TC-10)."""
+
+    body: str = Field(min_length=1, max_length=2000)

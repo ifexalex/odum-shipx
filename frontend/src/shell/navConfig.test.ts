@@ -129,7 +129,14 @@ describe('the menu (FD-15)', () => {
     }
   })
 
-  it('groups the tenant admin’s menu as Overview, Operations, Billing and claims, Admin', () => {
-    expect(navConfig.tenant_admin.map((g) => g.group)).toEqual(['Overview', 'Operations', 'Billing and claims', 'Admin'])
+  it('groups the tenant admin’s menu as Overview, Operations, Money, Claims, People, Admin', () => {
+    expect(navConfig.tenant_admin.map((g) => g.group)).toEqual([
+      'Overview',
+      'Operations',
+      'Money',
+      'Claims',
+      'People',
+      'Admin',
+    ])
   })
 })

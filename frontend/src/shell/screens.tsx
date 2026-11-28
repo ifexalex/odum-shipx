@@ -84,6 +84,7 @@ const NotificationTemplates = lazyNamed(tenantAdminArea, 'NotificationTemplates'
 const PaymentGatewayConfig = lazyNamed(tenantAdminArea, 'PaymentGatewayConfig')
 const PoliciesConfig = lazyNamed(tenantAdminArea, 'PoliciesConfig')
 const ApprovalsInbox = lazyNamed(tenantAdminArea, 'ApprovalsInbox')
+const Receivables = lazyNamed(tenantAdminArea, 'Receivables')
 const TenantReports = lazyNamed(tenantAdminArea, 'TenantReports')
 const WebhookConfig = lazyNamed(tenantAdminArea, 'WebhookConfig')
 const AnnouncementsPage = lazyNamed(tenantAdminArea, 'AnnouncementsPage')
@@ -153,6 +154,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/admin/config/payments': <ConfigLayout><PaymentGatewayConfig /></ConfigLayout>,
   '/admin/config/policies': <ConfigLayout><PoliciesConfig /></ConfigLayout>,
   '/admin/approvals': <ApprovalsInbox />,
+  '/admin/receivables': <Receivables />,
   '/profile': <StaffProfile />,
   '/admin/reports': <TenantReports />,
   '/admin/notifications/log': <NotificationLog />,

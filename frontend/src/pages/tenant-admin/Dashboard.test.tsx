@@ -47,7 +47,28 @@ vi.mock('../../api/claims', async (importOriginal) => {
 })
 vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
-  return { ...original, customersApi: { ...original.customersApi, list: vi.fn(), stats: vi.fn() } }
+  return {
+    ...original,
+    customersApi: { ...original.customersApi, list: vi.fn(), stats: vi.fn() },
+    configApi: {
+      ...original.configApi,
+      getAdminDashboard: vi.fn().mockResolvedValue({
+        kpis: {
+          billed_this_month_ngn: '1000000',
+          collected_this_month_ngn: '650000',
+          outstanding_ngn: '350000',
+          overdue_30d_ngn: '100000',
+          overdue_30d_count: 1,
+          approvals_waiting: 3,
+          active_customers: 142,
+          open_claims: 2,
+        },
+        approvals: { total: 3, credit_release: 1, refund: 1, claim: 1, announcement: 0 },
+        weekly_trend: [],
+        attention: [],
+      }),
+    },
+  }
 })
 // PlanUsagePanel makes its own quota call — stub it out of this page test.
 vi.mock('../../shell/PlanUsagePanel', () => ({ PlanUsagePanel: () => null }))
