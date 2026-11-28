@@ -190,7 +190,7 @@ export function TenantPlan(): JSX.Element {
           columns={[
             { title: 'Invoice' },
             { title: 'Period' },
-            { title: 'Amount', type: 'money' },
+            { title: 'Amount ($)', type: 'money' },
             { title: 'Status' },
           ]}
           rows={plan.invoices.map((inv) => ({

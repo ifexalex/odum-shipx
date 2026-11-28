@@ -12,7 +12,7 @@ import { configKeys } from '../../api/keys'
 import { configApi } from '../../api/tenantManagement'
 import { Action, Banner, Card, ErrorState, Kvp, Mono, PageSkeleton, StatusBadge } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatDateTime } from '../../lib/format'
+import { formatCount, formatDateTime } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
@@ -108,7 +108,7 @@ export function DataExportConfig(): JSX.Element {
             <Kvp label="Completed" value={formatDateTime(exp.completed_at)} />
           )}
           {exp.row_count != null && (
-            <Kvp label="Records exported" value={exp.row_count.toLocaleString()} />
+            <Kvp label="Records exported" value={formatCount(exp.row_count)} />
           )}
           {exp.size_bytes != null && (
             <Kvp label="Archive size" value={formatBytes(exp.size_bytes)} />
