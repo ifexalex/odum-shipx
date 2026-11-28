@@ -31,6 +31,7 @@ JOBS: tuple[str, ...] = (
     "offboarding_export",
     "platform_approvals",
     "release_expiry",
+    "scheduled_reports",
     "sla_check",
     "storage_fee",
     "storage_reminders",

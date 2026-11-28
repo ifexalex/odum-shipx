@@ -147,15 +147,6 @@ def get_tenant_by_slug(slug: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def get_tenant_by_custom_domain(custom_domain: str) -> dict[str, Any] | None:
-    rows = execute_with_tenant(
-        PLATFORM_TENANT_ID,
-        "SELECT * FROM tenant WHERE custom_domain = %s LIMIT 1",
-        (custom_domain,),
-    )
-    return rows[0] if rows else None
-
-
 def get_tenant_by_id(tenant_id: str) -> dict[str, Any] | None:
     rows = execute_with_tenant(
         PLATFORM_TENANT_ID,

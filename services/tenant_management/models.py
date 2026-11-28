@@ -310,6 +310,44 @@ class MergeCustomersRequest(BaseModel):
     dry_run: bool = False
 
 
+class ScheduledReportKind(StrEnum):
+    summary = "summary"
+    receivables = "receivables"
+    sla = "sla"
+    team = "team"
+    claims_refunds = "claims_refunds"
+    storage_fees = "storage_fees"
+
+
+class ScheduledReportFrequency(StrEnum):
+    weekly = "weekly"
+    monthly = "monthly"
+
+
+class CreateScheduledReportRequest(BaseModel):
+    """POST /v1/tenant/scheduled-reports — schedule a recurring report digest (TC-19)."""
+
+    report_kind: ScheduledReportKind = ScheduledReportKind.summary
+    frequency: ScheduledReportFrequency = ScheduledReportFrequency.weekly
+    recipient_user_ids: list[str] = Field(default_factory=list, max_length=25)
+    enabled: bool = True
+
+
+class UpdateScheduledReportRequest(BaseModel):
+    """PATCH /v1/tenant/scheduled-reports/{id} — update a scheduled report (TC-19)."""
+
+    frequency: ScheduledReportFrequency | None = None
+    recipient_user_ids: list[str] | None = Field(default=None, max_length=25)
+    enabled: bool | None = None
+
+
+class PlanUpgradeRequest(BaseModel):
+    """POST /v1/tenants/me/plan/upgrade-request — request a plan upgrade (TC-20)."""
+
+    requested_tier: SubscriptionTier
+    notes: str | None = Field(default=None, max_length=1000)
+
+
 class WebhookConfigRequest(BaseModel):
     """Webhook configuration update.
 

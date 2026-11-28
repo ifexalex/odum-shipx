@@ -1677,7 +1677,6 @@ class TestSelfRegisterCustomer:
             # Empty configs means "enabled", which is the default.
             patch.object(service.repo, "get_all_configs", return_value=[]),
             patch.object(service.repo, "get_customer_by_phone", return_value=None),
-            patch.object(service.repo, "get_tenant_by_custom_domain") as mock_get_domain,
             patch.object(service.repo, "get_customer_by_email", return_value=None),
             patch.object(service.repo, "create_tenant_user", return_value={"id": "tu-001"}),
             patch.object(service.repo, "create_customer", return_value={"id": "cust-001"}),
@@ -1688,7 +1687,6 @@ class TestSelfRegisterCustomer:
             service.self_register_customer(req, slug="acme", host="api.shipx.example.com")
 
         mock_get_slug.assert_called_once_with("acme")
-        mock_get_domain.assert_not_called()
 
     def test_unknown_slug_raises_not_found(self):
         from services.tenant_management import service

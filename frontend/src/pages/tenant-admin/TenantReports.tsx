@@ -1,17 +1,31 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom'
 import { billingApi } from '../../api/billing'
 import { billingKeys } from '../../api/keys'
+import type { DeeperReportKind } from '../../api/tenantManagement'
 import { STALE_5_MIN } from '../../lib/queryClient'
-import { Banner, Card, DateRangeFilter, ErrorState, ExportButton, Icon, Mono, StatCard, Table, PageSkeleton, EmptyState } from '../../design/components'
+import { Banner, Button, Card, DateRangeFilter, ErrorState, ExportButton, Icon, Mono, StatCard, Table, PageSkeleton, EmptyState } from '../../design/components'
 import { useDateRangeFilter } from '../../hooks/useDateRangeFilter'
 import { useListExport } from '../../hooks/useListExport'
 import { SectionHead } from '../../shell/SectionHead'
+import { Tabs } from '../../shell/Tabs'
+import { DeeperReportPanel, ScheduledReportsModal } from './DeeperReportPanel'
 import styles from './TenantReports.module.css'
 import { formatCbm, formatNgn, formatUsd } from '../../lib/format'
 import { PageHeader } from '../../shell/PageHeader'
 import { NEUTRAL_SERIES_COLOR, statusLabel, statusSeriesColors } from '../../design/status'
+
+type ReportTab = 'revenue' | DeeperReportKind
+
+const REPORT_TABS: Array<{ key: ReportTab; label: string }> = [
+  { key: 'revenue', label: 'Revenue' },
+  { key: 'receivables', label: 'Receivables' },
+  { key: 'sla', label: 'Service levels' },
+  { key: 'team', label: 'Team' },
+  { key: 'claims_refunds', label: 'Claims & refunds' },
+  { key: 'storage_fees', label: 'Storage fees' },
+]
 
 /** How many containers GET /v1/billing/report lists (REPORT_CONTAINER_ROWS in services/billing/repository.py). */
 const REPORT_CONTAINER_ROWS = 200
@@ -192,6 +206,8 @@ export function TenantReports(): JSX.Element {
 
 function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) | null }): JSX.Element {
   const inRouter = navigate !== null
+  const [activeTab, setActiveTab] = useState<ReportTab>('revenue')
+  const [showSchedule, setShowSchedule] = useState(false)
 
   // "Billed/created/filed within" — null/'' means no date filter (the whole
   // report is "all time"), same opt-in-only rationale as every other list
@@ -278,12 +294,47 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
   const collectionRate = totalRevenue > 0 ? Math.min(100, Math.round((totalCollected / totalRevenue) * 100)) : null
 
   // The header holds the period filter, so it stays on screen while a new period loads; only the figures wait.
-  const header = <PageHeader title="Reports" actions={<DateRangeFilter label="Period" range={reportRange} />} />
+  const header = (
+    <PageHeader
+      title="Reports"
+      actions={
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+          <Button variant="secondary" size="sm" icon="mail" onClick={() => setShowSchedule(true)}>
+            Schedule email
+          </Button>
+          <DateRangeFilter label="Period" range={reportRange} />
+        </div>
+      }
+    />
+  )
+  const tabStrip = (
+    <div style={{ marginBottom: 'var(--space-5)' }}>
+      <Tabs items={REPORT_TABS} active={activeTab} onChange={(k) => setActiveTab(k as ReportTab)} />
+    </div>
+  )
+
+  if (activeTab !== 'revenue') {
+    return (
+      <div>
+        {header}
+        {tabStrip}
+        <DeeperReportPanel
+          kind={activeTab}
+          createdAfter={createdAfter || undefined}
+          createdBefore={createdBefore || undefined}
+        />
+        {showSchedule && <ScheduledReportsModal onClose={() => setShowSchedule(false)} />}
+      </div>
+    )
+  }
+
   if (loading) {
     return (
       <div>
         {header}
+        {tabStrip}
         <PageSkeleton kind="list" label="Loading reports" />
+        {showSchedule && <ScheduledReportsModal onClose={() => setShowSchedule(false)} />}
       </div>
     )
   }
@@ -292,11 +343,13 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
     return (
       <div>
         {header}
+        {tabStrip}
         <ErrorState
           title="Couldn't load reports"
           error={reportError}
           onRetry={() => void refetch()}
         />
+        {showSchedule && <ScheduledReportsModal onClose={() => setShowSchedule(false)} />}
       </div>
     )
   }
@@ -304,6 +357,7 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
   return (
     <div>
       {header}
+      {tabStrip}
       {/* Section A — Overview stats */}
       <div className={styles.statsRow}>
         <StatCard label="Total revenue" value={fmtNgn(totalRevenue)} sublabel="billed this period" icon="coin" />
@@ -425,6 +479,7 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
           </Card>
         )}
       </div>
+      {showSchedule && <ScheduledReportsModal onClose={() => setShowSchedule(false)} />}
     </div>
   )
 }

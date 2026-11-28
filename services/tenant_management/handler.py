@@ -45,6 +45,7 @@ from .models import (
     ApprovalListQuery,
     CreateCustomerNoteRequest,
     CreateOnboardingRequest,
+    CreateScheduledReportRequest,
     CreateTenantRequest,
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
@@ -54,6 +55,7 @@ from .models import (
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
+    PlanUpgradeRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
     StepUpRequest,
@@ -64,6 +66,7 @@ from .models import (
     UpdateDollarRateMarkupRequest,
     UpdatePlatformAdminRequest,
     UpdatePolicyRequest,
+    UpdateScheduledReportRequest,
     UpdateTenantConfigRequest,
     UpdateTenantRequest,
     UpdateTenantSecurityRequest,
@@ -224,6 +227,24 @@ def _dispatch(
                     raise ResourceNotFoundError("tenant", "me")
                 result = service.get_tenant_quota(ctx.tenant_id)
                 return success(result, request_id=request_id)
+
+            # GET /v1/tenants/me/plan & POST /v1/tenants/me/plan/upgrade-request (Phase 4, TC-20)
+            if len(parts) >= 4 and parts[2] == "me" and parts[3] == "plan":
+                ctx.assert_role(UserRole.TENANT_ADMIN)
+                if ctx.tenant_id == PLATFORM_TENANT_ID:
+                    raise ResourceNotFoundError("tenant", "me")
+                if len(parts) == 4 and method == "GET":
+                    return success(service.get_tenant_plan(ctx.tenant_id), request_id=request_id)
+                if len(parts) == 5 and parts[4] == "upgrade-request" and method == "POST":
+                    req_upg = parse_validated(PlanUpgradeRequest, _parse_body(event))
+                    result = service.request_plan_upgrade(
+                        ctx.tenant_id,
+                        req_upg,
+                        actor_id=ctx.user_id,
+                        ip_address=ip_address,
+                    )
+                    return success(result, request_id=request_id)
+                raise ResourceNotFoundError("route", path)
 
             ctx.assert_role(UserRole.PLATFORM_ADMIN)
             # Handle POST directly — body is passed as dict (flexible schema)
@@ -900,8 +921,54 @@ def _tenant_admin_routes(
 
     # GET /v1/tenant/reports
     if resource == "reports" and method == "GET":
+        report_kind = parts[3] if len(parts) > 3 else None
+        if report_kind:
+            data = service.get_deeper_report(
+                tenant_id,
+                report_kind,
+                created_after=_qp(event, "created_after") or None,
+                created_before=_qp(event, "created_before") or None,
+            )
+            return success(data, request_id=request_id)
         data = service.get_tenant_report(tenant_id)
         return success(data, request_id=request_id)
+
+    # /v1/tenant/scheduled-reports[/{id}] — weekly/monthly report digests (Phase 4, TC-19)
+    if resource == "scheduled-reports":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        sched_id = parts[3] if len(parts) > 3 else None
+        if not sched_id:
+            if method == "GET":
+                return success(service.list_scheduled_reports(tenant_id), request_id=request_id)
+            if method == "POST":
+                req_sched = parse_validated(CreateScheduledReportRequest, _parse_body(event))
+                result = service.create_scheduled_report(tenant_id, req_sched, actor_id=ctx.user_id, ip_address=ip_address)
+                return created(result, location=f"/v1/tenant/scheduled-reports/{result['id']}", request_id=request_id)
+        else:
+            if method == "PATCH":
+                req_upd = parse_validated(UpdateScheduledReportRequest, _parse_body(event))
+                result = service.update_scheduled_report(
+                    tenant_id, sched_id, req_upd, actor_id=ctx.user_id, ip_address=ip_address
+                )
+                return success(result, request_id=request_id)
+            if method == "DELETE":
+                service.delete_scheduled_report(tenant_id, sched_id, actor_id=ctx.user_id, ip_address=ip_address)
+                return no_content(request_id=request_id)
+
+    # /v1/tenant/export[/link] — full tenant data export with step-up re-auth (Phase 4, TC-21, D7)
+    if resource == "export":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        export_sub = parts[3] if len(parts) > 3 else None
+        if export_sub is None and method == "GET":
+            return success(service.get_tenant_data_export_status(tenant_id), request_id=request_id)
+        if export_sub is None and method == "POST":
+            step_up.require_step_up(event, ctx)
+            result = service.request_tenant_data_export(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
+            return accepted(result, request_id=request_id)
+        if export_sub == "link" and method == "POST":
+            step_up.require_step_up(event, ctx)
+            result = service.create_tenant_data_export_link(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
+            return success(result, request_id=request_id)
 
     # GET /v1/tenant/dashboard — aggregated admin dashboard KPIs, 12w trend, attention rules (Phase 2, TC-08/09)
     if resource == "dashboard" and method == "GET":

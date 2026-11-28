@@ -65,6 +65,7 @@ const SUB_NAV_GROUPS: SubNavGroup[] = [
     title: 'Team & security',
     items: [
       { icon: 'lock', label: 'Security', desc: 'MFA policy & session timeout', path: '/admin/config/security' },
+      { icon: 'download', label: 'Data export', desc: 'Full company archive (once/day)', path: '/admin/config/data-export' },
     ],
   },
   {

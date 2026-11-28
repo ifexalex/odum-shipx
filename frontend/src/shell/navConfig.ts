@@ -147,6 +147,7 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
       items: [
         { icon: 'bell', label: 'Announcements', path: '/announcements' },
         { icon: 'mail', label: 'Notification log', path: '/admin/notifications/log' },
+        { icon: 'star', label: 'Plan & billing', path: '/admin/plan' },
         { icon: 'settings', label: 'Settings', path: '/admin/config' },
       ],
     },

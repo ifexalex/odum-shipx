@@ -504,11 +504,9 @@ def self_register_customer(
         tenant = repo.get_tenant_by_slug(resolved_slug)
     else:
         hostname = host.split(":")[0].lower()
-        tenant = repo.get_tenant_by_custom_domain(hostname)
-        if not tenant:
-            parts = hostname.split(".")
-            fallback_slug = parts[0] if len(parts) >= 3 else hostname
-            tenant = repo.get_tenant_by_slug(fallback_slug)
+        parts = hostname.split(".")
+        fallback_slug = parts[0] if len(parts) >= 3 else hostname
+        tenant = repo.get_tenant_by_slug(fallback_slug)
     if not tenant:
         raise ResourceNotFoundError("tenant", resolved_slug or host)
 
