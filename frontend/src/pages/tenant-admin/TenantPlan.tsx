@@ -1,0 +1,246 @@
+/**
+ * Tenant Admin — Plan & Billing (/admin/plan, Phase 4, TC-20).
+ *
+ * Displays the tenant's current ShipX tier, price, monthly renewal date, effective limits
+ * vs real-time usage, available plan comparison, ShipX invoices, and upgrade request flow.
+ */
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type JSX } from 'react'
+import { ApiError } from '../../api/client'
+import { configKeys } from '../../api/keys'
+import { quotaApi, type SubscriptionTier } from '../../api/tenantManagement'
+import {
+  Action,
+  Badge,
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Field,
+  Modal,
+  Mono,
+  PageSkeleton,
+  StatCard,
+  StatusBadge,
+  Table,
+} from '../../design/components'
+import { toast } from '../../design/toast'
+import { formatDate, formatNgn, formatUsd } from '../../lib/format'
+import { STALE_30S } from '../../lib/queryClient'
+import { PageHeader } from '../../shell/PageHeader'
+import { SectionHead } from '../../shell/SectionHead'
+
+function formatLimit(n: number): string {
+  return n >= 999999 ? 'Unlimited' : String(n)
+}
+
+export function TenantPlan(): JSX.Element {
+  const qc = useQueryClient()
+  const [upgradeTier, setUpgradeTier] = useState<SubscriptionTier | null>(null)
+  const [notes, setNotes] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+
+  const planQ = useQuery({
+    queryKey: configKeys.plan(),
+    queryFn: () => quotaApi.getMyPlan(),
+    staleTime: STALE_30S,
+  })
+
+  async function handleRequestUpgrade(): Promise<void> {
+    if (!upgradeTier) return
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      await quotaApi.requestPlanUpgrade({ requested_tier: upgradeTier, notes: notes.trim() || undefined })
+      void qc.invalidateQueries({ queryKey: configKeys.plan() })
+      toast.success('Upgrade request sent', 'The ShipX team has been notified.')
+      setUpgradeTier(null)
+      setNotes('')
+    } catch (err) {
+      setSubmitError(err instanceof ApiError ? err.message : 'Could not submit upgrade request.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (planQ.isPending) {
+    return <PageSkeleton kind="detail" label="Loading plan details" />
+  }
+
+  if (planQ.error || !planQ.data) {
+    return (
+      <div>
+        <PageHeader title="Plan & billing" />
+        <ErrorState title="Couldn't load plan details" error={planQ.error} onRetry={() => void planQ.refetch()} />
+      </div>
+    )
+  }
+
+  const plan = planQ.data
+  const tierRank: Record<SubscriptionTier, number> = { starter: 0, business: 1, enterprise: 2 }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+      <PageHeader
+        title="Plan & billing"
+        meta={`${plan.plan_name} plan · ${formatUsd(plan.monthly_price_usd)}/mo · Renews ${formatDate(plan.renewal_date)}`}
+      />
+
+      {plan.pending_upgrade_request && (
+        <Banner variant="info" title="Upgrade request submitted">
+          You requested an upgrade to <strong>{plan.pending_upgrade_request.requested_tier}</strong> on{' '}
+          {formatDate(plan.pending_upgrade_request.requested_at)}. The ShipX team will reach out shortly.
+        </Banner>
+      )}
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: 'var(--space-3)',
+        }}
+      >
+        <StatCard
+          label="Current plan"
+          value={plan.plan_name}
+          icon="star"
+          sublabel={`${formatUsd(plan.monthly_price_usd)} / month (${formatNgn(plan.monthly_price_ngn)})`}
+        />
+        <StatCard
+          label="Staff seats"
+          value={`${plan.limits.users.used} / ${formatLimit(plan.limits.users.max)}`}
+          icon="users"
+          sublabel="Active staff accounts"
+        />
+        <StatCard
+          label="Containers this month"
+          value={`${plan.limits.containers_per_month.used} / ${formatLimit(plan.limits.containers_per_month.max)}`}
+          icon="container"
+          sublabel={`Period ${plan.period}`}
+        />
+        <StatCard
+          label="Next renewal"
+          value={formatDate(plan.renewal_date)}
+          icon="calendar"
+          sublabel={`Storage: ${plan.limits.storage_gb.used} / ${formatLimit(plan.limits.storage_gb.max)} GB`}
+        />
+      </div>
+
+      <Card padding="large">
+        <SectionHead
+          title="Available plans"
+          sub="Request an upgrade anytime — our platform team activates new limits without downtime."
+        />
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gap: 'var(--space-4)',
+            marginTop: 'var(--space-3)',
+          }}
+        >
+          {plan.available_plans.map((p) => {
+            const canUpgrade = tierRank[p.tier] > tierRank[plan.subscription_tier]
+            return (
+              <div
+                key={p.tier}
+                style={{
+                  border: p.is_current ? '2px solid var(--color-primary)' : '1px solid var(--color-line-soft)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: 'var(--space-4)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 'var(--space-3)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <strong style={{ fontSize: 'var(--text-md)', color: 'var(--color-ink)' }}>{p.name}</strong>
+                  {p.is_current && <Badge variant="primary">Current plan</Badge>}
+                </div>
+                <div>
+                  <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-ink)' }}>
+                    {formatUsd(p.monthly_price_usd)}
+                  </span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}> / month</span>
+                </div>
+                <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>{p.description}</p>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                  <span>Up to {formatLimit(p.limits.users)} staff seats</span>
+                  <span>Up to {formatLimit(p.limits.containers_per_month)} containers / month</span>
+                  <span>{formatLimit(p.limits.storage_gb)} GB document storage</span>
+                </div>
+                {canUpgrade && (
+                  <Button variant="primary" size="sm" onClick={() => setUpgradeTier(p.tier)}>
+                    Request {p.name}
+                  </Button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+
+      <Card padding="none">
+        <div style={{ padding: 'var(--space-4)' }}>
+          <SectionHead title="ShipX invoices" sub="Subscription invoices issued to your company." />
+        </div>
+        <Table
+          columns={[
+            { title: 'Invoice' },
+            { title: 'Period' },
+            { title: 'Amount ($)', type: 'money' },
+            { title: 'Status' },
+          ]}
+          rows={plan.invoices.map((inv) => ({
+            cells: [
+              <Mono key="id">{inv.id}</Mono>,
+              <span key="p">{inv.period}</span>,
+              <Mono key="a">
+                {inv.amount_usd != null ? formatUsd(inv.amount_usd) : inv.amount_ngn != null ? formatNgn(inv.amount_ngn) : '—'}
+              </Mono>,
+              <StatusBadge key="s" kind="invoice" status={inv.status} />,
+            ],
+          }))}
+          emptyState={
+            <EmptyState
+              compact
+              title="No subscription invoices yet"
+              body="ShipX subscription invoices will appear here as billing cycles are issued."
+            />
+          }
+        />
+      </Card>
+
+      {upgradeTier && (
+        <Modal open onClose={() => setUpgradeTier(null)} title={`Request upgrade to ${upgradeTier}`} size="sm">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            {submitError && <Banner variant="error">{submitError}</Banner>}
+            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)' }}>
+              Your request goes directly to the ShipX platform team so we can raise your limits promptly.
+            </p>
+            <Field
+              label="Notes for the ShipX team"
+              name="upgrade_notes"
+              multiline
+              rows={3}
+              optional
+              placeholder="Expected container volume, team size, or preferred start date…"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+              <Button variant="ghost" onClick={() => setUpgradeTier(null)} disabled={submitting}>
+                Cancel
+              </Button>
+              <Action variant="primary" loading={submitting} onClick={() => void handleRequestUpgrade()}>
+                Send upgrade request
+              </Action>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

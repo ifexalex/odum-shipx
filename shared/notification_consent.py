@@ -63,6 +63,9 @@ OPERATIONAL_EVENTS: frozenset[str] = frozenset(
         # Sent to the tenant's own people, not to a customer: there is no customer preference to honour.
         "tenant_onboarded",
         "tenant_suspended",
+        "webhook_failure_alert",
+        "scheduled_report_digest",
+        "plan_upgrade_request",
     }
 )
 

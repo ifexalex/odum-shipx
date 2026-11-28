@@ -21,6 +21,7 @@ Implement all 7 scheduled Lambda functions triggered by EventBridge cron rules.
 | Release Note Expiry | Daily 00:00 UTC | `logistics-release-expiry-{env}` |
 | Offboarding Export | Hourly (AWS `rate(1 hour)`; Azure `30 * * * *`) | `logistics-offboarding-export-{env}` (1024 MB, 900 s) |
 | Webhook Retry | Every 5 minutes | `logistics-webhook-retry-{env}` (`services/scheduled/webhook_retry.py`) |
+| Scheduled Reports | Daily 07:00 UTC | `logistics-scheduled-reports-{env}` (`services/scheduled/scheduled_reports.py`) |
 
 All jobs iterate over **all active tenants** and process each tenant's data within tenant scope.
 

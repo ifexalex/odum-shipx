@@ -179,6 +179,11 @@ export const configKeys = {
   webhook: () => [...configKeys.all, 'webhook'] as const,
   webhookDeliveries: () => [...configKeys.all, 'webhook-deliveries'] as const,
   security: () => [...configKeys.all, 'security'] as const,
+  deeperReport: (kind: string, params?: Record<string, unknown>) =>
+    [...configKeys.all, 'deeper-report', kind, params ?? {}] as const,
+  scheduledReports: () => [...configKeys.all, 'scheduled-reports'] as const,
+  dataExport: () => [...configKeys.all, 'data-export'] as const,
+  plan: () => [...configKeys.all, 'plan'] as const,
   notifications: () => [...configKeys.all, 'notification-templates'] as const,
   chargeTypes: () => [...configKeys.all, 'charge-types'] as const,
   // GET /v1/tenant/rate-history — a child of `all`, so saving either rate refreshes its history table.

@@ -110,6 +110,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("announcement_request"),
     TenantTable("notification_log"),  # → notification_log (retries)
     TenantTable("webhook_delivery"),
+    TenantTable("scheduled_report"),
     TenantTable("usage_record"),
     TenantTable("audit_log"),
 )

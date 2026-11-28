@@ -828,6 +828,104 @@ export const configApi = {
       path: `/v1/tenant/webhooks/deliveries/${deliveryId}/retry`,
       body: {},
     }),
+
+  /** Deeper tenant reports with equal-length previous-period deltas (Phase 4, TC-18). */
+  getDeeperReport: (
+    kind: DeeperReportKind,
+    params: { created_after?: string; created_before?: string } = {},
+  ) =>
+    apiRequest<DeeperReportResponse>({
+      method: 'GET',
+      path: `/v1/tenant/reports/${kind}`,
+      query: {
+        created_after: params.created_after,
+        created_before: params.created_before,
+      },
+    }),
+
+  /** Scheduled weekly/monthly report digests (Phase 4, TC-19). */
+  listScheduledReports: () =>
+    apiRequest<ScheduledReport[]>({ method: 'GET', path: '/v1/tenant/scheduled-reports' }),
+
+  createScheduledReport: (body: {
+    report_kind: ScheduledReportKind
+    frequency: 'weekly' | 'monthly'
+    recipient_user_ids?: string[]
+    enabled?: boolean
+  }) =>
+    apiRequest<ScheduledReport>({ method: 'POST', path: '/v1/tenant/scheduled-reports', body }),
+
+  updateScheduledReport: (
+    id: string,
+    body: { frequency?: 'weekly' | 'monthly'; recipient_user_ids?: string[]; enabled?: boolean },
+  ) =>
+    apiRequest<ScheduledReport>({ method: 'PATCH', path: `/v1/tenant/scheduled-reports/${id}`, body }),
+
+  deleteScheduledReport: (id: string) =>
+    apiRequest<void>({ method: 'DELETE', path: `/v1/tenant/scheduled-reports/${id}` }),
+
+  /** Full tenant data export (Phase 4, TC-21, D7). */
+  getDataExport: () =>
+    apiRequest<TenantDataExportStatus>({ method: 'GET', path: '/v1/tenant/export' }),
+
+  requestDataExport: () =>
+    apiRequest<TenantDataExportStatus>({ method: 'POST', path: '/v1/tenant/export', body: {} }),
+
+  createDataExportLink: () =>
+    apiRequest<TenantDataExportLink>({ method: 'POST', path: '/v1/tenant/export/link', body: {} }),
+}
+
+export type DeeperReportKind = 'receivables' | 'sla' | 'team' | 'claims_refunds' | 'storage_fees'
+export type ScheduledReportKind = 'summary' | DeeperReportKind
+
+export interface DeeperReportMetric {
+  key: string
+  label: string
+  current: number
+  previous: number
+  delta: number
+  delta_pct: number | null
+  unit: 'ngn' | 'pct' | 'hours' | 'count'
+}
+
+export interface DeeperReportResponse {
+  kind: DeeperReportKind
+  period: { start: string; end: string }
+  previous_period: { start: string; end: string }
+  metrics: DeeperReportMetric[]
+  rows: Record<string, unknown>[]
+}
+
+export interface ScheduledReport {
+  id: string
+  report_kind: ScheduledReportKind
+  frequency: 'weekly' | 'monthly'
+  recipient_user_ids: string[]
+  enabled: boolean
+  last_sent_at: string | null
+  created_by: string | null
+  created_at: string | null
+}
+
+export interface TenantDataExportStatus {
+  status: OffboardingExportStatus
+  export_id: string | null
+  requested_at: string | null
+  completed_at: string | null
+  size_bytes: number | null
+  sha256: string | null
+  row_count: number | null
+  can_request: boolean
+  next_allowed_at: string | null
+  link_expires_seconds: number
+}
+
+export interface TenantDataExportLink {
+  download_url: string
+  expires_at: string
+  filename: string
+  size_bytes: number | null
+  sha256: string | null
 }
 
 export interface AdminDashboardAttentionItem {
@@ -1334,6 +1432,58 @@ export interface TenantQuota {
   }
 }
 
+export interface TenantPlanCatalogItem {
+  tier: SubscriptionTier
+  name: string
+  monthly_price_usd: number
+  monthly_price_ngn: number
+  description: string
+  limits: {
+    users: number
+    containers_per_month: number
+    storage_gb: number
+  }
+  is_current: boolean
+}
+
+export interface TenantPlanUpgradeRequest {
+  current_tier: SubscriptionTier
+  requested_tier: SubscriptionTier
+  notes: string | null
+  status: string
+  requested_by: string | null
+  requested_by_name: string | null
+  requested_at: string
+}
+
+export interface TenantPlanSummary {
+  tenant_id: string
+  company_name: string | null
+  subscription_tier: SubscriptionTier
+  plan_name: string
+  monthly_price_usd: number
+  monthly_price_ngn: number
+  billing_cycle: string
+  renewal_date: string
+  limits: TenantQuota['limits']
+  period: string
+  api_calls: number
+  notifications: TenantQuota['notifications']
+  available_plans: TenantPlanCatalogItem[]
+  invoices: Array<{ id: string; period: string; amount_usd?: number; amount_ngn?: number; status: string; issued_at?: string }>
+  pending_upgrade_request: TenantPlanUpgradeRequest | null
+}
+
 export const quotaApi = {
   getMyQuota: () => apiRequest<TenantQuota>({ method: 'GET', path: '/v1/tenants/me/quota' }),
+
+  /** Current plan, limits, usage, renewal date, ShipX invoices & upgrade requests (Phase 4, TC-20). */
+  getMyPlan: () => apiRequest<TenantPlanSummary>({ method: 'GET', path: '/v1/tenants/me/plan' }),
+
+  requestPlanUpgrade: (body: { requested_tier: SubscriptionTier; notes?: string }) =>
+    apiRequest<TenantPlanUpgradeRequest>({
+      method: 'POST',
+      path: '/v1/tenants/me/plan/upgrade-request',
+      body,
+    }),
 }

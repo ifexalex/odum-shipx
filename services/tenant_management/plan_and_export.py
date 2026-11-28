@@ -1,0 +1,374 @@
+"""Tenant Plan page, upgrade requests, and full tenant data export (Phase 4, TC-20, TC-21, D7)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from calendar import monthrange
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from shared import tenant_export
+from shared.audit import log_audit
+from shared.db import execute_with_tenant
+from shared.exceptions import BusinessRuleViolationError
+from shared.providers import get_storage_provider
+from shared.tenant_context import PLATFORM_TENANT_ID
+from shared.tier_limits import TIER_LIMITS, get_all_plan_limits
+
+from . import platform as platform_service
+from . import repository as repo
+from .models import PlanUpgradeRequest
+from .tenants import get_tenant
+
+logger = logging.getLogger(__name__)
+
+EXPORT_LINK_SECONDS = 300  # 5-minute presigned download link (D7)
+EXPORT_COOLDOWN_HOURS = 24  # Once a day limit (D7)
+_FILENAME_UNSAFE = re.compile(r"[^a-z0-9-]+")
+
+DEFAULT_PLAN_CATALOG: dict[str, dict[str, Any]] = {
+    "starter": {
+        "name": "Starter",
+        "monthly_price_usd": 99,
+        "monthly_price_ngn": 150000,
+        "description": "For growing freight forwarders managing up to 5 containers per month.",
+    },
+    "business": {
+        "name": "Business",
+        "monthly_price_usd": 299,
+        "monthly_price_ngn": 450000,
+        "description": "For established corridors running multi-warehouse operations and high shipment volume.",
+    },
+    "enterprise": {
+        "name": "Enterprise",
+        "monthly_price_usd": 799,
+        "monthly_price_ngn": 1200000,
+        "description": "Unlimited seats, containers, storage, and dedicated onboarding support.",
+    },
+}
+
+_TIER_RANK = {"starter": 0, "business": 1, "enterprise": 2}
+
+
+def _iso(val: Any) -> str | None:
+    if val is None:
+        return None
+    return val.isoformat() if hasattr(val, "isoformat") else str(val)
+
+
+def _next_renewal_date(created_at: Any, today: date) -> str:
+    """Compute next monthly billing anniversary from tenant creation date."""
+    if isinstance(created_at, datetime | date):
+        anchor_day = created_at.day
+    else:
+        anchor_day = 1
+
+    year, month = today.year, today.month
+    day = min(anchor_day, monthrange(year, month)[1])
+    candidate = date(year, month, day)
+    if candidate <= today:
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+        day = min(anchor_day, monthrange(year, month)[1])
+        candidate = date(year, month, day)
+    return candidate.isoformat()
+
+
+# ---------------------------------------------------------------------------
+# TC-20: Plan page & upgrade requests
+# ---------------------------------------------------------------------------
+
+
+def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
+    """Return the tenant's subscription plan, price, renewal date, usage, invoices, and upgrade status."""
+    tenant = get_tenant(tenant_id)
+    quota = platform_service.get_tenant_quota(tenant_id)
+    tier = str(tenant.get("subscription_tier") or "starter")
+    all_limits = get_all_plan_limits()
+
+    platform_settings = repo.get_platform_settings()
+    pricing_overrides = platform_settings.get("plan_pricing")
+    if not isinstance(pricing_overrides, dict):
+        pricing_overrides = {}
+
+    available_plans: list[dict[str, Any]] = []
+    for t_key in ("starter", "business", "enterprise"):
+        base = DEFAULT_PLAN_CATALOG[t_key]
+        raw_ov = pricing_overrides.get(t_key)
+        ov: dict[str, Any] = raw_ov if isinstance(raw_ov, dict) else {}
+        available_plans.append(
+            {
+                "tier": t_key,
+                "name": str(ov.get("name") or base["name"]),
+                "monthly_price_usd": int(ov.get("monthly_price_usd", base["monthly_price_usd"])),
+                "monthly_price_ngn": int(ov.get("monthly_price_ngn", base["monthly_price_ngn"])),
+                "description": str(ov.get("description") or base["description"]),
+                "limits": all_limits.get(t_key, TIER_LIMITS[t_key]),
+                "is_current": t_key == tier,
+            }
+        )
+
+    current_plan = next((p for p in available_plans if p["tier"] == tier), available_plans[0])
+    configs = {r["config_key"]: r["config_value"] for r in repo.get_all_configs(tenant_id)}
+    raw_invoices = configs.get("shipx_invoices")
+    invoices = raw_invoices if isinstance(raw_invoices, list) else []
+    pending_upgrade = configs.get("plan_upgrade_request")
+    if not isinstance(pending_upgrade, dict):
+        pending_upgrade = None
+
+    return {
+        "tenant_id": tenant_id,
+        "company_name": tenant.get("company_name"),
+        "subscription_tier": tier,
+        "plan_name": current_plan["name"],
+        "monthly_price_usd": current_plan["monthly_price_usd"],
+        "monthly_price_ngn": current_plan["monthly_price_ngn"],
+        "billing_cycle": "monthly",
+        "renewal_date": _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date()),
+        "limits": quota["limits"],
+        "period": quota["period"],
+        "api_calls": quota["api_calls"],
+        "notifications": quota["notifications"],
+        "available_plans": available_plans,
+        "invoices": invoices,
+        "pending_upgrade_request": pending_upgrade,
+    }
+
+
+def _notify_platform_team_upgrade(
+    tenant: dict[str, Any],
+    *,
+    current_tier: str,
+    requested_tier: str,
+    notes: str | None,
+    requester_email: str | None,
+) -> None:
+    """Best-effort email notification to ShipX platform admins / support inbox."""
+    try:
+        from shared.notifications import enqueue_notifications
+
+        settings = repo.get_platform_settings()
+        recipients: list[str] = []
+        support_email = settings.get("support_email")
+        if isinstance(support_email, str) and support_email.strip():
+            recipients.append(support_email.strip())
+
+        admin_rows = execute_with_tenant(
+            PLATFORM_TENANT_ID,
+            "SELECT email FROM platform_user WHERE status = 'active' AND email IS NOT NULL LIMIT 10",
+            (),
+        )
+        for row in admin_rows:
+            em = str(row.get("email") or "").strip()
+            if em and em not in recipients:
+                recipients.append(em)
+
+        for email in recipients:
+            enqueue_notifications(
+                tenant_id=str(tenant["id"]),
+                event_type="plan_upgrade_request",
+                recipient={"email": email, "phone": "", "whatsapp": "", "name": "ShipX Platform Team"},
+                template_data={
+                    "company_name": tenant.get("company_name") or str(tenant["id"]),
+                    "current_tier": current_tier,
+                    "requested_tier": requested_tier,
+                    "requester_email": requester_email or "",
+                    "notes": notes or "",
+                },
+            )
+    except Exception as exc:
+        logger.warning("Could not email platform team about plan upgrade request: %s", exc)
+
+
+def request_plan_upgrade(
+    tenant_id: str,
+    req: PlanUpgradeRequest,
+    *,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Record a plan upgrade request and route it to the ShipX platform team (TC-20)."""
+    tenant = get_tenant(tenant_id)
+    current_tier = str(tenant.get("subscription_tier") or "starter")
+    target_tier = req.requested_tier.value
+    if target_tier == current_tier:
+        raise BusinessRuleViolationError(
+            f"Your company is already on the {current_tier} plan.",
+            rule_id="ALREADY_ON_PLAN",
+        )
+    if _TIER_RANK.get(target_tier, 0) < _TIER_RANK.get(current_tier, 0):
+        raise BusinessRuleViolationError(
+            "Downgrades are handled by ShipX support — please contact support.",
+            rule_id="PLAN_DOWNGRADE_UNSUPPORTED",
+        )
+
+    requester = repo.get_user_by_id(tenant_id, actor_id)
+    now_iso = datetime.now(UTC).isoformat()
+    payload = {
+        "current_tier": current_tier,
+        "requested_tier": target_tier,
+        "notes": req.notes,
+        "status": "requested",
+        "requested_by": actor_id,
+        "requested_by_name": requester.get("full_name") if requester else None,
+        "requested_at": now_iso,
+    }
+    repo.upsert_config(tenant_id, "plan_upgrade_request", payload, updated_by=actor_id)
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="tenant",
+        entity_id=tenant_id,
+        action="PLAN_UPGRADE_REQUESTED",
+        actor_id=actor_id,
+        actor_role="tenant_admin",
+        before_state={"subscription_tier": current_tier},
+        after_state={"requested_tier": target_tier, "notes": req.notes},
+        ip_address=ip_address,
+    )
+
+    _notify_platform_team_upgrade(
+        tenant,
+        current_tier=current_tier,
+        requested_tier=target_tier,
+        notes=req.notes,
+        requester_email=requester.get("email") if requester else None,
+    )
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# TC-21 / D7: Full tenant data export (on request by tenant_admin)
+# ---------------------------------------------------------------------------
+
+
+def _next_allowed_export_at(latest: dict[str, Any] | None) -> datetime | None:
+    if not latest or not latest.get("requested_at"):
+        return None
+    raw_req = latest["requested_at"]
+    if isinstance(raw_req, datetime):
+        req_at = raw_req
+    elif isinstance(raw_req, str):
+        req_at = datetime.fromisoformat(raw_req)
+    else:
+        return None
+    if req_at.tzinfo is None:
+        req_at = req_at.replace(tzinfo=UTC)
+    return req_at + timedelta(hours=EXPORT_COOLDOWN_HOURS)
+
+
+def get_tenant_data_export_status(tenant_id: str) -> dict[str, Any]:
+    """Return latest full-tenant export status and once-a-day eligibility (TC-21, D7)."""
+    latest = tenant_export.latest_export(tenant_id)
+    now = datetime.now(UTC)
+    next_allowed = _next_allowed_export_at(latest)
+    in_flight = bool(latest and latest.get("status") in ("pending", "running"))
+    can_request = not in_flight and (next_allowed is None or now >= next_allowed)
+    row_counts = (latest or {}).get("row_counts") or {}
+
+    return {
+        "status": latest["status"] if latest else "none",
+        "export_id": str(latest["id"]) if latest else None,
+        "requested_at": _iso(latest.get("requested_at")) if latest else None,
+        "completed_at": _iso(latest.get("completed_at")) if latest else None,
+        "size_bytes": latest.get("size_bytes") if latest else None,
+        "sha256": latest.get("sha256") if latest else None,
+        "row_count": sum(int(n) for n in row_counts.values()) if latest and row_counts else None,
+        "can_request": can_request,
+        "next_allowed_at": _iso(next_allowed) if (next_allowed and now < next_allowed) else None,
+        "link_expires_seconds": EXPORT_LINK_SECONDS,
+    }
+
+
+def request_tenant_data_export(
+    tenant_id: str,
+    *,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Queue a full tenant archive export (re-auth enforced by handler, once per 24h, audited)."""
+    latest = tenant_export.latest_export(tenant_id)
+    now = datetime.now(UTC)
+    if latest and latest.get("status") in ("pending", "running"):
+        raise BusinessRuleViolationError(
+            "An export is already queued or being generated.",
+            rule_id="EXPORT_ALREADY_IN_PROGRESS",
+        )
+    next_allowed = _next_allowed_export_at(latest)
+    if next_allowed is not None and now < next_allowed:
+        raise BusinessRuleViolationError(
+            "Full tenant data exports are limited to once every 24 hours.",
+            rule_id="EXPORT_DAILY_LIMIT",
+        )
+
+    queued = tenant_export.queue_export(tenant_id, requested_by=actor_id)
+    if queued is None:
+        raise BusinessRuleViolationError(
+            "An export is already queued or being generated.",
+            rule_id="EXPORT_ALREADY_IN_PROGRESS",
+        )
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="tenant_export",
+        entity_id=str(queued["id"]),
+        action="TENANT_DATA_EXPORT_REQUESTED",
+        actor_id=actor_id,
+        actor_role="tenant_admin",
+        after_state={"export_id": str(queued["id"]), "status": "pending"},
+        ip_address=ip_address,
+    )
+    return get_tenant_data_export_status(tenant_id)
+
+
+def create_tenant_data_export_link(
+    tenant_id: str,
+    *,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Issue a 5-minute presigned download link for the latest completed tenant archive (TC-21, D7)."""
+    tenant = get_tenant(tenant_id)
+    latest = tenant_export.latest_export(tenant_id)
+    if latest is None or latest.get("status") != "completed":
+        raise BusinessRuleViolationError(
+            "No completed data export is ready to download yet.",
+            rule_id="TENANT_EXPORT_NOT_READY",
+        )
+    key = str(latest.get("object_key") or "")
+    if not key.startswith(tenant_export.export_prefix(tenant_id)) or ".." in key:
+        logger.error("Tenant export %s has key outside tenant prefix", latest.get("id"))
+        raise BusinessRuleViolationError("Export archive is unavailable.", rule_id="TENANT_EXPORT_NOT_READY")
+
+    slug = _FILENAME_UNSAFE.sub("-", str(tenant.get("slug") or "tenant").lower()).strip("-") or "tenant"
+    completed = latest.get("completed_at") or datetime.now(UTC)
+    if isinstance(completed, str):
+        completed = datetime.fromisoformat(completed)
+    filename = f"shipx-data-export-{slug}-{completed:%Y%m%d}.zip"
+    url = get_storage_provider().presigned_get_url(
+        key,
+        expires_in=EXPORT_LINK_SECONDS,
+        response_content_disposition=f'attachment; filename="{filename}"',
+    )
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="tenant_export",
+        entity_id=str(latest["id"]),
+        action="TENANT_DATA_EXPORT_LINK_ISSUED",
+        actor_id=actor_id,
+        actor_role="tenant_admin",
+        after_state={"export_id": str(latest["id"]), "expires_in_seconds": EXPORT_LINK_SECONDS},
+        ip_address=ip_address,
+    )
+    return {
+        "download_url": url,
+        "expires_at": (datetime.now(UTC) + timedelta(seconds=EXPORT_LINK_SECONDS)).isoformat(),
+        "filename": filename,
+        "size_bytes": latest.get("size_bytes"),
+        "sha256": latest.get("sha256"),
+    }
