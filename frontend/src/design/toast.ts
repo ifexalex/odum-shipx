@@ -39,10 +39,13 @@ export function dismissToast(id: number): void {
 function show(variant: ToastVariant, title: string, body?: string): number {
   const id = nextId++
   items = [...items, { id, variant, title, body }].slice(-MAX_SHOWN)
-  timers.set(
-    id,
-    setTimeout(() => dismissToast(id), TOAST_DURATION_MS),
-  )
+  // WCAG 2.2.1 / 2.2.2: error toasts stay visible until dismissed so users don't lose actionable failures.
+  if (variant !== 'error') {
+    timers.set(
+      id,
+      setTimeout(() => dismissToast(id), TOAST_DURATION_MS),
+    )
+  }
   emit()
   return id
 }

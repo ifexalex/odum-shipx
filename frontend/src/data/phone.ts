@@ -35,7 +35,7 @@ const IS_PRIMARY = new Set<string>(PRIMARY_COUNTRY_CODES)
  * reassembles the identical string either way and the stored value is unaffected.
  * The user can always correct the picker.
  */
-const DIAL_RESOLUTION_ORDER: readonly Country[] = [...COUNTRIES].sort((a, b) => {
+const DIAL_RESOLUTION_ORDER: readonly Country[] = COUNTRIES.toSorted((a, b) => {
   if (a.dial.length !== b.dial.length) return b.dial.length - a.dial.length
   const aPrimary = IS_PRIMARY.has(a.code)
   const bPrimary = IS_PRIMARY.has(b.code)

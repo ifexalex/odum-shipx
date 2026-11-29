@@ -152,7 +152,7 @@ function parsePrimaryRole(claims: Record<string, unknown>, roles: UserRole[]): U
   if (typeof claimed === 'string' && VALID_ROLES.has(claimed) && roles.includes(claimed as UserRole)) {
     return claimed as UserRole
   }
-  return [...roles].sort()[0]!
+  return roles.toSorted()[0]!
 }
 
 /**

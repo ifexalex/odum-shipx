@@ -68,7 +68,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const full = this.props.variant === 'app'
     return (
       <div role="alert" className={[styles.panel, full ? styles.fullPage : ''].filter(Boolean).join(' ')}>
-        <h1 className={styles.title}>Something went wrong</h1>
+        <h1 className={styles.title}>Page couldn&apos;t load</h1>
         <p className={styles.message}>
           This page hit an unexpected problem. Your work elsewhere is not affected. Try again, or go back to the start.
         </p>

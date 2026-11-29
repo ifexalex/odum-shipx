@@ -95,6 +95,7 @@
   padding: var(--space-6) var(--space-5);
   max-height: 90vh;
   overflow-y: auto;
+overscroll-behavior: contain;
 }
 
 @container sxapp (min-width: 861px) {

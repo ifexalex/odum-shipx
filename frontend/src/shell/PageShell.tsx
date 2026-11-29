@@ -36,6 +36,9 @@ export function PageShell({ sidebar, topbar, children }: PageShellProps): JSX.El
     <ShellDrawerProvider value={drawer}>
       {inRouter && <ScrollReset targetRef={contentRef} />}
       <div className={styles.shell}>
+        <a href="#main-content" className={styles.skipLink}>
+          Skip to main content
+        </a>
         <div className={styles.docked}>{sidebar}</div>
         {drawer.open && (
           <div className={styles.drawerOverlay} onClick={drawer.close}>
@@ -46,7 +49,7 @@ export function PageShell({ sidebar, topbar, children }: PageShellProps): JSX.El
         )}
         <div className={styles.main}>
           {topbar}
-          <main ref={contentRef} className={styles.content} onClickCapture={drawer.open ? drawer.close : undefined}>
+          <main id="main-content" tabIndex={-1} ref={contentRef} className={styles.content} onClickCapture={drawer.open ? drawer.close : undefined}>
             {children}
           </main>
         </div>

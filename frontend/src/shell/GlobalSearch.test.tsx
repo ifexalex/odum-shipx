@@ -91,6 +91,17 @@ describe('GlobalSearch', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/containers/c1')
   })
 
+  it('ignores Enter while an IME composition is active', async () => {
+    vi.mocked(searchApi.search).mockResolvedValue({ query: 'ms', results: [CONTAINER, INVOICE] })
+    renderSearch()
+    await userEvent.type(box(), 'ms')
+    await screen.findAllByRole('option')
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 })
+    expect(screen.getByTestId('where')).toHaveTextContent('/dashboard')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
+
   it('moves a highlight with the arrow keys, wrapping, and exposes it to assistive tech', async () => {
     vi.mocked(searchApi.search).mockResolvedValue({ query: 'ms', results: [CONTAINER, INVOICE] })
     renderSearch()

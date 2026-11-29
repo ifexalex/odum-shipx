@@ -424,7 +424,7 @@ export function WarehouseDashboard(): JSX.Element {
 
   // Oldest first — urgency order, matching the prototype queue.
   const activeNotes = useMemo(
-    () => [...(activeQ.data?.data ?? [])].sort((a, b) => a.authorized_at.localeCompare(b.authorized_at)),
+    () => (activeQ.data?.data ?? []).toSorted((a, b) => a.authorized_at.localeCompare(b.authorized_at)),
     [activeQ.data],
   )
   const trimmedQuery = lookupRef.trim().toLowerCase()
@@ -530,9 +530,16 @@ export function WarehouseDashboard(): JSX.Element {
               name="release_note_reference"
               className={styles.scanField}
               placeholder="RN-20260716-ABC123 or customer name"
+              spellCheck={false}
               value={lookupRef}
               onChange={(e) => { setLookupRef(e.target.value); setLookupError(null) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void handleLookup() }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  e.preventDefault()
+                  void handleLookup()
+                }
+              }}
             />
             <Button variant="primary" size="lg" trailingIcon="arrowright" loading={lookupBusy} onClick={() => void handleLookup()}>
               Look up

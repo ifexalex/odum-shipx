@@ -85,6 +85,16 @@ export const Field = forwardRef<HTMLInputElement | HTMLTextAreaElement, FieldPro
               aria-invalid={invalid || undefined}
               className={styles.input}
               {...rest}
+              spellCheck={
+                rest.spellCheck ??
+                (type === 'email' ||
+                type === 'url' ||
+                type === 'tel' ||
+                rest.autoComplete === 'username' ||
+                rest.autoComplete === 'one-time-code'
+                  ? false
+                  : undefined)
+              }
             />
           )}
           {suffix && <span className={styles.suffix}>{suffix}</span>}

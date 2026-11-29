@@ -82,7 +82,7 @@ export function ManifestList(): JSX.Element {
         notices={
           <>
             {error && (
-              <Banner variant="error" title="Something went wrong">
+              <Banner variant="error" title="Couldn't load manifests">
                 {error.message}
               </Banner>
             )}

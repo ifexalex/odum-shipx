@@ -145,7 +145,7 @@ function NotificationsTab({ customer, onSaved }: { customer: Customer; onSaved: 
   const [error, setError] = useState<string | null>(null)
 
   const consentDirty =
-    JSON.stringify([...consent].sort()) !== JSON.stringify([...(customer.notification_consent ?? [])].sort())
+    JSON.stringify(consent.toSorted()) !== JSON.stringify((customer.notification_consent ?? []).toSorted())
   const dirty = consentDirty || locale !== (customer.locale ?? 'en')
 
   function toggle(key: string): void {

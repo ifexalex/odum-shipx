@@ -89,23 +89,22 @@
   --font-body: 'ShipX Naira', 'Kumbh Sans Variable', sans-serif;
   --font-mono: 'ShipX Naira', 'JetBrains Mono Variable', monospace;
 
-  /* Type scale (FD-01). Every font size on screen is one of these; each has a paired line height. 12 px is the smallest
-     size allowed on screen. Exempt: print pages, the marketing page, and rules marked `scale-exempt` (miniature
-     document previews, emoji icons). Weights: 400, 500, 600 and 700 only. */
-  --text-xs: 12px; /* table headers, badges, captions */
-  --text-xs-line: 16px;
-  --text-sm: 13px; /* table cells, helper text, meta lines */
-  --text-sm-line: 20px;
-  --text-md: 14px; /* body text, inputs, buttons */
-  --text-md-line: 20px;
-  --text-lg: 16px; /* card titles, lead text */
-  --text-lg-line: 24px;
-  --text-xl: 20px; /* section titles */
-  --text-xl-line: 28px;
-  --text-2xl: 24px; /* page titles, stat values */
-  --text-2xl-line: 32px;
-  --text-3xl: 32px; /* hero figures */
-  --text-3xl-line: 40px;
+  /* Type scale (FD-01). Sizes use rem so browser font-size preferences scale cleanly (WCAG 1.4.4), and paired
+     line-heights are unitless ratios. 12 px (0.75rem) is the smallest size allowed on screen. Weights: 400-700 only. */
+  --text-xs: 0.75rem; /* 12px: table headers, badges, captions */
+  --text-xs-line: 1.333;
+  --text-sm: 0.8125rem; /* 13px: table cells, helper text, meta lines */
+  --text-sm-line: 1.538;
+  --text-md: 0.875rem; /* 14px: body text, inputs, buttons */
+  --text-md-line: 1.429;
+  --text-lg: 1rem; /* 16px: card titles, lead text */
+  --text-lg-line: 1.5;
+  --text-xl: 1.25rem; /* 20px: section titles */
+  --text-xl-line: 1.4;
+  --text-2xl: 1.5rem; /* 24px: page titles, stat values */
+  --text-2xl-line: 1.333;
+  --text-3xl: 2rem; /* 32px: hero figures */
+  --text-3xl-line: 1.25;
   /* Line height for a rule that inherits its size: tight for headings and single lines, body for running text. */
   --leading-tight: 1.25;
   --leading-body: 1.5;
@@ -172,6 +171,10 @@
   --motion-fast: 120ms; /* colour and border changes */
   --motion-base: 180ms; /* size, position, opacity */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Scrollbars — meet WCAG 1.4.11 (3:1 non-text contrast) on every light/dark surface. */
+  --scrollbar-thumb: var(--color-control-border);
+  --scrollbar-track: transparent;
 
   color-scheme: light;
 }
@@ -263,7 +266,44 @@
 *::after {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--color-ink);
+    --scrollbar-track: var(--color-surface);
+  }
+}
+
+/* Legacy fallback for browsers without scrollbar-color (Baseline Newly Available Dec 2025). */
+@supports not (scrollbar-color: auto) {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Forced Colors Mode (Windows High Contrast) removes box-shadow focus rings; restore an outline fallback. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
 }
 
 html,
@@ -298,4 +338,17 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+/* Suppress color/border transitions for one frame while toggling Light/Dark so surfaces flip together cleanly. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
 }

@@ -55,6 +55,7 @@
   z-index: var(--layer-modal);
   padding: var(--space-4);
   overflow-y: auto;
+overscroll-behavior: contain;
 }
 
 @container sxapp (min-width: 861px) {

@@ -84,6 +84,7 @@
   box-shadow: var(--shadow-modal);
   max-height: 90vh;
   overflow-y: auto;
+overscroll-behavior: contain;
 }
 
 @container sxapp (min-width: 861px) {
