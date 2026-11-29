@@ -17,8 +17,12 @@ import {
   useOffboardingExport,
   usePlatformTenantAudit,
   usePlatformTenantConfig,
+  usePlatformTenantSummary,
   usePlatformTenantUsers,
 } from '../../hooks/usePlatformTenants'
+import { OverviewTab } from './tenant360/OverviewTab'
+import { SupportTab } from './tenant360/SupportTab'
+import { SuspendTenantModal } from './tenant360/SuspendTenantModal'
 import { Tabs } from '../../shell/Tabs'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
@@ -26,29 +30,28 @@ import styles from './admin.module.css'
 import { formatCount, formatDate, formatDateTime } from '../../lib/format'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { toast } from '../../design/toast'
-import { Section } from '../../shell/Section'
 import { DetailPage } from '../../shell/DetailPage'
 
 interface ActionModalProps {
-  action: 'suspend' | 'activate' | 'offboard'
+  action: 'activate' | 'offboard'
   tenant: Tenant
   onCancel: () => void
   onSuccess: (updated: Tenant) => void
 }
 
+/** Lift a suspension, or offboard (suspending has its own modal: tenant360/SuspendTenantModal). */
 function ActionModal({ action, tenant, onCancel, onSuccess }: ActionModalProps): JSX.Element {
   const [reason, setReason] = useState('')
   const [confirmSlug, setConfirmSlug] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const needsReason = action === 'suspend' || action === 'offboard'
+  const offboarding = action === 'offboard'
   // Typing the slug is what stands in for a second admin when there is none (decision D4); asked every time.
-  const slugConfirmed = action !== 'offboard' || confirmSlug.trim().toLowerCase() === tenant.slug.toLowerCase()
-  const canSubmit = (!needsReason || reason.trim().length > 0) && slugConfirmed
+  const slugConfirmed = !offboarding || confirmSlug.trim().toLowerCase() === tenant.slug.toLowerCase()
+  const canSubmit = (!offboarding || reason.trim().length > 0) && slugConfirmed
 
   const LABELS = {
-    suspend: { title: 'Suspend tenant', button: 'Suspend', variant: 'danger' as const },
     activate: { title: 'Lift suspension', button: 'Activate', variant: 'primary' as const },
     offboard: { title: 'Offboard tenant', button: 'Offboard permanently', variant: 'danger' as const },
   }
@@ -58,7 +61,7 @@ function ActionModal({ action, tenant, onCancel, onSuccess }: ActionModalProps):
     setSubmitting(true)
     setError(null)
     try {
-      if (action === 'offboard') {
+      if (offboarding) {
         // Offboarding needs a second admin (decision D4): it usually waits; it runs now only for a sole admin.
         const outcome = await platformApi.offboardTenant(tenant.id, reason, confirmSlug.trim())
         if (outcome.outcome === 'executed' && outcome.result) {
@@ -70,11 +73,8 @@ function ActionModal({ action, tenant, onCancel, onSuccess }: ActionModalProps):
         }
         return
       }
-      const updated =
-        action === 'suspend'
-          ? await platformApi.suspendTenant(tenant.id, reason)
-          : await platformApi.activateTenant(tenant.id)
-      toast.success(action === 'suspend' ? 'Tenant suspended' : 'Suspension lifted', updated.company_name)
+      const updated = await platformApi.activateTenant(tenant.id)
+      toast.success('Suspension lifted', updated.company_name)
       onSuccess(updated)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Action failed.')
@@ -87,17 +87,13 @@ function ActionModal({ action, tenant, onCancel, onSuccess }: ActionModalProps):
     <Modal open onClose={onCancel} title={`${label.title} — ${tenant.company_name}`} size="sm">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
         {error && <Banner variant="error">{error}</Banner>}
-        {action === 'offboard' && (
-          <Banner variant="error">
-            Offboarding is permanent. The tenant&apos;s data will be scheduled for deletion in 90 days. A full export of
-            it is prepared within the hour; download it from this page and hand it to the tenant before then.
-          </Banner>
-        )}
-        {needsReason && (
-          <Field label="Reason" name="reason" required multiline value={reason} onChange={(e) => setReason(e.target.value)} />
-        )}
-        {action === 'offboard' && (
+        {offboarding && (
           <>
+            <Banner variant="error">
+              Offboarding is permanent. The tenant&apos;s data will be scheduled for deletion in 90 days. A full export of
+              it is prepared within the hour; download it from this page and hand it to the tenant before then.
+            </Banner>
+            <Field label="Reason" name="reason" required multiline value={reason} onChange={(e) => setReason(e.target.value)} />
             <Field
               label={`Type ${tenant.slug} to confirm`}
               name="confirm_slug"
@@ -111,6 +107,11 @@ function ActionModal({ action, tenant, onCancel, onSuccess }: ActionModalProps):
               from now unless cancelled, and the owners are emailed.
             </p>
           </>
+        )}
+        {!offboarding && (
+          <p style={{ margin: 0, fontSize: 'var(--text-sm)' }}>
+            The tenant&apos;s users can sign in again at once. The suspension stays in the tenant&apos;s history.
+          </p>
         )}
         <div className={styles.modalActions}>
           <Button variant="ghost" onClick={onCancel} disabled={submitting}>Cancel</Button>
@@ -211,7 +212,8 @@ function noticeText(notice: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// TenantDetail tabs (prototype 2.4): Users / Usage & quota / Config / Audit
+// Tenant 360 tabs (platform audit Phase 2b, C-10): Overview and Support live in ./tenant360; Usage & limits,
+// Users & access, Configuration (grouped) and Audit log are here. Subscription and invoices arrive in Phase 4.
 // ---------------------------------------------------------------------------
 
 function loadErrorMessage(err: unknown, fallback: string): string | null {
@@ -393,6 +395,20 @@ function humanKey(key: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+/** The Configuration tab's groups (platform audit Phase 2b): each config key lands in the first group that names it. */
+const CONFIG_GROUPS: { title: string; match: RegExp }[] = [
+  { title: 'Branding', match: /brand|logo|colou?r|theme/ },
+  { title: 'Rates', match: /rate|markup|cbm|capacit|charge/ },
+  { title: 'Notifications', match: /notif|sms|whatsapp|email|template/ },
+  { title: 'Payments', match: /paystack|bank|payment|credit/ },
+  { title: 'Webhooks', match: /webhook/ },
+  { title: 'Domains', match: /domain/ },
+]
+
+function configGroup(key: string): string {
+  return CONFIG_GROUPS.find((g) => g.match.test(key.toLowerCase()))?.title ?? 'Other settings'
+}
+
 function ConfigTab({ tenantId }: { tenantId: string }): JSX.Element {
   const { data: config = null, error: loadError } = usePlatformTenantConfig(tenantId)
   const error = loadErrorMessage(loadError, 'Could not load config.')
@@ -400,43 +416,31 @@ function ConfigTab({ tenantId }: { tenantId: string }): JSX.Element {
   if (error) return <Banner variant="error" title="Error">{error}</Banner>
   if (!config) return <PageSkeleton kind="detail" label="Loading config" />
 
-  const entries = Object.entries(config)
-  const objectSections = entries.filter(([, v]) => v !== null && typeof v === 'object' && !Array.isArray(v))
-  const scalarEntries = entries.filter(([, v]) => v === null || typeof v !== 'object' || Array.isArray(v))
+  const groups = new Map<string, [string, unknown][]>()
+  for (const entry of Object.entries(config)) {
+    const title = configGroup(entry[0])
+    groups.set(title, [...(groups.get(title) ?? []), entry])
+  }
+  const ordered = [...CONFIG_GROUPS.map((g) => g.title), 'Other settings'].filter((title) => groups.has(title))
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
-      {scalarEntries.length > 0 && (
-        <Card padding="default">
-          <SectionHead title="General settings" sub="Read-only view — secrets are masked server-side" />
-          <div style={{ height: 8 }} />
-          {scalarEntries.map(([key, value], i, arr) => (
-            <Kvp
-              key={key}
-              label={humanKey(key)}
-              value={formatConfigValue(value)}
-              divider={i < arr.length - 1}
-            />
-          ))}
-        </Card>
-      )}
-
-      {objectSections.map(([sectionKey, sectionVal]) => {
-        const subEntries = Object.entries(sectionVal as Record<string, unknown>)
+      {ordered.map((title) => {
+        // Object values (one per config key) show their fields; scalars show as one row.
+        const rows = groups.get(title)!.flatMap(([key, value]) =>
+          value !== null && typeof value === 'object' && !Array.isArray(value)
+            ? Object.entries(value as Record<string, unknown>).map(([k, v]) => [`${humanKey(key)}: ${humanKey(k)}`, v] as const)
+            : [[humanKey(key), value] as const],
+        )
         return (
-          <Card key={sectionKey} padding="default">
-            <SectionHead title={humanKey(sectionKey)} />
+          <Card key={title} padding="default">
+            <SectionHead title={title} sub={title === ordered[0] ? 'Read only. Secrets are masked by the server.' : undefined} />
             <div style={{ height: 8 }} />
-            {subEntries.length === 0 ? (
+            {rows.length === 0 ? (
               <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-4)' }}>Not configured</span>
             ) : (
-              subEntries.map(([k, v], i, arr) => (
-                <Kvp
-                  key={k}
-                  label={humanKey(k)}
-                  value={formatConfigValue(v)}
-                  divider={i < arr.length - 1}
-                />
+              rows.map(([label, value], i) => (
+                <Kvp key={label} label={label} value={formatConfigValue(value)} divider={i < rows.length - 1} />
               ))
             )}
           </Card>
@@ -604,6 +608,8 @@ export function PlatformTenantDetail(): JSX.Element {
     ...(stateTenant ? { initialData: stateTenant } : {}),
     staleTime: STALE_30S,
   })
+  // Health, usage, contact, suspension, issues and timeline (platform audit Phase 2b, C-10).
+  const summary = usePlatformTenantSummary(id ?? '')
   // Names this record in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(tenant?.company_name)
 
@@ -613,6 +619,7 @@ export function PlatformTenantDetail(): JSX.Element {
   const [reactivating, setReactivating] = useState(false)
   const [reactivateError, setReactivateError] = useState<string | null>(null)
   const [reactivationNotices, setReactivationNotices] = useState<string[]>([])
+  const [cancellingSuspension, setCancellingSuspension] = useState(false)
   const [tab, setTab] = useState('overview')
   const [impersonating, setImpersonating] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
@@ -627,6 +634,12 @@ export function PlatformTenantDetail(): JSX.Element {
         ? loadError.message
         : 'Could not load tenant.'
       : null)
+
+  function applyUpdate(updated: Tenant): void {
+    qc.setQueryData(platformTenantKeys.detail(id ?? ''), updated)
+    void qc.invalidateQueries({ queryKey: platformTenantKeys.summary(id ?? '') })
+    void qc.invalidateQueries({ queryKey: platformTenantKeys.suspensions(id ?? '') })
+  }
 
   async function handleImpersonate(): Promise<void> {
     if (!tenant) return
@@ -647,7 +660,7 @@ export function PlatformTenantDetail(): JSX.Element {
     setReactivateError(null)
     try {
       const result = await platformApi.reactivateTenant(tenant.id)
-      qc.setQueryData(platformTenantKeys.detail(id ?? ''), result.tenant)
+      applyUpdate(result.tenant)
       setReactivationNotices(result.notices)
       setConfirmReactivate(false)
       toast.success('Tenant reactivated', result.tenant.company_name)
@@ -655,6 +668,20 @@ export function PlatformTenantDetail(): JSX.Element {
       setReactivateError(err instanceof ApiError ? err.message : 'Could not reactivate the tenant.')
     } finally {
       setReactivating(false)
+    }
+  }
+
+  async function handleCancelSuspension(): Promise<void> {
+    if (!tenant) return
+    setCancellingSuspension(true)
+    try {
+      await platformApi.cancelScheduledSuspension(tenant.id)
+      await qc.invalidateQueries({ queryKey: platformTenantKeys.all })
+      toast.success('Suspension cancelled', `${tenant.company_name} keeps working as usual.`)
+    } catch (err) {
+      toast.error('Could not cancel the suspension', err instanceof ApiError ? err.message : 'Try again.')
+    } finally {
+      setCancellingSuspension(false)
     }
   }
 
@@ -668,18 +695,28 @@ export function PlatformTenantDetail(): JSX.Element {
     )
   if (!tenant) return <></>
 
+  const health = summary.data?.health ?? null
+  const contact = summary.data?.primary_contact ?? null
+  const scheduled = summary.data?.suspension?.status === 'scheduled' ? summary.data.suspension : null
+  const contactLabel = contact ? contact.name ?? contact.email ?? contact.phone : null
+
   return (
     <DetailPage
       header={
         <PageHeader
           title={tenant.company_name}
-          meta={tenant.slug}
+          meta={contactLabel ? `${tenant.slug} · ${contactLabel}` : tenant.slug}
           status={
             <>
               <StatusBadge kind="tenant" status={tenant.status} />
               <Badge variant="info" dot={false}>
                 <span style={{ textTransform: 'capitalize' }}>{tenant.subscription_tier}</span>
               </Badge>
+              {health && (
+                <Badge variant={health.band === 'healthy' ? 'success' : health.band === 'watch' ? 'warning' : 'error'} dot={false}>
+                  Health {health.score}
+                </Badge>
+              )}
             </>
           }
           primary={
@@ -705,7 +742,7 @@ export function PlatformTenantDetail(): JSX.Element {
             ...(tenant.status !== 'offboarded'
               ? [{ label: 'Edit tenant', icon: 'edit' as const, onSelect: () => setEditing(true) }]
               : []),
-            ...(tenant.status === 'active'
+            ...(tenant.status === 'active' && !scheduled
               ? [{ label: 'Suspend tenant', icon: 'pause' as const, tone: 'danger' as const, onSelect: () => setActiveModal('suspend') }]
               : []),
             ...(tenant.status !== 'offboarded'
@@ -719,6 +756,24 @@ export function PlatformTenantDetail(): JSX.Element {
       {error && (
         <div className={styles.banner}>
           <Banner variant="error">{error}</Banner>
+        </div>
+      )}
+      {scheduled && (
+        <div className={styles.banner}>
+          <Banner variant="warning" title={`Suspension scheduled for ${formatDateTime(scheduled.effective_at)}`}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+              <span>
+                {scheduled.category_label}
+                {scheduled.requested_by_name ? `, requested by ${scheduled.requested_by_name}` : ''}. The tenant keeps
+                working until then.
+              </span>
+              {canLifecycle && (
+                <Button variant="secondary" size="sm" loading={cancellingSuspension} onClick={() => void handleCancelSuspension()}>
+                  Cancel the suspension
+                </Button>
+              )}
+            </div>
+          </Banner>
         </div>
       )}
       {reactivationNotices.length > 0 && (
@@ -736,9 +791,10 @@ export function PlatformTenantDetail(): JSX.Element {
       <Tabs
         items={[
           { key: 'overview', label: 'Overview' },
-          { key: 'users', label: 'Users' },
-          { key: 'usage', label: 'Usage & quota' },
+          { key: 'usage', label: 'Usage & limits' },
+          { key: 'users', label: 'Users & access' },
           { key: 'config', label: 'Configuration' },
+          { key: 'support', label: 'Support' },
           { key: 'audit', label: 'Audit log' },
         ]}
         active={tab}
@@ -748,39 +804,20 @@ export function PlatformTenantDetail(): JSX.Element {
       {tab === 'users' && <UsersTab tenantId={tenant.id} />}
       {tab === 'usage' && <UsageTab tenantId={tenant.id} />}
       {tab === 'config' && <ConfigTab tenantId={tenant.id} />}
+      {tab === 'support' && <SupportTab tenantId={tenant.id} />}
       {tab === 'audit' && <AuditTab tenantId={tenant.id} />}
 
       {tab === 'overview' && (
         <>
-          <Section title="Tenant details">
-            <Kvp label="Status" value={<StatusBadge kind="tenant" status={tenant.status} />} />
-            <Kvp
-              label="Subscription"
-              value={
-                <span style={{ textTransform: 'capitalize' }}>{tenant.subscription_tier}</span>
-              }
-            />
-            <Kvp label="Contact email" value={tenant.primary_contact_email} />
-            {tenant.primary_contact_phone && (
-              <Kvp label="Contact phone" value={tenant.primary_contact_phone} />
-            )}
-            <Kvp label="Created" value={formatDate(tenant.created_at)} />
-            {tenant.offboarded_at && (
-              <Kvp label="Offboarded" value={formatDate(tenant.offboarded_at)} />
-            )}
-            {tenant.reactivated_at && (
-              <Kvp label="Reactivated" value={formatDate(tenant.reactivated_at)} />
-            )}
-            <Kvp
-              label="Tenant ID"
-              value={
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
-                  {tenant.id}
-                </span>
-              }
-              divider={false}
-            />
-          </Section>
+          {summary.data ? (
+            <OverviewTab summary={summary.data} />
+          ) : summary.error ? (
+            <Banner variant="error" title="Couldn't load the overview">
+              {loadErrorMessage(summary.error, 'Could not load the tenant summary.')}
+            </Banner>
+          ) : (
+            <PageSkeleton kind="detail" label="Loading the overview" />
+          )}
           {tenant.status === 'offboarded' && (
             <div style={{ marginTop: 'var(--space-4)' }}>
               <OffboardingExportCard tenantId={tenant.id} />
@@ -794,7 +831,7 @@ export function PlatformTenantDetail(): JSX.Element {
           tenant={tenant}
           onCancel={() => setEditing(false)}
           onSuccess={(updated) => {
-            qc.setQueryData(platformTenantKeys.detail(id ?? ''), updated)
+            applyUpdate(updated)
             setEditing(false)
           }}
         />
@@ -817,13 +854,23 @@ export function PlatformTenantDetail(): JSX.Element {
         Customer records anonymised while it was offboarded cannot be restored.
       </ConfirmDialog>
 
-      {activeModal && (
+      {activeModal === 'suspend' && (
+        <SuspendTenantModal
+          tenant={tenant}
+          onCancel={() => setActiveModal(null)}
+          onDone={(result) => {
+            applyUpdate(result.tenant)
+            setActiveModal(null)
+          }}
+        />
+      )}
+      {(activeModal === 'activate' || activeModal === 'offboard') && (
         <ActionModal
           action={activeModal}
           tenant={tenant}
           onCancel={() => setActiveModal(null)}
           onSuccess={(updated) => {
-            qc.setQueryData(platformTenantKeys.detail(id ?? ''), updated)
+            applyUpdate(updated)
             setActiveModal(null)
           }}
         />

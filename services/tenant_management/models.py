@@ -111,8 +111,46 @@ class UpdateTenantRequest(BaseModel):
     notification_preferences: dict[str, Any] | None = None
 
 
+class SuspensionCategory(StrEnum):
+    """Why a tenant is suspended (platform audit Phase 2b, C-05)."""
+
+    non_payment = "non_payment"
+    abuse = "abuse"
+    security = "security"
+    tenant_request = "tenant_request"
+    other = "other"
+
+
 class SuspendTenantRequest(BaseModel):
-    reason: str = Field(min_length=1)
+    """Body of ``PATCH /v1/platform/tenants/{id}/suspend``.
+
+    ``effective_at`` in the future schedules the suspension (a grace period) instead of applying it now; the
+    ``platform_approvals`` job applies it when due. ``category`` defaults to ``other`` so a caller written before
+    Phase 2b keeps working.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: SuspensionCategory = SuspensionCategory.other
+    reason: str = Field(min_length=1, max_length=2000)
+    effective_at: datetime | None = None
+    # Email the tenant's admins (and send the tenant_suspended notice). Off for, e.g., a security case.
+    notify_tenant: bool = True
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("reason must not be blank")
+        return stripped
+
+    @field_validator("effective_at")
+    @classmethod
+    def _effective_at_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("effective_at must include a timezone")
+        return value
 
 
 class OffboardTenantRequest(BaseModel):
@@ -642,3 +680,177 @@ class CreateCustomerNoteRequest(BaseModel):
     """POST /v1/customers/{id}/notes — add an internal customer note (Phase 2, TC-10)."""
 
     body: str = Field(min_length=1, max_length=2000)
+
+
+# ---------------------------------------------------------------------------
+# Tenant 360: internal notes and contacts (platform audit Phase 2b, C-10)
+# ---------------------------------------------------------------------------
+
+
+class CreateTenantNoteRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/notes``: an internal note the tenant never sees."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str = Field(min_length=1, max_length=5000)
+    pinned: bool = False
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("body must not be blank")
+        return stripped
+
+
+class UpdateTenantNoteRequest(BaseModel):
+    """Body of ``PATCH /v1/platform/tenants/{id}/notes/{note_id}``: new text, pin state, or both."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str | None = Field(default=None, min_length=1, max_length=5000)
+    pinned: bool | None = None
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("body must not be blank")
+        return stripped
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateTenantNoteRequest":
+        if self.body is None and self.pinned is None:
+            raise ValueError("Send body, pinned or both")
+        return self
+
+
+class TenantContactRole(StrEnum):
+    owner = "owner"
+    billing = "billing"
+    technical = "technical"
+    operations = "operations"
+    other = "other"
+
+
+def _contact_email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    email = value.strip().lower()
+    if not email:
+        return None
+    local, at, domain = email.partition("@")
+    if not at or not local or "." not in domain or " " in email:
+        raise ValueError("must be an email address")
+    return email
+
+
+def _contact_phone(value: str | None) -> str | None:
+    if value is None:
+        return None
+    phone = value.strip()
+    if not phone:
+        return None
+    digits = sum(ch.isdigit() for ch in phone)
+    if digits < 7 or any(not (ch.isdigit() or ch in "+ -()") for ch in phone):
+        raise ValueError("must be a phone number")
+    return phone
+
+
+def _optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return value.strip() or None
+
+
+class CreateTenantContactRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/contacts``. An email or a phone number is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    role: TenantContactRole
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=40)
+    is_primary: bool = False
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("email")
+    @classmethod
+    def _email_shape(cls, value: str | None) -> str | None:
+        return _contact_email(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone_shape(cls, value: str | None) -> str | None:
+        return _contact_phone(value)
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_text(cls, value: str | None) -> str | None:
+        return _optional_text(value)
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+    @model_validator(mode="after")
+    def _reachable(self) -> "CreateTenantContactRequest":
+        if self.email is None and self.phone is None:
+            raise ValueError("Give an email address or a phone number")
+        return self
+
+
+class UpdateTenantContactRequest(BaseModel):
+    """Body of ``PATCH /v1/platform/tenants/{id}/contacts/{contact_id}``: only the fields sent change.
+
+    Sending ``email`` or ``phone`` as an empty string clears it; the row must still keep one of the two.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    role: TenantContactRole | None = None
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=40)
+    is_primary: bool | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("email")
+    @classmethod
+    def _email_shape(cls, value: str | None) -> str | None:
+        return _contact_email(value)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone_shape(cls, value: str | None) -> str | None:
+        return _contact_phone(value)
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_text(cls, value: str | None) -> str | None:
+        return _optional_text(value)
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateTenantContactRequest":
+        if not self.model_fields_set:
+            raise ValueError("Send at least one field to change")
+        return self

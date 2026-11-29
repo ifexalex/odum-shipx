@@ -88,3 +88,65 @@ export function usePlatformOverview() {
   })
 }
 
+
+// ─── Tenant 360 (platform audit Phase 2b) ────────────────────────────────────
+
+/** The Tenant 360 header and Overview tab: health, usage, primary contact, suspension, issues and timeline. */
+export function usePlatformTenantSummary(tenantId: string) {
+  return useQuery({
+    queryKey: platformTenantKeys.summary(tenantId),
+    queryFn: () => platformApi.tenantSummary(tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_30S,
+  })
+}
+
+/** One of the tenant's daily metrics over the last `days` days (Overview tab's usage chart). */
+export function usePlatformTenantMetric(tenantId: string, metric: string, days: number) {
+  return useQuery({
+    queryKey: platformTenantKeys.metric(tenantId, metric, days),
+    queryFn: () => platformApi.metricSeries(metric, days, tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_5_MIN,
+  })
+}
+
+/** Internal notes on the tenant, pinned first (Support tab). */
+export function usePlatformTenantNotes(tenantId: string) {
+  return useQuery({
+    queryKey: platformTenantKeys.notes(tenantId),
+    queryFn: () => platformApi.tenantNotes(tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_30S,
+  })
+}
+
+/** The people platform staff deal with at the tenant, primary first (Support tab). */
+export function usePlatformTenantContacts(tenantId: string) {
+  return useQuery({
+    queryKey: platformTenantKeys.contacts(tenantId),
+    queryFn: () => platformApi.tenantContacts(tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_30S,
+  })
+}
+
+/** The tenant's support (impersonation) sessions, newest first (Support tab). */
+export function usePlatformImpersonationSessions(tenantId: string) {
+  return useQuery({
+    queryKey: platformTenantKeys.impersonationSessions(tenantId),
+    queryFn: () => platformApi.impersonationSessions(tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_30S,
+  })
+}
+
+/** The tenant's suspension history, newest first (Overview tab). */
+export function usePlatformTenantSuspensions(tenantId: string) {
+  return useQuery({
+    queryKey: platformTenantKeys.suspensions(tenantId),
+    queryFn: () => platformApi.tenantSuspensions(tenantId),
+    enabled: !!tenantId,
+    staleTime: STALE_30S,
+  })
+}

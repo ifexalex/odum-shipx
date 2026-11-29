@@ -372,3 +372,7 @@ Both are `ENABLE` + `FORCE ROW LEVEL SECURITY` with the `platform_only` policy (
 ## `tenant_health` (migration 083, 2026-11-28)
 
 `tenant_or_platform` policy, `FORCE`d, like `tenant_metrics_daily`; `logistics_app` has full DML (upserted hourly). Scores and factor labels only.
+
+## `tenant_suspension`, `tenant_note`, `tenant_contact` (migration 084, 2026-11-29)
+
+`platform_only` policy on all three, `FORCE`d: a tenant scope reads nothing (checked in `tests/db/test_tenant_support_tables.py`). `logistics_app` gets `SELECT, INSERT, UPDATE` on `tenant_suspension` with **`DELETE` revoked** (suspension history is closed, never removed) and full DML on `tenant_note` and `tenant_contact`. Rows go with the tenant by `ON DELETE CASCADE`.

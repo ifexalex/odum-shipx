@@ -117,6 +117,12 @@ from .statement import (
     get_customer_statement,
     list_customer_notes,
 )
+from .suspensions import (
+    activate_tenant,
+    cancel_scheduled_suspension,
+    list_suspensions,
+    suspend_tenant,
+)
 from .tenant_approvals import (
     get_tenant_approvals,
 )
@@ -135,7 +141,6 @@ from .tenant_config import (
 )
 from .tenants import (
     DEFAULT_CONFIGS,
-    activate_tenant,
     create_onboarding_request,
     create_tenant,
     get_onboarding_request,
@@ -147,7 +152,6 @@ from .tenants import (
     list_tenants,
     offboard_tenant,
     reactivate_tenant,
-    suspend_tenant,
     update_onboarding_request_status,
     update_tenant,
 )
@@ -173,6 +177,8 @@ __all__ = [
     "accept_customer_invite",
     "activate_account",
     "activate_tenant",
+    "cancel_scheduled_suspension",
+    "list_suspensions",
     "anonymise_customer",
     "create_charge_type",
     "create_container_capacity",

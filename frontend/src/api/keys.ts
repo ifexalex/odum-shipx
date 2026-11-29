@@ -256,6 +256,13 @@ export const platformTenantKeys = {
   // The offboarding data export (audit BE-10). Queuing one and issuing a link both POST under
   // /v1/platform/tenants/, which refreshes every key here.
   offboardingExport: (id: string) => [...platformTenantKeys.all, 'offboarding-export', id] as const,
+  // Tenant 360 (platform audit Phase 2b). Every write is under /v1/platform/tenants/, which refreshes all of these.
+  summary: (id: string) => [...platformTenantKeys.all, 'summary', id] as const,
+  suspensions: (id: string) => [...platformTenantKeys.all, 'suspensions', id] as const,
+  notes: (id: string) => [...platformTenantKeys.all, 'notes', id] as const,
+  contacts: (id: string) => [...platformTenantKeys.all, 'contacts', id] as const,
+  impersonationSessions: (id: string) => [...platformTenantKeys.all, 'impersonation-sessions', id] as const,
+  metric: (id: string, metric: string, days: number) => [...platformTenantKeys.all, 'metric', id, metric, days] as const,
 }
 
 // ─── Platform settings (general, notification providers, plan limits) ────────

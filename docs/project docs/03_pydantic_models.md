@@ -225,4 +225,10 @@ All `extra="forbid"`.
 - `ApprovalDecisionRequest` — `note?` (≤ 1000). Body of approve, reject and cancel.
 - `ApprovalListQuery` — `status?` (`open` or one approval status), `limit` (1–200, default 50).
 - `TenantListQuery` (extended, Phase 2a) — adds `health: TenantHealthBand | None`, `factor` (one of the four health factor keys), `sort: TenantListSort` (default `created_at`) and `direction` (`asc|desc`, default `desc`).
+- `SuspensionCategory` (Phase 2b) — `non_payment|abuse|security|tenant_request|other`.
+- `SuspendTenantRequest` (extended, Phase 2b) — `extra="forbid"`; `category` (default `other`), `reason` (1–2000, stripped, not blank), `effective_at: datetime | None` (must carry a timezone; the 90-day limit is checked by the service), `notify_tenant` (default `true`).
+- `CreateTenantNoteRequest` / `UpdateTenantNoteRequest` (Phase 2b) — `body` (1–5000, not blank), `pinned`; the update needs at least one of them.
+- `TenantContactRole` (Phase 2b) — `owner|billing|technical|operations|other`.
+- `CreateTenantContactRequest` (Phase 2b) — `name` (1–200), `role`, `email?` (lower-cased, shape-checked), `phone?` (7+ digits, only `+ -()` besides), `is_primary`, `notes?` (≤ 1000); empty strings become `None`; an email or a phone is required.
+- `UpdateTenantContactRequest` (Phase 2b) — the same fields, all optional; only the fields sent change (`model_fields_set`), at least one; `""` clears `email` / `phone`.
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

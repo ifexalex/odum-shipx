@@ -50,6 +50,12 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 7. **`tenant_health`** (migration 083, platform audit Phase 2a) — One row per tenant: `score` (0–100), `band` (`healthy|watch|at_risk`), `factors JSONB` (each `{key, label, impact, detail}`), `computed_at`. PK and FK `tenant_id` (`ON DELETE CASCADE`); index `(band, score)`. RLS `tenant_or_platform`. Recomputed hourly; definitions in `shared/tenant_health.py`.
 
+8. **`tenant_suspension`** (migration 084, platform audit Phase 2b) — One row per suspension: `category` (`non_payment|abuse|security|tenant_request|other`), `reason` (1–2000, internal), `status` (`scheduled|active|ended|cancelled`), `effective_at`, `notify_tenant`, `requested_by` / `ended_by` (FK `platform_user`), `requested_at`, `started_at`, `ended_at`, `end_reason` (`lifted|cancelled|offboarded|tenant_not_active`). Checks: an `active` row has `started_at`; an `ended` or `cancelled` row has `ended_at`. Unique partial index `uq_tenant_suspension_open (tenant_id) WHERE status IN ('scheduled','active')`; `idx_tenant_suspension_due (effective_at) WHERE status = 'scheduled'`; `(tenant_id, requested_at DESC)`. Cascades with the tenant. Written by `services/tenant_management/suspensions.py`.
+
+9. **`tenant_note`** (migration 084) — Internal notes on a tenant: `body` (1–5000), `pinned`, `author_id` (FK `platform_user`), `created_at`, `updated_at`. Index `(tenant_id, pinned DESC, created_at DESC)`. Cascades with the tenant.
+
+10. **`tenant_contact`** (migration 084) — The platform's contacts at a tenant: `name` (1–200), `role` (`owner|billing|technical|operations|other`), `email` (≤ 320), `phone` (≤ 40), `is_primary`, `notes` (≤ 1000), `created_by` (FK `platform_user`), timestamps. Check `email IS NOT NULL OR phone IS NOT NULL`; unique partial index `uq_tenant_contact_primary (tenant_id) WHERE is_primary`. Cascades with the tenant. Not part of the tenant's data export (the platform's record about the tenant; `shared/tenant_data.NOT_TENANT_DATA`).
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

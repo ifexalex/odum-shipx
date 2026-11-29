@@ -321,11 +321,24 @@ locals {
     "POST /v1/platform/tenants/{id}/offboarding-export"      = "tenant_management"
     "POST /v1/platform/tenants/{id}/offboarding-export/link" = "tenant_management"
     "DELETE /v1/platform/impersonation/{id}"                 = "tenant_management"
-    # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     # Overview, metrics and the tenant list's CSV export (platform audit Phase 2a)
-    "GET /v1/platform/overview"                   = "tenant_management"
-    "GET /v1/platform/metrics"                    = "tenant_management"
-    "GET /v1/platform/tenants/export"             = "tenant_management"
+    "GET /v1/platform/overview"       = "tenant_management"
+    "GET /v1/platform/metrics"        = "tenant_management"
+    "GET /v1/platform/tenants/export" = "tenant_management"
+    # Tenant 360: summary, suspensions, support sessions, notes and contacts (platform audit Phase 2b)
+    "GET /v1/platform/tenants/{id}/summary"                  = "tenant_management"
+    "GET /v1/platform/tenants/{id}/suspensions"              = "tenant_management"
+    "DELETE /v1/platform/tenants/{id}/suspension"            = "tenant_management"
+    "GET /v1/platform/tenants/{id}/impersonation-sessions"   = "tenant_management"
+    "GET /v1/platform/tenants/{id}/notes"                    = "tenant_management"
+    "POST /v1/platform/tenants/{id}/notes"                   = "tenant_management"
+    "PATCH /v1/platform/tenants/{id}/notes/{note-id}"        = "tenant_management"
+    "DELETE /v1/platform/tenants/{id}/notes/{note-id}"       = "tenant_management"
+    "GET /v1/platform/tenants/{id}/contacts"                 = "tenant_management"
+    "POST /v1/platform/tenants/{id}/contacts"                = "tenant_management"
+    "PATCH /v1/platform/tenants/{id}/contacts/{contact-id}"  = "tenant_management"
+    "DELETE /v1/platform/tenants/{id}/contacts/{contact-id}" = "tenant_management"
+    # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"
     "GET /v1/platform/admins"                     = "tenant_management"

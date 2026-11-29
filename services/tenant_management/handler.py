@@ -14,6 +14,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from shared import rate_limit
@@ -38,7 +39,19 @@ from shared.responses import (
 from shared.tenant_context import PLATFORM_TENANT_ID, UserRole
 from shared.validation import parse_validated
 
-from . import approvals, branding_logo, impersonation, overview, platform, platform_admins, service, step_up, tenants
+from . import (
+    approvals,
+    branding_logo,
+    impersonation,
+    overview,
+    platform,
+    platform_admins,
+    service,
+    step_up,
+    tenant360,
+    tenant_support,
+    tenants,
+)
 from .models import (
     AcceptCustomerInviteRequest,
     ActivateAccountRequest,
@@ -47,6 +60,8 @@ from .models import (
     CreateCustomerNoteRequest,
     CreateOnboardingRequest,
     CreateScheduledReportRequest,
+    CreateTenantContactRequest,
+    CreateTenantNoteRequest,
     CreateTenantRequest,
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
@@ -70,6 +85,8 @@ from .models import (
     UpdatePolicyRequest,
     UpdateScheduledReportRequest,
     UpdateTenantConfigRequest,
+    UpdateTenantContactRequest,
+    UpdateTenantNoteRequest,
     UpdateTenantRequest,
     UpdateTenantSecurityRequest,
     UpdateTenantUserRequest,
@@ -713,18 +730,40 @@ def _platform_routes(
             return csv_file(content, f"shipx-tenants-{time.strftime('%Y-%m-%d')}.csv", request_id=request_id)
 
         else:
-            # PATCH /v1/platform/tenants/{id}/suspend
+            if action in _TENANT_360_ACTIONS:
+                return _tenant_360_routes(event, parts, method, ctx, request_id, ip_address)
+
+            # PATCH /v1/platform/tenants/{id}/suspend — body {category, reason, effective_at?, notify_tenant?}
+            # Returns {"tenant", "suspension"}; an effective_at in the future schedules it (Phase 2b, C-05).
             if action == "suspend" and method == "PATCH":
                 body = _parse_body(event)
                 req = parse_validated(SuspendTenantRequest, body)
-                # Takes the whole tenant offline at once: re-authenticate first (C-29).
+                # Takes the whole tenant offline, now or later: re-authenticate first (C-29).
                 step_up.require_step_up(event, ctx)
-                result = service.suspend_tenant(tenant_id, req.reason, actor_id=ctx.user_id, ip_address=ip_address)
+                result = service.suspend_tenant(
+                    tenant_id,
+                    req.reason,
+                    actor_id=ctx.user_id,
+                    ip_address=ip_address,
+                    category=req.category,
+                    effective_at=req.effective_at,
+                    notify_tenant=req.notify_tenant,
+                    platform_user_id=ctx.platform_user_id,
+                )
+                return success(result, request_id=request_id)
+
+            # DELETE /v1/platform/tenants/{id}/suspension — cancel a scheduled suspension before it starts
+            if action == "suspension" and method == "DELETE":
+                result = service.cancel_scheduled_suspension(
+                    tenant_id, actor_id=ctx.user_id, ip_address=ip_address, platform_user_id=ctx.platform_user_id
+                )
                 return success(result, request_id=request_id)
 
             # PATCH /v1/platform/tenants/{id}/activate
             if action == "activate" and method == "PATCH":
-                result = service.activate_tenant(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
+                result = service.activate_tenant(
+                    tenant_id, actor_id=ctx.user_id, ip_address=ip_address, platform_user_id=ctx.platform_user_id
+                )
                 return success(result, request_id=request_id)
 
             # PATCH /v1/platform/tenants/{id}/reactivate
@@ -804,6 +843,68 @@ def _platform_routes(
 
 
 # ---------------------------------------------------------------------------
+# Tenant 360: summary, suspensions, support sessions, notes and contacts (platform audit Phase 2b)
+# ---------------------------------------------------------------------------
+
+_TENANT_360_ACTIONS = frozenset({"summary", "suspensions", "impersonation-sessions", "notes", "contacts"})
+
+
+def _tenant_360_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    # parts: ["v1", "platform", "tenants", <tenant_id>, <action>, <item_id>?]
+    tenant_id = parts[3]
+    action = parts[4]
+    item_id = parts[5] if len(parts) > 5 else None
+    if not _is_uuid(tenant_id):
+        raise ResourceNotFoundError("tenant", tenant_id)
+    if item_id is not None and not _is_uuid(item_id):
+        raise ResourceNotFoundError(action.rstrip("s"), item_id)
+
+    if item_id is None and method == "GET":
+        # GET /v1/platform/tenants/{id}/summary | suspensions | impersonation-sessions | notes | contacts
+        readers: dict[str, Callable[[str], Any]] = {
+            "summary": tenant360.get_summary,
+            "suspensions": service.list_suspensions,
+            "impersonation-sessions": tenant360.list_impersonation_sessions,
+            "notes": tenant_support.list_notes,
+            "contacts": tenant_support.list_contacts,
+        }
+        return success(readers[action](tenant_id), request_id=request_id)
+
+    if action == "notes":
+        if item_id is None and method == "POST":
+            note_req = parse_validated(CreateTenantNoteRequest, _parse_body(event))
+            note = tenant_support.add_note(tenant_id, note_req, ctx, ip_address)
+            return created(note, location=f"/v1/platform/tenants/{tenant_id}/notes/{note['id']}", request_id=request_id)
+        if item_id and method == "PATCH":
+            note_update = parse_validated(UpdateTenantNoteRequest, _parse_body(event))
+            return success(tenant_support.update_note(tenant_id, item_id, note_update, ctx, ip_address), request_id=request_id)
+        if item_id and method == "DELETE":
+            return success(tenant_support.delete_note(tenant_id, item_id, ctx, ip_address), request_id=request_id)
+
+    if action == "contacts":
+        if item_id is None and method == "POST":
+            contact_req = parse_validated(CreateTenantContactRequest, _parse_body(event))
+            contact = tenant_support.add_contact(tenant_id, contact_req, ctx, ip_address)
+            location = f"/v1/platform/tenants/{tenant_id}/contacts/{contact['id']}"
+            return created(contact, location=location, request_id=request_id)
+        if item_id and method == "PATCH":
+            contact_update = parse_validated(UpdateTenantContactRequest, _parse_body(event))
+            result = tenant_support.update_contact(tenant_id, item_id, contact_update, ctx, ip_address)
+            return success(result, request_id=request_id)
+        if item_id and method == "DELETE":
+            return success(tenant_support.remove_contact(tenant_id, item_id, ctx, ip_address), request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+# ---------------------------------------------------------------------------
 # Platform security: the caller, step-up, the admin directory and approvals (platform audit Phase 1)
 # ---------------------------------------------------------------------------
 
@@ -838,6 +939,8 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
             return PlatformPermission.SUPPORT
         if action == "quota-override":
             return PlatformPermission.PLANS
+        if action in ("notes", "contacts"):  # Tenant 360 Support tab (Phase 2b)
+            return PlatformPermission.SUPPORT
         return PlatformPermission.TENANT_LIFECYCLE
     return {
         "admins": PlatformPermission.ADMINS,

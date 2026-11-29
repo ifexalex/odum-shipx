@@ -41,8 +41,10 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | GET | `/v1/platform/tenants/{id}/offboarding-export` | The offboarded tenant's data export: status, size, checksum, rows, attempts, deletion date (2026-11-17) | platform_admin |
 | POST | `/v1/platform/tenants/{id}/offboarding-export` | Queue an export when there is none or it gave up (2026-11-17) | platform_admin |
 | POST | `/v1/platform/tenants/{id}/offboarding-export/link` | Five-minute download link to the archive; audited (2026-11-17) | platform_admin |
-| PATCH | `/v1/platform/tenants/{id}/suspend` | Suspend tenant | platform_admin |
-| PATCH | `/v1/platform/tenants/{id}/activate` | Lift suspension (suspended→active) | platform_admin |
+| PATCH | `/v1/platform/tenants/{id}/suspend` | Suspend now, or schedule it. Body `{category, reason, effective_at?, notify_tenant?}` (Phase 2b): `category` `non_payment\|abuse\|security\|tenant_request\|other` (default `other`), `reason` 1–2000 chars (internal), `effective_at` ISO 8601 with a timezone, at most 90 days ahead (a time within a minute of now counts as now), `notify_tenant` default `true`. **Returns `{tenant, suspension}`** (was the tenant row before 2026-11-29). 422 when a suspension is already scheduled | tenant_lifecycle + step-up |
+| DELETE | `/v1/platform/tenants/{id}/suspension` | Cancel the scheduled suspension before it starts; returns the cancelled suspension; 404 when none is scheduled (Phase 2b) | tenant_lifecycle |
+| GET | `/v1/platform/tenants/{id}/suspensions` | The tenant's suspensions, newest first (up to 20), with requester and ender names (Phase 2b) | read |
+| PATCH | `/v1/platform/tenants/{id}/activate` | Lift suspension (suspended→active); ends the open suspension as `lifted` | tenant_lifecycle |
 | PATCH | `/v1/platform/tenants/{id}/reactivate` | Re-onboard offboarded tenant (offboarded→active) | platform_admin |
 | GET | `/v1/platform/dashboard` | Cross-tenant metrics | platform_admin |
 | GET | `/v1/platform/audit-log` | Platform audit log; each row carries `target_tenant_name` | platform_admin |
@@ -55,6 +57,16 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | GET | `/v1/platform/overview` | The Overview in one call: `kpis`, `attention` (every rule with `count` and the console `link` behind it; `failed_jobs` lists the jobs), 90 days of `trends` (Phase 2a) | read |
 | GET | `/v1/platform/metrics` | `?metric=&days=&tenant_id=`: one `tenant_metrics_daily` column per day, summed or for one tenant; `days` 1–365 (default 90); unknown metric 422 (Phase 2a) | read |
 | GET | `/v1/platform/tenants/export` | The tenant list's rows for the same filters as CSV (up to 5,000; `text/csv`, `Content-Disposition: attachment`; spreadsheet formulas neutralised by `shared/csv_safety.py`) (Phase 2a) | read |
+| GET | `/v1/platform/tenants/{id}/summary` | Tenant 360 header and Overview in one call: `tenant`, `health` (score, band, factors), `usage`, `primary_contact`, open `suspension`, `open_issues`, lifecycle `timeline` (25), `counts` (Phase 2b) | read |
+| GET | `/v1/platform/tenants/{id}/impersonation-sessions` | The tenant's support sessions, newest first (50), with the admin's name and `active` (Phase 2b) | read |
+| GET | `/v1/platform/tenants/{id}/notes` | Internal notes, pinned first then newest (Phase 2b) | read |
+| POST | `/v1/platform/tenants/{id}/notes` | `{body (1–5000), pinned?}` → 201 + `Location` (Phase 2b) | support |
+| PATCH | `/v1/platform/tenants/{id}/notes/{note_id}` | `{body?, pinned?}`; changing `body` needs the author or an owner (else 403) (Phase 2b) | support |
+| DELETE | `/v1/platform/tenants/{id}/notes/{note_id}` | Author or owner only (Phase 2b) | support |
+| GET | `/v1/platform/tenants/{id}/contacts` | Contacts, primary first then by name (Phase 2b) | read |
+| POST | `/v1/platform/tenants/{id}/contacts` | `{name, role (owner\|billing\|technical\|operations\|other), email?, phone?, is_primary?, notes?}`; an email or a phone is required; `is_primary` unmarks the previous primary (Phase 2b) | support |
+| PATCH | `/v1/platform/tenants/{id}/contacts/{contact_id}` | Only the fields sent change; `""` clears `email` / `phone` (422 if neither would remain) (Phase 2b) | support |
+| DELETE | `/v1/platform/tenants/{id}/contacts/{contact_id}` | Remove a contact (Phase 2b) | support |
 | POST | `/v1/platform/auth/step-up` | Re-authenticate: `{password, mfa_code?}` (Cognito) or `{id_token}` (Entra). Returns `{step_up_token, expires_at}`, good for 5 minutes, sent back as `X-Step-Up-Token` | read |
 | GET | `/v1/platform/admins` | The platform admin directory | read |
 | POST | `/v1/platform/admins` | Invite `{email, name, role}`: creates the identity-provider account in the `platform_admin` group and an `invited` row | admins + step-up |
@@ -65,7 +77,7 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | POST | `/v1/platform/approvals/{id}/reject` | A second admin turns it down | approve + step-up |
 | POST | `/v1/platform/approvals/{id}/cancel` | The requester, or an owner, withdraws a pending or scheduled request | requester or admins |
 
-**Roles column (Phase 1, 2026-11-28):** every platform route needs `platform_admin` *and* the named permission of the caller's directory role (`shared/platform_roles.py`). Reads need `read`; the table's other rows map as: create/edit/suspend/activate/reactivate/offboard/exports → `tenant_lifecycle`; impersonate, end a session, onboarding leads → `support`; plans, quota overrides → `plans`; settings, gateways → `settings`. Suspend also needs a step-up.
+**Roles column (Phase 1, 2026-11-28):** every platform route needs `platform_admin` *and* the named permission of the caller's directory role (`shared/platform_roles.py`). Reads need `read`; the table's other rows map as: create/edit/suspend/activate/reactivate/offboard/exports → `tenant_lifecycle`; impersonate, end a session, onboarding leads, tenant notes and contacts (Phase 2b) → `support`; plans, quota overrides → `plans`; settings, gateways → `settings`. Suspend also needs a step-up.
 
 ### Public Endpoints (no JWT)
 | Method | Path | Handler | Roles |
@@ -214,6 +226,20 @@ Covered by `tests/unit/test_platform_admin_phase1b.py` (32 tests) and the fronte
 
 Covered by `tests/unit/test_platform_admin_phase2a.py` and the frontend tests `pages/platform/PlatformDashboard.test.tsx`, `PlatformTenantList.views.test.tsx`, `shell/TrendChart.test.tsx`.
 
+### Tenant 360, structured suspension, notes and contacts (platform audit Phase 2b, 2026-11-29)
+
+**Structured suspension (C-05, PA-18).** `services/tenant_management/suspensions.py`. A suspension is a `tenant_suspension` row (migration 084) with a category, an internal reason, `effective_at`, `notify_tenant`, who asked, and how it ended: `scheduled` → `active` → `ended` (`end_reason` `lifted` or `offboarded`), or `scheduled` → `cancelled` (`cancelled`, `offboarded`, or `tenant_not_active` when the tenant had already left `active`). At most one open (scheduled or active) suspension per tenant (`uq_tenant_suspension_open`); a second request is 422. A future `effective_at` leaves the tenant working; the 15-minute `platform_approvals` job applies it when due (`apply_due`), each one in its own transaction, claimed with `UPDATE … WHERE status = 'scheduled' RETURNING` so two runs never apply the same one. Suspending now inserts the row and sets the tenant status in one transaction, then evicts the status cache, ends support sessions, publishes `TenantSuspended` (payload now `{tenant_id, category, suspension_id}`, no reason), writes `TENANT_SUSPENDED` and notifies. Offboarding closes whatever is open inside its own transaction. Audit actions added: `TENANT_SUSPENSION_SCHEDULED`, `TENANT_SUSPENSION_CANCELLED`.
+
+**Notices.** With `notify_tenant` on, the tenant's active admins (primary or extra role) are emailed through `shared/platform_mail.py` when a suspension is scheduled (with the date), when it takes effect, and when a scheduled one is cancelled; the address on the tenant record is skipped there because it already gets the `tenant_suspended` template. **Behaviour change:** that template's `{reason}` is now the category label ("Non-payment"), never the reason text, which stays internal (it is in the platform audit row and on Tenant 360). Off for, e.g., a security case where telling the tenant would cause harm.
+
+**Tenant 360 summary (C-10, PA-17).** `services/tenant_management/tenant360.py`. `GET …/summary` returns the tenant's list row (seats, health, usage, export status, the seat limit), `primary_contact` (the contact marked primary, else the address on the tenant record with `source: "tenant"`), the open suspension, `open_issues` (suspended, suspension scheduled, deletion scheduled and whether the export is ready, approvals waiting, every seat in use; health factors are listed with the score, not repeated here), a lifecycle `timeline` from the platform audit log (created, edited, suspension scheduled / cancelled, suspended, lifted, offboarded, reactivated, quota overrides) with actor names, and `counts` (notes, contacts, support sessions, open approvals). Six queries, no customer records. Subscription, MRR and renewal date join it in Phase 4.
+
+**Notes and contacts (C-10).** `services/tenant_management/tenant_support.py`; tables `tenant_note` and `tenant_contact` (migration 084), RLS `platform_only`: the tenant never reads them. A note's text can be changed or deleted only by its author or a platform owner; anyone with `support` can pin. Marking a contact primary unmarks the other in the same transaction (`uq_tenant_contact_primary`). Each write is audited inside its transaction (`TENANT_NOTE_ADDED|UPDATED|DELETED`, `TENANT_CONTACT_ADDED|UPDATED|REMOVED`) with ids, roles, the note's length and the names of the fields changed, never a note's text or a contact's name, email or phone. Ids that are not UUIDs are 404 before any query.
+
+**Implementation notes / ground-truth gaps found (2026-11-29).** Two copies of the "this tenant's active admins" query, in `shared/webhook.py` (the email to admins when a webhook keeps failing, #205) and `services/tenant_management/reports.py` (scheduled report digests with no named recipients, #206), joined `tenant_user_role` on `user_id`; the column is `tenant_user_id` (migration 039). Both raised at run time and their callers swallowed the error with a warning, so no admin ever received either email. Both now call `shared/tenant_admins.active_tenant_admins`, which the suspension notices also use; `tests/db/test_tenant_support_tables.py` runs it against a real database.
+
+Covered by `tests/unit/test_platform_admin_phase2b.py` (58 tests), `tests/db/test_tenant_support_tables.py` (RLS, revoked DELETE, one open suspension, schedule → apply → lift, cancel, primary contact, the admin lookup) and the frontend tests `pages/platform/PlatformTenantDetail.test.tsx` and `pages/platform/tenant360/{SuspendTenantModal,OverviewTab,SupportTab}.test.tsx`.
+
 Covered by `tests/unit/test_platform_admin_phase1.py` (roles, route permissions, directory lookup, step-up tokens and verification, approvals, protected settings routes, the directory service, audit rows) and the frontend tests `auth/stepUp.test.ts`, `shell/StepUpHost.test.tsx`, `pages/platform/PlatformApprovals.test.tsx`, `PlatformAdmins.test.tsx`.
 
 **Implementation notes / ground-truth gaps found (2026-07-18 — platform admin impersonation was broken at four layers):** (1) `impersonation.py`'s `_get_tenant_admin()` selected non-existent columns `tu.user_id` / `tu.is_active` (real schema: `id` PK, `status` enum) — every `POST /v1/platform/tenants/{id}/impersonate` 500'd against the real DB; (2) `platform_audit_log.actor_id` had an FK to `tenant_user(id)`, but platform admins have no `tenant_user` row by design, so **every platform audit insert silently failed** (swallowed with a warning) and the platform audit-log page was permanently empty — FK dropped in migration 037 (same class as migration 014); (3) the frontend read `result.id_token` where the wire field is `token`; (4) `buildSession()` required `custom:tenant_id`/`cognito:groups` claims, but the raw impersonation token carries bare `tenant_id`/`role` — now accepted as a fallback shape. Also: `scripts/local_server.py` now maps impersonation-token claims the same way the production REQUEST authorizer does, and `LocalAuthProvider` implements `startImpersonation`/`exitImpersonation` (was a hard throw), so "Impersonate" works in both local auth modes. Full loop verified live: start → tenant-scoped read → write blocked 422 → end session.
@@ -252,11 +278,13 @@ Covered by `tests/unit/test_platform_admin_phase1.py` (roles, route permissions,
 10. Return tenant + admin user info
 
 ### Tenant Suspension (PATCH /platform/tenants/{id}/suspend)
-1. Validate tenant exists and is 'active'
-2. Update `tenant.status = 'suspended'`
-3. Publish `TenantSuspended` event
-4. Log to `platform_audit_log`
-5. Notify the tenant's primary contact (see below)
+1. Validate the body (category, reason, optional `effective_at` within 90 days), then require a step-up
+2. Validate tenant exists and is 'active'
+3. Insert the `tenant_suspension` row (422 if one is already open). **If `effective_at` is in the future:** status `scheduled`, the tenant stays active, `TENANT_SUSPENSION_SCHEDULED` is audited, admins are emailed the date; the `platform_approvals` job does steps 4–7 when it is due
+4. Update `tenant.status = 'suspended'` (same transaction as the row)
+5. Evict the status cache, end support sessions, publish `TenantSuspended`
+6. Log `TENANT_SUSPENDED` to `platform_audit_log` (category, reason, suspension id)
+7. Unless `notify_tenant` is false: the `tenant_suspended` notice to the primary contact (reason = category label) and an email to the other active admins
 - **Note:** Suspended tenants have all API requests blocked by auth middleware (403 TENANT_SUSPENDED)
 
 **Ground-truth gap found live, reported by the user (2026-09-09) while investigating a separate missing notification on payment-claim rejection — asked to check every notification in the app:** `tenant_onboarded`/`tenant_suspended` had full SMS/WhatsApp/email templates defined but no call site ever used either — `create_tenant` and `suspend_tenant` only published EventBridge events that were never wired into any routing rule. Both now call `enqueue_notifications` directly against the tenant's own `primary_contact_email`/`primary_contact_phone`, best-effort and never able to fail tenant creation/suspension itself. Full account in `15_api_notifications.md`. Tests: `TestCreateTenantNotifiesOnboarding`, and new cases in `TestSuspendTenant`, in `tests/unit/test_tenant_management.py`.
@@ -314,8 +342,8 @@ Locally, set `X-Role: platform_admin` and `X-Tenant-ID: PLATFORM` to simulate pl
 
 | From | To | Endpoint | Notes |
 |---|---|---|---|
-| `active` | `suspended` | `PATCH …/suspend` | Blocks all tenant requests immediately (cache evicted) |
-| `suspended` | `active` | `PATCH …/activate` | Lifts suspension |
+| `active` | `suspended` | `PATCH …/suspend` | Blocks all tenant requests immediately (cache evicted). With a future `effective_at` the status changes when the `platform_approvals` job applies it; `DELETE …/suspension` cancels it first |
+| `suspended` | `active` | `PATCH …/activate` | Lifts suspension; the suspension row ends as `lifted` |
 | `active` | `offboarded` | `DELETE …/{id}` | Terminal — `offboarded_at` + `deletion_scheduled_at` (+90d) set |
 | `offboarded` | `active` | `PATCH …/reactivate` | Re-onboarding only; `activate` is blocked for offboarded tenants |
 
@@ -1110,7 +1138,10 @@ Tests: `tests/unit/test_tenant_offboarding_export.py` (29), `test_offboarding_ex
 
 | Module | Holds |
 |---|---|
-| `tenants.py` | tenant creation and lifecycle (suspend, activate, offboard, reactivate), onboarding leads, platform dashboard and activity |
+| `tenants.py` | tenant creation and lifecycle (offboard, reactivate), onboarding leads, platform dashboard and activity |
+| `suspensions.py` | structured suspension: suspend now or scheduled, cancel, lift (`activate_tenant`), the 15-minute `apply_due`, history (Phase 2b) |
+| `tenant360.py` | the Tenant 360 summary and support-session history (Phase 2b) |
+| `tenant_support.py` | internal notes and contacts on a tenant (Phase 2b) |
 | `offboarding_export.py` | a leaving tenant's data export (BE-10) |
 | `activation.py` | account activation; the audit record for access emails (SEC-07) |
 | `users.py` | staff users |

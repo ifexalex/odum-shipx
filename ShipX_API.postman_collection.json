@@ -685,7 +685,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reason\": \"Non-payment of subscription fees\"\n}"
+              "raw": "{\n  \"category\": \"non_payment\",\n  \"reason\": \"Invoice INV-12 unpaid since October\",\n  \"effective_at\": \"2026-12-06T09:00:00Z\",\n  \"notify_tenant\": true\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/suspend",
@@ -700,7 +700,7 @@
                 "suspend"
               ]
             },
-            "description": "Needs X-Step-Up-Token since Phase 1 (2026-11-28)."
+            "description": "Needs X-Step-Up-Token since Phase 1 (2026-11-28). Since Phase 2b: body {category (non_payment|abuse|security|tenant_request|other, default other), reason (1-2000, internal), effective_at? (ISO 8601 with timezone, at most 90 days ahead; omit to suspend now), notify_tenant? (default true)}. Returns {tenant, suspension}. A future effective_at schedules it; the 15-minute platform_approvals job applies it. 422 while one is already scheduled."
           }
         },
         {
@@ -733,7 +733,8 @@
                 "{{tenant_id}}",
                 "activate"
               ]
-            }
+            },
+            "description": "Lift a suspension (suspended → active); the open suspension row ends as lifted (Phase 2b)."
           }
         },
         {
@@ -1632,6 +1633,450 @@
               ]
             },
             "description": "The tenant list's rows for the same filters as CSV (up to 5,000; formulas neutralised) (Phase 2a)."
+          }
+        },
+        {
+          "name": "Cancel Scheduled Suspension",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/suspension",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "suspension"
+              ]
+            },
+            "description": "Cancel the tenant's scheduled suspension before it starts; 404 when none is scheduled. Tells the admins if they were told of it (Phase 2b)."
+          }
+        },
+        {
+          "name": "List Tenant Suspensions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/suspensions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "suspensions"
+              ]
+            },
+            "description": "The tenant's suspensions, newest first (up to 20), with requester and ender names (Phase 2b)."
+          }
+        },
+        {
+          "name": "Tenant Summary (Tenant 360)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/summary",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "summary"
+              ]
+            },
+            "description": "Tenant 360 header and Overview in one call: tenant, health (score, band, factors), usage, primary_contact, open suspension, open_issues, lifecycle timeline, counts (Phase 2b)."
+          }
+        },
+        {
+          "name": "List Impersonation Sessions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/impersonation-sessions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "impersonation-sessions"
+              ]
+            },
+            "description": "The tenant's support sessions, newest first (50), with the admin's name and whether each is live (Phase 2b)."
+          }
+        },
+        {
+          "name": "List Tenant Notes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/notes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "notes"
+              ]
+            },
+            "description": "Internal notes, pinned first then newest. Platform-only: the tenant never sees them (Phase 2b)."
+          }
+        },
+        {
+          "name": "Add Tenant Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/notes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "notes"
+              ]
+            },
+            "description": "Add an internal note (support permission). 201 with Location (Phase 2b).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Owner prefers WhatsApp; travels in December.\",\n  \"pinned\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Tenant Note",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/notes/{{note_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "notes",
+                "{{note_id}}"
+              ]
+            },
+            "description": "{body?, pinned?}. Changing body needs the author or a platform owner (else 403); anyone with support can pin (Phase 2b).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pinned\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete Tenant Note",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/notes/{{note_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "notes",
+                "{{note_id}}"
+              ]
+            },
+            "description": "Author or platform owner only (Phase 2b)."
+          }
+        },
+        {
+          "name": "List Tenant Contacts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/contacts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "contacts"
+              ]
+            },
+            "description": "The platform's contacts at the tenant, primary first (Phase 2b)."
+          }
+        },
+        {
+          "name": "Add Tenant Contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/contacts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "contacts"
+              ]
+            },
+            "description": "{name, role (owner|billing|technical|operations|other), email?, phone?, is_primary?, notes?}. An email or a phone is required; is_primary unmarks the previous primary (Phase 2b).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Contact\",\n  \"role\": \"billing\",\n  \"email\": \"billing@example.test\",\n  \"is_primary\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Tenant Contact",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/contacts/{{contact_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "contacts",
+                "{{contact_id}}"
+              ]
+            },
+            "description": "Only the fields sent change; \"\" clears email or phone (422 if neither would remain) (Phase 2b).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"owner\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Remove Tenant Contact",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/contacts/{{contact_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "contacts",
+                "{{contact_id}}"
+              ]
+            },
+            "description": "Remove a contact (Phase 2b)."
           }
         }
       ]
