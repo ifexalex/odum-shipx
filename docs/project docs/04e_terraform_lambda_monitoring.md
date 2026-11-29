@@ -28,7 +28,7 @@ Create Terraform modules for all Lambda functions, their IAM roles/policies, Lam
 | `logistics-notif-webhook-{env}` | python3.12 | 256MB | 15s | API Gateway (public `/v1/webhooks/whatsapp`) — `notification.handler.webhook_handler` (added 2026-09-23) | Yes |
 | `logistics-metering-{env}` | python3.12 | 256MB | 60s | SQS (metering queue) **and** API Gateway (`GET /v1/platform/tenants/{id}/usage`) — dual-mode handler | Yes |
 
-### Non-VPC Lambdas (external API calls, no DB):
+### Notification SQS consumers (VPC since 2026-11-29, ADR-011):
 
 | Function Name | Runtime | Memory | Timeout | Trigger |
 |---|---|---|---|---|
@@ -36,13 +36,16 @@ Create Terraform modules for all Lambda functions, their IAM roles/policies, Lam
 | `logistics-notif-whatsapp-{env}` | python3.12 | 256MB | 60s | SQS (whatsapp queue) — `notification.handler.whatsapp_handler` |
 | `logistics-notif-email-{env}` | python3.12 | 256MB | 60s | SQS (email queue) — `notification.handler.email_handler` |
 
-> **Known gap — needs an architecture decision (2026-09-23).** These were specified as "no DB" (hence non-VPC,
-> no NAT), but since migration 027 they write `notification_log` rows (`log_queued`/`log_sent`/`log_failed`,
-> best-effort) and meter usage — both need Aurora. From outside the VPC those calls fail after
-> `connect_timeout=5s` each: sends still go out, but delivery-log rows and usage metering are lost, and up to
-> ~15s per message against a 60s timeout with `batch_size = 10` risks timed-out batches being redelivered
-> (duplicate sends). Moving them into the VPC needs NAT egress for Africa's Talking/Meta, which the design
-> deliberately avoided ("no NAT in v1"). See `docs/runbook.md` → *Open infrastructure decisions*.
+> **Resolved 2026-11-29 ([ADR-011](../adr/011-nat-gateway-for-vpc-egress.md)).** ~~Known gap: these were specified as
+> "no DB" (hence non-VPC, no NAT), but since migration 027 they write `notification_log` and meter usage, which need
+> Aurora; from outside the VPC those writes failed after `connect_timeout=5s` each.~~ They now run in the VPC (private
+> subnets, Lambda security group, `vpc_access` + `db_access` policies) and reach Africa's Talking, Meta and SES through
+> the NAT gateway. `batch_size` stays 1 (a slow provider must not push a batch past the 60s timeout and cause resends).
+>
+> **Also fixed:** the notification and metering event-source mappings now set
+> `function_response_types = ["ReportBatchItemFailures"]`. The handlers already returned `batchItemFailures`, but
+> without the setting Lambda ignored it and deleted the whole batch, so a failed message was never retried and never
+> reached the dead-letter queue.
 
 ### Scheduled Lambdas (cron jobs, need DB):
 
@@ -156,7 +159,8 @@ set nowhere in Terraform.
 
 - [x] All Lambda functions created with correct runtime, memory, timeout
 - [x] VPC-attached Lambdas in private subnets with Lambda security group
-- [ ] ~~Notification Lambdas outside VPC (no NAT Gateway needed)~~ — the SQS consumers still are, but they need Aurora for `notification_log`/metering; see the Known gap above. The notification *HTTP* Lambdas are VPC-attached by design
+- [x] ~~Notification Lambdas outside VPC (no NAT Gateway needed)~~ Notification consumers in the VPC, out through the NAT gateway (ADR-011, 2026-11-29)
+- [x] SQS mappings report partial batch failures (`ReportBatchItemFailures`), so failed messages retry and then reach the DLQ
 - [x] Shared Lambda Layer created and attached to all functions
 - [x] IAM roles follow least-privilege (each Lambda gets only needed permissions)
 - [x] SQS event source mappings for notification + metering Lambdas

@@ -38,25 +38,18 @@ locals {
 
     # Notification HTTP surface (2026-09-23). The delivery log, staff/customer
     # in-app bells and announcements all read/write Aurora, and announcing
-    # enqueues via SQS (interface endpoint) — so they belong in the VPC, not on
-    # the non-VPC SQS consumers below. Previously no Lambda served these routes
+    # enqueues via SQS (interface endpoint) — so they belong in the VPC, apart
+    # from the SQS consumers below. Previously no Lambda served these routes
     # at all. The WhatsApp webhook writes notification_log status updates, so
     # it is VPC-attached for the same reason.
     notification_api     = { name = "notif-api", memory = 256, timeout = 30, handler = "notification.handler.http_handler" }
     notification_webhook = { name = "notif-webhook", memory = 256, timeout = 15, handler = "notification.handler.webhook_handler" }
   }
 
-  # Non-VPC notification SQS consumers (external provider APIs — Africa's
-  # Talking, Meta, SES). Each channel has its own entry point in
-  # services/notification/handler.py; there is no `lambda_handler` in that
-  # module, so the previous shared "notification.handler.lambda_handler" would
-  # have failed every invocation with Runtime.HandlerNotFound.
-  #
-  # KNOWN GAP (needs an architecture decision — see docs/runbook.md): these
-  # write notification_log rows (log_queued/log_sent/log_failed, best-effort)
-  # and meter usage, which need Aurora, but this VPC has no NAT ("no NAT in
-  # v1") and the design keeps them off the VPC to reach the providers. Sends
-  # still work; the log/metering writes fail after connect_timeout=5s each.
+  # Notification SQS consumers. Each channel has its own entry point in services/notification/handler.py. They run in
+  # the VPC (since 2026-11-29): they write notification_log and meter usage in Aurora, and reach Africa's Talking,
+  # Meta and SES through the NAT gateway (modules/networking). Before then they ran outside the VPC, so every log
+  # and metering write failed after connect_timeout=5s and only the sends worked.
   notification_configs = {
     notif_sms      = { name = "notif-sms", memory = 256, timeout = 60, queue_key = "sms", handler = "notification.handler.sms_handler" }
     notif_whatsapp = { name = "notif-whatsapp", memory = 256, timeout = 60, queue_key = "whatsapp", handler = "notification.handler.whatsapp_handler" }
@@ -102,6 +95,7 @@ locals {
   vpc_lambda_keys = merge(
     local.vpc_api_configs,
     { metering = local.metering_config },
+    local.notification_configs,
     local.scheduled_configs,
   )
 
@@ -624,7 +618,7 @@ resource "aws_lambda_function" "metering" {
 }
 
 # ---------------------------------------------------------------------------
-# Lambda Functions — Notification SQS consumers (non-VPC, SQS trigger)
+# Lambda Functions — Notification SQS consumers (VPC, SQS trigger)
 # ---------------------------------------------------------------------------
 
 resource "aws_lambda_function" "notification" {
@@ -639,7 +633,11 @@ resource "aws_lambda_function" "notification" {
   source_code_hash = data.archive_file.services_code.output_base64sha256
   layers           = [aws_lambda_layer_version.shared.arn]
 
-  # No vpc_config — these Lambdas call external APIs (Africa's Talking, Meta, SES)
+  # In the VPC for Aurora (notification_log, metering); the providers are reached through the NAT gateway.
+  vpc_config {
+    subnet_ids         = var.private_subnet_ids
+    security_group_ids = [var.lambda_security_group_id]
+  }
 
   environment {
     variables = merge(local.common_env_vars, {
@@ -647,7 +645,9 @@ resource "aws_lambda_function" "notification" {
     })
   }
 
-  depends_on = [aws_cloudwatch_log_group.lambda]
+  # A function only gets a vpc_config once its role may manage network interfaces; when this moved into the VPC the
+  # policy attachment and the function update would otherwise race.
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy_attachment.vpc_access]
 
   tags = local.common_tags
 }
@@ -725,19 +725,24 @@ resource "aws_lambda_event_source_mapping" "notification" {
   event_source_arn = var.sqs_queue_arns[each.value.queue_key]
   function_name    = aws_lambda_function.notification[each.key].arn
 
-  # 1, not 10: these Lambdas are outside the VPC but still try to write
-  # notification_log/metering to Aurora (see the KNOWN GAP note on
-  # notification_configs), and each failed attempt costs connect_timeout=5s.
-  # A batch of 10 can exceed the 60s timeout, and SQS then redelivers messages
-  # that were already sent — duplicate SMS/WhatsApp. Raise this back to 10 once
-  # the consumers have working DB access.
+  # One message per invocation. A provider call can take its full 10s timeout, so a batch of 10 could run past the 60s
+  # Lambda timeout, and SQS would then redeliver the whole batch, resending messages that already went out. Lambda
+  # scales out across messages, so throughput comes from concurrency, not batch size.
   batch_size = 1
+
+  # The handlers return batchItemFailures. Without this setting Lambda ignores that list and deletes the whole batch,
+  # so a failed send was dropped: never retried, never in the dead-letter queue (fixed 2026-11-29).
+  function_response_types = ["ReportBatchItemFailures"]
 }
 
 resource "aws_lambda_event_source_mapping" "metering" {
   event_source_arn = var.sqs_queue_arns["metering"]
   function_name    = aws_lambda_function.metering.arn
   batch_size       = 10
+
+  # services/metering/handler.py returns batchItemFailures; without this a failed usage record was deleted with its
+  # batch instead of being retried (fixed 2026-11-29).
+  function_response_types = ["ReportBatchItemFailures"]
 }
 
 # ---------------------------------------------------------------------------

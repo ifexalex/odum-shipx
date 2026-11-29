@@ -659,7 +659,9 @@ NAT Gateway costs ~$32/month + data transfer. To minimize:
 - Only route external API calls (WhatsApp, SMS, payment gateway) through NAT
 - **Alternative:** Use a Lambda outside the VPC for notification functions that call external APIs — eliminates NAT entirely for those functions
 
-> **Recommended approach:** Keep notification Lambda functions **outside the VPC** (they don't need database access). This eliminates the need for a NAT Gateway, saving ~$32/month.
+> ~~**Recommended approach:** Keep notification Lambda functions **outside the VPC** (they don't need database access). This eliminates the need for a NAT Gateway, saving ~$32/month.~~
+>
+> **Decision (2026-11-29, [ADR-011](../adr/011-nat-gateway-for-vpc-egress.md)):** one NAT gateway, and the notification consumers run in the VPC. They do need the database (`notification_log`, metering, since migration 027), and VPC Lambdas also call Paystack, Bybit and CloudWatch. The VPC endpoints stay, so only non-AWS traffic pays NAT data charges.
 
 ### 4.2 Multi-Region Consideration
 
@@ -1000,8 +1002,8 @@ flowchart LR
 | **SMS (Africa's Talking)** | $15–40 | ~3,000–10,000 messages across tenants |
 | **WhatsApp Cloud API** | $25–75 | ~1,500–5,000 conversations across tenants |
 | **Domain + Route 53** | $1.50 | 1 hosted zone + domain (shared platform domain) |
-| **NAT Gateway** | $0 | Notification Lambdas outside VPC |
-| **TOTAL** | **~$75–185/month** | **~$15–37/month per tenant** |
+| **NAT Gateway** | $32–35 | One gateway (ADR-011): ~$32 fixed + $0.045/GB of provider traffic |
+| **TOTAL** | **~$107–220/month** | **~$21–44/month per tenant** (NAT added 2026-11-29, ADR-011) |
 
 ### Medium Volume (20 tenants, ~100 containers/month total, ~1,000 customers)
 
