@@ -11,8 +11,8 @@
    or named tenants; shown in the tenant admin app from ``starts_at`` until ``expires_at`` or withdrawal, and emailed
    once by the sweep when ``send_email`` (``emailed_at``). Platform-only: tenants read their notices through a route
    that filters by their own tenant and plan.
-3. ``platform_announcement_read``: which tenant admin has read which announcement, written in the tenant's own scope
-   (``tenant_or_platform``), so the platform can count reads.
+3. ``platform_announcement_read``: which tenant admin has read which announcement, written by the code in the tenant's
+   own scope; the canonical ``tenant_or_platform`` policy (migration 059's predicate), so the platform can count reads.
 4. ``platform_approval.action`` gains ``maintenance_window``.
 
 Revision ID: 086
@@ -112,7 +112,10 @@ def upgrade() -> None:
                 current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
                 OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
             )
-            WITH CHECK (tenant_id::text = current_setting('app.current_tenant_id', TRUE));
+            WITH CHECK (
+                current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
+                OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
+            );
 
         DO $outer$
         BEGIN
