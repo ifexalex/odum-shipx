@@ -1,7 +1,8 @@
 """Two-person approval for irreversible or platform-wide platform actions (platform audit C-30, decision D4).
 
 The protected actions are offboarding a tenant, changing a provider gateway's secret, turning maintenance mode on,
-transferring a tenant's admin rights (Phase 2c) and an extra ``data_cleanup`` run (Phase 3a); plan price changes join them
+transferring a tenant's admin rights (Phase 2c), an extra ``data_cleanup`` run (Phase 3a) and scheduling a maintenance window
+(Phase 3b); plan price changes join them
 when their route lands in Phase 4 (the action is already in the schema).
 
 When another admin can approve, a request waits for them:
@@ -59,6 +60,7 @@ class ApprovalAction(StrEnum):
     PLAN_PRICE_CHANGE = "plan_price_change"
     DATA_CLEANUP_RERUN = "data_cleanup_rerun"
     ADMIN_TRANSFER = "admin_transfer"
+    MAINTENANCE_WINDOW = "maintenance_window"  # migration 086
 
 
 @dataclass(frozen=True)
@@ -126,12 +128,20 @@ def _job_rerun(payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id
     return start_job_run(str(payload["job"]), requested_by=payload.get("requested_by"), actor_id=actor_id, ip_address=ip)
 
 
+def _maintenance_window(payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id: str, ip: str | None) -> dict[str, Any]:
+    """Insert the approved maintenance window (Phase 3b, C-21)."""
+    from .maintenance_windows import execute_window
+
+    return execute_window(payload, actor_id, ip)
+
+
 _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.OFFBOARD_TENANT: _offboard,
     ApprovalAction.GATEWAY_SECRET_CHANGE: _gateway,
     ApprovalAction.MAINTENANCE_ON: _maintenance_on,
     ApprovalAction.ADMIN_TRANSFER: _admin_transfer,
     ApprovalAction.DATA_CLEANUP_RERUN: _job_rerun,
+    ApprovalAction.MAINTENANCE_WINDOW: _maintenance_window,
 }
 
 

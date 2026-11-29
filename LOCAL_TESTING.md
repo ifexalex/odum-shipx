@@ -1345,3 +1345,9 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 - **Console re-runs** of data cleanup need a job trigger. Set `JOB_TRIGGER=inline` in `.env.local` and the dev server runs the approved job in a background thread; without it the page says runs cannot be started here. With one platform admin you are the sole admin, so typing `data_cleanup` runs it at once.
 - **Gateway tests** really send, through `AFRICASTALKING_*`, `META_WHATSAPP_*` or the local email provider, and only to a recipient on `NOTIFICATION_ALLOWLIST`. Use **08169760253** (put `+2348169760253` on the allowlist), never a customer's number. Each admin may send 10 an hour (`RATE_LIMIT_GATEWAY_TEST`); WhatsApp sends Meta's `hello_world` template.
 
+## Maintenance windows and announcements in local dev (platform audit Phase 3b, 2026-11-29)
+
+- **Migration 086** (`make migrate`). As the only local platform admin you are the sole admin: typing `maintenance` schedules a window at once.
+- A window starts and ends by its times (within about 5 seconds). Try a read-only window starting now for 10 minutes: the tenant apps show the read-only strip and any save answers "ShipX is read-only…". `GET http://localhost:3000/v1/status/maintenance` shows what the apps see (no token needed).
+- Notices and announcement emails are sent by the platform approvals job: `python -m services.scheduled.run --job platform_approvals`. Emails go only to `NOTIFICATION_ALLOWLIST` addresses.
+

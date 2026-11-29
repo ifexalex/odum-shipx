@@ -19,7 +19,7 @@ import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
-import type { CheckStatus, JobRunSummary, JobState } from '../api/platformOps'
+import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
 import type { ApprovalStatus, PlatformAdminStatus } from '../api/platformSecurity'
@@ -255,6 +255,21 @@ const jobRun = {
   failed: { label: 'Failed', variant: 'error' },
 } as const satisfies Record<JobRunSummary['status'], StatusEntry>
 
+// Maintenance windows and announcements (platform audit Phase 3b).
+const maintenanceWindow = {
+  upcoming: { label: 'Upcoming', variant: 'info' },
+  in_progress: { label: 'In progress', variant: 'warning' },
+  finished: { label: 'Finished', variant: 'neutral' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
+} as const satisfies Record<MaintenanceWindowState, StatusEntry>
+
+const platformAnnouncement = {
+  scheduled: { label: 'Scheduled', variant: 'info' },
+  live: { label: 'Live', variant: 'success' },
+  expired: { label: 'Expired', variant: 'neutral' },
+  withdrawn: { label: 'Withdrawn', variant: 'neutral' },
+} as const satisfies Record<AnnouncementState, StatusEntry>
+
 export const STATUS_REGISTRY = {
   container,
   invoice,
@@ -283,6 +298,8 @@ export const STATUS_REGISTRY = {
   opsCheck,
   jobState,
   jobRun,
+  maintenanceWindow,
+  platformAnnouncement,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

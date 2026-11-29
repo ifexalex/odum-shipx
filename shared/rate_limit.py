@@ -71,6 +71,7 @@ TRACKING_IP = RateLimit("tracking_ip", 30, 60)  # public tracking lookups per ad
 TRACKING_FAILURES = RateLimit("tracking_failures", 10, 3600)  # wrong-phone guesses per tracking code
 SESSION_IP = RateLimit("session_ip", 60, 60)  # refresh / session / logout / sign-in redirect calls per address
 TENANT = RateLimit("tenant", 600, 60)  # authenticated requests per tenant
+STATUS_IP = RateLimit("status_ip", 120, 60)  # public maintenance-status reads per address (platform Phase 3b)
 GATEWAY_TEST = RateLimit("gateway_test", 10, 3600)  # real test sends per platform admin (platform Phase 3a)
 
 

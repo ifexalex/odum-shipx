@@ -74,10 +74,12 @@ export const routeTable: RouteDef[] = [
   { path: '/platform/settings/plans', allow: ['platform_admin'], title: 'Plans', layout: 'staff', parent: '/platform/settings', crumb: 'Plans' },
   { path: '/platform/audit-log', allow: ['platform_admin'], title: 'Audit log', layout: 'staff' },
   { path: '/platform/approvals', allow: ['platform_admin'], title: 'Approvals', layout: 'staff' },
-  // Operations (platform audit Phase 3a): three sidebar pages side by side, so no trail.
+  // Operations (platform audit Phases 3a and 3b): sidebar pages side by side, so no trail.
   { path: '/platform/operations', allow: ['platform_admin'], title: 'System status', layout: 'staff' },
   { path: '/platform/operations/jobs', allow: ['platform_admin'], title: 'Scheduled jobs', layout: 'staff' },
   { path: '/platform/operations/delivery', allow: ['platform_admin'], title: 'Delivery', layout: 'staff' },
+  { path: '/platform/operations/maintenance', allow: ['platform_admin'], title: 'Maintenance', layout: 'staff' },
+  { path: '/platform/operations/announcements', allow: ['platform_admin'], title: 'Announcements to tenants', layout: 'staff' },
   { path: '/platform/admins', allow: ['platform_admin'], title: 'Platform admins', layout: 'staff' },
 
   // Tenant admin

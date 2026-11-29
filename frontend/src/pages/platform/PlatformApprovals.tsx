@@ -28,6 +28,7 @@ const ACTION_LABEL: Record<PlatformApproval['action'], string> = {
   plan_price_change: 'Plan price change',
   data_cleanup_rerun: 'Re-run data cleanup',
   admin_transfer: 'Transfer tenant admin',
+  maintenance_window: 'Maintenance window',
 }
 
 function summaryOf(a: PlatformApproval): string {

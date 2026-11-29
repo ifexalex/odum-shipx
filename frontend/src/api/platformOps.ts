@@ -147,3 +147,90 @@ export const platformOpsApi = {
   delivery: (days: DeliveryWindow) =>
     apiRequest<DeliverySummary>({ method: 'GET', path: '/v1/platform/ops/notifications', query: { days } }),
 }
+
+// ─── Maintenance windows and announcements (platform audit Phase 3b, C-21, C-22) ──
+
+export type MaintenanceMode = 'full' | 'read_only'
+export type MaintenanceWindowState = 'upcoming' | 'in_progress' | 'finished' | 'cancelled'
+
+export interface MaintenanceWindow {
+  id: string
+  starts_at: string
+  ends_at: string
+  mode: MaintenanceMode
+  message: string
+  status: 'scheduled' | 'cancelled'
+  state: MaintenanceWindowState
+  notice_hours: number
+  notice_sent_at: string | null
+  created_at: string
+  ended_early_at: string | null
+  cancelled_at: string | null
+  created_by_name: string | null
+  ended_by_name: string | null
+}
+
+export interface ScheduleWindowInput {
+  starts_at: string
+  ends_at: string
+  mode: MaintenanceMode
+  message: string
+  notice_hours: number
+  confirm?: string
+}
+
+export type AnnouncementState = 'scheduled' | 'live' | 'expired' | 'withdrawn'
+export type AnnouncementSeverity = 'info' | 'warning' | 'critical'
+export type AnnouncementAudience = 'all' | 'plans' | 'tenants'
+
+export interface PlatformAnnouncement {
+  id: string
+  title: string
+  body: string
+  severity: AnnouncementSeverity
+  audience: AnnouncementAudience
+  plans: string[]
+  tenant_ids: string[]
+  send_email: boolean
+  starts_at: string
+  expires_at: string | null
+  status: 'published' | 'withdrawn'
+  state: AnnouncementState
+  maintenance_window_id: string | null
+  emailed_at: string | null
+  emailed_count: number | null
+  created_at: string
+  created_by_name: string | null
+  tenants_targeted: number
+  admins_targeted: number
+  reads: number
+  tenants_read: number
+}
+
+export interface CreateAnnouncementInput {
+  title: string
+  body: string
+  severity: AnnouncementSeverity
+  audience: AnnouncementAudience
+  plans?: string[]
+  tenant_ids?: string[]
+  send_email: boolean
+  starts_at?: string
+  expires_at?: string
+}
+
+export const platformCommsApi = {
+  windows: () =>
+    apiRequest<{ windows: MaintenanceWindow[]; past: MaintenanceWindow[] }>({ method: 'GET', path: '/v1/platform/maintenance-windows' }),
+  /** Needs step-up and a second admin (decision D4); a sole admin sends `confirm: "maintenance"`. */
+  scheduleWindow: (body: ScheduleWindowInput) =>
+    apiRequest<ProtectedOutcome<MaintenanceWindow>>({ method: 'POST', path: '/v1/platform/maintenance-windows', body }),
+  cancelWindow: (id: string) =>
+    apiRequest<MaintenanceWindow>({ method: 'POST', path: `/v1/platform/maintenance-windows/${id}/cancel` }),
+  endWindow: (id: string) => apiRequest<MaintenanceWindow>({ method: 'POST', path: `/v1/platform/maintenance-windows/${id}/end` }),
+  announcements: () => apiRequest<PlatformAnnouncement[]>({ method: 'GET', path: '/v1/platform/announcements' }),
+  createAnnouncement: (body: CreateAnnouncementInput) =>
+    apiRequest<PlatformAnnouncement>({ method: 'POST', path: '/v1/platform/announcements', body }),
+  withdrawAnnouncement: (id: string) =>
+    apiRequest<PlatformAnnouncement>({ method: 'POST', path: `/v1/platform/announcements/${id}/withdraw` }),
+}

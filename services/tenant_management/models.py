@@ -3,10 +3,10 @@
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from shared.url_safety import UnsafeUrlError, validate_public_https_url
 
@@ -966,3 +966,63 @@ class GatewayTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     destination: str = Field(min_length=3, max_length=254)
+
+
+# ---------------------------------------------------------------------------
+# Maintenance windows and announcements (platform audit Phase 3b)
+# ---------------------------------------------------------------------------
+
+
+class ScheduleMaintenanceWindowRequest(BaseModel):
+    """Body of ``POST /v1/platform/maintenance-windows``: a window a second admin approves (decision D4).
+
+    ``mode`` is ``read_only`` by default (decision D9). Times must carry a timezone. ``confirm`` (``maintenance``) is
+    read only from a sole admin.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    mode: Literal["full", "read_only"] = "read_only"
+    message: str = Field(min_length=1, max_length=500)
+    notice_hours: int = Field(default=24, ge=0, le=168)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("message")
+    @classmethod
+    def _message_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+
+class CreatePlatformAnnouncementRequest(BaseModel):
+    """Body of ``POST /v1/platform/announcements``: a notice to tenant admins.
+
+    ``audience``: ``all``, ``plans`` (``plans`` lists subscription tiers) or ``tenants`` (``tenant_ids``). ``starts_at``
+    defaults to now; ``expires_at`` is optional.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=2000)
+    severity: Literal["info", "warning", "critical"] = "info"
+    audience: Literal["all", "plans", "tenants"] = "all"
+    plans: list[SubscriptionTier] = Field(default_factory=list, max_length=3)
+    tenant_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    send_email: bool = False
+    starts_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
+
+    @field_validator("title", "body")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+    @model_validator(mode="after")
+    def _audience_has_targets(self) -> "CreatePlatformAnnouncementRequest":
+        if self.audience == "plans" and not self.plans:
+            raise ValueError("Choose at least one plan")
+        if self.audience == "tenants" and not self.tenant_ids:
+            raise ValueError("Choose at least one tenant")
+        return self

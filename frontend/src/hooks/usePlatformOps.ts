@@ -1,7 +1,7 @@
-/** Operations queries (platform audit Phase 3a): status, jobs and their runs, delivery counts, providers. */
+/** Operations queries: status, jobs and their runs, delivery counts, providers (Phase 3a); maintenance and announcements (3b). */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { platformOpsKeys } from '../api/keys'
-import { platformOpsApi, type DeliveryWindow } from '../api/platformOps'
+import { platformCommsApi, platformOpsApi, type DeliveryWindow } from '../api/platformOps'
 
 const MINUTE = 60_000
 
@@ -32,4 +32,14 @@ export function useOpsJobRuns(job: string, enabled: boolean) {
 /** Delivery counts refresh hourly (the usage job), so a 5-minute stale time loses nothing. */
 export function useOpsDelivery(days: DeliveryWindow) {
   return useQuery({ queryKey: platformOpsKeys.delivery(days), queryFn: () => platformOpsApi.delivery(days), staleTime: 5 * MINUTE })
+}
+
+/** Maintenance windows, live and recent (platform audit Phase 3b). */
+export function usePlatformMaintenanceWindows() {
+  return useQuery({ queryKey: platformOpsKeys.windows(), queryFn: () => platformCommsApi.windows(), staleTime: 30_000, refetchInterval: MINUTE })
+}
+
+/** Announcements to tenant admins, with reach and read counts. */
+export function usePlatformAnnouncements() {
+  return useQuery({ queryKey: platformOpsKeys.announcements(), queryFn: () => platformCommsApi.announcements(), staleTime: 30_000 })
 }

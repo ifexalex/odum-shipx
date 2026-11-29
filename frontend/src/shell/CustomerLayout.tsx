@@ -15,6 +15,7 @@ import { CustShell } from './CustShell'
 import { CustomerTopNav } from './CustomerTopNav'
 import { GlobalSearch } from './GlobalSearch'
 import { ImpersonationBanner } from './ImpersonationBanner'
+import { MaintenanceBanner } from './MaintenanceBanner'
 import { navConfig } from './navConfig'
 import { searchPlaceholderFor } from './searchRoutes'
 import { TenantBlockedGate } from './TenantBlockedScreen'
@@ -91,6 +92,9 @@ export function CustomerLayout({ children }: CustomerLayoutProps): JSX.Element |
             <BreadcrumbContext.Provider value={breadcrumbLabels}>
               <QuietBoundary>
                 <ShellNotice announcement={banner} />
+              </QuietBoundary>
+              <QuietBoundary>
+                <MaintenanceBanner />
               </QuietBoundary>
               <Breadcrumb trail={trail} />
               <ContentErrorBoundary>{children}</ContentErrorBoundary>

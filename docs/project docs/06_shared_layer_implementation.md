@@ -429,3 +429,11 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/distributed_cache.DistributedCache.ping()`**: Redis round trip in ms, or None (respects the circuit breaker).
 - **`shared/rate_limit.GATEWAY_TEST`**: 10 real gateway tests per platform admin per hour.
 - **`shared/platform_audit.PlatformAuditAction`** gains `GATEWAY_TESTED` and `JOB_RUN_STARTED`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `notification_delivery_daily`.
+
+## `shared/` additions — platform admin audit Phase 3b (2026-11-29)
+
+- **`shared/maintenance.py`**: `check_request(method)` (raises `MaintenanceModeError` for the switch or a `full` window, `MaintenanceReadOnlyError` for a write during a `read_only` one), `current_state()` (cached up to 5 s and never past the next window boundary; None when the lookup fails, which lets requests through), `public_status()` (`{current, upcoming}` without ids), `evict()`. `shared/auth._check_maintenance_mode(method)` and `evict_maintenance_cache()` now delegate here.
+- **`shared/exceptions.py`**: `MaintenanceModeError(message=None, ends_at=None)` and the new `MaintenanceReadOnlyError` (503 `MAINTENANCE_READ_ONLY`), each with a `maintenance` dict that `shared/responses.error_response` adds to the problem body.
+- **`shared/rate_limit.STATUS_IP`**: 120 public maintenance-status reads per address per minute.
+- **`shared/http_routing.py`**: `/v1/status` → `tenant_management`; `GET /v1/status/maintenance` is public.
+- **`shared/platform_audit.PlatformAuditAction`** gains `MAINTENANCE_WINDOW_SCHEDULED|CANCELLED|ENDED`, `ANNOUNCEMENT_PUBLISHED|WITHDRAWN`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `maintenance_window`, `platform_announcement`, `platform_announcement_read`.

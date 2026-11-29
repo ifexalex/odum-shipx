@@ -350,6 +350,16 @@ locals {
     "GET /v1/platform/ops/jobs/{job}/runs" = "tenant_management"
     "POST /v1/platform/ops/jobs/{job}/run" = "tenant_management"
     "GET /v1/platform/ops/notifications"   = "tenant_management"
+    # Maintenance windows and announcements to tenant admins (platform audit Phase 3b, C-21, C-22)
+    "GET /v1/platform/maintenance-windows"              = "tenant_management"
+    "POST /v1/platform/maintenance-windows"             = "tenant_management"
+    "POST /v1/platform/maintenance-windows/{id}/cancel" = "tenant_management"
+    "POST /v1/platform/maintenance-windows/{id}/end"    = "tenant_management"
+    "GET /v1/platform/announcements"                    = "tenant_management"
+    "POST /v1/platform/announcements"                   = "tenant_management"
+    "POST /v1/platform/announcements/{id}/withdraw"     = "tenant_management"
+    "GET /v1/tenant/platform-notices"                   = "tenant_management"
+    "POST /v1/tenant/platform-notices/{id}/read"        = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"
@@ -408,6 +418,7 @@ locals {
   # ---------------------------------------------------------------------------
   public_routes = {
     "GET /v1/health"                    = "tracking"             # lightweight health check
+    "GET /v1/status/maintenance"        = "tenant_management"    # maintenance in force and next window (platform Phase 3b)
     "GET /v1/shipments/{tracking-code}" = "tracking"             # public shipment lookup
     "GET /v1/webhooks/whatsapp"         = "notification_webhook" # Meta webhook verification
     "POST /v1/webhooks/whatsapp"        = "notification_webhook" # Meta webhook status callback
@@ -450,6 +461,7 @@ locals {
     "POST /v1/register"            = { rate = 3, burst = 6 }
     "POST /v1/register/{slug}"     = { rate = 3, burst = 6 }
     "POST /v1/onboarding-requests" = { rate = 2, burst = 4 }
+    "GET /v1/status/maintenance"   = { rate = 20, burst = 40 }
   }
 
   active_public_route_throttles = {

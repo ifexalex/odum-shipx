@@ -238,4 +238,6 @@ All `extra="forbid"`.
 - `DeliveryQuery` (Phase 3a) — `days` (default 7; the service accepts 1, 7, 30 or 90). Query of `GET /v1/platform/ops/notifications`.
 - `GatewayTestRequest` (Phase 3a) — `extra="forbid"`; `destination` (3–254). Body of `POST /v1/platform/settings/{kind}-gateway/test`; the service checks it is a phone number or an email address.
 - `notification_unit_costs` (Phase 3a) is a general setting validated in `platform._validate_unit_costs`: `{sms, whatsapp, email}`, each a number 0–10 (USD) or null.
+- `ScheduleMaintenanceWindowRequest` (Phase 3b) — `extra="forbid"`; `starts_at`, `ends_at` (`AwareDatetime`: a timezone is required), `mode` (`full|read_only`, default `read_only`), `message` (1–500, not blank), `notice_hours` (0–168, default 24), `confirm` (≤ 200). The service checks order, the past and the 72-hour limit.
+- `CreatePlatformAnnouncementRequest` (Phase 3b) — `extra="forbid"`; `title` (1–120), `body` (1–2000), `severity` (`info|warning|critical`), `audience` (`all|plans|tenants`), `plans: list[SubscriptionTier]` (≤ 3), `tenant_ids: list[UUID]` (≤ 500), `send_email`, `starts_at` / `expires_at` (aware). The audience must name its plans or tenants.
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

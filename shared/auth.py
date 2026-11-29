@@ -13,7 +13,6 @@ from shared import providers, rate_limit
 from shared.distributed_cache import DistributedCache
 from shared.exceptions import (
     AuthenticationRequiredError,
-    MaintenanceModeError,
     PlatformMfaRequiredError,
     ResourceNotFoundError,
     ServiceUnavailableError,
@@ -46,41 +45,20 @@ _identity_cache: DistributedCache = DistributedCache(default_ttl=60, key_prefix=
 # Companion cache storing comma-separated authoritative roles from `tenant_user_role`
 # for the same subject (evicted alongside `_identity_cache` in `evict_identity_cache`).
 _identity_roles_cache: DistributedCache = DistributedCache(default_ttl=60, key_prefix="identity_roles:")
-# Platform-wide maintenance_mode flag (5s TTL, evicted on update).
-_maintenance_cache: DistributedCache = DistributedCache(default_ttl=5, key_prefix="platform_maint:")
 
 
-def _check_maintenance_mode() -> None:
-    """Block non-platform-admin requests with 503 when platform maintenance_mode is enabled."""
-    cached = _maintenance_cache.get("enabled")
-    if cached is not None:
-        if cached == "1":
-            raise MaintenanceModeError()
-        return
+def _check_maintenance_mode(method: str = "GET") -> None:
+    """Refuse a tenant request that maintenance does not allow (the switch or a window; ``shared/maintenance.py``)."""
+    from shared import maintenance
 
-    try:
-        from shared.db import execute_with_tenant
-
-        rows = execute_with_tenant(
-            tenant_id=PLATFORM_TENANT_ID,
-            query="SELECT value FROM platform_settings WHERE key = 'maintenance_mode' LIMIT 1",
-        )
-    except Exception as exc:
-        # Don't take down the entire platform if the optional maintenance_mode lookup
-        # hits a transient issue — tenant/user status checks still fail closed below.
-        logger.warning("Maintenance mode check failed: %s", exc)
-        return
-
-    raw_val = rows[0]["value"] if rows else False
-    enabled = raw_val is True or str(raw_val).strip().lower() == "true"
-    _maintenance_cache.set("enabled", "1" if enabled else "0")
-    if enabled:
-        raise MaintenanceModeError()
+    maintenance.check_request(method)
 
 
 def evict_maintenance_cache() -> None:
-    """Forget the cached maintenance_mode setting immediately after an admin toggles it."""
-    _maintenance_cache.delete("enabled")
+    """Forget the cached maintenance state immediately after an admin toggles the switch or changes a window."""
+    from shared import maintenance
+
+    maintenance.evict()
 
 
 def get_tenant_context(event: dict[str, Any]) -> TenantContext:
@@ -168,7 +146,8 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
     # _tenant_status_cache; not in-memory, and not 60s.
     if tenant_id != PLATFORM_TENANT_ID:
         if not impersonated_by:
-            _check_maintenance_mode()
+            http = (event.get("requestContext") or {}).get("http") or {}
+            _check_maintenance_mode(str(http.get("method") or event.get("httpMethod") or "GET"))
         _check_tenant_active(tenant_id)
         # A token is a signed claim that was true when it was issued. Without this a
         # deactivated user, an erased customer, or a demoted admin keeps their old
