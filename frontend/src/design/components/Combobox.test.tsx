@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -58,5 +58,15 @@ describe('Combobox', () => {
     const search = screen.getByRole('combobox')
     await userEvent.type(search, '{ArrowDown}{Enter}') // move to 2nd option, select
     await waitFor(() => expect(screen.getByTestId('value')).toHaveTextContent('b'))
+  })
+
+  it('ignores Enter while an IME composition is active', async () => {
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Capacity' }))
+    const search = screen.getByRole('combobox')
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
+    expect(screen.getByTestId('value')).toHaveTextContent('')
+    expect(screen.getByRole('combobox')).toBeInTheDocument()
   })
 })

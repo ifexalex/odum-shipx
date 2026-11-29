@@ -86,6 +86,7 @@ export function Combobox({
       e.preventDefault()
       setActive((a) => Math.max(a - 1, 0))
     } else if (e.key === 'Enter') {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       e.preventDefault()
       const opt = filtered[active]
       if (opt) choose(opt.value)

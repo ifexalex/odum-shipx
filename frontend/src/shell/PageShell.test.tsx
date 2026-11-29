@@ -12,5 +12,8 @@ describe('PageShell', () => {
     expect(screen.getByText('Sidebar')).toBeInTheDocument()
     expect(screen.getByText('TopBar')).toBeInTheDocument()
     expect(screen.getByText('Page content')).toBeInTheDocument()
+    const skip = screen.getByRole('link', { name: 'Skip to main content' })
+    expect(skip).toHaveAttribute('href', '#main-content')
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content')
   })
 })

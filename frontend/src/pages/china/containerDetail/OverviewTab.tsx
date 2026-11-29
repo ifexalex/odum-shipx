@@ -92,7 +92,7 @@ export function OverviewTab({
   const hasMoreCustomers = customerGroups.length > TOP_SHIPPERS_CAP
 
   // Last 5 tracking events, newest first, for the overview.
-  const recentEvents = [...events].reverse().slice(0, 5)
+  const recentEvents = events.toReversed().slice(0, 5)
 
   return (
     <>

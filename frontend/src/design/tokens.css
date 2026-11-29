@@ -173,6 +173,10 @@
   --motion-base: 180ms; /* size, position, opacity */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
+  /* Scrollbars — meet WCAG 1.4.11 (3:1 non-text contrast) on every light/dark surface. */
+  --scrollbar-thumb: var(--color-control-border);
+  --scrollbar-track: transparent;
+
   color-scheme: light;
 }
 
@@ -263,7 +267,44 @@
 *::after {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--color-ink);
+    --scrollbar-track: var(--color-surface);
+  }
+}
+
+/* Legacy fallback for browsers without scrollbar-color (Baseline Newly Available Dec 2025). */
+@supports not (scrollbar-color: auto) {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Forced Colors Mode (Windows High Contrast) removes box-shadow focus rings; restore an outline fallback. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
 }
 
 html,

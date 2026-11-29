@@ -1,6 +1,7 @@
 /* Public tracking (FD-28): a brand header and footer around a centred column, like the sign-in pages. */
 .page {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--color-page);
