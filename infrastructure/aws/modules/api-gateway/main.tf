@@ -338,6 +338,11 @@ locals {
     "POST /v1/platform/tenants/{id}/contacts"                = "tenant_management"
     "PATCH /v1/platform/tenants/{id}/contacts/{contact-id}"  = "tenant_management"
     "DELETE /v1/platform/tenants/{id}/contacts/{contact-id}" = "tenant_management"
+    # Tenant admin recovery (platform audit Phase 2c, C-24)
+    "POST /v1/platform/tenants/{id}/users/{user-id}/resend-invite"  = "tenant_management"
+    "POST /v1/platform/tenants/{id}/users/{user-id}/reset-password" = "tenant_management"
+    "POST /v1/platform/tenants/{id}/users/{user-id}/sign-out"       = "tenant_management"
+    "POST /v1/platform/tenants/{id}/transfer-admin"                 = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

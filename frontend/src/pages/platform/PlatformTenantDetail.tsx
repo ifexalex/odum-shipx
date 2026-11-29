@@ -8,7 +8,7 @@ import { describeOutcome } from '../../api/platformSecurity'
 import { useCanPlatform } from '../../hooks/usePlatformSecurity'
 import { STALE_30S } from '../../lib/queryClient'
 import { useSession } from '../../auth/useSession'
-import { Badge, Banner, Button, Card, ConfirmDialog, Field, Kvp, Modal, Mono, Select, StatusBadge, Table, UserCell, LinesSkeleton, PageSkeleton, EmptyState } from '../../design/components'
+import { Badge, Banner, Button, Card, ConfirmDialog, Field, Kvp, Modal, Mono, Select, StatusBadge, Table, LinesSkeleton, PageSkeleton, EmptyState } from '../../design/components'
 import {
   platformApi as platformExtras,
   type PlanLimits,
@@ -18,10 +18,10 @@ import {
   usePlatformTenantAudit,
   usePlatformTenantConfig,
   usePlatformTenantSummary,
-  usePlatformTenantUsers,
 } from '../../hooks/usePlatformTenants'
 import { OverviewTab } from './tenant360/OverviewTab'
 import { SupportTab } from './tenant360/SupportTab'
+import { UsersTab } from './tenant360/UsersTab'
 import { SuspendTenantModal } from './tenant360/SuspendTenantModal'
 import { Tabs } from '../../shell/Tabs'
 import { PageHeader } from '../../shell/PageHeader'
@@ -212,36 +212,13 @@ function noticeText(notice: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Tenant 360 tabs (platform audit Phase 2b, C-10): Overview and Support live in ./tenant360; Usage & limits,
-// Users & access, Configuration (grouped) and Audit log are here. Subscription and invoices arrive in Phase 4.
+// Tenant 360 tabs (platform audit Phase 2b, C-10): Overview, Support and Users & access live in ./tenant360; Usage &
+// limits, Configuration (grouped) and Audit log are here. Subscription and invoices arrive in Phase 4.
 // ---------------------------------------------------------------------------
 
 function loadErrorMessage(err: unknown, fallback: string): string | null {
   if (!err) return null
   return err instanceof ApiError ? err.message : fallback
-}
-
-function UsersTab({ tenantId }: { tenantId: string }): JSX.Element {
-  const { data: users = [], isLoading: loading, error: loadError } = usePlatformTenantUsers(tenantId)
-  const error = loadErrorMessage(loadError, 'Could not load users.')
-
-  if (error) return <Banner variant="error" title="Error">{error}</Banner>
-  return (
-    <Card padding="none">
-      <Table
-        columns={[{ title: 'User' }, { title: 'Role' }, { title: 'Status', type: 'status' }, { title: 'Locale' }]}
-        rows={users.map((u) => ({
-          cells: [
-            <UserCell key="u" name={u.full_name} email={u.email} />,
-            <Badge key="r" variant="info">{u.role.replace(/_/g, ' ')}</Badge>,
-            <StatusBadge key="s" kind="staffUser" status={u.status} />,
-            <Mono key="l">{u.locale ?? 'en'}</Mono>,
-          ],
-        }))}
-        emptyState={loading ? <LinesSkeleton label="Loading users" /> : <EmptyState compact title="No staff users" />}
-      />
-    </Card>
-  )
 }
 
 function QuotaBar({ label, used, max }: { label: string; used: number; max: number }): JSX.Element {
@@ -801,7 +778,7 @@ export function PlatformTenantDetail(): JSX.Element {
         onChange={setTab}
       />
 
-      {tab === 'users' && <UsersTab tenantId={tenant.id} />}
+      {tab === 'users' && <UsersTab tenant={tenant} />}
       {tab === 'usage' && <UsageTab tenantId={tenant.id} />}
       {tab === 'config' && <ConfigTab tenantId={tenant.id} />}
       {tab === 'support' && <SupportTab tenantId={tenant.id} />}

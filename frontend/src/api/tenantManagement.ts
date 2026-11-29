@@ -263,6 +263,41 @@ export interface TenantUser {
   created_at: string
 }
 
+/** The recovery route's last path segment (POST /v1/platform/tenants/{id}/users/{user_id}/{action}). */
+export type TenantAdminRecoveryAction = 'resend-invite' | 'reset-password' | 'sign-out'
+
+export interface TenantAdminRecoveryResult {
+  user_id: string
+  action: TenantAdminRecoveryAction
+  done_at: string
+  message: string
+}
+
+export interface TransferTenantAdminInput {
+  to_user_id: string
+  /** An admin who loses the rights once the new admin has them; leave out to add an admin and keep the others. */
+  from_user_id?: string
+  /** Required when the previous admin has no other staff role. */
+  deactivate_previous?: boolean
+  reason: string
+  /** The tenant's slug; read only from a sole platform admin. */
+  confirm?: string
+}
+
+/** A person in a transfer result: no email or other contact details. */
+export interface TransferPerson {
+  id: string
+  full_name: string
+  roles: TenantUserRole[]
+  status: 'active' | 'deactivated'
+}
+
+export interface TransferTenantAdminResult {
+  tenant_id: string
+  new_admin: TransferPerson
+  previous_admin: (TransferPerson & { outcome: 'role_removed' | 'deactivated' }) | null
+}
+
 export interface UserSessionEvent {
   id: string
   action: string
@@ -1427,6 +1462,42 @@ export const platformApi = {
     apiRequest<{ id: string; deleted: boolean }>({
       method: 'DELETE',
       path: `/v1/platform/tenants/${id}/contacts/${contactId}`,
+    }),
+
+  /**
+   * Tenant admin recovery (Phase 2c): resend the invite, send a password reset, or sign out of every device. Tenant
+   * admins only; needs re-authentication and a reason (it goes on the platform audit row).
+   */
+  resendTenantAdminInvite: (id: string, userId: string, reason: string) =>
+    apiRequest<TenantAdminRecoveryResult>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${id}/users/${userId}/resend-invite`,
+      body: { reason },
+    }),
+
+  resetTenantAdminPassword: (id: string, userId: string, reason: string) =>
+    apiRequest<TenantAdminRecoveryResult>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${id}/users/${userId}/reset-password`,
+      body: { reason },
+    }),
+
+  signOutTenantAdmin: (id: string, userId: string, reason: string) =>
+    apiRequest<TenantAdminRecoveryResult>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${id}/users/${userId}/sign-out`,
+      body: { reason },
+    }),
+
+  /**
+   * Give a staff member admin rights, optionally taking them from another admin. Needs a second platform admin
+   * (decision D4): the answer says whether it waits for one or ran now (sole admin, `confirm` = the tenant's slug).
+   */
+  transferTenantAdmin: (id: string, body: TransferTenantAdminInput) =>
+    apiRequest<ProtectedOutcome<TransferTenantAdminResult>>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${id}/transfer-admin`,
+      body,
     }),
 
   activateTenant: (id: string) =>

@@ -1222,3 +1222,10 @@ AWS, in this order, so nobody is locked out:
 
 **Webhook-failure emails and admin digests (fixed 2026-11-29).** Before this date neither reached a tenant admin (the admin query failed and was swallowed). Nothing to backfill: the in-app bell notification for webhook failures was unaffected.
 
+### A locked-out tenant admin (platform audit Phase 2c, 2026-11-29)
+
+**They lost the invite, or forgot the password.** Tenant 360 → Users & access → the admin's "Recovery actions" menu → Resend invite or Send password reset, with the ticket number as the reason. It works only for tenant admins with an active account; ask the tenant's admin to help any other staff member. A resend only succeeds while the account still has its temporary password; once they have signed in, use the password reset.
+
+**A lost or stolen device.** "Sign out everywhere" ends every session at once; they can sign in again straight away, so reset the password too if the device may know it.
+
+**The only admin has left the company.** "Transfer admin rights": pick the new admin (an active staff member; invite them as staff first if needed), the departing admin under "Take admin rights from", and leave "Also deactivate" on. A second platform admin approves it in Approvals; it then runs, granting first and then removing. Check `platform_audit_log` for `TENANT_ADMIN_TRANSFERRED` and the tenant's `audit_log` for the `UPDATE` / `STATUS_CHANGE` rows with `actor_role = 'platform_admin'`. If the run failed part-way (the approval shows `failed`), the new admin may already have the rights while the previous one still does: check the users list and request the transfer again with only the previous admin to remove.

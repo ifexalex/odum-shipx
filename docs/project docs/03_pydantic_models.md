@@ -231,4 +231,6 @@ All `extra="forbid"`.
 - `TenantContactRole` (Phase 2b) — `owner|billing|technical|operations|other`.
 - `CreateTenantContactRequest` (Phase 2b) — `name` (1–200), `role`, `email?` (lower-cased, shape-checked), `phone?` (7+ digits, only `+ -()` besides), `is_primary`, `notes?` (≤ 1000); empty strings become `None`; an email or a phone is required.
 - `UpdateTenantContactRequest` (Phase 2b) — the same fields, all optional; only the fields sent change (`model_fields_set`), at least one; `""` clears `email` / `phone`.
+- `TenantAdminRecoveryRequest` (Phase 2c) — `extra="forbid"`; `reason` (1–500, stripped, not blank). Body of the resend-invite, reset-password and sign-out platform routes.
+- `TransferTenantAdminRequest` (Phase 2c) — `extra="forbid"`; `to_user_id: UUID`, `from_user_id: UUID | None`, `deactivate_previous` (default false; needs `from_user_id`), `reason` (1–2000), `confirm` (≤ 200, the slug from a sole admin); the two ids must differ.
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

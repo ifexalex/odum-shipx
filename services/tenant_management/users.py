@@ -166,7 +166,7 @@ def update_user(
     tenant_id: str,
     user_id: str,
     updates: dict[str, Any],
-    actor_id: str,
+    actor_id: str | None,
     ip_address: str | None = None,
     actor_role: str = "tenant_admin",
 ) -> dict[str, Any]:
@@ -295,7 +295,7 @@ def _revoke_login(tenant_id: str, user: dict[str, Any]) -> dict[str, Any]:
 def deactivate_user(
     tenant_id: str,
     user_id: str,
-    actor_id: str,
+    actor_id: str | None,
     ip_address: str | None = None,
     actor_role: str = "tenant_admin",
 ) -> dict[str, Any]:

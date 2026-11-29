@@ -1,8 +1,8 @@
 """Two-person approval for irreversible or platform-wide platform actions (platform audit C-30, decision D4).
 
-The protected actions are offboarding a tenant, changing a provider gateway's secret, and turning maintenance mode on
-(plan price changes, a manual ``data_cleanup`` re-run and a tenant admin transfer join them when their routes land in
-Phases 2–4; the actions are already in the schema).
+The protected actions are offboarding a tenant, changing a provider gateway's secret, turning maintenance mode on and
+transferring a tenant's admin rights (Phase 2c); plan price changes and a manual ``data_cleanup`` re-run join them when
+their routes land in Phases 3–4 (the actions are already in the schema).
 
 When another admin can approve, a request waits for them:
 
@@ -110,11 +110,18 @@ def _maintenance_on(_payload: dict[str, Any], _secret: dict[str, Any] | None, ac
     return update_platform_settings({"maintenance_mode": True}, actor_id=actor_id, ip_address=ip)
 
 
+def _admin_transfer(payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id: str, ip: str | None) -> dict[str, Any]:
+    from .admin_recovery import execute_admin_transfer
+
+    return execute_admin_transfer(payload, actor_id, ip)
+
+
 _Executor = Callable[[dict[str, Any], dict[str, Any] | None, str, str | None], dict[str, Any]]
 _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.OFFBOARD_TENANT: _offboard,
     ApprovalAction.GATEWAY_SECRET_CHANGE: _gateway,
     ApprovalAction.MAINTENANCE_ON: _maintenance_on,
+    ApprovalAction.ADMIN_TRANSFER: _admin_transfer,
 }
 
 

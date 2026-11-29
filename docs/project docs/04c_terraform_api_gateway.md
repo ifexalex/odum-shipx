@@ -221,6 +221,7 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 - Second JWT authorizer, `aws_apigatewayv2_authorizer.platform` (2026-11-28, platform audit Phase 1b): audience = the platform pool's client, issuer = the platform pool. Every route whose path starts `/v1/platform` uses it; all others keep `cognito`. New module variables `platform_cognito_client_id`, `platform_cognito_issuer_url`.
 - Routes added 2026-11-28 (platform audit Phase 2a): `GET /v1/platform/overview`, `GET /v1/platform/metrics`, `GET /v1/platform/tenants/export` → tenant_management (platform authorizer).
 - Routes added 2026-11-29 (platform audit Phase 2b): `GET /v1/platform/tenants/{id}/summary`, `GET …/suspensions`, `DELETE …/suspension`, `GET …/impersonation-sessions`, `GET`/`POST …/notes`, `PATCH`/`DELETE …/notes/{note-id}`, `GET`/`POST …/contacts`, `PATCH`/`DELETE …/contacts/{contact-id}` → tenant_management (platform authorizer).
+- Routes added 2026-11-29 (platform audit Phase 2c): `POST /v1/platform/tenants/{id}/users/{user-id}/resend-invite`, `…/reset-password`, `…/sign-out` and `POST /v1/platform/tenants/{id}/transfer-admin` → `tenant_management`. Listed one by one rather than as `{action}` so the gateway passes only these.
 
 **Tenant logo routes (FD-29, 2026-11-21):** `POST /v1/tenant/config/logo/upload-url`, `PUT /v1/tenant/config/logo` and `DELETE /v1/tenant/config/logo` → `tenant_management` (added to `infrastructure/aws/modules/api-gateway/main.tf`). JWT-authorised like the other tenant-admin routes; the handler asserts `tenant_admin`.
 

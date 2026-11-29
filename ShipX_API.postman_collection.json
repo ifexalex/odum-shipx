@@ -143,6 +143,14 @@
     {
       "key": "app_origin",
       "value": "http://localhost:5173"
+    },
+    {
+      "key": "tenant_admin_user_id",
+      "value": ""
+    },
+    {
+      "key": "staff_user_id",
+      "value": ""
     }
   ],
   "item": [
@@ -2077,6 +2085,196 @@
               ]
             },
             "description": "Remove a contact (Phase 2b)."
+          }
+        },
+        {
+          "name": "Resend Tenant Admin Invite",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/users/{{tenant_admin_user_id}}/resend-invite",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "users",
+                "{{tenant_admin_user_id}}",
+                "resend-invite"
+              ]
+            },
+            "description": "Tenant admin recovery (Phase 2c). Body {reason (1-500)}. Tenant admins only (422 NOT_A_TENANT_ADMIN otherwise); needs the support permission and X-Step-Up-Token. Returns {user_id, action, done_at, message}. Writes a platform audit row with the reason and the tenant's own audit row as platform_admin. Active accounts only; works while the account still has its temporary password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Ticket 41: invite expired\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reset Tenant Admin Password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/users/{{tenant_admin_user_id}}/reset-password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "users",
+                "{{tenant_admin_user_id}}",
+                "reset-password"
+              ]
+            },
+            "description": "Tenant admin recovery (Phase 2c). Body {reason (1-500)}. Tenant admins only (422 NOT_A_TENANT_ADMIN otherwise); needs the support permission and X-Step-Up-Token. Returns {user_id, action, done_at, message}. Writes a platform audit row with the reason and the tenant's own audit row as platform_admin. Active accounts only.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Ticket 42: forgot password\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Sign Out Tenant Admin Everywhere",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/users/{{tenant_admin_user_id}}/sign-out",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "users",
+                "{{tenant_admin_user_id}}",
+                "sign-out"
+              ]
+            },
+            "description": "Tenant admin recovery (Phase 2c). Body {reason (1-500)}. Tenant admins only (422 NOT_A_TENANT_ADMIN otherwise); needs the support permission and X-Step-Up-Token. Returns {user_id, action, done_at, message}. Writes a platform audit row with the reason and the tenant's own audit row as platform_admin. Ends every session on every device.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Ticket 43: laptop stolen\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Transfer Tenant Admin Rights",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/transfer-admin",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "transfer-admin"
+              ]
+            },
+            "description": "Phase 2c. Body {to_user_id, from_user_id?, deactivate_previous?, reason, confirm?}. Needs tenant_lifecycle, X-Step-Up-Token and a second platform admin (decision D4): 202 {outcome: pending_approval, approval} while it waits; 200 {outcome: executed, approval, result} for a sole admin who sends the tenant's slug in confirm. Grants first, then removes the previous admin's role or deactivates them (deactivate_previous is required when they have no other staff role).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to_user_id\": \"{{staff_user_id}}\",\n  \"from_user_id\": \"{{tenant_admin_user_id}}\",\n  \"deactivate_previous\": true,\n  \"reason\": \"The only admin left the company\",\n  \"confirm\": \"{{tenant_slug}}\"\n}"
+            }
           }
         }
       ]
