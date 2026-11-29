@@ -295,6 +295,16 @@ export const platformOverviewKeys = {
   all: ['platform-overview'] as const,
 }
 
+// ─── Platform Operations (Phase 3a) ────────────────────────────────────────────
+export const platformOpsKeys = {
+  all: ['platform-ops'] as const,
+  status: () => [...platformOpsKeys.all, 'status'] as const,
+  providers: () => [...platformOpsKeys.all, 'providers'] as const,
+  jobs: () => [...platformOpsKeys.all, 'jobs'] as const,
+  runs: (job: string) => [...platformOpsKeys.all, 'runs', job] as const,
+  delivery: (days: number) => [...platformOpsKeys.all, 'delivery', days] as const,
+}
+
 // ─── Platform security: the caller, the admin directory, approvals (Phase 1) ──
 export const platformMeKeys = {
   all: ['platform-me'] as const,

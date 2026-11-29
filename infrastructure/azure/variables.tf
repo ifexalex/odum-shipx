@@ -253,6 +253,12 @@ variable "grant_acr_pull" {
   default     = true
 }
 
+variable "grant_operations_roles" {
+  description = "true: give the app identity Monitoring Reader and a start-only job role for the platform Operations page (needs role-assignment rights). false for Contributor-only deploy identities: no Azure metrics, no console re-runs."
+  type        = bool
+  default     = true
+}
+
 # --- Entra claims extension (ADR-004) — filled after the manual Entra setup ---
 variable "entra_claims_caller_jwks_url" {
   description = "Tenant JWKS URL the claims Function uses to verify Entra's inbound call."

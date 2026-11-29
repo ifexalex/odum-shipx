@@ -259,7 +259,12 @@ module "container_app" {
   redis_password = var.enable_redis ? module.redis[0].primary_access_key : ""
 
   grant_acr_pull = var.grant_acr_pull
-  enable_redis   = var.enable_redis
+  # Platform Operations page (platform audit Phase 3a): metrics of these resources, and a start-only job role.
+  grant_operations_roles         = var.grant_operations_roles
+  metrics_db_resource_id         = module.postgres.server_id
+  metrics_cache_resource_id      = var.enable_redis ? module.redis[0].id : ""
+  metrics_servicebus_resource_id = module.servicebus.namespace_id
+  enable_redis                   = var.enable_redis
 
   # Service Bus
   service_bus_connection_string = module.servicebus.connection_string

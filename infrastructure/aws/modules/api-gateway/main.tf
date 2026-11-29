@@ -343,6 +343,13 @@ locals {
     "POST /v1/platform/tenants/{id}/users/{user-id}/reset-password" = "tenant_management"
     "POST /v1/platform/tenants/{id}/users/{user-id}/sign-out"       = "tenant_management"
     "POST /v1/platform/tenants/{id}/transfer-admin"                 = "tenant_management"
+    # Operations: status, scheduled jobs, delivery counts, providers (platform audit Phase 3a, C-17 to C-20)
+    "GET /v1/platform/ops/status"          = "tenant_management"
+    "GET /v1/platform/ops/providers"       = "tenant_management"
+    "GET /v1/platform/ops/jobs"            = "tenant_management"
+    "GET /v1/platform/ops/jobs/{job}/runs" = "tenant_management"
+    "POST /v1/platform/ops/jobs/{job}/run" = "tenant_management"
+    "GET /v1/platform/ops/notifications"   = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

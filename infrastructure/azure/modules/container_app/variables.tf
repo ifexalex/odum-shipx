@@ -58,6 +58,30 @@ variable "grant_acr_pull" {
   default     = true
 }
 
+variable "grant_operations_roles" {
+  description = "Give the app identity Monitoring Reader on the resource group and a start-only role on the re-runnable jobs (platform Operations page). Needs role-assignment rights, like grant_acr_pull."
+  type        = bool
+  default     = true
+}
+
+variable "metrics_db_resource_id" {
+  description = "PostgreSQL flexible server id, read by the platform Operations page (empty: no database metrics)."
+  type        = string
+  default     = ""
+}
+
+variable "metrics_cache_resource_id" {
+  description = "Azure Cache for Redis id, read by the platform Operations page (empty: no cache metrics)."
+  type        = string
+  default     = ""
+}
+
+variable "metrics_servicebus_resource_id" {
+  description = "Service Bus namespace id, read by the platform Operations page (empty: no queue metrics)."
+  type        = string
+  default     = ""
+}
+
 variable "enable_redis" {
   description = "Whether Redis is provisioned. When false, the redis-password secret + REDIS_PASSWORD env are omitted and the cache degrades to DB lookups."
   type        = bool

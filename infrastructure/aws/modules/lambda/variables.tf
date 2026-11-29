@@ -125,6 +125,24 @@ variable "api_execution_arn" {
   type        = string
 }
 
+variable "api_id" {
+  description = "The HTTP API's id, for the platform Operations page's CloudWatch reads (empty: no API metrics)"
+  type        = string
+  default     = ""
+}
+
+variable "metrics_db_cluster_id" {
+  description = "Aurora cluster identifier, for the platform Operations page's CloudWatch reads (empty: none)"
+  type        = string
+  default     = ""
+}
+
+variable "metrics_cache_cluster_id" {
+  description = "ElastiCache cluster id, for the platform Operations page's CloudWatch reads (empty: none)"
+  type        = string
+  default     = ""
+}
+
 variable "encryption_kms_key_arn" {
   description = "KMS key ARN for field-level PII encryption (id_number, account_number, account_name)"
   type        = string

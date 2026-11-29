@@ -52,12 +52,14 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   tags                = local.common_tags
 }
 
-# 2. API Gateway 5xx error rate > 1% (count-based, 1-minute window)
+# 2. API Gateway 5xx error rate > 1% (1-minute window). An HTTP API publishes `5xx` (0 or 1 per request, so its
+# Average is the error rate); `5XXError` is the REST API name, which this API never emits, so until 2026-11-29 this
+# alarm had no data and could never fire.
 resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   alarm_name        = "${local.name_prefix}-api-5xx"
   alarm_description = "API Gateway 5xx error rate exceeded 1% threshold"
   namespace         = "AWS/ApiGateway"
-  metric_name       = "5XXError"
+  metric_name       = "5xx"
   dimensions = {
     ApiId = var.api_id
     Stage = "$default"

@@ -233,4 +233,9 @@ All `extra="forbid"`.
 - `UpdateTenantContactRequest` (Phase 2b) — the same fields, all optional; only the fields sent change (`model_fields_set`), at least one; `""` clears `email` / `phone`.
 - `TenantAdminRecoveryRequest` (Phase 2c) — `extra="forbid"`; `reason` (1–500, stripped, not blank). Body of the resend-invite, reset-password and sign-out platform routes.
 - `TransferTenantAdminRequest` (Phase 2c) — `extra="forbid"`; `to_user_id: UUID`, `from_user_id: UUID | None`, `deactivate_previous` (default false; needs `from_user_id`), `reason` (1–2000), `confirm` (≤ 200, the slug from a sole admin); the two ids must differ.
+- `JobRerunRequest` (Phase 3a) — `extra="forbid"`; `reason` (1–500, stripped, not blank), `confirm` (≤ 200, the job name from a sole admin). Body of `POST /v1/platform/ops/jobs/{job}/run`.
+- `JobRunsQuery` (Phase 3a) — `limit` (1–100, default 25), `before: datetime | None`. Query of `GET /v1/platform/ops/jobs/{job}/runs`.
+- `DeliveryQuery` (Phase 3a) — `days` (default 7; the service accepts 1, 7, 30 or 90). Query of `GET /v1/platform/ops/notifications`.
+- `GatewayTestRequest` (Phase 3a) — `extra="forbid"`; `destination` (3–254). Body of `POST /v1/platform/settings/{kind}-gateway/test`; the service checks it is a phone number or an email address.
+- `notification_unit_costs` (Phase 3a) is a general setting validated in `platform._validate_unit_costs`: `{sms, whatsapp, email}`, each a number 0–10 (USD) or null.
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

@@ -40,8 +40,12 @@ _ALLOWED_GENERAL_SETTINGS = frozenset(
         "default_trial_days",
         "support_email",
         "platform_name",
+        # USD per message, per channel, for the Delivery view's spend estimate (platform audit Phase 3a, C-19).
+        "notification_unit_costs",
     }
 )
+
+NOTIFICATION_COST_CHANNELS = ("sms", "whatsapp", "email")
 
 
 def _strip_internal_and_secret_settings(raw: dict[str, Any]) -> dict[str, Any]:
@@ -98,6 +102,8 @@ def update_platform_settings(
                     field_errors={"default_trial_days": "Must be 0–365"},
                 )
             validated[key] = value
+        elif key == "notification_unit_costs":
+            validated[key] = _validate_unit_costs(value)
         else:
             if not isinstance(value, str) or len(value.strip()) == 0 or len(value) > 255:
                 raise ValidationError(f"{key} must be a non-empty string", field_errors={key: "Must be a non-empty string"})
@@ -125,6 +131,30 @@ def update_platform_settings(
             logger.warning("Platform audit insert failed for settings update: %s", exc)
 
     return _strip_internal_and_secret_settings(repo.get_platform_settings())
+
+
+def _validate_unit_costs(value: Any) -> dict[str, float | None]:
+    """``{sms, whatsapp, email}`` → USD per message (0 to 10), or null for "no estimate"."""
+    from shared.exceptions import ValidationError
+
+    if not isinstance(value, dict) or set(value) - set(NOTIFICATION_COST_CHANNELS):
+        raise ValidationError(
+            "notification_unit_costs must map sms, whatsapp and email to a cost",
+            field_errors={"notification_unit_costs": "Only sms, whatsapp and email"},
+        )
+    costs: dict[str, float | None] = {}
+    for channel in NOTIFICATION_COST_CHANNELS:
+        cost = value.get(channel)
+        if cost is None:
+            costs[channel] = None
+        elif isinstance(cost, bool) or not isinstance(cost, int | float) or not 0 <= cost <= 10:
+            raise ValidationError(
+                f"The {channel} cost must be a number of US dollars from 0 to 10",
+                field_errors={f"notification_unit_costs.{channel}": "0 to 10 USD"},
+            )
+        else:
+            costs[channel] = float(cost)
+    return costs
 
 
 # ---------------------------------------------------------------------------
@@ -402,26 +432,3 @@ def split_gateway_update(kind: str, body: dict[str, Any]) -> tuple[dict[str, Any
     plain = {k: v for k, v in body.items() if k not in spec["secret_fields"]}
     secrets = {k: v for k, v in body.items() if k in spec["secret_fields"] and v != "****" and v != existing.get(k)}
     return plain, secrets
-
-
-def test_gateway(kind: str) -> dict[str, Any]:
-    """Configuration test for a provider gateway.
-
-    Validates that all required fields are present and non-empty. This is a
-    config-shape check, not a live provider call — actual deliverability is
-    proven by the notification pipeline (services/notification), which reads
-    the same settings.
-    """
-    spec = _GATEWAY_KINDS.get(kind)
-    if not spec:
-        raise ResourceNotFoundError("gateway", kind)
-
-    settings = repo.get_platform_settings()
-    cfg = settings.get(spec["setting_key"]) or {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-
-    missing = [f for f in spec["required"] if not cfg.get(f)]
-    if missing:
-        return {"success": False, "error": f"Missing required fields: {', '.join(missing)}"}
-    return {"success": True, "error": None}

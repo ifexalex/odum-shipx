@@ -1338,3 +1338,10 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 
 `node scripts/headings.mjs` (same servers) opens every route at 1280 px, waits for loading skeletons to clear, and fails a page with no `<h1>`, more than one, an empty one, or a heading that skips a level going down (an `<h3>` straight under the `<h1>`); headings inside dialogs are not counted (FD-49, 2026-11-20). It prints each page's `<h1>` so you can check it names the page. `node scripts/headings.mjs /billing` narrows it; `HEADINGS_INJECT='<h3>x</h3>'` puts a skipped level at the top of every page to prove the check. On a slow local API a page can still be loading after 15 s and report no heading: rerun that route.
 
+## Platform Operations in local dev (platform audit Phase 3a, 2026-11-29)
+
+- **Migration 085** (`make migrate`) adds `notification_delivery_daily` and the `queued` job-run status. The Delivery page fills when the usage job runs: `python -m services.scheduled.run --job usage_aggregation` (or wait for your local scheduler).
+- **System status** shows ShipX's own checks only: there are no cloud metrics locally (no `METRICS_*` variables), and the page says so.
+- **Console re-runs** of data cleanup need a job trigger. Set `JOB_TRIGGER=inline` in `.env.local` and the dev server runs the approved job in a background thread; without it the page says runs cannot be started here. With one platform admin you are the sole admin, so typing `data_cleanup` runs it at once.
+- **Gateway tests** really send, through `AFRICASTALKING_*`, `META_WHATSAPP_*` or the local email provider, and only to a recipient on `NOTIFICATION_ALLOWLIST`. Use **08169760253** (put `+2348169760253` on the allowlist), never a customer's number. Each admin may send 10 an hour (`RATE_LIMIT_GATEWAY_TEST`); WhatsApp sends Meta's `hello_world` template.
+

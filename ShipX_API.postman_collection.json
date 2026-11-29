@@ -2276,6 +2276,274 @@
               "raw": "{\n  \"to_user_id\": \"{{staff_user_id}}\",\n  \"from_user_id\": \"{{tenant_admin_user_id}}\",\n  \"deactivate_previous\": true,\n  \"reason\": \"The only admin left the company\",\n  \"confirm\": \"{{tenant_slug}}\"\n}"
             }
           }
+        },
+        {
+          "name": "Operations Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "status"
+              ]
+            },
+            "description": "Phase 3a (C-18). ShipX's own checks (DB round trip, cache ping, failed or late jobs) plus cloud metrics from CloudWatch / Azure Monitor over 15 minutes, each graded ok|warning|critical|unknown; overall is the worst. Needs read."
+          }
+        },
+        {
+          "name": "Operations Providers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/providers",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "providers"
+              ]
+            },
+            "description": "Phase 3a. The provider that sends each channel in this deployment and whether its keys are set. Never returns a key. Needs read."
+          }
+        },
+        {
+          "name": "Operations Jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs"
+              ]
+            },
+            "description": "Phase 3a (C-17). Every scheduled job in shared/job_catalog.py with its state (ok|failed|late|running|never_run), last run, last success, 7-day figures, any queued or running console run and any pending re-run approval. Needs read."
+          }
+        },
+        {
+          "name": "Operations Job Runs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs/data_cleanup/runs?limit=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs",
+                "data_cleanup",
+                "runs"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Phase 3a. One job's runs, newest first. limit 1-100 (default 25); before = the next_before of the previous page. 404 for an unknown job. Needs read."
+          }
+        },
+        {
+          "name": "Operations Run Job Now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs/data_cleanup/run",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs",
+                "data_cleanup",
+                "run"
+              ]
+            },
+            "description": "Phase 3a. An extra data_cleanup run now (the only re-runnable job). Needs settings, X-Step-Up-Token and a second platform admin (decision D4): 202 {outcome: pending_approval} while it waits; 200 {outcome: executed, result: {job, run_id, status: queued}} for a sole admin who sends the job name in confirm. 422 JOB_NOT_RERUNNABLE | JOB_TRIGGER_UNAVAILABLE | JOB_ALREADY_RUNNING | JOB_START_FAILED. Locally set JOB_TRIGGER=inline.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Last night's run failed\",\n  \"confirm\": \"data_cleanup\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Operations Delivery",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/notifications?days=7",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "7"
+                }
+              ]
+            },
+            "description": "Phase 3a (C-19). Notification counts by channel, provider and tenant (top 20), the commonest failure reasons (contact details removed) and a daily series, from notification_delivery_daily (refreshed hourly). days = 1, 7, 30 or 90. Spend estimated from the notification_unit_costs setting. Needs read."
+          }
+        },
+        {
+          "name": "Gateway Test Send (SMS)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/settings/sms-gateway/test",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "settings",
+                "sms-gateway",
+                "test"
+              ]
+            },
+            "description": "Phase 3a (C-20). A real test message through the provider that sends this channel (Africa's Talking for SMS), to the destination typed. Use 08169760253, never a customer's number. Returns {channel, provider, success, destination (masked), message_id, error, tested_at}; a provider refusal is success false with its reason. Allowlist applies outside production; 10 per admin per hour. Same route for whatsapp-gateway (hello_world template) and email-gateway (an email address). Needs settings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"08169760253\"\n}"
+            }
+          }
         }
       ]
     },

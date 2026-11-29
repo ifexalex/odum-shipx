@@ -376,3 +376,7 @@ Both are `ENABLE` + `FORCE ROW LEVEL SECURITY` with the `platform_only` policy (
 ## `tenant_suspension`, `tenant_note`, `tenant_contact` (migration 084, 2026-11-29)
 
 `platform_only` policy on all three, `FORCE`d: a tenant scope reads nothing (checked in `tests/db/test_tenant_support_tables.py`). `logistics_app` gets `SELECT, INSERT, UPDATE` on `tenant_suspension` with **`DELETE` revoked** (suspension history is closed, never removed) and full DML on `tenant_note` and `tenant_contact`. Rows go with the tenant by `ON DELETE CASCADE`.
+
+## `notification_delivery_daily` and `job_run` (migration 085, 2026-11-29)
+
+`notification_delivery_daily`: `platform_only` policy, `FORCE`d; `logistics_app` has full DML (a refresh upserts and deletes). The counts are read from `notification_log` in each tenant's own scope and written in the `PLATFORM` scope, so the platform never reads message rows; a tenant scope reads nothing from the new table (`tests/db/test_operations.py`). Index `(metric_date)` serves the Delivery view's window. `job_run` keeps its `platform_only` policy; the new partial index `idx_job_run_open (job) WHERE status IN ('queued','running')` serves the "already running" check.

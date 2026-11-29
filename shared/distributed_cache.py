@@ -141,6 +141,18 @@ class DistributedCache:
     # Public interface (mirrors shared.cache.Cache)
     # ------------------------------------------------------------------
 
+    def ping(self) -> float | None:
+        """Round-trip time to Redis in milliseconds, or None when it cannot be reached (platform Operations page)."""
+        if self._tripped():
+            return None
+        try:
+            started = time.monotonic()
+            self._get_client().ping()
+            return round((time.monotonic() - started) * 1000, 1)
+        except Exception as exc:
+            self._trip("ping", "", exc)
+            return None
+
     def get(self, key: str) -> str | None:
         """Return the cached string value, or None on miss or error."""
         if self._tripped():

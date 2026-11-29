@@ -915,3 +915,54 @@ class TransferTenantAdminRequest(BaseModel):
         if self.deactivate_previous and self.from_user_id is None:
             raise ValueError("deactivate_previous needs from_user_id")
         return self
+
+
+# ---------------------------------------------------------------------------
+# Operations (platform audit Phase 3a)
+# ---------------------------------------------------------------------------
+
+
+class JobRerunRequest(BaseModel):
+    """Body of ``POST /v1/platform/ops/jobs/{job}/run``: an extra run of a job, now (a second admin approves).
+
+    ``confirm`` (the job name) is read only from a sole admin, as for the other protected actions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+
+class JobRunsQuery(BaseModel):
+    """Query of ``GET /v1/platform/ops/jobs/{job}/runs``: ``limit`` runs older than ``before``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=25, ge=1, le=100)
+    before: datetime | None = None
+
+
+class DeliveryQuery(BaseModel):
+    """Query of ``GET /v1/platform/ops/notifications``: the window in days (1, 7, 30 or 90)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(default=7)
+
+
+class GatewayTestRequest(BaseModel):
+    """Body of ``POST /v1/platform/settings/{kind}-gateway/test``: where to send the test message.
+
+    A phone number for SMS and WhatsApp (local ``0…`` numbers take the Nigerian code), an email address for email.
+    Typed by the admin; the console never offers customer contacts.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    destination: str = Field(min_length=3, max_length=254)

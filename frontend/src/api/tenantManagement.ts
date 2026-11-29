@@ -1654,6 +1654,8 @@ export interface PlatformSettingsMap {
   platform_name?: string
   support_email?: string
   default_trial_days?: number
+  /** USD per message, per channel; the Delivery view's spend estimate (platform audit Phase 3a). null: no estimate. */
+  notification_unit_costs?: Partial<Record<'sms' | 'whatsapp' | 'email', number | null>>
   [key: string]: unknown
 }
 
@@ -1664,6 +1666,17 @@ export interface GatewayConfigs {
 }
 
 export type GatewayKind = keyof GatewayConfigs
+
+export interface GatewayTestResult {
+  channel: GatewayKind
+  provider: string
+  success: boolean
+  /** Masked, e.g. `+23481****253`. */
+  destination: string
+  message_id: string | null
+  error: string | null
+  tested_at: string
+}
 
 export interface PlanLimits {
   users: number
@@ -1704,11 +1717,15 @@ export const platformSettingsApi = {
       path: `/v1/platform/settings/${kind}-gateway`,
       body,
     }),
-  testGateway: (kind: GatewayKind) =>
-    apiRequest<{ success: boolean; error: string | null }>({
+  /**
+   * Sends a real test message through the provider that delivers `kind` in this deployment, to a number or address
+   * the admin types (platform audit Phase 3a, C-20). A provider refusal is a result (`success: false`), not an error.
+   */
+  testGateway: (kind: GatewayKind, destination: string) =>
+    apiRequest<GatewayTestResult>({
       method: 'POST',
       path: `/v1/platform/settings/${kind}-gateway/test`,
-      body: {},
+      body: { destination },
     }),
 
   getPlans: () => apiRequest<{ plans: Record<SubscriptionTier, PlanLimits> }>({ method: 'GET', path: '/v1/platform/plans' }),

@@ -3,11 +3,13 @@
  *
  * Three sub-pages on one component, selected by route:
  *  /platform/settings               → General (email-from, max tenants, default tier, maintenance)
- *  /platform/settings/notifications → Providers (Termii SMS / Meta WhatsApp / Postmark email + test)
+ *  /platform/settings/notifications → Providers (stored provider keys + a real test send)
  *  /platform/settings/plans         → Plans & Limits (per-tier limit editor)
  *
- * Provider "Check fields" is a config-shape validation on the server (required fields
- * present); it sends nothing (audit PA-08). A real test send is Phase 3 of the platform redesign.
+ * Sending reads its keys from the deployment's environment (Africa's Talking, Meta, SES or Azure Communication
+ * Services); the keys stored on the Providers page are not used to send yet, and the page says so. "Send test"
+ * (platform audit Phase 3a, C-20) sends a real message through the provider that delivers the channel, to a number or
+ * address the admin types, and shows what the provider answered.
  */
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
@@ -18,13 +20,15 @@ import { describeOutcome, isProtectedOutcome } from '../../api/platformSecurity'
 import {
   platformSettingsApi,
   type GatewayKind,
+  type GatewayTestResult,
   type PlanLimits,
   type PlatformSettingsMap,
   type SubscriptionTier,
 } from '../../api/tenantManagement'
+import { useOpsProviders } from '../../hooks/usePlatformOps'
 import { usePlatformGateways, usePlatformGeneralSettings, usePlatformPlans } from '../../hooks/usePlatformSettings'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
-import { Banner, Button, Card, Check, ConfirmDialog, Field, ToggleSwitch, PageSkeleton } from '../../design/components'
+import { Banner, Button, Card, Check, ConfirmDialog, Field, Modal, ToggleSwitch, PageSkeleton } from '../../design/components'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 import { Tabs } from '../../shell/Tabs'
@@ -33,6 +37,13 @@ import { toast } from '../../design/toast'
 // ---------------------------------------------------------------------------
 // General
 // ---------------------------------------------------------------------------
+
+type CostChannel = 'sms' | 'whatsapp' | 'email'
+const COST_CHANNELS: { key: CostChannel; label: string }[] = [
+  { key: 'sms', label: 'Per SMS' },
+  { key: 'whatsapp', label: 'Per WhatsApp message' },
+  { key: 'email', label: 'Per email' },
+]
 
 function GeneralSettings(): JSX.Element {
   const qc = useQueryClient()
@@ -44,6 +55,7 @@ function GeneralSettings(): JSX.Element {
   const [maxTenants, setMaxTenants] = useState('')
   const [trialDays, setTrialDays] = useState('')
   const [maintenance, setMaintenance] = useState(false)
+  const [unitCosts, setUnitCosts] = useState<Record<CostChannel, string>>({ sms: '', whatsapp: '', email: '' })
   const [confirmMaintenance, setConfirmMaintenance] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -55,6 +67,12 @@ function GeneralSettings(): JSX.Element {
     setMaxTenants(String(s.max_tenants ?? ''))
     setTrialDays(s.default_trial_days == null ? '' : String(s.default_trial_days))
     setMaintenance(Boolean(s.maintenance_mode))
+    const costs = s.notification_unit_costs ?? {}
+    setUnitCosts({
+      sms: costs.sms == null ? '' : String(costs.sms),
+      whatsapp: costs.whatsapp == null ? '' : String(costs.whatsapp),
+      email: costs.email == null ? '' : String(costs.email),
+    })
   })
 
   const loadError = query.error ? (query.error instanceof ApiError ? query.error.message : 'Could not load settings.') : null
@@ -75,6 +93,10 @@ function GeneralSettings(): JSX.Element {
         ...text,
         max_tenants: Number(maxTenants) || 0,
         ...(trialDays.trim() !== '' ? { default_trial_days: Number(trialDays) } : {}),
+        // A blank cost means "no estimate" (null), not zero.
+        notification_unit_costs: Object.fromEntries(
+          COST_CHANNELS.map((c) => [c.key, unitCosts[c.key].trim() === '' ? null : Number(unitCosts[c.key])]),
+        ),
         ...(enabling ? {} : { maintenance_mode: maintenance }),
       })
       qc.setQueryData(platformSettingsKeys.general(), updated)
@@ -153,6 +175,27 @@ function GeneralSettings(): JSX.Element {
         helper="0 to 365. Stored for the trial status planned in Phase 4; nothing reads it yet."
       />
 
+      <div style={{ padding: 'var(--space-4) 0', borderTop: '1px solid var(--color-line-soft)' }}>
+        <div style={{ fontWeight: 700, fontSize: 'var(--text-md)' }}>Cost per message</div>
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', marginBottom: 'var(--space-3)' }}>
+          US dollars, from your provider contracts. Operations → Delivery multiplies sent messages by these to estimate spend.
+          Leave one blank for no estimate.
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)' }}>
+          {COST_CHANNELS.map((c) => (
+            <Field
+              key={c.key}
+              label={c.label}
+              name={`unit_cost_${c.key}`}
+              type="number"
+              prefix="$"
+              value={unitCosts[c.key]}
+              onChange={(e) => setUnitCosts((prev) => ({ ...prev, [c.key]: e.target.value }))}
+            />
+          ))}
+        </div>
+      </div>
+
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 'var(--space-4) 0', borderTop: '1px solid var(--color-line-soft)' }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 'var(--text-md)', color: maintenance ? 'var(--color-error)' : 'var(--color-ink)' }}>Maintenance mode</div>
@@ -229,13 +272,10 @@ const PROVIDERS: ProviderSpec[] = [
 
 function ProviderCard({ spec, initial }: { spec: ProviderSpec; initial: Record<string, unknown> }): JSX.Element {
   const initialMap = Object.fromEntries(spec.fields.map((f) => [f.key, String(initial[f.key] ?? '')]))
-  const [savedValues, setSavedValues] = useState<Record<string, string>>(initialMap)
   const [values, setValues] = useState<Record<string, string>>(initialMap)
   const [saving, setSaving] = useState(false)
-  const [testing, setTesting] = useState(false)
+  const [testOpen, setTestOpen] = useState(false)
   const [result, setResult] = useState<{ kind: 'success' | 'error'; msg: string } | null>(null)
-
-  const dirty = spec.fields.some((f) => (values[f.key] ?? '') !== (savedValues[f.key] ?? ''))
 
   async function handleSave(): Promise<void> {
     setSaving(true)
@@ -247,7 +287,6 @@ function ProviderCard({ spec, initial }: { spec: ProviderSpec; initial: Record<s
         toast.success('Sent for approval', describeOutcome(saved))
         setResult({ kind: 'success', msg: describeOutcome(saved) })
       } else {
-        setSavedValues({ ...values })
         toast.success('Gateway settings saved')
         setResult({ kind: 'success', msg: 'Configuration saved.' })
       }
@@ -255,23 +294,6 @@ function ProviderCard({ spec, initial }: { spec: ProviderSpec; initial: Record<s
       setResult({ kind: 'error', msg: err instanceof ApiError ? err.message : 'Save failed.' })
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function handleTest(): Promise<void> {
-    setTesting(true)
-    setResult(null)
-    try {
-      const test = await platformSettingsApi.testGateway(spec.kind)
-      setResult(
-        test.success
-          ? { kind: 'success', msg: 'Required fields present. This checks the fields only; it sends no message.' }
-          : { kind: 'error', msg: test.error ?? 'Configuration incomplete.' },
-      )
-    } catch (err) {
-      setResult({ kind: 'error', msg: err instanceof ApiError ? err.message : 'Test failed.' })
-    } finally {
-      setTesting(false)
     }
   }
 
@@ -297,19 +319,103 @@ function ProviderCard({ spec, initial }: { spec: ProviderSpec; initial: Record<s
         />
       ))}
       <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-        {dirty && (
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-4)', marginRight: 'auto' }}>
-            Save changes before testing configuration.
-          </span>
-        )}
-        <Button variant="secondary" size="sm" loading={testing} disabled={dirty || saving} onClick={() => void handleTest()}>
-          Check fields
+        <Button variant="secondary" size="sm" icon="mail" disabled={saving} onClick={() => setTestOpen(true)}>
+          Send test
         </Button>
         <Button variant="primary" size="sm" icon="check" loading={saving} onClick={() => void handleSave()}>
           Save
         </Button>
       </div>
+      {testOpen && <GatewayTestModal kind={spec.kind} title={spec.title} onClose={() => setTestOpen(false)} />}
     </Card>
+  )
+}
+
+const DESTINATION: Record<GatewayKind, { label: string; helper: string }> = {
+  sms: { label: 'Phone number', helper: 'A number you can check, e.g. 0816 976 0253. Never a customer’s.' },
+  whatsapp: { label: 'WhatsApp number', helper: 'Receives Meta’s hello_world template. Never a customer’s.' },
+  email: { label: 'Email address', helper: 'An inbox you can check. Never a customer’s.' },
+}
+
+function GatewayTestModal({ kind, title, onClose }: { kind: GatewayKind; title: string; onClose: () => void }): JSX.Element {
+  const [destination, setDestination] = useState('')
+  const [sending, setSending] = useState(false)
+  const [result, setResult] = useState<GatewayTestResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function send(): Promise<void> {
+    setSending(true)
+    setError(null)
+    setResult(null)
+    try {
+      setResult(await platformSettingsApi.testGateway(kind, destination.trim()))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'The test could not be sent.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Test ${title}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button variant="primary" icon="mail" loading={sending} disabled={!destination.trim()} onClick={() => void send()}>
+            Send test
+          </Button>
+        </>
+      }
+    >
+      <p style={{ marginTop: 0, fontSize: 'var(--text-sm)' }}>
+        Sends one real message through the provider this deployment uses for this channel, with its own keys. Each test is
+        in the audit log; you can send 10 an hour.
+      </p>
+      {result && (
+        <div style={{ marginBottom: 'var(--space-3)' }}>
+          <Banner variant={result.success ? 'success' : 'error'} title={result.success ? 'Sent' : 'Not sent'}>
+            {result.success
+              ? `${result.provider} accepted the message for ${result.destination}${result.message_id ? ` (id ${result.message_id})` : ''}.`
+              : result.error}
+          </Banner>
+        </div>
+      )}
+      {error && (
+        <div style={{ marginBottom: 'var(--space-3)' }}>
+          <Banner variant="error" title="Problem">
+            {error}
+          </Banner>
+        </div>
+      )}
+      <Field
+        label={DESTINATION[kind].label}
+        name={`${kind}_test_destination`}
+        type={kind === 'email' ? 'email' : 'tel'}
+        value={destination}
+        onChange={(e) => setDestination(e.target.value)}
+        helper={DESTINATION[kind].helper}
+      />
+    </Modal>
+  )
+}
+
+function SendingProviders(): JSX.Element | null {
+  const providers = useOpsProviders()
+  if (!providers.data) return null
+  return (
+    <Banner variant="info" title="What actually sends">
+      Messages go out through{' '}
+      {providers.data
+        .map((p) => `${p.provider} for ${p.channel === 'sms' ? 'SMS' : p.channel === 'whatsapp' ? 'WhatsApp' : 'email'}${p.configured ? '' : ' (not configured)'}`)
+        .join(', ')}
+      , with keys set in the deployment&apos;s environment. The keys below are stored for a later release and are not
+      used to send yet. &ldquo;Send test&rdquo; uses the providers that send.
+    </Banner>
   )
 }
 
@@ -328,6 +434,7 @@ function ProviderSettings(): JSX.Element {
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
+      <SendingProviders />
       {PROVIDERS.map((spec) => (
         <ProviderCard key={spec.kind} spec={spec} initial={(configs[spec.kind] ?? {}) as Record<string, unknown>} />
       ))}
