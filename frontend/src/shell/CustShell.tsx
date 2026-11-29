@@ -37,8 +37,11 @@ export function CustShell({ topnav, footer, children }: CustShellProps): JSX.Ele
     <ShellDrawerProvider value={drawer}>
       {inRouter && <ScrollReset targetRef={mainRef} />}
       <div className={styles.shell}>
+        <a href="#main-content" className={styles.skipLink}>
+          Skip to main content
+        </a>
         {topnav}
-        <main ref={mainRef} className={styles.main} onClickCapture={drawer.open ? drawer.close : undefined}>
+        <main id="main-content" tabIndex={-1} ref={mainRef} className={styles.main} onClickCapture={drawer.open ? drawer.close : undefined}>
           <div className={styles.inner}>{children}</div>
           {footer && <footer className={styles.footer}>{footer}</footer>}
         </main>

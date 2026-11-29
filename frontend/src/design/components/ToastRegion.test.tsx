@@ -43,6 +43,18 @@ describe('toasts (FD-21)', () => {
     expect(screen.queryByText('Toast 2')).toBeNull()
   })
 
+  it('keeps error toasts visible until manually dismissed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    act(() => {
+      toast.error('Could not save changes', 'Check your connection and try again.')
+    })
+    act(() => vi.advanceTimersByTime(TOAST_DURATION_MS * 3))
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save changes')
+    vi.useRealTimers()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Could not save changes')).toBeNull()
+  })
+
   it('renders nothing extra when there is nothing to say', () => {
     render(<div data-testid="page" />)
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()

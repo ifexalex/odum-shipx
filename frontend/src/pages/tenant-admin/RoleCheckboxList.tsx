@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import type { TenantUserRole } from '../../api/tenantManagement'
-import { Check, CellRadio } from '../../design/components'
+import { Check, CellRadio, Pressable } from '../../design/components'
 
 export interface RoleCheckboxListProps {
   /** Assignable roles, in display order. */
@@ -40,9 +40,16 @@ export function RoleCheckboxList({ options, selected, primary, onChange, roleLab
         return (
           <div key={role} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
             <Check label={roleLabel(role)} checked={checked} onChange={(next) => toggleRole(role, next)} />
-            <span style={{ flex: 1, fontSize: 'var(--text-md)', cursor: 'pointer' }} onClick={() => toggleRole(role, !checked)}>
+            <Pressable
+              onClick={() => toggleRole(role, !checked)}
+              style={{
+                flex: 1,
+                fontSize: 'var(--text-md)',
+                textAlign: 'left',
+              }}
+            >
               {roleLabel(role)}
-            </span>
+            </Pressable>
             {checked && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', cursor: 'pointer' }}>
                 <CellRadio label={`Primary role: ${roleLabel(role)}`} name="primary-role" checked={primary === role} onChange={() => onChange(selected, role)} />

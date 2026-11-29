@@ -285,7 +285,7 @@ export function PackingListList(): JSX.Element {
               />
             )}
             {error && (
-              <Banner variant="error" title="Something went wrong">
+              <Banner variant="error" title="Couldn't update packing list">
                 {error}
               </Banner>
             )}

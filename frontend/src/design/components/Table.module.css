@@ -135,6 +135,12 @@
   animation: pulse 1.4s ease-in-out infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skeletonBar {
+    animation: none;
+  }
+}
+
 @keyframes pulse {
   0%,
   100% {

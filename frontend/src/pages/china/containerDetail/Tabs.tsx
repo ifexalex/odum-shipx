@@ -57,7 +57,7 @@ export function PackingListsTab({
 
   const sortedPackingLists = useMemo(() => {
     if (!plSortDirection) return filteredPackingLists
-    const sorted = [...filteredPackingLists].sort((a, b) =>
+    const sorted = filteredPackingLists.toSorted((a, b) =>
       (a.reference ?? '').localeCompare(b.reference ?? ''),
     )
     return plSortDirection === 'asc' ? sorted : sorted.reverse()
@@ -300,7 +300,7 @@ export function TrackingTab({
           { title: 'Updated by' },
           { title: 'Notes' },
         ]}
-        rows={[...events].reverse().map((event) => ({
+        rows={events.toReversed().map((event) => ({
           cells: [
             <Mono key="ts">
               {formatDate(event.created_at, 'short')} {formatTime(event.created_at)}

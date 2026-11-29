@@ -52,7 +52,23 @@ function resolve(preference: ColorSchemePreference): ResolvedColorScheme {
 
 function apply(resolved: ResolvedColorScheme): void {
   try {
-    document.documentElement.dataset.theme = resolved
+    const root = document.documentElement
+    const switching = root.dataset.theme !== undefined && root.dataset.theme !== resolved
+    if (switching) {
+      root.setAttribute('data-theme-switching', '')
+      void getComputedStyle(root).opacity
+    }
+    root.dataset.theme = resolved
+    const meta = document.querySelector('meta[name="theme-color"]')
+    const pageBg = getComputedStyle(root).getPropertyValue('--color-page').trim()
+    if (meta && pageBg) meta.setAttribute('content', pageBg)
+    if (switching) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => root.removeAttribute('data-theme-switching'))
+      } else {
+        root.removeAttribute('data-theme-switching')
+      }
+    }
   } catch {
     // SSR / no document — nothing to apply.
   }

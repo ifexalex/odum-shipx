@@ -97,6 +97,7 @@ export function GlobalSearch({ audience, placeholder }: GlobalSearchProps): JSX.
       const step = event.key === 'ArrowDown' ? 1 : -1
       setActive((current) => (current + step + results.length) % results.length)
     } else if (event.key === 'Enter') {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return
       // Results arrive best match first, so Enter with nothing highlighted opens the top one.
       const target = results[active >= 0 ? active : 0]
       if (showList && target) {

@@ -147,7 +147,7 @@ export function ForgotPasswordScreen(): JSX.Element {
 
       {error && (
         <div style={{ marginBottom: 'var(--space-5)' }}>
-          <Banner variant="error" title="Something went wrong">{error}</Banner>
+          <Banner variant="error" title="Couldn't send reset code">{error}</Banner>
         </div>
       )}
 

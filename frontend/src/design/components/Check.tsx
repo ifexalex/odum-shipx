@@ -39,8 +39,8 @@ export function Check({ label, checked = false, partial = false, disabled = fals
         .filter(Boolean)
         .join(' ')}
     >
-      {checked && <Icon name="check" size={10} color="#fff" stroke={3} />}
-      {!checked && partial && <Icon name="minus" size={10} color="#fff" stroke={3} />}
+      {checked && <Icon name="check" size={10} color="var(--color-on-brand)" stroke={3} />}
+      {!checked && partial && <Icon name="minus" size={10} color="var(--color-on-brand)" stroke={3} />}
     </span>
   )
 }

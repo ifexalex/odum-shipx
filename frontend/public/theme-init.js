@@ -10,7 +10,10 @@
       (pref === 'system' &&
         window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches)
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    var resolved = dark ? 'dark' : 'light'
+    document.documentElement.dataset.theme = resolved
+    var meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', dark ? '#0f1310' : '#f3f4f6')
   } catch (e) {
     document.documentElement.dataset.theme = 'light'
   }

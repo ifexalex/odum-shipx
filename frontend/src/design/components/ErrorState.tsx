@@ -24,7 +24,7 @@ export function ErrorState({ title, error, message: fallback, onRetry, compact }
   const message =
     error instanceof ApiError
       ? error.message
-      : (fallback ?? "Something went wrong while loading. Check your connection and try again.")
+      : (fallback ?? 'Unable to load this content. Check your connection and try again.')
   const reference = error instanceof ApiError ? error.requestId : null
   return (
     <div className={[styles.root, compact ? styles.compact : ''].join(' ')} role="alert">

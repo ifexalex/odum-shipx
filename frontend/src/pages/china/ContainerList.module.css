@@ -42,6 +42,7 @@
 .filtersPanelScroll {
   max-height: 216px;
   overflow-y: auto;
+overscroll-behavior: contain;
 }
 
 .filtersPanelLabel {

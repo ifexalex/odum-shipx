@@ -77,7 +77,7 @@ function EditForm({
 
 function mutationError(err: unknown): string | null {
   if (!err) return null
-  return err instanceof ApiError ? err.message : 'Something went wrong. Please try again.'
+  return err instanceof ApiError ? err.message : 'Unable to complete this action. Check your connection and try again.'
 }
 
 // tenant_admin: one row per staff-submitted customer request awaiting review.

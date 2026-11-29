@@ -1,4 +1,5 @@
 .check {
+  position: relative;
   width: 16px;
   height: 16px;
   border-radius: var(--radius-sm);
@@ -8,14 +9,29 @@
   justify-content: center;
   vertical-align: middle;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   background: var(--color-surface);
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
 }
-.check:hover:not(.disabled) {
-  border-color: var(--color-primary);
+/* WCAG 2.5.8: extend the 16px visual box to at least a 24x24px hit area (44x44px on coarse touch pointers). */
+.check::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+@media (pointer: coarse) {
+  .check::before {
+    inset: -14px;
+  }
+}
+@media (hover: hover) {
+  .check:hover:not(.disabled) {
+    border-color: var(--color-primary);
+  }
 }
 
 .check:focus-visible {

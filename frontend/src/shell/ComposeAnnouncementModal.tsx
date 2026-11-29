@@ -63,7 +63,7 @@ export function ComposeAnnouncementModal({ open, onClose }: ComposeAnnouncementM
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
         {send.isError && (
           <Banner variant="error" title="Couldn't send announcement">
-            {send.error instanceof Error ? send.error.message : 'Something went wrong.'}
+            {send.error instanceof Error ? send.error.message : 'Check your connection and try again.'}
           </Banner>
         )}
         <Field
