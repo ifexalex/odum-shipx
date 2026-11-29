@@ -15,7 +15,7 @@ VPC (10.0.0.0/16)
 ├── Private Subnets (2 AZs for Aurora + Lambda)
 │   ├── 10.0.1.0/24 (eu-west-1a)
 │   └── 10.0.2.0/24 (eu-west-1b)
-├── Public Subnets (for NAT if needed later)
+├── Public Subnets (NAT gateway in the first; ADR-011)
 │   ├── 10.0.101.0/24 (eu-west-1a)
 │   └── 10.0.102.0/24 (eu-west-1b)
 ├── VPC Endpoints (S3, SQS, EventBridge, SES, Secrets Manager)
@@ -26,8 +26,8 @@ VPC (10.0.0.0/16)
 ```
 
 **Key decisions:**
-- No NAT Gateway in v1 (notification Lambdas run outside VPC)
-- VPC Endpoints for AWS services to avoid NAT costs
+- ~~No NAT Gateway in v1 (notification Lambdas run outside VPC)~~ One NAT gateway since 2026-11-29 (ADR-011): VPC Lambdas, the notification consumers included, reach Paystack, Bybit, Africa's Talking, Meta and CloudWatch through it
+- VPC Endpoints for AWS services, so AWS traffic does not pay NAT data charges
 - Aurora Serverless v2: min 0.5 ACU, max 4 ACU, auto-pause after 10 min
 - RDS Proxy for connection pooling (Lambda connections would otherwise exhaust Aurora limits)
 
@@ -38,10 +38,11 @@ VPC (10.0.0.0/16)
 **Resources to create:**
 - `aws_vpc` — 10.0.0.0/16, enable_dns_hostnames = true
 - `aws_subnet` (private × 2 AZs) — for Aurora + VPC-attached Lambdas
-- `aws_subnet` (public × 2 AZs) — for future NAT or ALB
+- `aws_subnet` (public × 2 AZs) — the NAT gateway sits in the first
 - `aws_internet_gateway` — for public subnets
 - `aws_route_table` (public) — routes to IGW
-- `aws_route_table` (private) — local only (no NAT in v1)
+- `aws_eip` "nat" + `aws_nat_gateway` "main" — one gateway in `public[0]` (single-AZ for outbound calls only; ADR-011)
+- `aws_route_table` (private) — `0.0.0.0/0` → NAT gateway (was local only until 2026-11-29)
 - `aws_db_subnet_group` — for Aurora (private subnets)
 - VPC Endpoints:
   - `aws_vpc_endpoint` (gateway) for S3

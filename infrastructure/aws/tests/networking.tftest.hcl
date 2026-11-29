@@ -64,7 +64,26 @@ run "creates_vpc_endpoints" {
   }
 
   assert {
-    condition     = length(aws_vpc_endpoint.interface) == 5
-    error_message = "Expected 5 interface endpoints: sqs, events, email-smtp, secretsmanager, logs"
+    condition     = length(aws_vpc_endpoint.interface) == 7
+    error_message = "Expected 7 interface endpoints: sqs, events, email-smtp, secretsmanager, logs, cognito-idp, kms"
+  }
+}
+
+run "private_subnets_leave_through_the_nat_gateway" {
+  # apply against the mock provider: the IDs compared here are only known after apply.
+  command = apply
+
+  module {
+    source = "./modules/networking"
+  }
+
+  assert {
+    condition     = aws_nat_gateway.main.subnet_id == aws_subnet.public[0].id
+    error_message = "The NAT gateway must sit in a public subnet"
+  }
+
+  assert {
+    condition     = one([for r in aws_route_table.private.route : r if r.cidr_block == "0.0.0.0/0"]) != null
+    error_message = "The private route table must send 0.0.0.0/0 to the NAT gateway"
   }
 }

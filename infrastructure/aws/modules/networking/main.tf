@@ -77,11 +77,44 @@ resource "aws_route_table_association" "public" {
 }
 
 # ---------------------------------------------------------------------------
-# Private Route Table (local-only; no NAT in v1)
+# NAT Gateway — outbound internet for VPC Lambdas (runbook open decision 1, option a, 2026-11-29)
+# ---------------------------------------------------------------------------
+# VPC Lambdas need the public internet for Paystack, Bybit, Africa's Talking, Meta and CloudWatch metrics; the
+# notification consumers also need Aurora for notification_log and metering, so they live in the VPC and leave
+# through this gateway. One gateway, in the first public subnet: about USD 32 a month plus USD 0.045 per GB. If that
+# AZ fails, outbound calls fail until it recovers (inbound API traffic and the database are unaffected); add one per
+# AZ when that is worth the cost.
+
+resource "aws_eip" "nat" {
+  domain = "vpc"
+
+  tags = {
+    Name = "${local.name_prefix}-eip-nat"
+  }
+}
+
+resource "aws_nat_gateway" "main" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public[0].id
+
+  tags = {
+    Name = "${local.name_prefix}-nat"
+  }
+
+  depends_on = [aws_internet_gateway.main]
+}
+
+# ---------------------------------------------------------------------------
+# Private Route Table — local traffic, gateway endpoints, and the NAT gateway for everything else
 # ---------------------------------------------------------------------------
 
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
+
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.main.id
+  }
 
   tags = {
     Name = "${local.name_prefix}-rt-private"

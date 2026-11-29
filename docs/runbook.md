@@ -918,18 +918,17 @@ All fixes are covered by tests except the AWS-side behaviour (findings 2–7), w
 
 ### Open infrastructure decisions (not changed — need an owner)
 
-1. **Outbound internet egress from the VPC.** The VPC has no NAT ("no NAT in v1", `modules/networking`); only S3
-   (gateway) and SQS, EventBridge, SES-SMTP, Secrets Manager, Logs, Cognito-IDP, KMS (interface) endpoints exist.
-   VPC-attached Lambdas therefore cannot reach: **Paystack** (`payment_release` initialize/verify,
-   `tenant_management` test-connection — online payment would fail), **Bybit** (`billing` FX rate — degrades to the
-   persisted fallback), and, if the notification consumers were moved into the VPC, **Africa's Talking** and
-   **Meta**. Options: (a) one NAT Gateway (~$32/month + data) and move the consumers into the VPC — restores
-   `notification_log` + metering writes; (b) keep consumers outside the VPC and decouple their DB writes through a
-   queue consumed by a VPC Lambda; (c) a small non-VPC egress-proxy Lambda for Paystack/Bybit. Recommendation: (a)
-   — a single dependency-free fix, and Paystack cannot be done any other cheap way.
-2. **Notification consumers and the database.** Until (1) is decided, `notif-sms|whatsapp|email` still send but their
-   `notification_log`/metering writes fail after 5s each; with `batch_size = 10` and a 60s timeout, a slow batch can be
-   redelivered (duplicate sends). Interim mitigation **applied**: `batch_size = 1` on the three notification event-source mappings (raise back to 10 once the consumers have DB access).
+1. ~~**Outbound internet egress from the VPC.**~~ **Decided 2026-11-29: option (a)**, see
+   [ADR-011](adr/011-nat-gateway-for-vpc-egress.md). One NAT gateway in the first public subnet; the private route table
+   sends `0.0.0.0/0` to it. Paystack, Bybit and CloudWatch are reachable from VPC Lambdas. **Not yet through
+   `terraform plan`/`apply`**: on the first apply, check the three `notif-*` functions show a VPC config and that a test
+   SMS writes a `notification_log` row. If outbound calls fail while the API works, check the NAT gateway's state and the
+   AZ of `public[0]` first.
+2. ~~**Notification consumers and the database.**~~ **Fixed with (1).** The consumers run in the VPC and write
+   `notification_log` and metering. `batch_size` stays 1 on purpose. Separately, the SQS mappings had no
+   `ReportBatchItemFailures`, so a message a handler reported as failed was deleted with its batch, never retried and
+   never sent to the DLQ; now set on the notification and metering mappings. After deploy, a failing send retries
+   `max_receive_count` (3) times and then lands in `<project>-<channel>-dlq-<env>`.
 3. **Custom Lambda authorizer not adopted.** `services/authorizer/handler.py` (Cognito JWT *and* ShipX impersonation
    tokens) is documented but not wired; API Gateway still uses the native JWT authorizer, which rejects HS256
    impersonation tokens, so platform-admin impersonation cannot work in AWS. Requires the checklist at the top of
