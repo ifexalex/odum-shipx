@@ -51,6 +51,7 @@ import {
   customerKeys,
   customerNotifKeys,
   disputeKeys,
+  maintenanceKeys,
   manifestKeys,
   missingItemKeys,
   notifLogKeys,
@@ -218,6 +219,13 @@ const RULES: Rule[] = [
   },
   // Asking for a job run opens an approval, or (sole admin) queues the run (platform audit Phase 3a).
   { test: /^\/v1\/platform\/ops(\/|$)/, roots: [platformOpsKeys.all, platformApprovalKeys.all, platformAuditKeys.all] },
+  // Scheduling a window opens an approval; cancelling or ending one, or an announcement, changes what tenants see.
+  {
+    test: /^\/v1\/platform\/(maintenance-windows|announcements)(\/|$)/,
+    roots: [platformOpsKeys.all, platformApprovalKeys.all, platformAuditKeys.all, maintenanceKeys.all],
+  },
+  // A tenant admin read a notice from ShipX.
+  { test: /^\/v1\/tenant\/platform-notices(\/|$)/, roots: [maintenanceKeys.all] },
   { test: /^\/v1\/platform\/admins(\/|$)/, roots: [platformAdminKeys.all, platformMeKeys.all, platformAuditKeys.all] },
   // Re-authenticating writes an audit row and changes nothing on screen.
   { test: /^\/v1\/platform\/auth\/step-up$/, roots: [platformAuditKeys.all] },

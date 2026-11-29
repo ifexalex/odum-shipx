@@ -98,6 +98,8 @@ export const PLATFORM_AREAS: NavLinkGroup[] = [
       { icon: 'monitor', label: 'System status', path: '/platform/operations' },
       { icon: 'clock', label: 'Scheduled jobs', path: '/platform/operations/jobs' },
       { icon: 'chart', label: 'Delivery', path: '/platform/operations/delivery' },
+      { icon: 'pause', label: 'Maintenance', path: '/platform/operations/maintenance' },
+      { icon: 'flag', label: 'Announcements', path: '/platform/operations/announcements' },
     ],
   },
   { group: 'Support', items: [] },

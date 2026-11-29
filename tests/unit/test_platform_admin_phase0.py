@@ -64,23 +64,24 @@ class TestMaintenanceModeCode:
     def test_the_check_raises_it_when_maintenance_is_on(self):
         cache = MagicMock()
         cache.get.return_value = None
+        state = [{"switch": True, "current": None, "upcoming": None, "now": None}]
         with (
-            patch("shared.auth._maintenance_cache", cache),
-            patch("shared.db.execute_with_tenant", return_value=[{"value": True}]),
+            patch("shared.maintenance._cache", cache),
+            patch("shared.db.execute_with_tenant", return_value=state),
         ):
             with pytest.raises(MaintenanceModeError):
                 real_check_maintenance_mode()
 
-    def test_a_cached_flag_raises_it_too(self):
+    def test_a_cached_state_raises_it_too(self):
         cache = MagicMock()
-        cache.get.return_value = "1"
-        with patch("shared.auth._maintenance_cache", cache), pytest.raises(MaintenanceModeError):
+        cache.get.return_value = '{"current": {"mode": "full", "message": null, "ends_at": null}, "upcoming": null}'
+        with patch("shared.maintenance._cache", cache), pytest.raises(MaintenanceModeError):
             real_check_maintenance_mode()
 
     def test_nothing_is_raised_when_maintenance_is_off(self):
         cache = MagicMock()
-        cache.get.return_value = "0"
-        with patch("shared.auth._maintenance_cache", cache):
+        cache.get.return_value = '{"current": null, "upcoming": null}'
+        with patch("shared.maintenance._cache", cache):
             real_check_maintenance_mode()
 
 

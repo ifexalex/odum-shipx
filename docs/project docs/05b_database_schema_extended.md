@@ -58,6 +58,14 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 11. **`notification_delivery_daily`** (migration 085, platform audit Phase 3a) — Notification counts per tenant, UTC day, `channel` (`sms|email|whatsapp`), `provider` (`''` when none), `status` (as `notification_log`) and `reason` (`''` except for `failed`/`suppressed`; the provider's words with phone numbers and emails replaced, ≤ 160): `count INTEGER ≥ 0`, `computed_at`. PK `(tenant_id, metric_date, channel, provider, status, reason)`; index `(metric_date)`. Filled hourly by `services/scheduled/delivery_metrics.py` from `notification_log`, read in each tenant's own scope; a refresh replaces the tenant-day. Cascades with the tenant. Read by the platform Delivery view (`GET /v1/platform/ops/notifications`) instead of `notification_log`, whose rows hold message bodies and names.
 
+12. **`maintenance_window`** (migration 086, platform audit Phase 3b) — `starts_at`, `ends_at` (check `ends_at > starts_at`), `mode` (`full|read_only`, default `read_only`), `message` (1–500), `status` (`scheduled|cancelled`), `notice_hours` (0–168, default 24), `notice_sent_at`, `created_by` / `ended_by` (FK `platform_user`), `created_at`, `ended_early_at`, `cancelled_at`. Exclusion constraint `maintenance_window_no_overlap`: no two `scheduled` rows' `tstzrange(starts_at, ends_at)` overlap. Index `(ends_at) WHERE status = 'scheduled'`. In force while `starts_at <= now < ends_at` (`shared/maintenance.py`); ending early sets `ends_at` to now.
+
+13. **`platform_announcement`** (migration 086) — `title` (1–120), `body` (1–2000), `severity` (`info|warning|critical`), `audience` (`all|plans|tenants`) with `plans TEXT[]` / `tenant_ids UUID[]` (a check requires the list the audience names), `send_email`, `starts_at` (default now), `expires_at` (after `starts_at`), `status` (`published|withdrawn`), `maintenance_window_id` (FK, set for a window's notice), `emailed_at`, `emailed_count`, `created_by`, `created_at`, `withdrawn_at`. Index `(starts_at DESC) WHERE status = 'published'`.
+
+14. **`platform_announcement_read`** (migration 086) — `(announcement_id, user_id)` PK, `tenant_id`, `read_at`; cascades with the announcement, the tenant and the user. Not tenant data (`shared/tenant_data.NOT_TENANT_DATA`).
+
+**Migration 086** also adds `maintenance_window` to `platform_approval.action`'s allowed values.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

@@ -380,3 +380,8 @@ Both are `ENABLE` + `FORCE ROW LEVEL SECURITY` with the `platform_only` policy (
 ## `notification_delivery_daily` and `job_run` (migration 085, 2026-11-29)
 
 `notification_delivery_daily`: `platform_only` policy, `FORCE`d; `logistics_app` has full DML (a refresh upserts and deletes). The counts are read from `notification_log` in each tenant's own scope and written in the `PLATFORM` scope, so the platform never reads message rows; a tenant scope reads nothing from the new table (`tests/db/test_operations.py`). Index `(metric_date)` serves the Delivery view's window. `job_run` keeps its `platform_only` policy; the new partial index `idx_job_run_open (job) WHERE status IN ('queued','running')` serves the "already running" check.
+
+## Maintenance windows and announcements (migration 086, 2026-11-29)
+
+`maintenance_window` and `platform_announcement`: `platform_only`, `FORCE`d; `logistics_app` gets `SELECT, INSERT, UPDATE` (no `DELETE`: windows are cancelled and announcements withdrawn, never removed). A tenant reads its notices through the platform scope, filtered in SQL to its own tenant id and plan, so the targeting of other tenants never reaches it. `platform_announcement_read`: `tenant_or_platform` for reads; **writes only in the tenant's own scope** (`WITH CHECK tenant_id = current tenant`), so neither another tenant nor the platform can record a read for someone (`tests/db/test_maintenance_announcements.py`); `logistics_app` gets `SELECT, INSERT`. The exclusion constraint on `maintenance_window` uses the built-in range GiST operator class (no extension).
+

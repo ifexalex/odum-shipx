@@ -184,3 +184,8 @@ After consolidating usage records, the hourly job calls `tenant_metrics.refresh_
 - **Delivery counts.** After the tenant metrics and health scores, the hourly job refreshes yesterday and today in `notification_delivery_daily` for every active or suspended tenant (`services/scheduled/delivery_metrics.py`): counts by channel, provider, status and redacted reason, read from `notification_log` in the tenant's own scope. The result adds `delivery_days` and `delivery_errors`.
 - [x] Every job in `shared/job_catalog.py` is scheduled on AWS and Azure and deployed (checked by a unit test)
 - [x] A queued manual run is claimed by its job (`tests/db/test_operations.py`)
+
+### Maintenance notices and announcement emails, in `platform_approvals` (platform audit Phase 3b, 2026-11-29)
+
+After approvals and suspensions, the 15-minute job runs `maintenance_windows.send_due_notices` (posts each window's advance notice as an announcement once, claiming `notice_sent_at`) and then `announcements.send_due_emails` (emails each live `send_email` announcement once to every targeted tenant admin, claiming `emailed_at`), so a notice posted in a run is emailed in the same run. A failing step is logged and counted and the others still run; the result adds `notices_sent`, `notices_failed`, `announcements_emailed`, `announcement_emails`, `announcement_email_failures`. Windows themselves start and end by their times (`shared/maintenance.py`), not by this job.
+

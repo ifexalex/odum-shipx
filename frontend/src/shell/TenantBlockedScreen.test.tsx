@@ -9,7 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearTenantBlocked, getTenantBlocked, reportTenantBlocked } from '../auth/tenantGate'
 import { SessionContext, type SessionContextValue } from '../auth/SessionContext'
 import type { Session } from '../auth/types'
+import { maintenanceApi } from '../api/maintenance'
+import { withQuery } from '../test/queryWrapper'
 import { TenantBlockedGate } from './TenantBlockedScreen'
+
+vi.mock('../api/maintenance', () => ({ maintenanceApi: { status: vi.fn() } }))
+const FULL = { mode: 'full' as const, message: 'Database upgrade.', starts_at: null, ends_at: '2026-11-29T14:00:00Z' }
 
 function makeCtx(logout = vi.fn()): SessionContextValue {
   const session: Session = {
@@ -38,11 +43,13 @@ function makeCtx(logout = vi.fn()): SessionContextValue {
 
 function renderGate(logout = vi.fn()) {
   return render(
-    <SessionContext.Provider value={makeCtx(logout)}>
-      <TenantBlockedGate>
-        <div>Routed page content</div>
-      </TenantBlockedGate>
-    </SessionContext.Provider>,
+    withQuery(
+      <SessionContext.Provider value={makeCtx(logout)}>
+        <TenantBlockedGate>
+          <div>Routed page content</div>
+        </TenantBlockedGate>
+      </SessionContext.Provider>,
+    ),
   )
 }
 
@@ -65,7 +72,10 @@ describe('tenantGate store', () => {
 })
 
 describe('TenantBlockedGate', () => {
-  beforeEach(() => clearTenantBlocked())
+  beforeEach(() => {
+    clearTenantBlocked()
+    vi.mocked(maintenanceApi.status).mockResolvedValue({ current: FULL, upcoming: null })
+  })
   afterEach(() => clearTenantBlocked())
 
   it('renders children while the tenant is healthy', () => {
@@ -93,6 +103,20 @@ describe('TenantBlockedGate', () => {
     expect(screen.getByText('HTTP 503 · MAINTENANCE_MODE')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(screen.queryByText('Routed page content')).toBeNull()
+  })
+
+  it('shows the window\'s message while it lasts (Phase 3b)', async () => {
+    renderGate()
+    act(() => reportTenantBlocked('MAINTENANCE_MODE'))
+    expect(await screen.findByText(/Database upgrade\. Expected back by/)).toBeInTheDocument()
+  })
+
+  it('lets the app back in by itself once maintenance has ended (Phase 3b)', async () => {
+    vi.mocked(maintenanceApi.status).mockResolvedValue({ current: null, upcoming: null })
+    renderGate()
+    act(() => reportTenantBlocked('MAINTENANCE_MODE'))
+    expect(await screen.findByText('Routed page content')).toBeInTheDocument()
+    expect(getTenantBlocked()).toBeNull()
   })
 
   it('shows the suspended variant with its own copy and code', () => {

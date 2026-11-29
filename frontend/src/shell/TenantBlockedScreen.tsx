@@ -7,10 +7,12 @@
  * backend fails every request identically in this state (shared/auth.py,
  * fail-closed), so per-page error banners would just repeat on every screen.
  */
-import type { JSX } from 'react'
+import { useEffect, type JSX } from 'react'
 import { useSession } from '../auth/useSession'
 import { clearTenantBlocked, useTenantBlocked, type TenantBlockedKind } from '../auth/tenantGate'
 import { Button, Icon, KolaMark } from '../design/components'
+import { useMaintenanceStatus } from '../hooks/useMaintenance'
+import { formatDateTime } from '../lib/format'
 import styles from './TenantBlockedScreen.module.css'
 
 const COPY: Record<TenantBlockedKind, { title: string; body: string; hint: string; code: string }> = {
@@ -34,6 +36,26 @@ const COPY: Record<TenantBlockedKind, { title: string; body: string; hint: strin
   },
 }
 
+/**
+ * While the app is stopped for maintenance, re-read the public status every 30 seconds: when the window ends (or the
+ * switch is turned off) the screen clears by itself, without a sign-out (platform audit Phase 3b). Shows the window's
+ * message and end when there is one.
+ */
+function MaintenanceRecovery(): JSX.Element | null {
+  const { data } = useMaintenanceStatus({ blocked: true })
+  const current = data?.current
+  useEffect(() => {
+    if (data && (!current || current.mode !== 'full')) clearTenantBlocked()
+  }, [data, current])
+  if (!current) return null
+  return (
+    <p className={styles.hint}>
+      {current.message}
+      {current.ends_at ? ` Expected back by ${formatDateTime(current.ends_at)}.` : ''}
+    </p>
+  )
+}
+
 export function TenantBlockedScreen({ kind }: { kind: TenantBlockedKind }): JSX.Element {
   const { session, logout, exitImpersonation } = useSession()
   const copy = COPY[kind]
@@ -55,6 +77,7 @@ export function TenantBlockedScreen({ kind }: { kind: TenantBlockedKind }): JSX.
         <h1 className={styles.title}>{copy.title}</h1>
         <p className={styles.body}>{copy.body}</p>
         <p className={styles.hint}>{copy.hint}</p>
+        {kind === 'maintenance' && <MaintenanceRecovery />}
         <div className={styles.actions}>
           {isImpersonating ? (
             <Button variant="primary" size="lg" icon="logout" onClick={exitImpersonation}>

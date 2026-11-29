@@ -41,10 +41,12 @@ from shared.validation import parse_validated
 
 from . import (
     admin_recovery,
+    announcements,
     approvals,
     branding_logo,
     gateway_test,
     impersonation,
+    maintenance_windows,
     operations,
     overview,
     platform,
@@ -62,6 +64,7 @@ from .models import (
     ApprovalListQuery,
     CreateCustomerNoteRequest,
     CreateOnboardingRequest,
+    CreatePlatformAnnouncementRequest,
     CreateScheduledReportRequest,
     CreateTenantContactRequest,
     CreateTenantNoteRequest,
@@ -80,6 +83,7 @@ from .models import (
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
     PlanUpgradeRequest,
+    ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
     StepUpRequest,
@@ -136,6 +140,9 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     public_parts = path.strip("/").split("/")
     if method == "GET" and path.strip("/") == "v1/health":
         return _health_response(request_id)
+    # Maintenance status — public, so the sign-in page and a blocked app can show it (platform audit Phase 3b).
+    if method == "GET" and path.strip("/") == "v1/status/maintenance":
+        return _maintenance_status_response(event, request_id)
     # Company (shipping-company) onboarding lead — public, NOT customer sign-up:
     # creates no account/tenant, just records a lead for a platform admin to provision.
     if method == "POST" and path == "/v1/onboarding-requests":
@@ -622,6 +629,10 @@ def _platform_routes(
             data = service.update_plan(tier, body, actor_id=ctx.user_id, ip_address=ip_address)
             return success(data, request_id=request_id)
 
+    # /v1/platform/maintenance-windows[/{id}/cancel|end] and /v1/platform/announcements[/{id}/withdraw] (Phase 3b)
+    if resource in ("maintenance-windows", "announcements"):
+        return _maintenance_and_announcement_routes(event, parts, method, ctx, request_id, ip_address)
+
     # /v1/platform/ops/* — Operations: status, scheduled jobs, notification delivery (platform audit Phase 3a)
     if resource == "ops":
         return _ops_routes(event, parts, method, ctx, request_id, ip_address)
@@ -995,9 +1006,75 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "plans": PlatformPermission.PLANS,
         "settings": PlatformPermission.SETTINGS,
         "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
+        "maintenance-windows": PlatformPermission.SETTINGS,  # Phase 3b
+        "announcements": PlatformPermission.SETTINGS,  # Phase 3b
         "impersonation": PlatformPermission.SUPPORT,
         "onboarding-requests": PlatformPermission.SUPPORT,
     }.get(resource, PlatformPermission.ADMINS)
+
+
+def _maintenance_and_announcement_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """Maintenance windows (schedule needs step-up and approval) and announcements to tenant admins (Phase 3b)."""
+    resource = parts[2]
+    item = parts[3] if len(parts) > 3 else None
+    verb = parts[4] if len(parts) > 4 else None
+    if item is not None:
+        try:
+            uuid.UUID(item)
+        except ValueError as exc:
+            raise ResourceNotFoundError(resource, item) from exc
+
+    if resource == "maintenance-windows":
+        if item is None and method == "GET":
+            return success(maintenance_windows.list_windows(), request_id=request_id)
+        if item is None and method == "POST":
+            body = parse_validated(ScheduleMaintenanceWindowRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = maintenance_windows.request_window(
+                ctx,
+                starts_at=body.starts_at,
+                ends_at=body.ends_at,
+                mode=body.mode,
+                message=body.message,
+                notice_hours=body.notice_hours,
+                confirm=body.confirm,
+                ip_address=ip_address,
+            )
+            return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
+        if item and verb == "cancel" and method == "POST" and len(parts) == 5:
+            return success(maintenance_windows.cancel_window(ctx, item, ip_address=ip_address), request_id=request_id)
+        if item and verb == "end" and method == "POST" and len(parts) == 5:
+            return success(maintenance_windows.end_window(ctx, item, ip_address=ip_address), request_id=request_id)
+
+    if resource == "announcements":
+        if item is None and method == "GET":
+            return success(announcements.list_announcements(), request_id=request_id)
+        if item is None and method == "POST":
+            body = parse_validated(CreatePlatformAnnouncementRequest, _parse_body(event))
+            created_row = announcements.create_announcement(ctx, body, ip_address=ip_address)
+            return created(created_row, location=f"/v1/platform/announcements/{created_row['id']}", request_id=request_id)
+        if item and verb == "withdraw" and method == "POST" and len(parts) == 5:
+            return success(announcements.withdraw_announcement(ctx, item, ip_address=ip_address), request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _maintenance_status_response(event: dict[str, Any], request_id: str) -> dict[str, Any]:
+    """``GET /v1/status/maintenance``: the window in force and the next one, for any caller (no tenant data)."""
+    from shared import maintenance
+
+    try:
+        rate_limit.hit_for_client(rate_limit.STATUS_IP, event)
+        return success(maintenance.public_status(), request_id=request_id)
+    except LogisticsBaseError as exc:
+        return error_response(exc, request_id=request_id)
 
 
 def _ops_routes(
@@ -1141,6 +1218,18 @@ def _tenant_admin_routes(
 ) -> dict[str, Any]:
     tenant_id = ctx.tenant_id
     resource = parts[2] if len(parts) > 2 else ""
+
+    # GET /v1/tenant/platform-notices, POST /v1/tenant/platform-notices/{id}/read — notices from ShipX to the tenant's
+    # admins (platform audit Phase 3b, C-22). Tenant admins only (the blanket check above).
+    if resource == "platform-notices":
+        if len(parts) == 3 and method == "GET":
+            return success(announcements.notices_for_tenant(ctx), request_id=request_id)
+        if len(parts) == 5 and parts[4] == "read" and method == "POST":
+            try:
+                uuid.UUID(parts[3])
+            except ValueError as exc:
+                raise ResourceNotFoundError("announcement", parts[3]) from exc
+            return success(announcements.mark_read(ctx, parts[3]), request_id=request_id)
 
     # GET /v1/tenant/reports
     if resource == "reports" and method == "GET":

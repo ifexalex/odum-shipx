@@ -216,19 +216,37 @@ class ServiceUnavailableError(LogisticsBaseError):
 
 
 class MaintenanceModeError(ServiceUnavailableError):
-    """503 while a platform admin has ShipX in maintenance mode.
+    """503 while ShipX is stopped for maintenance: the emergency switch, or a ``full`` maintenance window.
 
     Its own code, ``MAINTENANCE_MODE``, lets the apps show a maintenance screen instead of telling every user to check
-    their connection, which is what a bare 503 shows (audit PA-01).
+    their connection, which is what a bare 503 shows (audit PA-01). ``maintenance`` carries the window's message and
+    end (both None for the switch), serialised by ``shared.responses.error_response``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, message: str | None = None, ends_at: str | None = None) -> None:
         LogisticsBaseError.__init__(
             self,
-            message="ShipX is undergoing scheduled maintenance. Please try again shortly.",
+            message=message or "ShipX is undergoing scheduled maintenance. Please try again shortly.",
             error_code="MAINTENANCE_MODE",
             status_code=503,
         )
+        self.maintenance = {"mode": "full", "message": message, "ends_at": ends_at}
+
+
+class MaintenanceReadOnlyError(ServiceUnavailableError):
+    """503 for a change while a ``read_only`` maintenance window is in force (platform audit Phase 3b, decision D9).
+
+    Reads still work; the apps keep running and show the message beside the action that was refused.
+    """
+
+    def __init__(self, message: str | None = None, ends_at: str | None = None) -> None:
+        LogisticsBaseError.__init__(
+            self,
+            message=message or "ShipX is read-only during maintenance. You can view everything, but changes must wait.",
+            error_code="MAINTENANCE_READ_ONLY",
+            status_code=503,
+        )
+        self.maintenance = {"mode": "read_only", "message": message, "ends_at": ends_at}
 
 
 class PlatformAdminNotEnrolledError(LogisticsBaseError):
