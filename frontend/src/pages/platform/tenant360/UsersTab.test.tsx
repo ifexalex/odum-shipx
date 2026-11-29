@@ -29,7 +29,9 @@ vi.mock('../../../api/tenantManagement', async (importOriginal) => {
 
 const TENANT = { id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', slug: 'acme', company_name: 'Acme Logistics', status: 'active' as const }
 
-function user(id: string, name: string, roles: TenantUser['roles'], overrides: Partial<TenantUser> = {}): TenantUser {
+type Roles = [TenantUser['role'], ...TenantUser['role'][]]
+
+function user(id: string, name: string, roles: Roles, overrides: Partial<TenantUser> = {}): TenantUser {
   return {
     id,
     tenant_id: TENANT.id,
