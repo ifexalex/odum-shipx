@@ -368,3 +368,7 @@ Both are `ENABLE` + `FORCE ROW LEVEL SECURITY` with the `platform_only` policy (
 ## `tenant_metrics_daily` and `job_run` (migration 078, 2026-11-28)
 
 `tenant_metrics_daily` has the `tenant_or_platform` policy (the tenant's own rows, or every row in the `PLATFORM` scope); `job_run` has `platform_only`. Both are `FORCE`d. `logistics_app` has full DML on both: the metrics are upserted hourly and `job_run` is pruned after 180 days. Neither holds a name, email or phone number.
+
+## `tenant_health` (migration 083, 2026-11-28)
+
+`tenant_or_platform` policy, `FORCE`d, like `tenant_metrics_daily`; `logistics_app` has full DML (upserted hourly). Scores and factor labels only.

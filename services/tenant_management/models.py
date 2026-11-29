@@ -221,12 +221,43 @@ class ApprovalListQuery(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
+class TenantHealthBand(StrEnum):
+    healthy = "healthy"
+    watch = "watch"
+    at_risk = "at_risk"
+
+
+class TenantListSort(StrEnum):
+    """Columns the platform tenant list sorts by (platform audit Phase 2a)."""
+
+    created_at = "created_at"
+    company_name = "company_name"
+    health_score = "health_score"
+    last_activity_at = "last_activity_at"
+    deletion_scheduled_at = "deletion_scheduled_at"
+
+
+class MetricSeriesQuery(BaseModel):
+    """Query string of ``GET /v1/platform/metrics`` (platform audit Phase 2a)."""
+
+    metric: str = Field(min_length=1, max_length=64, pattern=r"^[a-z_]+$")
+    days: int = Field(default=90, ge=1, le=365)
+    tenant_id: str | None = Field(
+        default=None, pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+
+
 class TenantListQuery(BaseModel):
-    """Query string of ``GET /v1/platform/tenants`` (paging is parsed separately)."""
+    """Query string of ``GET /v1/platform/tenants`` and its CSV export (paging is parsed separately)."""
 
     status: TenantStatus | None = None
     tier: SubscriptionTier | None = None
     q: str | None = Field(default=None, max_length=200)
+    health: TenantHealthBand | None = None
+    # A factor that lowered the tenant's health score (shared/tenant_health.py), for the Overview's attention links.
+    factor: str | None = Field(default=None, pattern=r"^(inactivity|usage_drop|delivery_failures|limit_pressure)$")
+    sort: TenantListSort = TenantListSort.created_at
+    direction: str = Field(default="desc", pattern=r"^(asc|desc)$")
 
     @field_validator("q")
     @classmethod

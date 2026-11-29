@@ -167,6 +167,8 @@ Each scheduled `lambda_handler` is wrapped with `shared.job_runs.tracked_job("<j
 
 ### Daily tenant metrics, in `usage_aggregation` (Phase 1c)
 
+After the metrics, the same run scores every active or suspended tenant into `tenant_health` (`tenant_metrics.refresh_health`, platform audit Phase 2a): one query over the last 28 days of metrics, the limits for every tenant in two settings reads, then one upsert per tenant. The result gains `health_scored` and `health_errors`.
+
 After consolidating usage records, the hourly job calls `tenant_metrics.refresh_recent()`: it upserts yesterday's and today's `tenant_metrics_daily` rows for every active or suspended tenant, reading each tenant in its own RLS scope, then deletes `job_run` rows older than 180 days. The result gains `metric_rows`, `metric_errors` and `job_runs_pruned`. Days before the table existed: `python3 scripts/backfill_tenant_metrics.py --days 90` (1–730; idempotent).
 
 `services/scheduled/platform_approvals.py` calls `services.tenant_management.approvals.run_due()`: it runs each `scheduled` approval whose `execute_after` has passed (a sole admin's offboarding, 24 hours after the request, as the requester) and moves undecided `pending` requests past `expires_at` to `expired`. Returns `{executed, failed, expired}`; a failed action is recorded on its row and counted as `scheduled_job_step`. AWS: EventBridge `rate(15 minutes)` → Lambda `platform-approvals`; Azure: Container App Job `*/15 * * * *`. The 90-day cleanup also anonymises a deleted tenant's approvals now (payload, reason, secret and target cleared; open ones cancelled). Tests: `tests/unit/test_platform_admin_phase1.py::TestScheduledRun`.

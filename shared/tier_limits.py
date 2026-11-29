@@ -84,3 +84,34 @@ def get_all_plan_limits() -> dict[str, dict[str, Any]]:
             merged.update(_sanitize(plan_overrides.get(tier)))
         result[tier] = merged
     return result
+
+
+def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    """Effective limits for many tenants at once, keyed by tenant id: two settings reads, not two per tenant.
+
+    Args:
+        tenants: ``(tenant_id, tier)`` pairs.
+    """
+    plan_overrides = _read_setting(PLAN_LIMITS_SETTING_KEY)
+    tenant_overrides: dict[str, Any] = {}
+    try:
+        from shared.db import execute_with_tenant
+        from shared.tenant_context import PLATFORM_TENANT_ID
+
+        rows = execute_with_tenant(
+            PLATFORM_TENANT_ID,
+            "SELECT key, value FROM platform_settings WHERE key LIKE %s",
+            (f"{QUOTA_OVERRIDE_KEY_PREFIX}%",),
+        )
+        tenant_overrides = {str(r["key"])[len(QUOTA_OVERRIDE_KEY_PREFIX) :]: r["value"] for r in rows}
+    except Exception as exc:
+        logger.warning("tier_limits: could not read quota overrides: %s", exc)
+
+    result: dict[str, dict[str, Any]] = {}
+    for tenant_id, tier in tenants:
+        limits = dict(TIER_LIMITS.get(tier, TIER_LIMITS[DEFAULT_TIER]))
+        if isinstance(plan_overrides, dict):
+            limits.update(_sanitize(plan_overrides.get(tier)))
+        limits.update(_sanitize(tenant_overrides.get(tenant_id)))
+        result[tenant_id] = limits
+    return result

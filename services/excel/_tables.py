@@ -19,11 +19,14 @@ import openpyxl
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
+from shared.csv_safety import FORMULA_PREFIXES, LEADING_FORMULA_CHARS
+from shared.csv_safety import csv_safe as csv_safe  # re-exported: service.py and tests import it from here
+
 ColumnKind = Literal["text", "integer", "number", "money", "date", "datetime"]
 
-# Characters that make a spreadsheet treat a cell as a formula (OWASP, "CSV Injection").
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
-_LEADING_FORMULA_CHARS = ("=", "+", "-", "@")
+# Characters that make a spreadsheet treat a cell as a formula (OWASP, "CSV Injection"): one definition, in shared.
+_FORMULA_PREFIXES = FORMULA_PREFIXES
+_LEADING_FORMULA_CHARS = LEADING_FORMULA_CHARS
 _ILLEGAL_SHEET_CHARS_RE = re.compile(r"[\\/*?:\[\]]")
 _MAX_COLUMN_WIDTH = 40
 _XLSX_FORMATS: dict[str, str] = {
@@ -94,19 +97,6 @@ def neutralise_formulas(workbook: openpyxl.Workbook) -> None:
             for cell in row:
                 if cell.data_type == "f":
                     cell.data_type = "s"
-
-
-def csv_safe(value: Any) -> Any:
-    """`value` as it may be written to a csv cell.
-
-    Text that a spreadsheet would read as a formula gets a leading apostrophe. Numbers, dates and None are returned as
-    they are, so a negative amount held as a number is not mistaken for a formula.
-    """
-    if isinstance(value, str) and (
-        value.startswith(_FORMULA_PREFIXES) or value.lstrip(" \t\r\n").startswith(_LEADING_FORMULA_CHARS)
-    ):
-        return f"'{value}"
-    return value
 
 
 def build_xlsx(sheet_title: str, columns: list[Column], rows: Iterable[dict[str, Any]]) -> BytesIO:

@@ -187,3 +187,14 @@ def validation_error(
 def _title_from_code(error_code: str) -> str:
     """Convert an error code like RESOURCE_NOT_FOUND to a human-readable title."""
     return error_code.replace("_", " ").title()
+
+
+def csv_file(content: str, filename: str, request_id: str = "") -> dict[str, Any]:
+    """A 200 with a CSV body to download (``Content-Disposition: attachment``), the standard headers otherwise.
+
+    The caller neutralises spreadsheet formulas (``shared.csv_safety``) and picks a plain ``filename``.
+    """
+    headers = _standard_headers(request_id)
+    headers["Content-Type"] = "text/csv; charset=utf-8"
+    headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return {"statusCode": 200, "headers": headers, "body": content}

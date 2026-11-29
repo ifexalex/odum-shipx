@@ -48,6 +48,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 6. **`job_run`** (migration 078) — One row per scheduled-job run: `job`, `started_at`, `finished_at`, `status` (`running|succeeded|failed`), `trigger` (`schedule|manual`), `items_processed`, `failures`, `result JSONB` (the handler's counts), `error_summary` (the exception class only), `request_id`. Index `(job, started_at DESC)`. Platform-only RLS; pruned after 180 days.
 
+7. **`tenant_health`** (migration 083, platform audit Phase 2a) — One row per tenant: `score` (0–100), `band` (`healthy|watch|at_risk`), `factors JSONB` (each `{key, label, impact, detail}`), `computed_at`. PK and FK `tenant_id` (`ON DELETE CASCADE`); index `(band, score)`. RLS `tenant_or_platform`. Recomputed hourly; definitions in `shared/tenant_health.py`.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

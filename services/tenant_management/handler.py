@@ -29,6 +29,7 @@ from shared.platform_roles import PlatformPermission
 from shared.responses import (
     accepted,
     created,
+    csv_file,
     error_response,
     no_content,
     paginated,
@@ -37,7 +38,7 @@ from shared.responses import (
 from shared.tenant_context import PLATFORM_TENANT_ID, UserRole
 from shared.validation import parse_validated
 
-from . import approvals, branding_logo, impersonation, platform, platform_admins, service, step_up
+from . import approvals, branding_logo, impersonation, overview, platform, platform_admins, service, step_up, tenants
 from .models import (
     AcceptCustomerInviteRequest,
     ActivateAccountRequest,
@@ -52,6 +53,7 @@ from .models import (
     InvitePlatformAdminRequest,
     LogoUploadRequest,
     MergeCustomersRequest,
+    MetricSeriesQuery,
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
@@ -546,6 +548,16 @@ def _platform_routes(
     if resource in ("me", "auth", "admins", "approvals"):
         return _platform_security_routes(event, parts, method, ctx, request_id, ip_address)
 
+    # GET /v1/platform/overview — KPIs, attention queue and 90-day trends in one call (platform audit Phase 2a)
+    if resource == "overview" and method == "GET":
+        return success(overview.get_overview(), request_id=request_id)
+
+    # GET /v1/platform/metrics?metric=&days=&tenant_id= — one tenant metric per day
+    if resource == "metrics" and method == "GET":
+        series_query = parse_validated(MetricSeriesQuery, {k: v for k in ("metric", "days", "tenant_id") if (v := _qp(event, k))})
+        series = overview.get_metric_series(series_query.metric, series_query.days, series_query.tenant_id)
+        return success(series, request_id=request_id)
+
     # GET /v1/platform/dashboard
     if resource == "dashboard" and method == "GET":
         data = service.get_platform_dashboard()
@@ -676,21 +688,29 @@ def _platform_routes(
                     location=f"/v1/platform/tenants/{tenant_id_new}",
                     request_id=request_id,
                 )
-            # GET /v1/platform/tenants?status=&tier=&q=&cursor=&limit= — paginated (audit PA-02)
+            # GET /v1/platform/tenants?status=&tier=&q=&health=&factor=&sort=&direction=&cursor=&limit=
+            # Paginated (audit PA-02); health, usage columns, sort and saved views since Phase 2a.
             if method == "GET":
                 cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
-                filters = parse_validated(
-                    TenantListQuery,
-                    {"status": _qp(event, "status"), "tier": _qp(event, "tier"), "q": _qp(event, "q")},
-                )
+                filters = _tenant_list_query(event)
                 page, next_cursor, has_more, total = service.list_tenants(
                     limit=limit,
                     cursor=cursor,
                     status=filters.status,
                     tier=filters.tier,
                     q=filters.q,
+                    health=filters.health,
+                    factor=filters.factor,
+                    sort=filters.sort.value,
+                    direction=filters.direction,
                 )
                 return paginated(page, next_cursor, has_more, total_count=total, request_id=request_id)
+
+        elif tenant_id == "export" and action is None and method == "GET":
+            # GET /v1/platform/tenants/export — the list's rows for its filters as CSV (up to 5,000)
+            filters = _tenant_list_query(event)
+            content = tenants.export_tenants_csv(filters.status, filters.tier, filters.q, filters.health, filters.factor)
+            return csv_file(content, f"shipx-tenants-{time.strftime('%Y-%m-%d')}.csv", request_id=request_id)
 
         else:
             # PATCH /v1/platform/tenants/{id}/suspend
@@ -788,6 +808,13 @@ def _platform_routes(
 # ---------------------------------------------------------------------------
 
 _PLATFORM_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _tenant_list_query(event: dict[str, Any]) -> TenantListQuery:
+    """The tenant list's filters and sort from the query string (shared by the list and its CSV export)."""
+    keys = ("status", "tier", "q", "health", "factor", "sort", "direction")
+    query: TenantListQuery = parse_validated(TenantListQuery, {k: v for k in keys if (v := _qp(event, k))})
+    return query
 
 
 def _required_platform_permission(method: str, parts: list[str]) -> PlatformPermission:

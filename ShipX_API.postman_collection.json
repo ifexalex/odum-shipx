@@ -582,7 +582,7 @@
                 }
               ]
             },
-            "description": "Paginated since 2026-11-28 (platform audit PA-02): server-side status, tier and q filters; response meta.pagination carries next_cursor, has_more and total_count. user_count counts staff seats only."
+            "description": "Paginated since 2026-11-28 (platform audit PA-02): server-side status, tier and q filters; response meta.pagination carries next_cursor, has_more and total_count. user_count counts staff seats only. Since Phase 2a also ?health=healthy|watch|at_risk, ?factor=inactivity|usage_drop|delivery_failures|limit_pressure, ?sort=created_at|company_name|health_score|last_activity_at|deletion_scheduled_at, ?direction=asc|desc; rows carry health_score/band/factors, last_activity_at, containers_this_month, storage_bytes, export_status."
           }
         },
         {
@@ -1519,6 +1519,119 @@
                 }
               }
             }
+          }
+        },
+        {
+          "name": "Get Overview",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/overview",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "overview"
+              ]
+            },
+            "description": "KPIs, the needs-attention queue (each rule's count and console link) and 90 days of trends in one call (Phase 2a)."
+          }
+        },
+        {
+          "name": "Get Metric Series",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/metrics?metric=api_calls&days=90",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "metrics"
+              ],
+              "query": [
+                {
+                  "key": "metric",
+                  "value": "api_calls"
+                },
+                {
+                  "key": "days",
+                  "value": "90"
+                }
+              ]
+            },
+            "description": "One tenant_metrics_daily column per day, summed across tenants or for ?tenant_id= (Phase 2a). Unknown metric → 422."
+          }
+        },
+        {
+          "name": "Export Tenants CSV",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/export?health=at_risk",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "health",
+                  "value": "at_risk"
+                }
+              ]
+            },
+            "description": "The tenant list's rows for the same filters as CSV (up to 5,000; formulas neutralised) (Phase 2a)."
           }
         }
       ]

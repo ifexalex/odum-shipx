@@ -1,24 +1,25 @@
 /**
- * 2.1 — Platform Dashboard (Section 2 of the prototype, platform-screens.jsx).
+ * Overview — the platform console's landing page (platform audit Phase 2a, C-07, C-09): what needs a platform admin
+ * today, on one screen.
  *
- * Platform admin's landing page: cross-tenant aggregates, tier mix, a
- * tenant-health table (staff seats x/limit, every tenant: the list is followed page by page), a recent
- * activity feed (from the platform audit log), and quick-action tiles.
+ * One call, GET /v1/platform/overview, gives the KPI strip, the needs-attention queue and 90 days of trends. Every KPI
+ * and queue row links to the filtered list behind it. Below: platform-wide trends, recent platform activity and quick
+ * actions. Aggregates only, never a tenant's customer records.
  *
- * Deliberately absent (AUDIT_GAPS): per-tenant "containers x/limit" column
- * (no batch usage endpoint — would be N calls); MRR / API-call stats / trend
- * chips (no historical-aggregates source — fictional in the prototype).
+ * Not here yet (later phases): MRR and revenue KPIs, overdue invoices and trials ending (Phase 4); the system status
+ * strip and gateway incidents (Phase 3).
  */
-import { useMemo, type JSX } from 'react'
+import { type JSX } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
-import { usePlatformDashboardStats, usePlatformTenantList, useRecentPlatformActivity } from '../../hooks/usePlatformTenants'
-import { useOnboardingRequests } from '../../hooks/useOnboardingRequests'
-import { Badge, Banner, Button, Card, Mono, QuickActionCard, StatCard, StatusBadge, Table, type BadgeVariant, type IconName, UserCell, Icon, PageSkeleton, EmptyState } from '../../design/components'
+import type { PlatformOverview } from '../../api/tenantManagement'
+import { usePlatformOverview, useRecentPlatformActivity } from '../../hooks/usePlatformTenants'
+import { Badge, Banner, Button, Card, Icon, PageSkeleton, QuickActionCard, StatCard, type BadgeVariant, type IconName } from '../../design/components'
+import { formatCount, formatDateTime } from '../../lib/format'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
+import { TrendChart } from '../../shell/TrendChart'
 import styles from './admin.module.css'
-import { plural } from '../../lib/format'
 
 function actionVariant(action: string): BadgeVariant {
   if (action.includes('SUSPEND') || action.includes('OFFBOARD') || action.includes('DELETE')) return 'error'
@@ -48,51 +49,79 @@ interface QuickAction {
 
 const QUICK_ACTIONS: QuickAction[] = [
   { icon: 'plus', title: 'Onboard new tenant', sub: 'Create a tenant account and provision an admin user', cta: 'Start onboarding', to: '/platform/tenants/new', accent: true },
-  { icon: 'log', title: 'View full audit log', sub: 'Cross-tenant audit events with filters and JSON diffs', cta: 'Open audit log', to: '/platform/audit-log' },
-  { icon: 'settings', title: 'Platform settings', sub: 'Notification gateways, plans, maintenance windows', cta: 'Open settings', to: '/platform/settings' },
+  { icon: 'log', title: 'View full audit log', sub: 'Cross-tenant audit events with filters and before/after', cta: 'Open audit log', to: '/platform/audit-log' },
+  { icon: 'settings', title: 'Platform settings', sub: 'Notification gateways, plans, maintenance', cta: 'Open settings', to: '/platform/settings' },
 ]
+
+function AttentionQueue({ attention }: { attention: PlatformOverview['attention'] }): JSX.Element {
+  const navigate = useNavigate()
+  const open = attention.filter((a) => a.count > 0)
+  return (
+    <Card padding="none">
+      <div className={styles.cardHeader}>
+        <SectionHead
+          title="Needs attention"
+          sub={open.length ? `${open.length} of ${attention.length} checks need a look` : 'Every check is clear'}
+        />
+      </div>
+      {open.length === 0 ? (
+        <div style={{ padding: 'var(--space-5)', display: 'flex', gap: 'var(--space-2)', alignItems: 'center', fontSize: 'var(--text-sm)', color: 'var(--color-ink-3)' }}>
+          <Icon name="check" size={16} /> Nothing needs a platform admin right now.
+        </div>
+      ) : (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {open.map((a, i) => (
+            <li key={a.rule} style={{ borderTop: i > 0 ? '1px solid var(--color-line-soft)' : 'none', padding: 'var(--space-3) var(--space-5)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
+                  <Badge variant="warning" size="sm" dot={false}>
+                    {formatCount(a.count)}
+                  </Badge>
+                  {a.label}
+                </span>
+                {a.link && (
+                  <Button variant="ghost" size="sm" trailingIcon="arrowright" onClick={() => navigate(a.link!)}>
+                    Review
+                  </Button>
+                )}
+              </div>
+              {a.items && a.items.length > 0 && (
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', marginTop: 'var(--space-1)' }}>
+                  {a.items.map((item) => `${item.job.replace(/_/g, ' ')} (${formatDateTime(item.started_at)})`).join(' · ')}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+type TrendKey = 'api_calls' | 'containers_created' | 'messages_failed' | 'active_tenants'
 
 export function PlatformDashboard(): JSX.Element {
   const navigate = useNavigate()
-  const dashboard = usePlatformDashboardStats()
-  const tenantList = usePlatformTenantList()
-  // Activity feed & onboarding leads are non-fatal — the dashboard renders without them.
+  const overview = usePlatformOverview()
+  // The activity feed is non-fatal: the Overview renders without it.
   const recent = useRecentPlatformActivity(8)
-  const onboarding = useOnboardingRequests()
-
-  const stats = dashboard.data ?? null
-  const tenants = useMemo(() => tenantList.data ?? [], [tenantList.data])
-  const pendingLeads = useMemo(
-    () => (onboarding.data ?? []).filter((r) => r.status === 'new' || r.status === 'contacted' || r.status === 'approved').length,
-    [onboarding.data],
-  )
-  // Sort tenant health so tenants needing attention (suspended, then over-quota) surface at the top.
-  const prioritizedTenants = useMemo(() => {
-    const score = (t: (typeof tenants)[number]): number => {
-      if (t.status === 'suspended') return 0
-      if (t.user_count != null && t.users_limit != null && t.user_count >= t.users_limit) return 1
-      if (t.status === 'active') return 2
-      return 3
-    }
-    return [...tenants].sort((a, b) => score(a) - score(b))
-  }, [tenants])
   const activity = recent.data?.data ?? []
-  const loading = dashboard.isLoading || tenantList.isLoading
-  const failure = dashboard.error ?? tenantList.error
-  const error = failure
-    ? failure instanceof ApiError
-      ? failure.message
-      : 'Could not load the platform dashboard.'
+
+  if (overview.isLoading) return <PageSkeleton kind="list" label="Loading the platform overview" />
+  const error = overview.error
+    ? overview.error instanceof ApiError
+      ? overview.error.message
+      : 'Could not load the overview.'
     : null
-
-
-  if (loading) return <PageSkeleton kind="list" label="Loading platform dashboard" />
+  const data = overview.data
+  const k = data?.kpis
+  const trend = (key: TrendKey) => (data?.trends ?? []).map((p) => ({ date: p.date, value: p[key] }))
 
   return (
     <div>
       <PageHeader
-        title="Platform dashboard"
-        meta="Health and growth across every tenant on ShipX."
+        title="Overview"
+        meta="What needs a platform admin today, across every tenant on ShipX."
         actions={
           <Button variant="primary" icon="plus" onClick={() => navigate('/platform/tenants/new')}>
             Onboard tenant
@@ -100,75 +129,52 @@ export function PlatformDashboard(): JSX.Element {
         }
       />
 
-      {error && <div style={{ marginBottom: 'var(--space-4)' }}><Banner variant="error" title="Couldn't load">{error}</Banner></div>}
+      {error && (
+        <div style={{ marginBottom: 'var(--space-4)' }}>
+          <Banner variant="error" title="Couldn't load">
+            {error}
+          </Banner>
+        </div>
+      )}
 
-      {stats && (
-        <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
-            <StatCard
-              label="Active tenants"
-              value={stats.tenants.active_tenants}
-              sublabel={`${stats.tenants.starter_tenants} Starter · ${stats.tenants.business_tenants} Business · ${stats.tenants.enterprise_tenants} Ent.`}
-              onSelect={() => navigate('/platform/tenants')}
-            />
-            <StatCard
-              label="Suspended"
-              value={stats.tenants.suspended_tenants}
-              sublabel={stats.tenants.suspended_tenants > 0 ? 'review status' : 'none suspended'}
-              onSelect={() => navigate('/platform/tenants')}
-            />
-            <StatCard
-              label="Pending onboarding"
-              value={onboarding.data ? pendingLeads : '—'}
-              sublabel={pendingLeads > 0 ? 'leads awaiting action' : 'queue clear'}
-              onSelect={() => navigate('/platform/onboarding-requests')}
-            />
-            <StatCard label="Total staff users" value={stats.total_users} sublabel={`${stats.total_containers} containers`} />
-          </div>
-        </>
+      {k && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+          <StatCard
+            label="Active tenants"
+            value={formatCount(k.active_tenants)}
+            sublabel={`${formatCount(k.staff_seats)} staff seats`}
+            onSelect={() => navigate('/platform/tenants?status=active')}
+          />
+          <StatCard
+            label="At risk"
+            value={formatCount(k.at_risk_tenants)}
+            sublabel="health under 50"
+            onSelect={() => navigate('/platform/tenants?health=at_risk')}
+          />
+          <StatCard
+            label="Suspended"
+            value={formatCount(k.suspended_tenants)}
+            sublabel={k.suspended_tenants ? 'review status' : 'none suspended'}
+            onSelect={() => navigate('/platform/tenants?status=suspended')}
+          />
+          <StatCard
+            label="Open leads"
+            value={formatCount(k.open_leads)}
+            sublabel="onboarding requests"
+            onSelect={() => navigate('/platform/onboarding-requests')}
+          />
+          <StatCard
+            label="Waiting approval"
+            value={formatCount(k.open_approvals)}
+            sublabel="two-person requests"
+            onSelect={() => navigate('/platform/approvals')}
+          />
+          <StatCard label="Failed jobs" value={formatCount(k.failed_jobs)} sublabel="last run failed" />
+        </div>
       )}
 
       <div className={styles.dashCols}>
-        <Card padding="none">
-          <div className={styles.cardHeader}>
-            <SectionHead
-              title="Tenant health"
-              sub={`${plural(tenants.length, 'tenant')} · suspended and over-quota listed first`}
-              action={
-                <Button variant="secondary" size="sm" trailingIcon="arrowright" onClick={() => navigate('/platform/tenants')}>
-                  Manage tenants
-                </Button>
-              }
-            />
-          </div>
-          <Table
-            columns={[
-              { title: 'Tenant' },
-              { title: 'Tier' },
-              { title: 'Status', type: 'status' },
-              { title: 'Users', type: 'number' },
-            ]}
-            rows={prioritizedTenants.slice(0, 8).map((t) => {
-              const overQuota = t.user_count != null && t.users_limit != null && t.user_count > t.users_limit
-              return {
-                suspended: t.status === 'suspended',
-                onOpen: () => navigate(`/platform/tenants/${t.id}`),
-                cells: [
-                  <UserCell key="name" name={t.company_name} email={t.primary_contact_email ?? ''} />,
-                  <Badge key="tier" variant="info">{t.subscription_tier}</Badge>,
-                  <StatusBadge key="status" kind="tenant" status={t.status} />,
-                  <span key="users" style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                    <Mono color={overQuota ? 'var(--color-warning)' : undefined}>
-                      {t.user_count != null ? `${t.user_count}${t.users_limit != null ? ` / ${t.users_limit}` : ''}` : '—'}
-                    </Mono>
-                    {overQuota && <Badge variant="warning" size="sm" dot={false}>Over quota</Badge>}
-                  </span>,
-                ],
-              }
-            })}
-            emptyState={<EmptyState compact title="No tenants yet" />}
-          />
-        </Card>
+        {data && <AttentionQueue attention={data.attention} />}
 
         <Card padding="none">
           <div className={styles.cardHeader}>
@@ -185,10 +191,17 @@ export function PlatformDashboard(): JSX.Element {
               >
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-1) var(--space-2)' }}>
-                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink)', fontWeight: 600 }}>{e.target_tenant_name ?? (e.target_tenant_id ? `${e.target_tenant_id.slice(0, 8)}…` : 'Platform')}</div>
-                    <Badge variant={actionVariant(e.action)} size="sm" dot={false}>{e.action.replace(/_/g, ' ')}</Badge>
+                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink)', fontWeight: 600 }}>
+                      {e.target_tenant_name ?? (e.target_tenant_id ? `${e.target_tenant_id.slice(0, 8)}…` : 'Platform')}
+                    </div>
+                    <Badge variant={actionVariant(e.action)} size="sm" dot={false}>
+                      {e.action.replace(/_/g, ' ')}
+                    </Badge>
                   </div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-4)', marginTop: 'var(--space-0-5)' }}>{relativeTime(e.created_at)}</div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-4)', marginTop: 'var(--space-0-5)' }}>
+                    {e.actor_name ? `${e.actor_name} · ` : ''}
+                    {relativeTime(e.created_at)}
+                  </div>
                 </div>
               </div>
             ))}
@@ -201,19 +214,23 @@ export function PlatformDashboard(): JSX.Element {
         </Card>
       </div>
 
+      {data && (
+        <Card padding="large" style={{ marginTop: 'var(--space-4)' }}>
+          <SectionHead title="Last 90 days" sub="Across every tenant, one point per day" />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-5)', marginTop: 'var(--space-4)' }}>
+            <TrendChart title="API calls" points={trend('api_calls')} />
+            <TrendChart title="Containers created" points={trend('containers_created')} />
+            <TrendChart title="Tenants active" points={trend('active_tenants')} summary="average" />
+            <TrendChart title="Messages failed" points={trend('messages_failed')} />
+          </div>
+        </Card>
+      )}
+
       <div style={{ marginTop: 'var(--space-6)' }}>
         <SectionHead title="Quick actions" />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-3)' }}>
           {QUICK_ACTIONS.map((a) => (
-            <QuickActionCard
-              key={a.title}
-              icon={a.icon}
-              title={a.title}
-              sub={a.sub}
-              cta={a.cta}
-              accent={a.accent}
-              onAction={() => navigate(a.to)}
-            />
+            <QuickActionCard key={a.title} icon={a.icon} title={a.title} sub={a.sub} cta={a.cta} accent={a.accent} onAction={() => navigate(a.to)} />
           ))}
         </div>
       </div>

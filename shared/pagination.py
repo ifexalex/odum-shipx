@@ -51,6 +51,11 @@ ALLOWED_SORT_FIELDS: set[str] = {
     "invoice_number",
     "billed_at",
     "reference",
+    # Platform tenant list (platform audit Phase 2a)
+    "company_name",
+    "health_score",
+    "last_activity_at",
+    "deletion_scheduled_at",
 }
 
 

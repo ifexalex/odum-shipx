@@ -290,6 +290,15 @@ export async function apiRequestList<T>(opts: RequestOptions): Promise<ListRespo
   return (await response.json()) as ListResponse<T>
 }
 
+/**
+ * A text body (a CSV the API returns directly, e.g. GET /v1/platform/tenants/export). Same auth, refresh and step-up
+ * handling as apiRequest; the caller turns the text into a file.
+ */
+export async function apiRequestText(opts: RequestOptions): Promise<string> {
+  const response = await fetchWithAuth(opts)
+  return response.text()
+}
+
 export type ExportFormat = 'xlsx' | 'csv' | 'pdf' | 'png'
 /** The formats of a data export: spreadsheets only. A PDF is a document with its own route (FD-39). */
 export type DataExportFormat = 'xlsx' | 'csv'

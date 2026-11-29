@@ -224,3 +224,5 @@ All `extra="forbid"`.
 - `StepUpRequest` — `password?` (1–256), `mfa_code?` (six digits), `id_token?`; `password` or `id_token` required. Body of `POST /v1/platform/auth/step-up`.
 - `ApprovalDecisionRequest` — `note?` (≤ 1000). Body of approve, reject and cancel.
 - `ApprovalListQuery` — `status?` (`open` or one approval status), `limit` (1–200, default 50).
+- `TenantListQuery` (extended, Phase 2a) — adds `health: TenantHealthBand | None`, `factor` (one of the four health factor keys), `sort: TenantListSort` (default `created_at`) and `direction` (`asc|desc`, default `desc`).
+- `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).
