@@ -1090,6 +1090,145 @@ export interface TenantHealthFactor {
 
 export type TenantListSort = 'created_at' | 'company_name' | 'health_score' | 'last_activity_at' | 'deletion_scheduled_at'
 
+// ─── Tenant 360 (platform audit Phase 2b) ────────────────────────────────────
+
+export type SuspensionCategory = 'non_payment' | 'abuse' | 'security' | 'tenant_request' | 'other'
+
+/** One suspension of a tenant (tenant_suspension, migration 084). `reason` is internal: notices name the category. */
+export interface TenantSuspension {
+  id: string
+  tenant_id: string
+  category: SuspensionCategory
+  category_label: string
+  reason: string
+  /** scheduled → active → ended; a scheduled one can be cancelled. */
+  status: 'scheduled' | 'active' | 'ended' | 'cancelled'
+  effective_at: string
+  notify_tenant: boolean
+  requested_by_name: string | null
+  requested_at: string
+  started_at: string | null
+  ended_at: string | null
+  ended_by_name: string | null
+  end_reason: 'lifted' | 'cancelled' | 'offboarded' | 'tenant_not_active' | null
+}
+
+export interface SuspendTenantInput {
+  category: SuspensionCategory
+  reason: string
+  /** ISO 8601 with a timezone. Omit to suspend now; a future time schedules it (at most 90 days ahead). */
+  effective_at?: string
+  /** Email the tenant's admins and send the suspension notice (default true). */
+  notify_tenant?: boolean
+}
+
+export interface TenantOpenIssue {
+  kind: 'suspended' | 'suspension_scheduled' | 'deletion_scheduled' | 'open_approvals' | 'seat_limit'
+  severity: 'error' | 'warning' | 'info'
+  label: string
+  at: string | null
+}
+
+export interface TenantTimelineEntry {
+  id: string
+  action: string
+  at: string
+  actor_name: string | null
+  category: SuspensionCategory | null
+  effective_at: string | null
+}
+
+/** GET /v1/platform/tenants/{id}/summary: the Tenant 360 header and Overview tab in one call. */
+export interface TenantSummary {
+  tenant: Pick<
+    Tenant,
+    | 'id'
+    | 'company_name'
+    | 'slug'
+    | 'status'
+    | 'subscription_tier'
+    | 'primary_contact_email'
+    | 'primary_contact_phone'
+    | 'created_at'
+    | 'offboarded_at'
+    | 'reactivated_at'
+    | 'deletion_scheduled_at'
+    | 'export_status'
+  >
+  health: { score: number; band: TenantHealthBand; factors: TenantHealthFactor[]; computed_at: string | null } | null
+  usage: {
+    staff_seats: number
+    seat_limit: number | null
+    containers_this_month: number
+    storage_bytes: number
+    last_activity_at: string | null
+  }
+  primary_contact: {
+    id: string | null
+    name: string | null
+    role: TenantContactRole | null
+    email: string | null
+    phone: string | null
+    /** `contact` when one is marked primary; `tenant` for the address on the tenant record. */
+    source: 'contact' | 'tenant'
+  } | null
+  suspension: TenantSuspension | null
+  open_issues: TenantOpenIssue[]
+  timeline: TenantTimelineEntry[]
+  counts: { notes: number; contacts: number; impersonation_sessions: number; open_approvals: number }
+}
+
+export interface TenantNote {
+  id: string
+  body: string
+  pinned: boolean
+  author_id: string | null
+  author_name: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TenantContactRole = 'owner' | 'billing' | 'technical' | 'operations' | 'other'
+
+export interface TenantContact {
+  id: string
+  name: string
+  role: TenantContactRole
+  email: string | null
+  phone: string | null
+  is_primary: boolean
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TenantContactInput {
+  name: string
+  role: TenantContactRole
+  email?: string | null
+  phone?: string | null
+  is_primary?: boolean
+  notes?: string | null
+}
+
+export interface ImpersonationSession {
+  id: string
+  admin_name: string | null
+  started_at: string
+  expires_at: string
+  ended_at: string | null
+  end_reason: string | null
+  read_only: boolean
+  target_role: string | null
+  active: boolean
+}
+
+export interface MetricSeries {
+  metric: string
+  tenant_id: string | null
+  points: { date: string; value: number }[]
+}
+
 /** GET /v1/platform/overview (services/tenant_management/overview.py). */
 export interface PlatformOverview {
   generated_at: string
@@ -1233,8 +1372,62 @@ export const platformApi = {
       body: { status, rejection_reason },
     }),
 
-  suspendTenant: (id: string, reason: string) =>
-    apiRequest<Tenant>({ method: 'PATCH', path: `/v1/platform/tenants/${id}/suspend`, body: { reason } }),
+  /** Suspend now, or schedule it with a future `effective_at` (Phase 2b). Needs re-authentication. */
+  suspendTenant: (id: string, body: SuspendTenantInput) =>
+    apiRequest<{ tenant: Tenant; suspension: TenantSuspension }>({
+      method: 'PATCH',
+      path: `/v1/platform/tenants/${id}/suspend`,
+      body,
+    }),
+
+  /** Cancel a scheduled suspension before it starts. */
+  cancelScheduledSuspension: (id: string) =>
+    apiRequest<TenantSuspension>({ method: 'DELETE', path: `/v1/platform/tenants/${id}/suspension` }),
+
+  tenantSuspensions: (id: string) =>
+    apiRequest<TenantSuspension[]>({ method: 'GET', path: `/v1/platform/tenants/${id}/suspensions` }),
+
+  /** The Tenant 360 header and Overview tab in one call. */
+  tenantSummary: (id: string) =>
+    apiRequest<TenantSummary>({ method: 'GET', path: `/v1/platform/tenants/${id}/summary` }),
+
+  impersonationSessions: (id: string) =>
+    apiRequest<ImpersonationSession[]>({ method: 'GET', path: `/v1/platform/tenants/${id}/impersonation-sessions` }),
+
+  /** One tenant metric per day (GET /v1/platform/metrics); omit tenantId for the platform total. */
+  metricSeries: (metric: string, days: number, tenantId?: string) =>
+    apiRequest<MetricSeries>({
+      method: 'GET',
+      path: '/v1/platform/metrics',
+      query: { metric, days, ...(tenantId ? { tenant_id: tenantId } : {}) },
+    }),
+
+  tenantNotes: (id: string) => apiRequest<TenantNote[]>({ method: 'GET', path: `/v1/platform/tenants/${id}/notes` }),
+
+  addTenantNote: (id: string, body: { body: string; pinned?: boolean }) =>
+    apiRequest<TenantNote>({ method: 'POST', path: `/v1/platform/tenants/${id}/notes`, body }),
+
+  updateTenantNote: (id: string, noteId: string, body: { body?: string; pinned?: boolean }) =>
+    apiRequest<TenantNote>({ method: 'PATCH', path: `/v1/platform/tenants/${id}/notes/${noteId}`, body }),
+
+  deleteTenantNote: (id: string, noteId: string) =>
+    apiRequest<{ id: string; deleted: boolean }>({ method: 'DELETE', path: `/v1/platform/tenants/${id}/notes/${noteId}` }),
+
+  tenantContacts: (id: string) =>
+    apiRequest<TenantContact[]>({ method: 'GET', path: `/v1/platform/tenants/${id}/contacts` }),
+
+  addTenantContact: (id: string, body: TenantContactInput) =>
+    apiRequest<TenantContact>({ method: 'POST', path: `/v1/platform/tenants/${id}/contacts`, body }),
+
+  /** Only the fields sent change; an email or phone sent as '' is cleared. */
+  updateTenantContact: (id: string, contactId: string, body: Partial<TenantContactInput>) =>
+    apiRequest<TenantContact>({ method: 'PATCH', path: `/v1/platform/tenants/${id}/contacts/${contactId}`, body }),
+
+  removeTenantContact: (id: string, contactId: string) =>
+    apiRequest<{ id: string; deleted: boolean }>({
+      method: 'DELETE',
+      path: `/v1/platform/tenants/${id}/contacts/${contactId}`,
+    }),
 
   activateTenant: (id: string) =>
     apiRequest<Tenant>({ method: 'PATCH', path: `/v1/platform/tenants/${id}/activate`, body: {} }),

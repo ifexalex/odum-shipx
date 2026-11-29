@@ -130,6 +130,9 @@ NOT_TENANT_DATA: dict[str, str] = {
     "tenant_metrics_daily": "derived daily counts for the platform console; cascades with the tenant",
     "job_run": "the platform's scheduled-job history; no tenant",
     "tenant_health": "the platform's derived health score; cascades with the tenant",
+    "tenant_suspension": "the platform's suspension history for the tenant; cascades with the tenant",
+    "tenant_note": "platform staff's internal notes about the tenant; cascades with the tenant",
+    "tenant_contact": "the platform's contacts at the tenant; cascades with the tenant",
 }
 
 #: Keys inside ``tenant_config.config_value`` that hold credentials, by config key.

@@ -1,12 +1,13 @@
 /**
- * The platform tenant page: the offboarding data export card (audit BE-10), and the tabs that read through hooks.
+ * The platform tenant page (Tenant 360, platform audit Phase 2b): the offboarding data export card (audit BE-10), the
+ * tabs that read through hooks, the header built from the summary, and structured suspension.
  */
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
-import { platformApi, type OffboardingExport, type Tenant } from '../../api/tenantManagement'
+import { platformApi, type OffboardingExport, type Tenant, type TenantSummary, type TenantSuspension } from '../../api/tenantManagement'
 import { useSession } from '../../auth/useSession'
 import { withQuery } from '../../test/queryWrapper'
 import { PlatformTenantDetail } from './PlatformTenantDetail'
@@ -14,7 +15,10 @@ import { PlatformTenantDetail } from './PlatformTenantDetail'
 vi.mock('../../auth/useSession')
 // The caller's platform role (Phase 1): an owner unless a test says otherwise.
 const canPlatform = vi.hoisted(() => ({ value: true }))
-vi.mock('../../hooks/usePlatformSecurity', () => ({ useCanPlatform: () => canPlatform.value }))
+vi.mock('../../hooks/usePlatformSecurity', () => ({
+  useCanPlatform: () => canPlatform.value,
+  usePlatformMe: () => ({ data: { id: 'me', role: 'owner' } }),
+}))
 vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
   return {
@@ -31,6 +35,14 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       updateTenant: vi.fn(),
       reactivateTenant: vi.fn(),
       offboardTenant: vi.fn(),
+      tenantSummary: vi.fn(),
+      metricSeries: vi.fn(),
+      tenantSuspensions: vi.fn(),
+      suspendTenant: vi.fn(),
+      cancelScheduledSuspension: vi.fn(),
+      tenantNotes: vi.fn(),
+      tenantContacts: vi.fn(),
+      impersonationSessions: vi.fn(),
     },
   }
 })
@@ -67,8 +79,48 @@ function exportInfo(overrides: Partial<OffboardingExport>): OffboardingExport {
   }
 }
 
-function renderPage(tenant: Tenant = TENANT) {
+function suspension(overrides: Partial<TenantSuspension> = {}): TenantSuspension {
+  return {
+    id: 's1',
+    tenant_id: TENANT.id,
+    category: 'non_payment',
+    category_label: 'Non-payment',
+    reason: 'Invoice 12 unpaid',
+    status: 'scheduled',
+    effective_at: '2026-12-06T09:00:00Z',
+    notify_tenant: true,
+    requested_by_name: 'Tunde Bakare',
+    requested_at: '2026-11-29T09:00:00Z',
+    started_at: null,
+    ended_at: null,
+    ended_by_name: null,
+    end_reason: null,
+    ...overrides,
+  }
+}
+
+function summaryFor(tenant: Tenant, overrides: Partial<TenantSummary> = {}): TenantSummary {
+  return {
+    tenant: { ...tenant, deletion_scheduled_at: null, export_status: null },
+    health: {
+      score: 60,
+      band: 'watch',
+      factors: [{ key: 'inactivity', label: 'Inactive', impact: -40, detail: 'No activity in the last 30 days.' }],
+      computed_at: '2026-11-29T08:00:00Z',
+    },
+    usage: { staff_seats: 4, seat_limit: 10, containers_this_month: 2, storage_bytes: 0, last_activity_at: null },
+    primary_contact: { id: 'c1', name: 'Ada Obi', role: 'owner', email: 'ada@acme.test', phone: null, source: 'contact' },
+    suspension: null,
+    open_issues: [],
+    timeline: [{ id: 'e1', action: 'TENANT_CREATED', at: '2026-01-14T00:00:00Z', actor_name: 'Tunde Bakare', category: null, effective_at: null }],
+    counts: { notes: 0, contacts: 1, impersonation_sessions: 0, open_approvals: 0 },
+    ...overrides,
+  }
+}
+
+function renderPage(tenant: Tenant = TENANT, summary: TenantSummary = summaryFor(tenant)) {
   vi.mocked(platformApi.getTenant).mockResolvedValue(tenant)
+  vi.mocked(platformApi.tenantSummary).mockResolvedValue(summary)
   return render(
     withQuery(
       <MemoryRouter initialEntries={[`/platform/tenants/${tenant.id}`]}>
@@ -87,6 +139,8 @@ beforeEach(() => {
   canPlatform.value = true
   vi.mocked(useSession).mockReturnValue({ startImpersonation: vi.fn() } as unknown as ReturnType<typeof useSession>)
   vi.stubGlobal('location', { ...window.location, assign })
+  vi.mocked(platformApi.metricSeries).mockResolvedValue({ metric: 'api_calls', tenant_id: TENANT.id, points: [] })
+  vi.mocked(platformApi.tenantSuspensions).mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -182,7 +236,7 @@ describe('PlatformTenantDetail tabs read through hooks (FE-05)', () => {
     } as Awaited<ReturnType<typeof platformApi.auditLog>>)
     renderPage()
 
-    await userEvent.click(await screen.findByRole('tab', { name: 'Users' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Users & access' }))
     expect(await screen.findByText('Ada Obi')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }))
@@ -248,5 +302,65 @@ describe('PlatformTenantDetail offboarding through two-person approval (Phase 1)
     expect(await screen.findByText('Acme Logistics')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More tenant actions' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Impersonate' })).toBeNull()
+  })
+})
+
+describe('Tenant 360 header and structured suspension (Phase 2b)', () => {
+  const active = { ...TENANT, status: 'active' as const, offboarded_at: null }
+
+  it('shows the health score, the primary contact and the factors behind the score', async () => {
+    renderPage(active)
+    expect(await screen.findByText('Health 60')).toBeInTheDocument()
+    expect(screen.getByText('acme · Ada Obi')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'What lowered the score' })).toHaveTextContent('No activity in the last 30 days.')
+    expect(screen.getByText(/Tenant created/)).toBeInTheDocument()
+  })
+
+  it('warns about a scheduled suspension and cancels it', async () => {
+    vi.mocked(platformApi.cancelScheduledSuspension).mockResolvedValue(suspension({ status: 'cancelled' }))
+    renderPage(active, summaryFor(active, { suspension: suspension() }))
+    expect(await screen.findByText(/Suspension scheduled for/)).toBeInTheDocument()
+    expect(screen.getByText(/Non-payment, requested by Tunde Bakare/)).toBeInTheDocument()
+    // A second suspension cannot be started while one is scheduled.
+    await userEvent.click(screen.getByRole('button', { name: 'More tenant actions' }))
+    expect(screen.queryByText('Suspend tenant')).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel the suspension' }))
+    expect(platformApi.cancelScheduledSuspension).toHaveBeenCalledWith(TENANT.id)
+  })
+
+  it('suspends with a category from the overflow menu', async () => {
+    vi.mocked(platformApi.suspendTenant).mockResolvedValue({
+      tenant: { ...active, status: 'suspended' },
+      suspension: suspension({ status: 'active', category: 'abuse', category_label: 'Abuse or misuse' }),
+    })
+    renderPage(active)
+    await userEvent.click(await screen.findByRole('button', { name: 'More tenant actions' }))
+    await userEvent.click(await screen.findByText('Suspend tenant'))
+    await userEvent.selectOptions(screen.getByLabelText('Reason category'), 'abuse')
+    await userEvent.type(screen.getByRole('textbox', { name: /^Reason/ }), 'Bulk spam to customers')
+    await userEvent.click(screen.getByRole('button', { name: 'Suspend now' }))
+    expect(platformApi.suspendTenant).toHaveBeenCalledWith(TENANT.id, {
+      category: 'abuse',
+      reason: 'Bulk spam to customers',
+      notify_tenant: true,
+    })
+    expect(await screen.findByRole('button', { name: 'Lift suspension' })).toBeInTheDocument()
+  })
+
+  it('still shows the page when the summary cannot load', async () => {
+    vi.mocked(platformApi.tenantSummary).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'x', status: 503, detail: 'Try again shortly.', error_code: 'SERVICE_UNAVAILABLE' }, null))
+    vi.mocked(platformApi.getTenant).mockResolvedValue(active)
+    render(
+      withQuery(
+        <MemoryRouter initialEntries={[`/platform/tenants/${TENANT.id}`]}>
+          <Routes>
+            <Route path="/platform/tenants/:id" element={<PlatformTenantDetail />} />
+          </Routes>
+        </MemoryRouter>,
+      ),
+    )
+    expect(await screen.findByText("Couldn't load the overview")).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Support' })).toBeInTheDocument()
   })
 })

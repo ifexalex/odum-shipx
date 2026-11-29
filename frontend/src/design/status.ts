@@ -22,7 +22,14 @@ import type { PackingListStatus } from '../api/packingList'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
 import type { ApprovalStatus, PlatformAdminStatus } from '../api/platformSecurity'
-import type { OffboardingExportStatus, OnboardingRequestStatus, TenantHealthBand, TenantStatus, WebhookDeliveryStatus } from '../api/tenantManagement'
+import type {
+  OffboardingExportStatus,
+  OnboardingRequestStatus,
+  TenantHealthBand,
+  TenantStatus,
+  TenantSuspension,
+  WebhookDeliveryStatus,
+} from '../api/tenantManagement'
 import type { ContainerStatus } from '../api/tracking'
 import type { BadgeVariant } from './components/Badge'
 import { roleColors } from './theme'
@@ -198,6 +205,14 @@ const tenantHealth = {
   at_risk: { label: 'At risk', variant: 'error' },
 } as const satisfies Record<TenantHealthBand, StatusEntry>
 
+// A tenant suspension (tenant_suspension, platform audit Phase 2b).
+const tenantSuspension = {
+  scheduled: { label: 'Scheduled', variant: 'warning' },
+  active: { label: 'In force', variant: 'error' },
+  ended: { label: 'Ended', variant: 'neutral' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
+} as const satisfies Record<TenantSuspension['status'], StatusEntry>
+
 const platformAdmin = {
   invited: { label: 'Invited', variant: 'warning' },
   active: { label: 'Active', variant: 'success' },
@@ -240,6 +255,7 @@ export const STATUS_REGISTRY = {
   webhookDelivery,
   mfaStatus,
   tenantHealth,
+  tenantSuspension,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

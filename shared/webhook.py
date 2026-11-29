@@ -268,19 +268,9 @@ def _alert_admins_webhook_failures(
         )
 
         # Also email active tenant admins
-        admins = execute_with_tenant(
-            tenant_id,
-            """
-            SELECT DISTINCT tu.email, tu.full_name
-            FROM tenant_user tu
-            LEFT JOIN tenant_user_role tur ON tur.user_id = tu.id AND tur.tenant_id = tu.tenant_id
-            WHERE tu.tenant_id = %s
-              AND tu.status = 'active'
-              AND tu.email IS NOT NULL
-              AND (tu.role = 'tenant_admin' OR tur.role = 'tenant_admin')
-            """,
-            (tenant_id,),
-        )
+        from shared.tenant_admins import active_tenant_admins
+
+        admins = active_tenant_admins(tenant_id)
         for admin in admins:
             if not admin.get("email"):
                 continue

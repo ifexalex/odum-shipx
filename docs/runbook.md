@@ -1211,3 +1211,14 @@ AWS, in this order, so nobody is locked out:
 **After deploying migration 078**, fill history once: `python3 scripts/backfill_tenant_metrics.py --days 90` (where the database is reachable). The hourly usage job keeps yesterday and today current after that.
 
 **Did a job run, and how did it go?** `SELECT job, started_at, finished_at - started_at AS took, status, items_processed, failures, error_summary FROM job_run WHERE job = 'data_cleanup' ORDER BY started_at DESC LIMIT 10;` (PLATFORM scope). A row stuck at `running` means the process died mid-run; the next run opens its own row. `error_summary` is only the exception class: the message is in the job's logs at the same time.
+
+### Suspensions, notes and contacts (platform audit Phase 2b, 2026-11-29)
+
+**A scheduled suspension did not take hold.** It is applied by the 15-minute `platform_approvals` job, so allow up to 15 minutes after its time. Then: `SELECT status, effective_at, started_at, end_reason FROM tenant_suspension WHERE tenant_id = '<id>' ORDER BY requested_at DESC LIMIT 5;` (PLATFORM scope). Still `scheduled` past its time: look at the job's last run (`SELECT * FROM job_run WHERE job = 'platform_approvals' ORDER BY started_at DESC LIMIT 3;` and `result->>'suspensions_failed'`), and its logs at that time ("Scheduled suspension … could not be applied", exception class only). `cancelled` with `end_reason = 'tenant_not_active'`: the tenant was no longer active when it came due (lifted, offboarded), which is correct.
+
+**Suspend now instead of waiting.** Cancel the scheduled one from Tenant 360 (or `DELETE /v1/platform/tenants/{id}/suspension`), then suspend with "Now". A tenant holds at most one open suspension, so a second request is refused until then.
+
+**The tenant says nobody told them.** The notices go to the tenant's active admins by email (`shared/platform_mail.py`, subject to the non-production allowlist) and to the tenant record's primary contact through the `tenant_suspended` template, unless the admin who suspended turned notices off: `SELECT notify_tenant FROM tenant_suspension WHERE id = '<id>';`. The email names the category, never the internal reason.
+
+**Webhook-failure emails and admin digests (fixed 2026-11-29).** Before this date neither reached a tenant admin (the admin query failed and was swallowed). Nothing to backfill: the in-app bell notification for webhook failures was unaffected.
+

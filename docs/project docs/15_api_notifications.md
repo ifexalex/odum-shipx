@@ -363,7 +363,7 @@ Fixed by calling `shared/notifications.py::enqueue_notifications` directly from 
 | `damage_claim_update` | `claims/service.py::start_inspection` and both `resolve_claim` paths (old-style + `_resolve_claim_new_style`) | customer | dead |
 | `packing_list_approved` | `packing_list/service.py::_apply_approval_side_effects` (shared by single-item and bulk approve) | customer | dead |
 | `tenant_onboarded` | `tenant_management/service.py::create_tenant` | the new tenant's primary contact | dead |
-| `tenant_suspended` | `tenant_management/service.py::suspend_tenant` | the tenant's primary contact | dead |
+| `tenant_suspended` | `tenant_management/service.py::suspend_tenant` (since 2026-11-29 `suspensions.py`; `{reason}` is the category label, and the other admins are emailed too; see `07_api_tenant_management.md` Phase 2b) | the tenant's primary contact | dead |
 | `release_note_generated` | `scheduled/release_expiry.py` | customer | already worked |
 | `cbm_dispute_update` | `scheduled/sla_check.py`, `scheduled/dispute_escalation.py` | **staff** (email only) — the only staff notification anywhere in the app | already worked |
 

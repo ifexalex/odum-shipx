@@ -1,6 +1,8 @@
 """Unit tests for services.tenant_management.service — tenant CRUD, user management, config."""
 
 import json
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -298,41 +300,67 @@ class TestCreateTenantDefaultWarehouse:
         assert result["tenant"]["id"] == TENANT_ID
 
 
+def _suspension_row(**overrides):
+    base = {
+        "id": "55555555-5555-5555-5555-555555555555",
+        "tenant_id": TENANT_ID,
+        "category": "non_payment",
+        "reason": "Invoice 12 unpaid",
+        "status": "active",
+        "effective_at": datetime(2026, 11, 29, tzinfo=UTC),
+        "notify_tenant": True,
+        "requested_at": datetime(2026, 11, 29, tzinfo=UTC),
+        "started_at": datetime(2026, 11, 29, tzinfo=UTC),
+    }
+    return {**base, **overrides}
+
+
+@contextmanager
+def _suspension_db(tenant, suspended):
+    """Patch the suspension module's database calls: the insert returns a row, the tenant update ``suspended``."""
+    from services.tenant_management import service, suspensions
+
+    def write(_scope, query, params=None):
+        return _suspension_row() if "INSERT INTO tenant_suspension" in query else suspended
+
+    with (
+        patch.object(service.repo, "get_tenant_by_id", return_value=tenant),
+        patch.object(service.repo, "insert_platform_audit"),
+        patch.object(suspensions, "tenant_transaction", lambda _scope: nullcontext()),
+        patch.object(suspensions, "execute_write_with_tenant", side_effect=write),
+        patch.object(suspensions, "execute_with_tenant", return_value=[]),
+        patch.object(suspensions, "publish_event"),
+        patch.object(suspensions, "active_tenant_admins", return_value=[]),
+    ):
+        yield
+
+
 class TestSuspendTenant:
     def test_active_tenant_can_be_suspended(self):
         from services.tenant_management import service
 
         tenant = _tenant(status="active")
-        suspended = {**tenant, "status": "suspended"}
+        with _suspension_db(tenant, {**tenant, "status": "suspended"}):
+            result = service.suspend_tenant(TENANT_ID, "Non-payment", actor_id="platform-admin", category="non_payment")
 
-        with (
-            patch.object(service.repo, "get_tenant_by_id", return_value=tenant),
-            patch.object(service.repo, "set_tenant_status", return_value=suspended),
-            patch.object(service.repo, "insert_platform_audit"),
-            patch("services.tenant_management.tenants.publish_event"),
-        ):
-            result = service.suspend_tenant(TENANT_ID, "Non-payment", actor_id="platform-admin")
-
-        assert result["status"] == "suspended"
+        assert result["tenant"]["status"] == "suspended"
+        assert result["suspension"]["status"] == "active"
 
     def test_suspending_notifies_the_tenant(self):
         """Ground-truth gap found live, reported by the user while
         investigating a separate missing notification on payment-claim
         rejection — asked to check every notification in the app.
-        `tenant_suspended` had a full template defined but no call site."""
+        `tenant_suspended` had a full template defined but no call site.
+
+        Since Phase 2b the template's reason is the category label: the reason text is internal."""
         from services.tenant_management import service
 
         tenant = _tenant(status="active", primary_contact_email="owner@acme.com", primary_contact_phone="+2348012345678")
-        suspended = {**tenant, "status": "suspended"}
-
         with (
-            patch.object(service.repo, "get_tenant_by_id", return_value=tenant),
-            patch.object(service.repo, "set_tenant_status", return_value=suspended),
-            patch.object(service.repo, "insert_platform_audit"),
-            patch("services.tenant_management.tenants.publish_event"),
+            _suspension_db(tenant, {**tenant, "status": "suspended"}),
             patch("shared.notifications.enqueue_notifications") as mock_notify,
         ):
-            service.suspend_tenant(TENANT_ID, "Non-payment", actor_id="platform-admin")
+            service.suspend_tenant(TENANT_ID, "Invoice 12 unpaid", actor_id="platform-admin", category="non_payment")
 
         mock_notify.assert_called_once()
         assert mock_notify.call_args.kwargs["event_type"] == "tenant_suspended"
@@ -343,18 +371,13 @@ class TestSuspendTenant:
         from services.tenant_management import service
 
         tenant = _tenant(status="active")
-        suspended = {**tenant, "status": "suspended"}
-
         with (
-            patch.object(service.repo, "get_tenant_by_id", return_value=tenant),
-            patch.object(service.repo, "set_tenant_status", return_value=suspended),
-            patch.object(service.repo, "insert_platform_audit"),
-            patch("services.tenant_management.tenants.publish_event"),
+            _suspension_db(tenant, {**tenant, "status": "suspended"}),
             patch("shared.notifications.enqueue_notifications", side_effect=RuntimeError("sqs down")),
         ):
             result = service.suspend_tenant(TENANT_ID, "Non-payment", actor_id="platform-admin")
 
-        assert result["status"] == "suspended"
+        assert result["tenant"]["status"] == "suspended"
 
     def test_already_suspended_raises(self):
         from services.tenant_management import service

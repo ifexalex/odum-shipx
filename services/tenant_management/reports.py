@@ -10,6 +10,7 @@ from typing import Any
 from shared.audit import log_audit
 from shared.db import execute_with_tenant, execute_write_with_tenant
 from shared.exceptions import ResourceNotFoundError, ValidationError
+from shared.tenant_admins import active_tenant_admins
 from shared.tenant_context import PLATFORM_TENANT_ID
 
 from .models import CreateScheduledReportRequest, UpdateScheduledReportRequest
@@ -711,17 +712,7 @@ def run_due_scheduled_reports() -> dict[str, int]:
                     (tid, recipient_ids),
                 )
             else:
-                recipients = execute_with_tenant(
-                    tid,
-                    """
-                    SELECT DISTINCT tu.email, tu.full_name
-                    FROM tenant_user tu
-                    LEFT JOIN tenant_user_role tur ON tur.user_id = tu.id AND tur.tenant_id = tu.tenant_id
-                    WHERE tu.tenant_id = %s AND tu.status = 'active' AND tu.email IS NOT NULL
-                      AND (tu.role = 'tenant_admin' OR tur.role = 'tenant_admin')
-                    """,
-                    (tid,),
-                )
+                recipients = active_tenant_admins(tid)
             for rec in recipients:
                 if not rec.get("email"):
                     continue

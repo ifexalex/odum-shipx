@@ -1,6 +1,7 @@
 """Tenants and their lifecycle.
 
-Creation, the platform's tenant list and lifecycle (suspend, activate, offboard, reactivate), company onboarding
+Creation, the platform's tenant list and lifecycle (offboard, reactivate; suspend and activate are in ``suspensions``),
+company onboarding
 leads, and the platform dashboard and activity reads.
 
 Split out of ``service.py`` (audit BE-13); ``service`` re-exports every public function, so callers are unchanged.
@@ -454,11 +455,11 @@ def list_tenants(
     tenants, next_cursor, has_more, total = repo.list_tenants(
         limit=limit, cursor=cursor, status=status, tier=tier, q=q, health=health, factor=factor, sort=sort, direction=direction
     )
-    _attach_users_limit(tenants)
+    attach_users_limit(tenants)
     return tenants, next_cursor, has_more, total
 
 
-def _attach_users_limit(tenants: list[dict[str, Any]]) -> None:
+def attach_users_limit(tenants: list[dict[str, Any]]) -> None:
     """Each row's effective users limit (tier ⊕ plan ⊕ tenant override), in two settings reads for the whole page, so
     the list can render "users x/limit" honestly (audit gap B2)."""
     from shared.tier_limits import effective_limits_for
@@ -501,7 +502,7 @@ def export_tenants_csv(status: str | None, tier: str | None, q: str | None, heal
     from shared.csv_safety import csv_safe
 
     rows = repo.list_tenants_for_export(status, tier, q, health, factor, _EXPORT_CAP)
-    _attach_users_limit(rows)
+    attach_users_limit(rows)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow([label for _, label in _EXPORT_COLUMNS])
@@ -570,6 +571,10 @@ def offboard_tenant(
         if updated is None:
             raise RuntimeError("set_tenant_status returned None unexpectedly")
         queued = tenant_export.queue_export(tenant_id, requested_by=actor_id)
+        # A suspension open at offboarding ends (or, if still scheduled, is cancelled) with it.
+        from .suspensions import close_for_offboarding
+
+        close_for_offboarding(tenant_id)
 
     # Art. 32 — immediately block further requests: evict the cached 'active'
     # status so _check_tenant_active() hits the DB on the very next request
@@ -625,119 +630,7 @@ def offboard_tenant(
     return updated
 
 
-def suspend_tenant(
-    tenant_id: str,
-    reason: str,
-    actor_id: str,
-    ip_address: str | None = None,
-) -> dict[str, Any]:
-    existing = get_tenant(tenant_id)
-    if existing["status"] != "active":
-        raise BusinessRuleViolationError(f"Cannot suspend tenant with status '{existing['status']}'")
-    updated = repo.set_tenant_status(tenant_id, "suspended")
-    if updated is None:
-        raise RuntimeError("set_tenant_status returned None unexpectedly")
-
-    # Immediately evict the cached status so auth blocks requests right away
-    try:
-        from shared.auth import _tenant_status_cache
-
-        _tenant_status_cache.delete(tenant_id)
-    except Exception as exc:
-        logger.warning("Cache eviction failed for tenant %s: %s", tenant_id, exc)
-
-    # End any active impersonation sessions targeting this tenant.
-    try:
-        from . import impersonation
-
-        impersonation.end_all_sessions_for_tenant(tenant_id, end_reason="tenant_suspended")
-    except Exception as exc:
-        logger.warning("Impersonation session termination failed for tenant %s: %s", tenant_id, exc)
-
-    try:
-        publish_event(
-            source="logistics.tenant_management",
-            detail_type="TenantSuspended",
-            tenant_id=PLATFORM_TENANT_ID,
-            payload={"tenant_id": tenant_id, "reason": reason},
-        )
-    except Exception as exc:
-        logger.warning("TenantSuspended event publish failed: %s", exc)
-
-    try:
-        repo.insert_platform_audit(
-            action="TENANT_SUSPENDED",
-            actor_id=actor_id,
-            target_tenant_id=tenant_id,
-            details={"reason": reason},
-            ip_address=ip_address,
-            before_state={"status": existing["status"]},
-            after_state={"status": "suspended"},
-        )
-    except Exception as exc:
-        logger.warning("Platform audit insert failed: %s", exc)
-
-    # Ground-truth gap found live, reported by the user while investigating a
-    # separate missing notification on payment-claim rejection — asked to
-    # check every notification in the app: `tenant_suspended` had a full
-    # SMS/WhatsApp/email template defined but no call site ever used it.
-    # Best-effort — never raises: a notification outage must not fail the
-    # suspend action itself.
-    try:
-        from shared.notifications import enqueue_notifications
-
-        if existing.get("primary_contact_email") or existing.get("primary_contact_phone"):
-            enqueue_notifications(
-                tenant_id=tenant_id,
-                event_type="tenant_suspended",
-                recipient={
-                    "phone": existing.get("primary_contact_phone") or "",
-                    "email": existing.get("primary_contact_email") or "",
-                    "whatsapp": "",
-                    "name": existing.get("company_name") or "",
-                },
-                template_data={"reason": reason},
-            )
-    except Exception as exc:
-        logger.warning("tenant_suspended notification failed for tenant %s: %s", tenant_id, exc)
-
-    return updated
-
-
-def activate_tenant(
-    tenant_id: str,
-    actor_id: str,
-    ip_address: str | None = None,
-) -> dict[str, Any]:
-    existing = get_tenant(tenant_id)
-    if existing["status"] == "active":
-        raise BusinessRuleViolationError("Tenant is already active")
-    if existing["status"] == "offboarded":
-        raise BusinessRuleViolationError("Cannot reactivate an offboarded tenant")
-    updated = repo.set_tenant_status(tenant_id, "active")
-    if updated is None:
-        raise RuntimeError("set_tenant_status returned None unexpectedly")
-
-    try:
-        from shared.auth import _tenant_status_cache
-
-        _tenant_status_cache.delete(tenant_id)
-    except Exception as exc:
-        logger.warning("Cache eviction failed for tenant %s: %s", tenant_id, exc)
-
-    try:
-        repo.insert_platform_audit(
-            action="TENANT_ACTIVATED",
-            actor_id=actor_id,
-            target_tenant_id=tenant_id,
-            ip_address=ip_address,
-            before_state={"status": existing["status"]},
-            after_state={"status": "active"},
-        )
-    except Exception as exc:
-        logger.warning("Platform audit insert failed: %s", exc)
-
-    return updated
+# suspend_tenant / activate_tenant live in ``suspensions`` (platform audit Phase 2b, C-05); ``service`` re-exports them.
 
 
 def reactivate_tenant(

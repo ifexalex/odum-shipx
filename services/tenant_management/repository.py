@@ -195,6 +195,7 @@ def _tenant_list_filters(
 _TENANT_LIST_INNER = f"""
     SELECT t.*, u.user_count,
            h.score AS health_score, h.band AS health_band, h.factors AS health_factors,
+           h.computed_at AS health_computed_at,
            m.last_activity_at, COALESCE(m.containers_this_month, 0) AS containers_this_month,
            COALESCE(m.storage_bytes, 0) AS storage_bytes,
            e.status AS export_status
@@ -271,6 +272,12 @@ def list_tenants_for_export(
         f"{_TENANT_LIST_INNER} WHERE 1=1{conditions} ORDER BY t.created_at DESC LIMIT %(cap)s",
         {**extra, "cap": cap},
     )
+
+
+def get_tenant_with_metrics(tenant_id: str) -> dict[str, Any] | None:
+    """One tenant as the platform list shows it: staff seats, health, recent usage and export status (Tenant 360)."""
+    rows = execute_with_tenant(PLATFORM_TENANT_ID, f"{_TENANT_LIST_INNER} WHERE t.id = %(id)s", {"id": tenant_id})
+    return rows[0] if rows else None
 
 
 def update_tenant(tenant_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
