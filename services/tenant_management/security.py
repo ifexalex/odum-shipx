@@ -247,10 +247,15 @@ def sign_out_user_everywhere(
     tenant_id: str,
     user_id: str,
     *,
-    actor_id: str,
+    actor_id: str | None,
     ip_address: str | None = None,
+    actor_role: str = "tenant_admin",
 ) -> dict[str, Any]:
-    """Revoke all active sessions for a staff member across every device (TC-12)."""
+    """Revoke all active sessions for a staff member across every device (TC-12).
+
+    ``actor_id`` is the acting ``tenant_user`` id, or ``None`` for a platform admin (``actor_role="platform_admin"``),
+    who has no row in the tenant (``audit_log.actor_id`` references ``tenant_user``).
+    """
     user = repo.get_user_by_id(tenant_id, user_id)
     if not user:
         raise ResourceNotFoundError("user", user_id)
@@ -267,7 +272,7 @@ def sign_out_user_everywhere(
         entity_id=str(user["id"]),
         action="USER_SIGNED_OUT",
         actor_id=actor_id,
-        actor_role="tenant_admin",
+        actor_role=actor_role,
         after_state={"signed_out_everywhere": True, "signed_out_at": signed_out_at},
         ip_address=ip_address,
     )

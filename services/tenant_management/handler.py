@@ -40,6 +40,7 @@ from shared.tenant_context import PLATFORM_TENANT_ID, UserRole
 from shared.validation import parse_validated
 
 from . import (
+    admin_recovery,
     approvals,
     branding_logo,
     impersonation,
@@ -77,7 +78,9 @@ from .models import (
     SetLogoRequest,
     StepUpRequest,
     SuspendTenantRequest,
+    TenantAdminRecoveryRequest,
     TenantListQuery,
+    TransferTenantAdminRequest,
     UpdateCbmRateRequest,
     UpdateCustomerCreditRequest,
     UpdateDollarRateMarkupRequest,
@@ -785,6 +788,36 @@ def _platform_routes(
                     result = service.create_offboarding_export_link(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
                     return success(result, request_id=request_id)
 
+            # POST /v1/platform/tenants/{id}/users/{user_id}/resend-invite | reset-password | sign-out — body {reason}
+            # Tenant admin recovery (Phase 2c, C-24): tenant admins only, re-authentication first, audited both sides.
+            if action == "users" and method == "POST" and len(parts) == 7:
+                user_id, verb = parts[5], parts[6]
+                if not _is_uuid(tenant_id):
+                    raise ResourceNotFoundError("tenant", tenant_id or "")
+                if not _is_uuid(user_id):
+                    raise ResourceNotFoundError("user", user_id)
+                try:
+                    recovery = admin_recovery.RecoveryAction(verb)
+                except ValueError:
+                    raise ResourceNotFoundError("route", "/".join(parts)) from None
+                recovery_req = parse_validated(TenantAdminRecoveryRequest, _parse_body(event))
+                step_up.require_step_up(event, ctx)
+                result = admin_recovery.recover_tenant_admin(
+                    tenant_id, user_id, recovery, reason=recovery_req.reason, actor_id=ctx.user_id, ip_address=ip_address
+                )
+                return success(result, request_id=request_id)
+
+            # POST /v1/platform/tenants/{id}/transfer-admin — body {to_user_id, from_user_id?, deactivate_previous?,
+            # reason, confirm?}: re-authentication and a second admin (decision D4); 202 while it waits, 200 when it ran.
+            if action == "transfer-admin" and method == "POST":
+                if not _is_uuid(tenant_id):
+                    raise ResourceNotFoundError("tenant", tenant_id or "")
+                transfer_req = parse_validated(TransferTenantAdminRequest, _parse_body(event))
+                step_up.require_step_up(event, ctx)
+                outcome = admin_recovery.request_admin_transfer(ctx, tenant_id, transfer_req, ip_address)
+                status_code = 200 if outcome["outcome"] == "executed" else 202
+                return success(outcome, status_code=status_code, request_id=request_id)
+
             # GET /v1/platform/tenants/{id}/users — staff users of that tenant
             if action == "users" and method == "GET":
                 return success(service.list_users(tenant_id), request_id=request_id)
@@ -940,6 +973,8 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         if action == "quota-override":
             return PlatformPermission.PLANS
         if action in ("notes", "contacts"):  # Tenant 360 Support tab (Phase 2b)
+            return PlatformPermission.SUPPORT
+        if action == "users":  # tenant admin recovery: resend invite, reset password, sign out (Phase 2c)
             return PlatformPermission.SUPPORT
         return PlatformPermission.TENANT_LIFECYCLE
     return {

@@ -4,6 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -853,4 +854,64 @@ class UpdateTenantContactRequest(BaseModel):
     def _something_to_change(self) -> "UpdateTenantContactRequest":
         if not self.model_fields_set:
             raise ValueError("Send at least one field to change")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Tenant admin recovery (platform audit Phase 2c, C-24)
+# ---------------------------------------------------------------------------
+
+
+def _reason_text(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("reason must not be blank")
+    return stripped
+
+
+class TenantAdminRecoveryRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/users/{user_id}/resend-invite | reset-password | sign-out``.
+
+    The reason (a ticket number, who asked) goes on the platform audit row; support changes nothing in a tenant
+    without saying why.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+
+class TransferTenantAdminRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/transfer-admin``: give admin rights to a staff member.
+
+    ``from_user_id`` names an admin who loses the rights once the new admin has them (leave it out to add an admin and
+    keep the others). Their other staff roles stay; with none left, ``deactivate_previous`` must be true, as a staff
+    account with no staff role cannot do anything. A transfer needs a second platform admin (decision D4); ``confirm``
+    (the tenant's slug) is read only from a sole admin.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_user_id: UUID
+    from_user_id: UUID | None = None
+    deactivate_previous: bool = False
+    reason: str = Field(min_length=1, max_length=2000)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+    @model_validator(mode="after")
+    def _two_people(self) -> "TransferTenantAdminRequest":
+        if self.from_user_id is not None and self.from_user_id == self.to_user_id:
+            raise ValueError("The new admin and the previous admin must be different people")
+        if self.deactivate_previous and self.from_user_id is None:
+            raise ValueError("deactivate_previous needs from_user_id")
         return self
