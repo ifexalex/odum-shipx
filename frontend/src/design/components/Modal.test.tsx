@@ -419,5 +419,14 @@ describe('DialogGuard: a hand-rolled dialog gets the same behaviour (FE-04)', ()
     expect(inner).toHaveBeenCalledOnce()
     expect(outer).not.toHaveBeenCalled()
   })
+
+  it('marks background content inert while open and restores it on close', async () => {
+    const { container } = render(<Harness />)
+    expect(container.hasAttribute('inert')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(container.hasAttribute('inert')).toBe(true)
+    await userEvent.keyboard('{Escape}')
+    expect(container.hasAttribute('inert')).toBe(false)
+  })
 })
 

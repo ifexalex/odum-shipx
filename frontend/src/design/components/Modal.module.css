@@ -97,7 +97,7 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: min(var(--dialog-sm), calc(100vw - var(--space-8)));
+  width: min(var(--dialog-sm), calc(100dvw - var(--space-8)));
   padding: var(--space-5);
   background: var(--color-surface);
   border-radius: var(--radius-xl);

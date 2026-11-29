@@ -28,7 +28,66 @@ function initialFocusTarget(overlay: HTMLElement): HTMLElement {
 
 // Open overlays, innermost last. Only the innermost one handles Tab and Escape, so a confirmation opened over a form
 // traps focus inside itself and one Escape closes one dialog, not all of them.
-const overlayStack: object[] = []
+interface OverlayEntry {
+  overlay: HTMLElement
+}
+const overlayStack: OverlayEntry[] = []
+
+// Background nodes marked `inert` by open overlays (WCAG 1.3.2 / 2.4.3) so screen-reader virtual cursors
+// cannot browse behind an open dialog. Live toast regions (`[data-toast-region]`) stay non-inert.
+const appliedInert = new Set<HTMLElement>()
+
+function isInertExempt(el: HTMLElement): boolean {
+  return (
+    el.hasAttribute('data-toast-region') ||
+    el.tagName === 'SCRIPT' ||
+    el.tagName === 'STYLE' ||
+    el.tagName === 'LINK' ||
+    el.tagName === 'TEMPLATE'
+  )
+}
+
+function collectInertTargets(overlay: HTMLElement, targets: Set<HTMLElement>): void {
+  const markSubtree = (el: HTMLElement): void => {
+    if (isInertExempt(el)) return
+    if (el.querySelector('[data-toast-region]')) {
+      for (const child of Array.from(el.children)) {
+        if (child instanceof HTMLElement) markSubtree(child)
+      }
+      return
+    }
+    targets.add(el)
+  }
+
+  let cur: HTMLElement | null = overlay
+  while (cur && cur.parentElement && cur !== document.body) {
+    for (const child of Array.from(cur.parentElement.children)) {
+      if (child !== cur && child instanceof HTMLElement) markSubtree(child)
+    }
+    cur = cur.parentElement
+  }
+}
+
+function syncInert(): void {
+  const top = overlayStack[overlayStack.length - 1]?.overlay
+  const next = new Set<HTMLElement>()
+  if (top) collectInertTargets(top, next)
+
+  for (const el of appliedInert) {
+    if (!next.has(el)) {
+      el.removeAttribute('inert')
+      if ('inert' in el) el.inert = false
+      appliedInert.delete(el)
+    }
+  }
+  for (const el of next) {
+    if (!appliedInert.has(el) && !el.hasAttribute('inert')) {
+      el.setAttribute('inert', '')
+      if ('inert' in el) el.inert = true
+      appliedInert.add(el)
+    }
+  }
+}
 
 // Background scroll is locked while any overlay is open and restored only when the last one closes.
 let scrollLocks = 0
@@ -113,8 +172,9 @@ function useDialogBehavior(overlayRef: RefObject<HTMLElement | null>, onClose: (
   useEffect(() => {
     const overlay = overlayRef.current
     if (!overlay) return undefined
-    const token = {}
+    const token: OverlayEntry = { overlay }
     overlayStack.push(token)
+    syncInert()
     lockScroll()
     nameFromHeading(overlay)
 
@@ -163,7 +223,9 @@ function useDialogBehavior(overlayRef: RefObject<HTMLElement | null>, onClose: (
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       overlay.removeEventListener('input', markDirty)
-      overlayStack.splice(overlayStack.indexOf(token), 1)
+      const idx = overlayStack.indexOf(token)
+      if (idx >= 0) overlayStack.splice(idx, 1)
+      syncInert()
       unlockScroll()
       // Back to the control that opened the dialog, unless it has since left the page.
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus()

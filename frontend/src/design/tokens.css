@@ -89,23 +89,22 @@
   --font-body: 'ShipX Naira', 'Kumbh Sans Variable', sans-serif;
   --font-mono: 'ShipX Naira', 'JetBrains Mono Variable', monospace;
 
-  /* Type scale (FD-01). Every font size on screen is one of these; each has a paired line height. 12 px is the smallest
-     size allowed on screen. Exempt: print pages, the marketing page, and rules marked `scale-exempt` (miniature
-     document previews, emoji icons). Weights: 400, 500, 600 and 700 only. */
-  --text-xs: 12px; /* table headers, badges, captions */
-  --text-xs-line: 16px;
-  --text-sm: 13px; /* table cells, helper text, meta lines */
-  --text-sm-line: 20px;
-  --text-md: 14px; /* body text, inputs, buttons */
-  --text-md-line: 20px;
-  --text-lg: 16px; /* card titles, lead text */
-  --text-lg-line: 24px;
-  --text-xl: 20px; /* section titles */
-  --text-xl-line: 28px;
-  --text-2xl: 24px; /* page titles, stat values */
-  --text-2xl-line: 32px;
-  --text-3xl: 32px; /* hero figures */
-  --text-3xl-line: 40px;
+  /* Type scale (FD-01). Sizes use rem so browser font-size preferences scale cleanly (WCAG 1.4.4), and paired
+     line-heights are unitless ratios. 12 px (0.75rem) is the smallest size allowed on screen. Weights: 400-700 only. */
+  --text-xs: 0.75rem; /* 12px: table headers, badges, captions */
+  --text-xs-line: 1.333;
+  --text-sm: 0.8125rem; /* 13px: table cells, helper text, meta lines */
+  --text-sm-line: 1.538;
+  --text-md: 0.875rem; /* 14px: body text, inputs, buttons */
+  --text-md-line: 1.429;
+  --text-lg: 1rem; /* 16px: card titles, lead text */
+  --text-lg-line: 1.5;
+  --text-xl: 1.25rem; /* 20px: section titles */
+  --text-xl-line: 1.4;
+  --text-2xl: 1.5rem; /* 24px: page titles, stat values */
+  --text-2xl-line: 1.333;
+  --text-3xl: 2rem; /* 32px: hero figures */
+  --text-3xl-line: 1.25;
   /* Line height for a rule that inherits its size: tight for headings and single lines, body for running text. */
   --leading-tight: 1.25;
   --leading-body: 1.5;
@@ -339,4 +338,17 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+/* Suppress color/border transitions for one frame while toggling Light/Dark so surfaces flip together cleanly. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
 }

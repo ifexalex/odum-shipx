@@ -14,9 +14,13 @@ export function ToastRegion(): JSX.Element {
   const [items, setItems] = useState<ToastItem[]>([])
   useEffect(() => subscribeToasts(setItems), [])
   return (
-    <div className={styles.region} role="status" aria-live="polite" aria-relevant="additions">
+    <div className={styles.region} data-toast-region role="status" aria-live="polite" aria-relevant="additions">
       {items.map((item) => (
-        <div key={item.id} className={[styles.toast, styles[item.variant]].join(' ')}>
+        <div
+          key={item.id}
+          role={item.variant === 'error' ? 'alert' : undefined}
+          className={[styles.toast, styles[item.variant]].join(' ')}
+        >
           <span className={styles.icon}>
             <Icon name={ICON[item.variant]} size={16} stroke={2.4} />
           </span>

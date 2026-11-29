@@ -115,6 +115,18 @@
   cursor: pointer;
   padding-right: var(--space-6);
 }
+.select option {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+/* Prevent iOS Safari viewport auto-zoom when focusing inputs/selects smaller than 16px on touch devices. */
+@media (pointer: coarse) {
+  .input,
+  .select,
+  .cell {
+    font-size: var(--text-lg);
+  }
+}
 .selectChevron {
   position: absolute;
   right: var(--space-3);

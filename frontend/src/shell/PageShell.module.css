@@ -26,6 +26,7 @@
   position: relative;
   flex: 1;
   overflow-y: auto;
+  scroll-padding-block-start: var(--space-16);
   padding: var(--space-6) var(--space-8) var(--space-8);
   max-width: var(--content-max-width);
   width: 100%;

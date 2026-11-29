@@ -530,6 +530,7 @@ export function WarehouseDashboard(): JSX.Element {
               name="release_note_reference"
               className={styles.scanField}
               placeholder="RN-20260716-ABC123 or customer name"
+              spellCheck={false}
               value={lookupRef}
               onChange={(e) => { setLookupRef(e.target.value); setLookupError(null) }}
               onKeyDown={(e) => {

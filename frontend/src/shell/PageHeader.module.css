@@ -27,6 +27,8 @@
   letter-spacing: var(--tracking-tight);
   line-height: var(--text-2xl-line);
   overflow-wrap: break-word;
+  text-wrap: balance;
+  scroll-margin-top: var(--space-16);
   min-width: 0;
 }
 

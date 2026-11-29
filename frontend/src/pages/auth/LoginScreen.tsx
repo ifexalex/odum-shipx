@@ -26,7 +26,7 @@ function loginErrorMessage(err: unknown): string {
   // for the user (bad credentials, server/config faults) — surface them directly
   // rather than collapsing every Entra failure into the generic Cognito fallback.
   if (authProvider === 'entra') {
-    return message || 'Something went wrong signing you in. Please try again.'
+    return message || 'Unable to sign in. Check your connection and try again.'
   }
   // Cognito reports a deactivated account as NotAuthorizedException("User is disabled.")
   if (code === 'NotAuthorizedException' && /disabled/i.test(message)) {
@@ -38,7 +38,7 @@ function loginErrorMessage(err: unknown): string {
   if (code === 'UserNotConfirmedException') {
     return 'Your account is not yet verified. Check your email for a verification link.'
   }
-  return 'Something went wrong signing you in. Please try again.'
+  return 'Unable to sign in. Check your connection and try again.'
 }
 
 /** The second step of a platform admin's sign-in (platform audit Phase 1b): a code, or setting up the app first. */

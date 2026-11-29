@@ -17,7 +17,7 @@ describe('ErrorBoundary', () => {
 
   it('shows a fallback instead of a white screen when a child throws', () => {
     render(<ErrorBoundary><Boom /></ErrorBoundary>)
-    expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong')
+    expect(screen.getByRole('alert')).toHaveTextContent("Page couldn't load")
     expect(screen.getByRole('link', { name: 'Go home' })).toHaveAttribute('href', '/')
   })
 
