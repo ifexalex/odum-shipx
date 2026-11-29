@@ -19,6 +19,7 @@ import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
+import type { CheckStatus, JobRunSummary, JobState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
 import type { ApprovalStatus, PlatformAdminStatus } from '../api/platformSecurity'
@@ -231,6 +232,29 @@ const mfaStatus = {
   not_enrolled: { label: 'No MFA', variant: 'warning' },
 } as const satisfies Record<'enrolled' | 'not_enrolled', StatusEntry>
 
+// Operations (platform audit Phase 3a): a status check, a scheduled job's state, and one run of it.
+const opsCheck = {
+  ok: { label: 'OK', variant: 'success' },
+  warning: { label: 'Warning', variant: 'warning' },
+  critical: { label: 'Critical', variant: 'error' },
+  unknown: { label: 'No data', variant: 'neutral' },
+} as const satisfies Record<CheckStatus, StatusEntry>
+
+const jobState = {
+  ok: { label: 'OK', variant: 'success' },
+  failed: { label: 'Last run failed', variant: 'error' },
+  late: { label: 'Late', variant: 'warning' },
+  running: { label: 'Running', variant: 'info' },
+  never_run: { label: 'Never run', variant: 'neutral' },
+} as const satisfies Record<JobState, StatusEntry>
+
+const jobRun = {
+  queued: { label: 'Queued', variant: 'info' },
+  running: { label: 'Running', variant: 'info' },
+  succeeded: { label: 'Succeeded', variant: 'success' },
+  failed: { label: 'Failed', variant: 'error' },
+} as const satisfies Record<JobRunSummary['status'], StatusEntry>
+
 export const STATUS_REGISTRY = {
   container,
   invoice,
@@ -256,6 +280,9 @@ export const STATUS_REGISTRY = {
   mfaStatus,
   tenantHealth,
   tenantSuspension,
+  opsCheck,
+  jobState,
+  jobRun,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

@@ -13,3 +13,8 @@ output "queue_names" {
   description = "Map of channel key → queue name (set as the SQS_*_QUEUE_URL env vars)."
   value       = { for k, q in azurerm_servicebus_queue.channel : k => q.name }
 }
+
+output "namespace_id" {
+  description = "Service Bus namespace resource id (read by the platform Operations page's metrics)."
+  value       = azurerm_servicebus_namespace.main.id
+}

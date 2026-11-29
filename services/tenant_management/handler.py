@@ -43,7 +43,9 @@ from . import (
     admin_recovery,
     approvals,
     branding_logo,
+    gateway_test,
     impersonation,
+    operations,
     overview,
     platform,
     platform_admins,
@@ -66,7 +68,11 @@ from .models import (
     CreateTenantRequest,
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
+    DeliveryQuery,
+    GatewayTestRequest,
     InvitePlatformAdminRequest,
+    JobRerunRequest,
+    JobRunsQuery,
     LogoUploadRequest,
     MergeCustomersRequest,
     MetricSeriesQuery,
@@ -616,6 +622,10 @@ def _platform_routes(
             data = service.update_plan(tier, body, actor_id=ctx.user_id, ip_address=ip_address)
             return success(data, request_id=request_id)
 
+    # /v1/platform/ops/* — Operations: status, scheduled jobs, notification delivery (platform audit Phase 3a)
+    if resource == "ops":
+        return _ops_routes(event, parts, method, ctx, request_id, ip_address)
+
     # /v1/platform/settings[/{kind}-gateway[/test]]
     if resource == "settings":
         sub = parts[3] if len(parts) > 3 else None  # "sms-gateway" | "gateways" | None
@@ -629,7 +639,10 @@ def _platform_routes(
         if sub and sub.endswith("-gateway"):
             kind = sub.removesuffix("-gateway")
             if sub_action == "test" and method == "POST":
-                return success(service.test_gateway(kind), request_id=request_id)
+                # A real send through the provider that delivers this channel, to a destination the admin typed
+                # (platform audit Phase 3a, C-20); it was a field check before.
+                test = parse_validated(GatewayTestRequest, _parse_body(event))
+                return success(gateway_test.send_test(ctx, kind, test.destination, ip_address=ip_address), request_id=request_id)
             if sub_action is None and method == "PUT":
                 body = _parse_body(event)
                 confirm = body.pop("confirm", None)
@@ -981,9 +994,54 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "admins": PlatformPermission.ADMINS,
         "plans": PlatformPermission.PLANS,
         "settings": PlatformPermission.SETTINGS,
+        "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
         "impersonation": PlatformPermission.SUPPORT,
         "onboarding-requests": PlatformPermission.SUPPORT,
     }.get(resource, PlatformPermission.ADMINS)
+
+
+def _ops_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """``/v1/platform/ops/…``: status, providers, jobs and their runs, a job re-run, delivery counts."""
+    sub = parts[3] if len(parts) > 3 else None
+    job = parts[4] if len(parts) > 4 else None
+    verb = parts[5] if len(parts) > 5 else None
+
+    if method == "GET" and len(parts) == 4:
+        # GET /v1/platform/ops/status — cloud metrics, ShipX's own checks, providers in use
+        if sub == "status":
+            return success(operations.system_status(), request_id=request_id)
+        # GET /v1/platform/ops/providers — which provider sends each channel, and whether it is configured
+        if sub == "providers":
+            return success(gateway_test.provider_status(), request_id=request_id)
+        # GET /v1/platform/ops/jobs — every scheduled job with its last run and state
+        if sub == "jobs":
+            return success(operations.list_jobs(), request_id=request_id)
+        # GET /v1/platform/ops/notifications?days=7 — delivery counts by channel, provider and tenant
+        if sub == "notifications":
+            query = parse_validated(DeliveryQuery, {k: v for k in ("days",) if (v := _qp(event, k))})
+            return success(operations.delivery_summary(query.days), request_id=request_id)
+
+    if sub == "jobs" and job and len(parts) == 6:
+        # GET /v1/platform/ops/jobs/{job}/runs?limit=&before=
+        if verb == "runs" and method == "GET":
+            query = parse_validated(JobRunsQuery, {k: v for k in ("limit", "before") if (v := _qp(event, k))})
+            return success(operations.list_job_runs(job, limit=query.limit, before=query.before), request_id=request_id)
+        # POST /v1/platform/ops/jobs/{job}/run — an extra run now; a second admin approves (decision D4)
+        if verb == "run" and method == "POST":
+            body = parse_validated(JobRerunRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = operations.request_job_rerun(ctx, job, reason=body.reason, confirm=body.confirm, ip_address=ip_address)
+            status_code = 200 if outcome["outcome"] == "executed" else 202
+            return success(outcome, status_code=status_code, request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
 
 
 def _protected_response(

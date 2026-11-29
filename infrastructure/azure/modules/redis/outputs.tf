@@ -13,3 +13,8 @@ output "primary_access_key" {
   value       = azurerm_redis_cache.main.primary_access_key
   sensitive   = true
 }
+
+output "id" {
+  description = "Redis cache resource id (read by the platform Operations page's metrics)."
+  value       = azurerm_redis_cache.main.id
+}

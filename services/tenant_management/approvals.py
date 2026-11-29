@@ -1,8 +1,8 @@
 """Two-person approval for irreversible or platform-wide platform actions (platform audit C-30, decision D4).
 
-The protected actions are offboarding a tenant, changing a provider gateway's secret, turning maintenance mode on and
-transferring a tenant's admin rights (Phase 2c); plan price changes and a manual ``data_cleanup`` re-run join them when
-their routes land in Phases 3–4 (the actions are already in the schema).
+The protected actions are offboarding a tenant, changing a provider gateway's secret, turning maintenance mode on,
+transferring a tenant's admin rights (Phase 2c) and an extra ``data_cleanup`` run (Phase 3a); plan price changes join them
+when their route lands in Phase 4 (the action is already in the schema).
 
 When another admin can approve, a request waits for them:
 
@@ -117,11 +117,21 @@ def _admin_transfer(payload: dict[str, Any], _secret: dict[str, Any] | None, act
 
 
 _Executor = Callable[[dict[str, Any], dict[str, Any] | None, str, str | None], dict[str, Any]]
+
+
+def _job_rerun(payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id: str, ip: str | None) -> dict[str, Any]:
+    """Queue and start the extra run (Phase 3a, C-17); the job itself runs in its own Lambda or Container App Job."""
+    from .operations import start_job_run
+
+    return start_job_run(str(payload["job"]), requested_by=payload.get("requested_by"), actor_id=actor_id, ip_address=ip)
+
+
 _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.OFFBOARD_TENANT: _offboard,
     ApprovalAction.GATEWAY_SECRET_CHANGE: _gateway,
     ApprovalAction.MAINTENANCE_ON: _maintenance_on,
     ApprovalAction.ADMIN_TRANSFER: _admin_transfer,
+    ApprovalAction.DATA_CLEANUP_RERUN: _job_rerun,
 }
 
 

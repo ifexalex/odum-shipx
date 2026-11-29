@@ -77,6 +77,10 @@ locals {
     offboarding_export = { name = "offboarding-export", memory = 1024, timeout = 900, handler = "scheduled.offboarding_export.lambda_handler", rule_key = "offboarding-export" }
     # Runs sole-admin offboardings once their 24 hours are up and expires undecided approvals (platform audit Phase 1).
     platform_approvals = { name = "platform-approvals", memory = 256, timeout = 300, handler = "scheduled.platform_approvals.lambda_handler", rule_key = "platform-approvals" }
+    # Tenant webhooks that failed, redelivered with backoff (tenant admin Phase 3), and report digests (Phase 4). Neither
+    # had a Lambda or a rule until 2026-11-29, so neither ran on AWS.
+    webhook_retry     = { name = "webhook-retry", memory = 256, timeout = 300, handler = "scheduled.webhook_retry.lambda_handler", rule_key = "webhook-retry" }
+    scheduled_reports = { name = "scheduled-reports", memory = 256, timeout = 300, handler = "scheduled.scheduled_reports.lambda_handler", rule_key = "scheduled-reports" }
   }
 
   # VPC SQS Lambda (metering queue consumer, needs DB)
@@ -98,6 +102,25 @@ locals {
     local.notification_configs,
     local.scheduled_configs,
   )
+
+  # tenant_management only: what the platform Operations page reads (platform audit Phase 3a). The resource names the
+  # CloudWatch metrics reader may read (shared/providers/aws/cloudwatch.py), and the job Lambdas a console re-run may
+  # start (shared/providers/aws/lambda_jobs.py; data_cleanup only, matching shared/job_catalog.py's rerunnable jobs).
+  rerunnable_jobs = ["data_cleanup"]
+  operations_env = {
+    METRICS_API_ID           = var.api_id
+    METRICS_DB_CLUSTER_ID    = var.metrics_db_cluster_id
+    METRICS_CACHE_CLUSTER_ID = var.metrics_cache_cluster_id
+    METRICS_QUEUES = jsonencode({
+      for key in keys(var.sqs_queue_urls) : key => {
+        queue = "${var.project_name}-${key}-${var.environment}"
+        dlq   = "${var.project_name}-${key}-dlq-${var.environment}"
+      }
+    })
+    SCHEDULED_JOB_FUNCTIONS = jsonencode({
+      for job in local.rerunnable_jobs : job => "${var.project_name}-${local.scheduled_configs[job].name}-${var.environment}"
+    })
+  }
 
   # All function names computed upfront (for log group creation without circular refs)
   all_function_names = concat(
@@ -314,6 +337,30 @@ resource "aws_iam_role_policy" "eventbridge_put" {
       Action   = ["events:PutEvents"]
       Resource = ["*"]
     }]
+  })
+}
+
+# tenant_management — the platform Operations page (platform audit Phase 3a): read this deployment's metrics, and start
+# an approved extra run of a re-runnable job. CloudWatch supports no resource-level permission for reading metrics, so
+# GetMetricData is on "*"; the reader only asks for the resources named in operations_env. InvokeFunction is limited to
+# the re-runnable jobs' functions.
+resource "aws_iam_role_policy" "tenant_management_operations" {
+  name = "${local.name_prefix}-tenant-mgmt-operations"
+  role = aws_iam_role.lambda["tenant_management"].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["cloudwatch:GetMetricData"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = [for job in local.rerunnable_jobs : aws_lambda_function.scheduled_job[job].arn]
+      },
+    ]
   })
 }
 
@@ -580,7 +627,7 @@ resource "aws_lambda_function" "vpc_api" {
     # tenant_config using ENCRYPTION_KMS_KEY_ID above) — there is no
     # platform-wide Paystack key to inject here anymore. See
     # services/payment_release/paystack.py's module docstring.
-    variables = local.common_env_vars
+    variables = each.key == "tenant_management" ? merge(local.common_env_vars, local.operations_env) : local.common_env_vars
   }
 
   depends_on = [aws_cloudwatch_log_group.lambda]

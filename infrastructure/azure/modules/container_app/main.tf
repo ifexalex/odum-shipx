@@ -206,6 +206,24 @@ locals {
     usage_aggregation  = "0 * * * *"    # hourly
     offboarding_export = "30 * * * *"   # hourly, half past: queued tenant data exports (audit BE-10)
     platform_approvals = "*/15 * * * *" # every 15 minutes: due sole-admin offboardings, expired approvals
+    # Both existed in code with no schedule, so they never ran on Azure (fixed 2026-11-29; shared/job_catalog.py).
+    webhook_retry     = "*/5 * * * *" # every 5 minutes: redeliver failed tenant webhooks
+    scheduled_reports = "0 7 * * *"   # 07:00 UTC daily: weekly and monthly report digests
+  }
+
+  # The API only: what the platform Operations page reads (platform audit Phase 3a). Resource ids for the Azure Monitor
+  # reader (shared/providers/azure/monitor.py) and the jobs a console re-run may start
+  # (shared/providers/azure/container_jobs.py; data_cleanup only, matching shared/job_catalog.py).
+  rerunnable_jobs = ["data_cleanup"]
+  operations_env = {
+    METRICS_AZURE_API_RESOURCE_ID        = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/${var.resource_group_name}/providers/Microsoft.App/containerApps/${var.name_prefix}-api"
+    METRICS_AZURE_DB_RESOURCE_ID         = var.metrics_db_resource_id
+    METRICS_AZURE_CACHE_RESOURCE_ID      = var.metrics_cache_resource_id
+    METRICS_AZURE_SERVICEBUS_RESOURCE_ID = var.metrics_servicebus_resource_id
+    METRICS_QUEUES                       = jsonencode({ for key, name in var.queue_names : key => { queue = name } if name != "" })
+    SCHEDULED_JOB_RESOURCE_IDS = jsonencode({
+      for job in local.rerunnable_jobs : job => azurerm_container_app_job.scheduled[job].id
+    })
   }
 
   # Workers → the Service Bus queue each consumes (for the KEDA scaler).
@@ -318,7 +336,7 @@ resource "azurerm_container_app" "api" {
       args   = ["api"]
 
       dynamic "env" {
-        for_each = local.plain_env
+        for_each = merge(local.plain_env, local.operations_env)
         content {
           name  = env.key
           value = env.value
@@ -669,4 +687,42 @@ resource "azurerm_container_app" "claims" {
   }
 
   depends_on = [azurerm_role_assignment.acr_pull]
+}
+
+# ─── Platform Operations page (platform audit Phase 3a) ─────────────────────
+# The app identity reads this resource group's metrics, and may start the re-runnable jobs, nothing more: a custom role
+# with jobs/read (the start call copies the job's template) and jobs/start/action, assigned on each such job alone.
+# Creating role definitions and assignments needs rights a Contributor-only deploy identity lacks; with
+# grant_operations_roles = false the Operations page shows no Azure metrics and a re-run fails to start.
+data "azurerm_client_config" "current" {}
+
+data "azurerm_resource_group" "main" {
+  name = var.resource_group_name
+}
+
+resource "azurerm_role_assignment" "metrics_reader" {
+  count                = var.grant_operations_roles ? 1 : 0
+  scope                = data.azurerm_resource_group.main.id
+  role_definition_name = "Monitoring Reader"
+  principal_id         = var.identity_principal_id
+}
+
+resource "azurerm_role_definition" "job_starter" {
+  count       = var.grant_operations_roles ? 1 : 0
+  name        = "${var.name_prefix}-job-starter"
+  scope       = data.azurerm_resource_group.main.id
+  description = "Start an execution of a ShipX scheduled job (platform console re-run)."
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
+  }
+
+  assignable_scopes = [data.azurerm_resource_group.main.id]
+}
+
+resource "azurerm_role_assignment" "job_starter" {
+  for_each           = var.grant_operations_roles ? toset(local.rerunnable_jobs) : toset([])
+  scope              = azurerm_container_app_job.scheduled[each.key].id
+  role_definition_id = azurerm_role_definition.job_starter[0].role_definition_resource_id
+  principal_id       = var.identity_principal_id
 }

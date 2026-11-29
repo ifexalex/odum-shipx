@@ -78,7 +78,7 @@ const BILLING_CLAIMS_GROUP: NavLinkGroup = {
 
 /**
  * The platform console's 8 areas, in sidebar order (platform audit target design, Phase 1c). An area with no page built
- * yet is left out rather than shown empty: Revenue arrives in Phase 4, Operations in Phase 3, Support in Phases 2–3.
+ * yet is left out rather than shown empty: Revenue arrives in Phase 4, Support in Phase 3. Operations came in Phase 3a.
  * Plans and limits has its own area; its page is still the Plans tab of Platform settings until Phase 4.
  */
 export const PLATFORM_AREAS: NavLinkGroup[] = [
@@ -92,7 +92,14 @@ export const PLATFORM_AREAS: NavLinkGroup[] = [
   },
   { group: 'Revenue', items: [] },
   { group: 'Plans', items: [{ icon: 'pie', label: 'Plans and limits', path: '/platform/settings/plans' }] },
-  { group: 'Operations', items: [] },
+  {
+    group: 'Operations',
+    items: [
+      { icon: 'monitor', label: 'System status', path: '/platform/operations' },
+      { icon: 'clock', label: 'Scheduled jobs', path: '/platform/operations/jobs' },
+      { icon: 'chart', label: 'Delivery', path: '/platform/operations/delivery' },
+    ],
+  },
   { group: 'Support', items: [] },
   {
     group: 'Security',

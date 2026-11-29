@@ -12,3 +12,8 @@ output "elasticache_security_group_id" {
   description = "Security group ID for the ElastiCache cluster"
   value       = aws_security_group.elasticache.id
 }
+
+output "cluster_id" {
+  description = "ElastiCache cluster id (the CacheClusterId metric dimension; read by the platform Operations page)"
+  value       = aws_elasticache_cluster.tenant_status.cluster_id
+}

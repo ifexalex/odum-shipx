@@ -61,6 +61,7 @@ import {
   platformAuditKeys,
   platformDashboardKeys,
   platformMeKeys,
+  platformOpsKeys,
   platformOverviewKeys,
   platformSettingsKeys,
   platformTenantKeys,
@@ -203,7 +204,7 @@ const RULES: Rule[] = [
     test: /^\/v1\/platform\/(settings|plans)(\/|$)/,
     roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all],
   },
-  // A decided approval runs its action: any of the tenant, settings and audit views may now be out of date.
+  // A decided approval runs its action: any of the tenant, settings, operations and audit views may now be out of date.
   {
     test: /^\/v1\/platform\/approvals(\/|$)/,
     roots: [
@@ -212,8 +213,11 @@ const RULES: Rule[] = [
       platformSettingsKeys.all,
       platformDashboardKeys.all,
       platformAuditKeys.all,
+      platformOpsKeys.all,
     ],
   },
+  // Asking for a job run opens an approval, or (sole admin) queues the run (platform audit Phase 3a).
+  { test: /^\/v1\/platform\/ops(\/|$)/, roots: [platformOpsKeys.all, platformApprovalKeys.all, platformAuditKeys.all] },
   { test: /^\/v1\/platform\/admins(\/|$)/, roots: [platformAdminKeys.all, platformMeKeys.all, platformAuditKeys.all] },
   // Re-authenticating writes an audit row and changes nothing on screen.
   { test: /^\/v1\/platform\/auth\/step-up$/, roots: [platformAuditKeys.all] },

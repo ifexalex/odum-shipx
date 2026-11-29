@@ -222,6 +222,7 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 - Routes added 2026-11-28 (platform audit Phase 2a): `GET /v1/platform/overview`, `GET /v1/platform/metrics`, `GET /v1/platform/tenants/export` → tenant_management (platform authorizer).
 - Routes added 2026-11-29 (platform audit Phase 2b): `GET /v1/platform/tenants/{id}/summary`, `GET …/suspensions`, `DELETE …/suspension`, `GET …/impersonation-sessions`, `GET`/`POST …/notes`, `PATCH`/`DELETE …/notes/{note-id}`, `GET`/`POST …/contacts`, `PATCH`/`DELETE …/contacts/{contact-id}` → tenant_management (platform authorizer).
 - Routes added 2026-11-29 (platform audit Phase 2c): `POST /v1/platform/tenants/{id}/users/{user-id}/resend-invite`, `…/reset-password`, `…/sign-out` and `POST /v1/platform/tenants/{id}/transfer-admin` → `tenant_management`. Listed one by one rather than as `{action}` so the gateway passes only these.
+- Routes added 2026-11-29 (platform audit Phase 3a): `GET /v1/platform/ops/status`, `GET …/ops/providers`, `GET …/ops/jobs`, `GET …/ops/jobs/{job}/runs`, `POST …/ops/jobs/{job}/run`, `GET …/ops/notifications` → `tenant_management`. The existing `POST /v1/platform/settings/{gateway}/test` now takes `{destination}` and sends a real message.
 
 **Tenant logo routes (FD-29, 2026-11-21):** `POST /v1/tenant/config/logo/upload-url`, `PUT /v1/tenant/config/logo` and `DELETE /v1/tenant/config/logo` → `tenant_management` (added to `infrastructure/aws/modules/api-gateway/main.tf`). JWT-authorised like the other tenant-admin routes; the handler asserts `tenant_admin`.
 
