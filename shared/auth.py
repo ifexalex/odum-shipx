@@ -54,6 +54,24 @@ def _check_maintenance_mode(method: str = "GET") -> None:
     maintenance.check_request(method)
 
 
+def _check_impersonation_session(session_id: str | None) -> None:
+    """Refuse an impersonation token whose session was ended or has expired (platform audit Phase 3c).
+
+    Fails closed: when the session cannot be looked up, the request is refused with 503.
+    """
+    from shared import impersonation_sessions
+
+    if not session_id:
+        raise AuthenticationRequiredError()
+    try:
+        live = impersonation_sessions.is_live(session_id)
+    except Exception as exc:
+        logger.warning("Impersonation session check failed: %s", type(exc).__name__)
+        raise ServiceUnavailableError("Could not verify the support session. Try again shortly.") from exc
+    if not live:
+        raise AuthenticationRequiredError()
+
+
 def evict_maintenance_cache() -> None:
     """Forget the cached maintenance state immediately after an admin toggles the switch or changes a window."""
     from shared import maintenance
@@ -141,6 +159,8 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
     # Fail closed: any impersonation session is strictly read-only regardless of
     # whether the `read_only` claim was explicitly set to "true".
     read_only = bool(impersonated_by)
+    if impersonated_by:
+        _check_impersonation_session(imp_session_id)
 
     # Tenant suspension check, 15s distributed (Redis) cache — see
     # _tenant_status_cache; not in-memory, and not 60s.

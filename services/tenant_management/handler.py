@@ -46,6 +46,7 @@ from . import (
     branding_logo,
     gateway_test,
     impersonation,
+    lookup,
     maintenance_windows,
     operations,
     overview,
@@ -73,6 +74,7 @@ from .models import (
     CustomerRegistrationRequest,
     DeliveryQuery,
     GatewayTestRequest,
+    ImpersonationListQuery,
     InvitePlatformAdminRequest,
     JobRerunRequest,
     JobRunsQuery,
@@ -83,9 +85,11 @@ from .models import (
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
     PlanUpgradeRequest,
+    PlatformLookupQuery,
     ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
+    StartImpersonationRequest,
     StepUpRequest,
     SuspendTenantRequest,
     TenantAdminRecoveryRequest,
@@ -697,16 +701,27 @@ def _platform_routes(
             data = service.update_platform_settings(body, actor_id=ctx.user_id, ip_address=ip_address)
             return success(data, request_id=request_id)
 
-    # /v1/platform/impersonation/{session_id}
+    # GET /v1/platform/lookup?q= — which tenant holds this email, tracking code, invoice or release note (Phase 3c)
+    if resource == "lookup" and method == "GET" and len(parts) == 3:
+        lookup_query = parse_validated(PlatformLookupQuery, {k: v for k in ("q",) if (v := _qp(event, k))})
+        return success(lookup.find(ctx, lookup_query.q, ip_address=ip_address), request_id=request_id)
+
+    # /v1/platform/impersonation[/{session_id}]
     if resource == "impersonation":
         session_id = parts[3] if len(parts) > 3 else None
-        # DELETE /v1/platform/impersonation/{session_id} — end session
+        # GET /v1/platform/impersonation?active=true — support sessions across every tenant (Phase 3c, C-23)
+        if session_id is None and method == "GET":
+            list_query = parse_validated(ImpersonationListQuery, {k: v for k in ("active", "limit") if (v := _qp(event, k))})
+            sessions = impersonation.list_sessions(active_only=list_query.active, limit=list_query.limit)
+            return success(sessions, request_id=request_id)
+        # DELETE /v1/platform/impersonation/{session_id} — end a session; any platform admin may end anyone's
         if session_id and method == "DELETE":
             result = impersonation.end_impersonation(
                 session_id=session_id,
                 platform_admin_id=ctx.user_id,
                 end_reason="manual",
                 ip_address=ip_address,
+                ended_by=ctx.platform_user_id,
             )
             return success(result, request_id=request_id)
 
@@ -858,10 +873,15 @@ def _platform_routes(
 
             # POST /v1/platform/tenants/{id}/impersonate — start impersonation session
             if action == "impersonate" and method == "POST":
+                # A stated reason, and an optional support ticket, for every session (Phase 3c, decision D5).
+                start = parse_validated(StartImpersonationRequest, _parse_body(event))
                 result = impersonation.start_impersonation(
                     platform_admin_id=ctx.user_id,
                     target_tenant_id=tenant_id,
                     ip_address=ip_address,
+                    reason=start.reason,
+                    ticket_ref=start.ticket_ref,
+                    platform_user_id=ctx.platform_user_id,
                 )
                 return created(result, location=f"/v1/platform/impersonation/{result['session_id']}", request_id=request_id)
 
@@ -985,7 +1005,11 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
     action = parts[4] if len(parts) > 4 else None
     if resource == "auth":  # re-authenticating is open to every platform role
         return PlatformPermission.READ
+    if resource == "lookup":  # finding which tenant holds a person or record is a support task (C-25)
+        return PlatformPermission.SUPPORT
     if method in _PLATFORM_READ_METHODS:
+        return PlatformPermission.READ
+    if resource == "impersonation":  # ending a support session is a safety stop, open to every platform role (C-23)
         return PlatformPermission.READ
     if resource == "approvals":
         verb = parts[4] if len(parts) > 4 else None

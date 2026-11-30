@@ -65,6 +65,7 @@ import {
   platformOpsKeys,
   platformOverviewKeys,
   platformSettingsKeys,
+  platformSupportKeys,
   platformTenantKeys,
   refundKeys,
   releaseNoteKeys,
@@ -191,6 +192,7 @@ const RULES: Rule[] = [
   {
     test: /^\/v1\/platform\/tenants(\/|$)/,
     roots: [
+      platformSupportKeys.all,
       platformTenantKeys.all,
       onboardingRequestKeys.all,
       platformDashboardKeys.all,
@@ -229,8 +231,8 @@ const RULES: Rule[] = [
   { test: /^\/v1\/platform\/admins(\/|$)/, roots: [platformAdminKeys.all, platformMeKeys.all, platformAuditKeys.all] },
   // Re-authenticating writes an audit row and changes nothing on screen.
   { test: /^\/v1\/platform\/auth\/step-up$/, roots: [platformAuditKeys.all] },
-  // Ending an impersonation session appends to the platform audit log.
-  { test: /^\/v1\/platform\/impersonation(\/|$)/, roots: [platformAuditKeys.all] },
+  // Ending an impersonation session appends to the platform audit log and changes the session lists (Phase 3c).
+  { test: /^\/v1\/platform\/impersonation(\/|$)/, roots: [platformAuditKeys.all, platformSupportKeys.all, platformTenantKeys.all] },
 ]
 
 /** The rule for a path, or undefined when nothing matches. */

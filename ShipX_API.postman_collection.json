@@ -2821,6 +2821,82 @@
             },
             "description": "Phase 3b. Takes it out of tenant apps; sent emails stay sent. Needs settings."
           }
+        },
+        {
+          "name": "Support Sessions (live)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation?active=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation"
+              ],
+              "query": [
+                {
+                  "key": "active",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Phase 3c (C-23). Live support sessions across every tenant with reason and ticket; active=false for the latest 100. Needs read; any platform admin may end one with DELETE /v1/platform/impersonation/{id}."
+          }
+        },
+        {
+          "name": "Platform Lookup",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/lookup?q=INV-0042",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "INV-0042"
+                }
+              ]
+            },
+            "description": "Phase 3c (C-25). Exact email, tracking code, invoice number or release-note reference → the tenant(s) and record types only, never the record. Needs support; 60 per admin per hour; audited masked."
+          }
         }
       ]
     },

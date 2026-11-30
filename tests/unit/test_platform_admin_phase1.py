@@ -113,7 +113,7 @@ class TestRoutePermissions:
             ("PUT", "/v1/platform/plans/starter", PlatformPermission.PLANS),
             ("PUT", "/v1/platform/settings", PlatformPermission.SETTINGS),
             ("PUT", "/v1/platform/settings/sms-gateway", PlatformPermission.SETTINGS),
-            ("DELETE", "/v1/platform/impersonation/s-1", PlatformPermission.SUPPORT),
+            ("DELETE", "/v1/platform/impersonation/s-1", PlatformPermission.READ),  # any admin may end a session (3c)
             ("PATCH", "/v1/platform/onboarding-requests/r-1", PlatformPermission.SUPPORT),
             ("POST", "/v1/platform/admins", PlatformPermission.ADMINS),
             ("POST", "/v1/platform/approvals/a-1/approve", PlatformPermission.APPROVE),

@@ -360,6 +360,9 @@ locals {
     "POST /v1/platform/announcements/{id}/withdraw"     = "tenant_management"
     "GET /v1/tenant/platform-notices"                   = "tenant_management"
     "POST /v1/tenant/platform-notices/{id}/read"        = "tenant_management"
+    # Support: live support sessions across tenants and the cross-tenant lookup (platform audit Phase 3c, C-23, C-25)
+    "GET /v1/platform/impersonation" = "tenant_management"
+    "GET /v1/platform/lookup"        = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

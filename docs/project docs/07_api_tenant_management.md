@@ -48,8 +48,10 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | PATCH | `/v1/platform/tenants/{id}/reactivate` | Re-onboard offboarded tenant (offboarded→active) | platform_admin |
 | GET | `/v1/platform/dashboard` | Cross-tenant metrics | platform_admin |
 | GET | `/v1/platform/audit-log` | Platform audit log; each row carries `target_tenant_name` | platform_admin |
-| POST | `/v1/platform/tenants/{id}/impersonate` | Start 30-min read-only impersonation session | platform_admin |
-| DELETE | `/v1/platform/impersonation/{session_id}` | End impersonation session | platform_admin |
+| POST | `/v1/platform/tenants/{id}/impersonate` | Start 30-min read-only impersonation session. Since Phase 3c the body is **required**: `{reason, ticket_ref?}` (`reason` 1–500, `ticket_ref` ≤ 100); 422 without a reason (wire change) | support |
+| DELETE | `/v1/platform/impersonation/{session_id}` | End impersonation session. Since Phase 3c **any** platform admin may end anyone's (`ended_by` recorded), and the token is refused from its next request | read (every role) |
+| GET | `/v1/platform/impersonation` | Support sessions across every tenant. Query `active` (default `true`: live only; `false`: the latest `limit`, default 100, max 200). Each `{id, target_tenant_id, tenant_name, tenant_slug, admin_name, reason, ticket_ref, started_at, expires_at, ended_at, end_reason, ended_by_name, read_only, active}` (Phase 3c) | read |
+| GET | `/v1/platform/lookup` | Which tenant holds an exact email (sign-in or customer record), tracking code, invoice number or release-note reference. Query `q` (3–254). `{query_kind: email\|reference, matches: [{tenant_id, company_name, slug, status, record_types}]}`; never the record. 60 per admin per hour; audited masked (Phase 3c) | support |
 | GET | `/v1/platform/onboarding-requests` | List shipping-company onboarding leads; `?status=` filters (`new\|contacted\|approved\|rejected\|provisioned`) | platform_admin |
 | GET | `/v1/platform/onboarding-requests/{id}` | Get one onboarding lead | platform_admin |
 | PATCH | `/v1/platform/onboarding-requests/{id}` | Update lead status (`{status, rejection_reason?}`) — mark contacted / approve / reject | support |
@@ -307,6 +309,18 @@ Covered by `tests/unit/test_platform_admin_phase3a.py`, `tests/db/test_operation
 **Implementation notes / ground-truth gaps found (2026-11-29).** (1) Once an app showed the maintenance screen it stayed there until the user signed out or in again (`auth/tenantGate` is cleared only on a session change), so even a short stop meant everyone signing in again. The screen now re-reads `GET /v1/status/maintenance` every 30 seconds and lets the app back in when maintenance ends. (2) The settings page's emergency switch is unchanged: still a full stop needing approval, now alongside scheduled windows.
 
 Covered by `tests/unit/test_platform_admin_phase3b.py`, `tests/db/test_maintenance_announcements.py` and the frontend tests in `pages/platform/operations/`, `shell/MaintenanceBanner.test.tsx` and `shell/TenantBlockedScreen.test.tsx`.
+
+### Accountable impersonation and the platform lookup (platform audit Phase 3c, 2026-11-29)
+
+**Why (PA-14, PA-22, C-23, C-25, decision D5).** A support session had no stated purpose, no admin could see who else was inside a tenant, and ending a session did not stop its token. Support also had no way to find which tenant a customer, tracking code or invoice belongs to.
+
+**Sessions.** Starting one (`support`) needs a reason and takes an optional ticket; both are stored (migration 087: `reason`, `ticket_ref`, `platform_user_id`, `ended_by`) and in the `IMPERSONATION_START` audit row. Operations-wide, `GET /v1/platform/impersonation` lists the live sessions of every tenant (and, with `active=false`, the latest 100), and the Tenant 360 Support tab shows each session's reason and ticket. Any platform admin, whatever their role, can end any session: it is a safety stop. Ending evicts the cached live check, so the impersonating admin's next request gets 401 and the app returns them to the console. Decision D5 stands: the tenant does not see sessions in its own activity log; the terms of service say support may look, read-only, with a reason.
+
+**Lookup.** `services/tenant_management/lookup.py`. An email is matched (case-insensitive) against `tenant_user.email` and `customer.email` (erased customers excluded); anything else against `shipment_tracking.tracking_code`, `billing.invoice_number` and `release_note.reference_number`, exactly, so no prefix listing. The answer is the tenant (name, slug, status) and the record types, never the record. `support` permission (finance and read-only roles cannot); 60 per admin per hour (`rate_limit.PLATFORM_LOOKUP`, counted after validation); `PLATFORM_LOOKUP` audit row with the value masked and the match count, and the tenant when exactly one matched.
+
+**Implementation notes / ground-truth gaps found (2026-11-29).** (1) `shared/auth` never checked the session behind an impersonation token, so `DELETE /v1/platform/impersonation/{id}` marked the row ended while the token kept working for the rest of its 30 minutes; now enforced on every impersonated request. (2) Still open (runbook "Open infrastructure decisions" #3): on AWS the native JWT authorizer rejects HS256 impersonation tokens, so impersonation works locally and on Azure but not yet behind API Gateway.
+
+Covered by `tests/unit/test_platform_admin_phase3c.py`, `tests/db/test_support.py` and the frontend tests in `pages/platform/support/`, `tenant360/ImpersonateModal.test.tsx` and `tenant360/SupportTab.test.tsx`.
 
 ### Platform Plans, Quota Overrides & Provider Gateways (added 2026-07-09)
 
@@ -1005,7 +1019,8 @@ Platform admins can impersonate a tenant's Tenant Admin for read-only support/de
 3. The Lambda authorizer (`services/authorizer/handler.py`) detects the token type and validates it: verifies HS256 signature, checks the session is still active in DB. Synthesises `cognito:groups` so `get_tenant_context()` works unchanged.
 4. `shared/auth.py:get_tenant_context()` populates `TenantContext.impersonated_by`, `.session_id`, `.read_only=True`.
 5. `shared/auth.py:get_tenant_context()` calls `assert_not_read_only(ctx, method)` internally after building the context — this is the **single central chokepoint**. The HTTP method is read directly from `event.requestContext.http.method`. No individual write handler needs to call the guard; any future handler that calls `get_tenant_context()` is automatically protected. Non-GET/HEAD/OPTIONS requests with `read_only=True` raise `BusinessRuleViolationError(rule_id="IMPERSONATION_READ_ONLY")` (HTTP 403) before reaching business logic.
-6. `DELETE /v1/platform/impersonation/{session_id}` — ends the session; sets `ended_at` + `end_reason`; writes `IMPERSONATION_END` audit record.
+6. `DELETE /v1/platform/impersonation/{session_id}` — ends the session; sets `ended_at` + `end_reason` (+ `ended_by` since Phase 3c); writes `IMPERSONATION_END` audit record.
+7. **Since Phase 3c:** starting needs `{reason, ticket_ref?}`, stored on the session (migration 087) and in `IMPERSONATION_START`; `shared/auth.get_tenant_context` refuses (401) a token whose session is ended or expired, checked in `shared/impersonation_sessions.py` (10-second cache, evicted on end; a failed lookup is 503, fail closed). Before this an ended session's token kept working until it expired, so "end session" ended nothing but the row.
 
 ### Token format (HS256 JWT)
 ```json

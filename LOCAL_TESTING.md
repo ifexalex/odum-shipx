@@ -1351,3 +1351,8 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 - A window starts and ends by its times (within about 5 seconds). Try a read-only window starting now for 10 minutes: the tenant apps show the read-only strip and any save answers "ShipX is read-only…". `GET http://localhost:3000/v1/status/maintenance` shows what the apps see (no token needed).
 - Notices and announcement emails are sent by the platform approvals job: `python -m services.scheduled.run --job platform_approvals`. Emails go only to `NOTIFICATION_ALLOWLIST` addresses.
 
+## Support sessions and lookup in local dev (platform audit Phase 3c, 2026-11-29)
+
+- **Migration 087** (`make migrate`). Impersonate now asks for a reason. Ending a session from Support → Support sessions signs the impersonating tab back to the console on its next click.
+- Lookup searches the local database: try a seeded customer's email or an invoice number such as one from `/billing`.
+
