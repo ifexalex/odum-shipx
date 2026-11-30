@@ -1249,3 +1249,10 @@ AWS, in this order, so nobody is locked out:
 **Telling tenants something.** Operations → Announcements → New announcement, to every tenant, some plans or chosen tenants, optionally emailed (once, within 15 minutes). Withdraw takes it out of the apps; sent emails stay sent.
 **Checks if something looks wrong.** `SELECT id, starts_at, ends_at, mode, status FROM maintenance_window WHERE status = 'scheduled' AND ends_at > NOW();` shows what is in force or coming. A window that will not start: a cancelled row, or the 5-second cache (wait). Emails not sent: `platform_announcement.emailed_at` set with `emailed_count = 0` means nobody was on the non-production allowlist, or no tenant matched.
 
+### Support sessions and the lookup (platform audit Phase 3c, 2026-11-29)
+
+**Who is inside a tenant right now?** Support → Support sessions. Each live session shows who opened it, why (and the ticket) and when it expires. **End session** works for any platform admin and takes effect on the impersonating admin's next request (within 10 seconds on other instances). Every start and end is in the platform audit log with names. Tenants do not see these in their own activity log (decision D5); the terms of service cover it.
+**A session that seems not to end.** Check `SELECT ended_at, end_reason FROM impersonation_session WHERE id = '<id>'`; if ended, the token is refused from the next request. A 503 "Could not verify the support session" means the database check failed: the request was refused on purpose.
+**"Which company is this customer with?"** Support → Lookup with the exact email, tracking code, invoice number or release-note reference. You get the tenant and the kind of record only. Support role or above; 60 an hour each.
+**Still open:** impersonation does not yet pass the AWS API Gateway JWT authorizer (open infrastructure decision #3 above).
+

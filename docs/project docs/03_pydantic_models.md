@@ -240,4 +240,7 @@ All `extra="forbid"`.
 - `notification_unit_costs` (Phase 3a) is a general setting validated in `platform._validate_unit_costs`: `{sms, whatsapp, email}`, each a number 0–10 (USD) or null.
 - `ScheduleMaintenanceWindowRequest` (Phase 3b) — `extra="forbid"`; `starts_at`, `ends_at` (`AwareDatetime`: a timezone is required), `mode` (`full|read_only`, default `read_only`), `message` (1–500, not blank), `notice_hours` (0–168, default 24), `confirm` (≤ 200). The service checks order, the past and the 72-hour limit.
 - `CreatePlatformAnnouncementRequest` (Phase 3b) — `extra="forbid"`; `title` (1–120), `body` (1–2000), `severity` (`info|warning|critical`), `audience` (`all|plans|tenants`), `plans: list[SubscriptionTier]` (≤ 3), `tenant_ids: list[UUID]` (≤ 500), `send_email`, `starts_at` / `expires_at` (aware). The audience must name its plans or tenants.
+- `StartImpersonationRequest` (Phase 3c) — `extra="forbid"`; `reason` (1–500, stripped, not blank), `ticket_ref` (≤ 100; blank becomes None). Body of `POST /v1/platform/tenants/{id}/impersonate`, now required.
+- `ImpersonationListQuery` (Phase 3c) — `active` (default true), `limit` (1–200, default 100).
+- `PlatformLookupQuery` (Phase 3c) — `q` (3–254).
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

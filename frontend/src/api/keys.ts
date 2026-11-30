@@ -307,6 +307,12 @@ export const platformOpsKeys = {
   announcements: () => [...platformOpsKeys.all, 'announcements'] as const,
 }
 
+// ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
+export const platformSupportKeys = {
+  all: ['platform-support'] as const,
+  sessions: (active: boolean) => [...platformSupportKeys.all, 'sessions', active] as const,
+}
+
 // ─── Maintenance status and platform notices, as tenants see them (Phase 3b) ──
 export const maintenanceKeys = {
   all: ['maintenance'] as const,

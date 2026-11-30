@@ -66,6 +66,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 086** also adds `maintenance_window` to `platform_approval.action`'s allowed values.
 
+**Migration 087 (platform audit Phase 3c)** adds to `impersonation_session`: `reason` (1–500; required by the API for new sessions, NULL on older rows), `ticket_ref` (≤ 100), `platform_user_id` and `ended_by` (FK `platform_user`, `ON DELETE SET NULL`), and the partial index `idx_impersonation_session_live (started_at DESC) WHERE ended_at IS NULL`.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

@@ -67,13 +67,15 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('button', { name: 'Tenants' })).toBeInTheDocument()
   })
 
-  it('groups the platform console into its areas and hides the ones not built yet (Phase 1c, Operations since 3a)', () => {
+  it('groups the platform console into its areas and hides the ones not built yet (Phase 1c; Operations 3a, Support 3c)', () => {
     renderAt(makeContextValue({ session: makeSession('platform_admin'), status: 'authenticated' }), '/platform/settings/plans')
-    for (const area of ['Overview', 'Plans', 'Operations', 'Security', 'Settings']) {
+    for (const area of ['Overview', 'Plans', 'Operations', 'Support', 'Security', 'Settings']) {
       expect(screen.getAllByText(area).length).toBeGreaterThanOrEqual(1)
     }
-    for (const page of ['System status', 'Scheduled jobs', 'Delivery']) expect(screen.getByRole('button', { name: page })).toBeInTheDocument()
-    for (const unbuilt of ['Revenue', 'Support']) expect(screen.queryByText(unbuilt)).toBeNull()
+    for (const page of ['System status', 'Scheduled jobs', 'Delivery', 'Support sessions', 'Lookup']) {
+      expect(screen.getByRole('button', { name: page })).toBeInTheDocument()
+    }
+    expect(screen.queryByText('Revenue')).toBeNull()
     // Plans and limits lights for its own page, not Settings beside it.
     expect(screen.getByRole('button', { name: 'Plans and limits' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'Settings' })).not.toHaveAttribute('aria-current')

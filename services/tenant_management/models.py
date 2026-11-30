@@ -1026,3 +1026,44 @@ class CreatePlatformAnnouncementRequest(BaseModel):
         if self.audience == "tenants" and not self.tenant_ids:
             raise ValueError("Choose at least one tenant")
         return self
+
+
+# ---------------------------------------------------------------------------
+# Support: accountable impersonation and lookup (platform audit Phase 3c)
+# ---------------------------------------------------------------------------
+
+
+class StartImpersonationRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/impersonate``: why support is looking (decision D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+    ticket_ref: str | None = Field(default=None, max_length=100)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+    @field_validator("ticket_ref")
+    @classmethod
+    def _ticket_or_none(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+
+class ImpersonationListQuery(BaseModel):
+    """Query of ``GET /v1/platform/impersonation``: ``active=true`` (default) for live sessions only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    active: bool = True
+    limit: int = Field(default=100, ge=1, le=200)
+
+
+class PlatformLookupQuery(BaseModel):
+    """Query of ``GET /v1/platform/lookup``: an email, tracking code, invoice number or release-note reference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: str = Field(min_length=3, max_length=254)

@@ -955,3 +955,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/rate_limit.STATUS_IP`**: 120 public maintenance-status reads per address per minute.
 - **`shared/http_routing.py`**: `/v1/status` → `tenant_management`; `GET /v1/status/maintenance` is public.
 - **`shared/platform_audit.PlatformAuditAction`** gains `MAINTENANCE_WINDOW_SCHEDULED|CANCELLED|ENDED`, `ANNOUNCEMENT_PUBLISHED|WITHDRAWN`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `maintenance_window`, `platform_announcement`, `platform_announcement_read`.
+
+## `shared/` additions — platform admin audit Phase 3c (2026-11-29)
+
+- **`shared/impersonation_sessions.py`**: `is_live(session_id)` (ended or expired → False; cached 10 s; raises on a database error) and `evict(session_id)`. `shared/auth._check_impersonation_session` calls it for every impersonated request: no session id or a dead session → 401; a failed lookup → 503 (fail closed).
+- **`shared/rate_limit.PLATFORM_LOOKUP`**: 60 cross-tenant lookups per platform admin per hour.
+- **`shared/platform_audit.PlatformAuditAction.PLATFORM_LOOKUP`**.

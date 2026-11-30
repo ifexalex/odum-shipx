@@ -45,13 +45,14 @@ class TestStartImpersonationAudit:
             patch.object(impersonation, "_mint_token", return_value="signed.jwt.token"),
             patch("services.tenant_management.repository.insert_platform_audit") as mock_platform_audit,
         ):
-            result = impersonation.start_impersonation("platform-admin-1", TENANT_ID)
+            result = impersonation.start_impersonation("platform-admin-1", TENANT_ID, reason="Ticket 12")
 
         assert result["token"] == "signed.jwt.token"
         mock_platform_audit.assert_called_once()
         assert mock_platform_audit.call_args.kwargs["action"] == "IMPERSONATION_START"
         assert mock_platform_audit.call_args.kwargs["target_tenant_id"] == TENANT_ID
         assert mock_platform_audit.call_args.kwargs["actor_id"] == "platform-admin-1"
+        assert mock_platform_audit.call_args.kwargs["details"]["reason"] == "Ticket 12"
 
     def test_does_not_import_shared_audit_log_audit(self):
         """Ground-truth regression guard: this module must not write

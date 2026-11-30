@@ -1255,7 +1255,27 @@ export interface ImpersonationSession {
   end_reason: string | null
   read_only: boolean
   target_role: string | null
+  /** Why it was opened, and the support ticket (platform audit Phase 3c); null for sessions from before. */
+  reason: string | null
+  ticket_ref: string | null
+  ended_by_name: string | null
   active: boolean
+}
+
+/** A support session as the console's Support area lists it, across every tenant (Phase 3c). */
+export interface PlatformSupportSession extends Omit<ImpersonationSession, 'target_role'> {
+  target_tenant_id: string
+  tenant_name: string
+  tenant_slug: string
+}
+
+/** One tenant a lookup found (Phase 3c, C-25): the tenant and what kind of record matched, never the record. */
+export interface PlatformLookupMatch {
+  tenant_id: string
+  company_name: string
+  slug: string
+  status: TenantStatus
+  record_types: Array<'user' | 'customer' | 'shipment' | 'invoice' | 'release_note'>
 }
 
 export interface MetricSeries {
@@ -1514,7 +1534,7 @@ export const platformApi = {
       body: { reason, ...(confirm ? { confirm } : {}) },
     }),
 
-  impersonate: (id: string) =>
+  impersonate: (id: string, body: { reason: string; ticket_ref?: string }) =>
     // Wire shape from services/tenant_management/impersonation.py — the
     // signed JWT is in `token`, not `id_token` (previous mismatch meant the
     // impersonation session was seeded with undefined and always crashed).
@@ -1528,7 +1548,20 @@ export const platformApi = {
     }>({
       method: 'POST',
       path: `/v1/platform/tenants/${id}/impersonate`,
-      body: {},
+      // Every session states why (platform audit Phase 3c, decision D5).
+      body: { reason: body.reason, ...(body.ticket_ref ? { ticket_ref: body.ticket_ref } : {}) },
+    }),
+
+  /** Support sessions across every tenant: the live ones, or (`active: false`) the latest 100 (Phase 3c). */
+  supportSessions: (active: boolean) =>
+    apiRequest<PlatformSupportSession[]>({ method: 'GET', path: '/v1/platform/impersonation', query: { active: String(active) } }),
+
+  /** Which tenant holds this email, tracking code, invoice number or release-note reference (Phase 3c, C-25). */
+  lookup: (q: string) =>
+    apiRequest<{ query_kind: 'email' | 'reference'; matches: PlatformLookupMatch[] }>({
+      method: 'GET',
+      path: '/v1/platform/lookup',
+      query: { q },
     }),
 
   /** Revoke an active impersonation session server-side and record IMPERSONATION_END. */
