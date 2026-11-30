@@ -75,14 +75,14 @@ export function SupportSessions(): JSX.Element {
       <SectionHead title="Live now" />
       <Table
         columns={[{ title: 'Tenant' }, { title: 'Platform admin' }, { title: 'Reason' }, { title: 'Started' }, { title: 'Expires' }, { title: 'Actions', align: 'right' }]}
-        rows={(live.data ?? []).map((s) => ({
+        rows={(live.data ?? []).map((row) => ({
           cells: [
-            tenantCell(s),
-            s.admin_name ?? 'Unknown admin',
-            reasonCell(s),
-            formatDateTime(s.started_at),
-            formatDateTime(s.expires_at),
-            <Button key="e" size="sm" variant="danger" onClick={() => setEnding(s)}>
+            tenantCell(row),
+            row.admin_name ?? 'Unknown admin',
+            reasonCell(row),
+            formatDateTime(row.started_at),
+            formatDateTime(row.expires_at),
+            <Button key="e" size="sm" variant="danger" onClick={() => setEnding(row)}>
               End session
             </Button>,
           ],
@@ -95,14 +95,14 @@ export function SupportSessions(): JSX.Element {
         dense
         loading={recent.isLoading}
         columns={[{ title: 'Tenant' }, { title: 'Platform admin' }, { title: 'Reason' }, { title: 'Started' }, { title: 'Outcome' }]}
-        rows={(recent.data ?? []).map((s) => ({
+        rows={(recent.data ?? []).map((row) => ({
           cells: [
-            tenantCell(s),
-            s.admin_name ?? 'Unknown admin',
-            reasonCell(s),
-            formatDateTime(s.started_at),
-            <Badge key="o" size="sm" variant={s.active ? 'warning' : 'neutral'}>
-              {outcome(s)}
+            tenantCell(row),
+            row.admin_name ?? 'Unknown admin',
+            reasonCell(row),
+            formatDateTime(row.started_at),
+            <Badge key="o" size="sm" variant={row.active ? 'warning' : 'neutral'}>
+              {outcome(row)}
             </Badge>,
           ],
         }))}
