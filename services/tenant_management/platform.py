@@ -320,7 +320,7 @@ def update_plan(
         repo.upsert_platform_setting(PLAN_PRICING_SETTING_KEY, plan_pricing, actor_id)
         try:
             repo.insert_platform_audit(
-                action="PLAN_LIMITS_UPDATED",
+                action="PLAN_PRICE_CHANGED",
                 actor_id=actor_id,
                 target_tenant_id=None,
                 details={"tier": tier, "pricing": pricing_override},
