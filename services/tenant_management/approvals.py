@@ -2,8 +2,7 @@
 
 The protected actions are offboarding a tenant, changing a provider gateway's secret, turning maintenance mode on,
 transferring a tenant's admin rights (Phase 2c), an extra ``data_cleanup`` run (Phase 3a) and scheduling a maintenance window
-(Phase 3b); plan price changes join them
-when their route lands in Phase 4 (the action is already in the schema).
+(Phase 3b), a plan price change (Phase 4a) and suspending a tenant for non-payment (Phase 4b).
 
 When another admin can approve, a request waits for them:
 
@@ -14,6 +13,10 @@ When another admin can approve, a request waits for them:
 When the requester is the only admin who could approve (decision D4's fallback), they must also type the target's
 name, every active owner is emailed, and then: an offboarding is ``scheduled`` to run 24 hours later unless cancelled;
 the other actions run at once. The step-up re-authentication is required either way (enforced by the routes).
+
+ShipX itself proposes one action: suspending a tenant whose invoice is 21 days overdue (``propose``, called by the
+``subscription_billing`` job). Such a request has no requester; any approver may approve or reject it, and it waits
+``SYSTEM_PROPOSAL_TTL`` rather than 24 hours. Nothing runs until a person approves it.
 
 A request's payload is hashed when it is made and checked before it runs, so the action executed is the one that was
 approved. Secret values (a gateway key) are held encrypted and never shown; the payload approvers see has them masked.
@@ -49,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 APPROVAL_TTL = timedelta(hours=24)
 SOLE_ADMIN_OFFBOARD_DELAY = timedelta(hours=24)
+#: How long a request ShipX proposes (no requester) waits for a decision.
+SYSTEM_PROPOSAL_TTL = timedelta(days=7)
 
 
 class ApprovalAction(StrEnum):
@@ -61,6 +66,7 @@ class ApprovalAction(StrEnum):
     DATA_CLEANUP_RERUN = "data_cleanup_rerun"
     ADMIN_TRANSFER = "admin_transfer"
     MAINTENANCE_WINDOW = "maintenance_window"  # migration 086
+    NON_PAYMENT_SUSPENSION = "non_payment_suspension"  # migration 089
 
 
 @dataclass(frozen=True)
@@ -142,6 +148,15 @@ def _plan_price_change(payload: dict[str, Any], _secret: dict[str, Any] | None, 
     return execute_price_change(payload, actor_id, ip)
 
 
+def _non_payment_suspension(
+    payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id: str, ip: str | None
+) -> dict[str, Any]:
+    """Schedule the approved non-payment suspension, if an invoice is still overdue (Phase 4b, C-14)."""
+    from .dunning import execute_suspension
+
+    return execute_suspension(payload, actor_id, ip)
+
+
 _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.OFFBOARD_TENANT: _offboard,
     ApprovalAction.GATEWAY_SECRET_CHANGE: _gateway,
@@ -150,6 +165,7 @@ _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.DATA_CLEANUP_RERUN: _job_rerun,
     ApprovalAction.MAINTENANCE_WINDOW: _maintenance_window,
     ApprovalAction.PLAN_PRICE_CHANGE: _plan_price_change,
+    ApprovalAction.NON_PAYMENT_SUSPENSION: _non_payment_suspension,
 }
 
 
@@ -235,7 +251,32 @@ def request_protected_action(
     return {"outcome": "executed", **outcome}
 
 
-def _row_values(ctx: TenantContext, protected: ProtectedAction, now: datetime) -> dict[str, Any]:
+def propose(protected: ProtectedAction, *, ttl: timedelta = SYSTEM_PROPOSAL_TTL) -> dict[str, Any] | None:
+    """ShipX proposes a protected action (no requester); every approver is emailed. A person must approve it.
+
+    Returns:
+        The pending approval, or None when the same action on the same target is already awaiting a decision.
+    """
+    if protected.action not in _EXECUTORS:
+        raise BusinessRuleViolationError(f"{protected.action} cannot be requested yet", rule_id="APPROVAL_ACTION_UNAVAILABLE")
+    if prepo.find_open_approval(protected.action, protected.target_label):
+        return None
+    now = datetime.now(UTC)
+    values = {**_row_values(None, protected, now), "expires_at": now + ttl}
+    approval = prepo.insert_approval({**values, "status": "pending", "execute_after": None})
+    _audit(PlatformAuditAction.APPROVAL_REQUESTED, None, approval, None)
+    approvers = prepo.list_active_users_with_roles(sorted(r.value for r in APPROVER_ROLES))
+    _email(
+        approvers,
+        f"Approval needed: {protected.summary}",
+        f"ShipX proposes: {protected.summary}.\nWhy: {protected.reason or 'none given'}\n\n"
+        f"Nothing happens unless a platform admin approves it. It expires in {ttl.days} days.\n"
+        f"Review it: {_console_url()}\n",
+    )
+    return approval
+
+
+def _row_values(ctx: TenantContext | None, protected: ProtectedAction, now: datetime) -> dict[str, Any]:
     secret_blob = json.dumps(protected.secret, sort_keys=True) if protected.secret else None
     return {
         "action": protected.action.value,
@@ -245,7 +286,7 @@ def _row_values(ctx: TenantContext, protected: ProtectedAction, now: datetime) -
         "secret_payload": encrypt_field(secret_blob) if secret_blob else None,
         "payload_hash": _payload_hash(protected.action.value, protected.target_label, protected.payload, protected.secret),
         "reason": protected.reason,
-        "requested_by": ctx.platform_user_id,
+        "requested_by": ctx.platform_user_id if ctx else None,
         "expires_at": now + APPROVAL_TTL,
     }
 
@@ -294,7 +335,7 @@ def approve(ctx: TenantContext, approval_id: str, note: str | None, ip_address: 
         BusinessRuleViolationError: It is no longer pending, or it expired.
     """
     approval = _load_pending(approval_id)
-    if str(approval["requested_by"]) == ctx.platform_user_id:
+    if approval["requested_by"] is not None and str(approval["requested_by"]) == ctx.platform_user_id:
         raise SelfApprovalForbiddenError()
     claimed = prepo.transition_approval(
         approval_id, ["pending"], "approved", decided_by=ctx.platform_user_id, decision_note=note, decided=True
@@ -302,15 +343,18 @@ def approve(ctx: TenantContext, approval_id: str, note: str | None, ip_address: 
     if claimed is None:
         raise BusinessRuleViolationError("This request was already decided", rule_id="APPROVAL_ALREADY_DECIDED")
     _audit(PlatformAuditAction.APPROVAL_APPROVED, ctx.user_id, claimed, ip_address)
-    requester = prepo.get_platform_user(str(claimed["requested_by"])) or {}
-    # The action runs as the requester: they asked for it; the approval row and its audit name who agreed.
+    # The action runs as the requester: they asked for it; the approval row and its audit name who agreed. A request
+    # ShipX proposed runs as the admin who approved it.
+    requester: dict[str, Any] = {}
+    if claimed.get("requested_by"):
+        requester = prepo.get_platform_user(str(claimed["requested_by"])) or {}
     return _execute(claimed, actor_id=str(requester.get("subject") or ctx.user_id), ip_address=ip_address)
 
 
 def reject(ctx: TenantContext, approval_id: str, note: str | None, ip_address: str | None = None) -> dict[str, Any]:
     """A second admin turns the request down."""
     approval = _load_pending(approval_id)
-    if str(approval["requested_by"]) == ctx.platform_user_id:
+    if approval["requested_by"] is not None and str(approval["requested_by"]) == ctx.platform_user_id:
         raise BusinessRuleViolationError("Cancel your own request instead of rejecting it", rule_id="APPROVAL_SELF_REJECT")
     rejected = prepo.transition_approval(
         approval_id, ["pending"], "rejected", decided_by=ctx.platform_user_id, decision_note=note, decided=True
@@ -326,7 +370,7 @@ def cancel(ctx: TenantContext, approval_id: str, note: str | None, ip_address: s
     approval = prepo.get_approval(approval_id)
     if approval is None:
         raise ResourceNotFoundError("approval", approval_id)
-    is_requester = str(approval["requested_by"]) == ctx.platform_user_id
+    is_requester = approval["requested_by"] is not None and str(approval["requested_by"]) == ctx.platform_user_id
     if not is_requester and not ctx.has_platform_permission(PlatformPermission.ADMINS):
         raise InsufficientPermissionsError("Only the requester or an owner can cancel this request.")
     cancelled = prepo.transition_approval(
@@ -341,6 +385,20 @@ def cancel(ctx: TenantContext, approval_id: str, note: str | None, ip_address: s
         raise BusinessRuleViolationError("This request is no longer open", rule_id="APPROVAL_NOT_OPEN")
     _audit(PlatformAuditAction.APPROVAL_CANCELLED, ctx.user_id, cancelled, ip_address)
     return {"approval": _public(cancelled)}
+
+
+def withdraw_open(action: ApprovalAction, target_label: str, note: str) -> dict[str, Any] | None:
+    """Withdraw the open request for ``action`` on ``target_label`` because it no longer applies (ShipX, not a person,
+    withdraws it: an overdue invoice was paid). Returns the cancelled request, or None when none was open."""
+    open_request = prepo.find_open_approval(action, target_label)
+    if open_request is None:
+        return None
+    cancelled = prepo.transition_approval(
+        str(open_request["id"]), ["pending", "scheduled"], "cancelled", decision_note=note, decided=True
+    )
+    if cancelled is not None:
+        _audit(PlatformAuditAction.APPROVAL_CANCELLED, None, cancelled, None)
+    return _public(cancelled) if cancelled else None
 
 
 def _load_pending(approval_id: str) -> dict[str, Any]:

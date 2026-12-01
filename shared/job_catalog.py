@@ -103,6 +103,13 @@ JOBS: tuple[JobSpec, ...] = (
         24 * 60,
     ),
     JobSpec(
+        "subscription_billing",
+        "Trials and dunning",
+        "Sends trial and overdue-invoice reminders, ends expired trials and proposes non-payment suspensions.",
+        "Hourly, at 50 minutes past",
+        60,
+    ),
+    JobSpec(
         "usage_aggregation",
         "Usage aggregation",
         "Rolls up metered usage, daily tenant metrics, delivery counts and health scores.",

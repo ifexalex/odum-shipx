@@ -5,8 +5,7 @@ filtered list behind it) and 90 days of platform-wide trends from ``tenant_metri
 tenant metadata, never a tenant's customer records. ``get_metric_series`` serves one metric over time, platform-wide or
 for one tenant (Tenant 360 in Phase 2b).
 
-Rules that need data from later phases (overdue invoices and trials ending: Phase 4; gateway incidents: Phase 3) are
-not listed yet rather than shown as zero.
+Overdue invoices and trials ending joined the queue in Phase 4b (C-04, C-14).
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -20,6 +19,7 @@ from shared.tenant_context import PLATFORM_TENANT_ID
 TREND_DAYS = 90
 DELETION_WINDOW_DAYS = 14
 LONG_SUSPENSION_DAYS = 30
+TRIAL_ENDING_DAYS = 7
 
 # Numeric tenant_metrics_daily columns that can be charted.
 SERIES_METRICS = frozenset(
@@ -74,7 +74,12 @@ _ATTENTION_SQL = """
                     WHERE pal.target_tenant_id = t.id AND pal.action = 'TENANT_SUSPENDED'),
                   t.updated_at) <= %(now)s - make_interval(days => %(suspension_days)s)) AS long_suspensions,
         (SELECT COUNT(*) FROM platform_approval WHERE status = 'pending') AS pending_approvals,
-        (SELECT COUNT(*) FROM tenant_onboarding_request WHERE status = 'new') AS new_leads
+        (SELECT COUNT(*) FROM tenant_onboarding_request WHERE status = 'new') AS new_leads,
+        (SELECT COUNT(DISTINCT i.tenant_id) FROM subscription_invoice i JOIN tenant t ON t.id = i.tenant_id
+          WHERE i.status = 'issued' AND i.due_at < %(now)s::date AND t.status <> 'offboarded') AS overdue_invoices,
+        (SELECT COUNT(*) FROM tenant_subscription ts JOIN tenant t ON t.id = ts.tenant_id
+          WHERE ts.status = 'trialing' AND t.status = 'active'
+            AND ts.trial_ends_at <= %(now)s + make_interval(days => %(trial_days)s)) AS trials_ending
 """
 
 # The latest run of each job, where it failed.
@@ -106,6 +111,8 @@ _ATTENTION_RULES: tuple[tuple[str, str, str], ...] = (
     ("long_suspensions", f"Suspended for over {LONG_SUSPENSION_DAYS} days", "/platform/tenants?status=suspended"),
     ("pending_approvals", "Requests waiting for a second admin", "/platform/approvals"),
     ("new_leads", "New onboarding requests", "/platform/onboarding-requests"),
+    ("overdue_invoices", "Tenants with an overdue invoice", "/platform/tenants?view=past_due"),
+    ("trials_ending", f"Trials ending within {TRIAL_ENDING_DAYS} days", "/platform/tenants?view=trial"),
 )
 
 
@@ -127,7 +134,12 @@ def get_overview(now: datetime | None = None) -> dict[str, Any]:
         execute_with_tenant(
             PLATFORM_TENANT_ID,
             _ATTENTION_SQL,
-            {"now": moment, "deletion_days": DELETION_WINDOW_DAYS, "suspension_days": LONG_SUSPENSION_DAYS},
+            {
+                "now": moment,
+                "deletion_days": DELETION_WINDOW_DAYS,
+                "suspension_days": LONG_SUSPENSION_DAYS,
+                "trial_days": TRIAL_ENDING_DAYS,
+            },
         )[0]
     )
     failed_jobs = execute_with_tenant(PLATFORM_TENANT_ID, _FAILED_JOBS_SQL)

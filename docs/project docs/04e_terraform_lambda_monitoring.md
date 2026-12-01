@@ -280,3 +280,9 @@ guard was first written against the `get()` default and silently did nothing.
 - [x] Every scheduled job has a Lambda, a rule, an Azure schedule and a deploy entry (unit test)
 - [ ] Not yet through `terraform plan`/`apply` on either cloud; the Azure Monitor metric names are from Azure's published lists, not read against a live deployment
 
+## Trials and dunning job (platform audit Phase 4b, 2026-12-01)
+
+- **Scheduled Lambda added.** `logistics-subscription-billing-{env}` (`scheduled.subscription_billing.lambda_handler`, 256 MB, 300 s, VPC; EventBridge rule `subscription-billing`, `cron(50 * * * ? *)`). Azure: Container App Job `subscription_billing` (`50 * * * *`). In `_deploy-env.yml`'s smoke list and `shared/job_catalog.py`. No IAM beyond the shared scheduled role: it reads and writes Aurora and sends email through the platform mail provider (SES / ACS), out through the NAT gateway (ADR-011).
+- [x] Wired on both clouds and checked by the job catalog test
+- [ ] Not yet through `terraform plan`/`apply`
+

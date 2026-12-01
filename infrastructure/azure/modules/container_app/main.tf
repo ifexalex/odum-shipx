@@ -207,8 +207,9 @@ locals {
     offboarding_export = "30 * * * *"   # hourly, half past: queued tenant data exports (audit BE-10)
     platform_approvals = "*/15 * * * *" # every 15 minutes: due sole-admin offboardings, expired approvals
     # Both existed in code with no schedule, so they never ran on Azure (fixed 2026-11-29; shared/job_catalog.py).
-    webhook_retry     = "*/5 * * * *" # every 5 minutes: redeliver failed tenant webhooks
-    scheduled_reports = "0 7 * * *"   # 07:00 UTC daily: weekly and monthly report digests
+    webhook_retry        = "*/5 * * * *" # every 5 minutes: redeliver failed tenant webhooks
+    scheduled_reports    = "0 7 * * *"   # 07:00 UTC daily: weekly and monthly report digests
+    subscription_billing = "50 * * * *"  # hourly at :50: trials and dunning (platform audit Phase 4b)
   }
 
   # The API only: what the platform Operations page reads (platform audit Phase 3a). Resource ids for the Azure Monitor

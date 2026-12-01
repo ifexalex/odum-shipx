@@ -1110,6 +1110,10 @@ export interface Tenant {
   deletion_scheduled_at?: string | null
   /** The tenant's latest offboarding data export, if any. */
   export_status?: string | null
+  // List endpoint only, since platform audit Phase 4b:
+  subscription_status?: 'trialing' | 'active' | 'expired' | 'cancelled' | null
+  trial_ends_at?: string | null
+  overdue_invoices?: number
 }
 
 export type TenantHealthBand = 'healthy' | 'watch' | 'at_risk'
@@ -1127,7 +1131,8 @@ export type TenantListSort = 'created_at' | 'company_name' | 'health_score' | 'l
 
 // ─── Tenant 360 (platform audit Phase 2b) ────────────────────────────────────
 
-export type SuspensionCategory = 'non_payment' | 'abuse' | 'security' | 'tenant_request' | 'other'
+/** trial_ended is applied when a trial ends unconverted (Phase 4b); never chosen in the suspend form. */
+export type SuspensionCategory = 'non_payment' | 'abuse' | 'security' | 'tenant_request' | 'other' | 'trial_ended'
 
 /** One suspension of a tenant (tenant_suspension, migration 084). `reason` is internal: notices name the category. */
 export interface TenantSuspension {
@@ -1321,6 +1326,8 @@ export interface CreateTenantInput {
   initial_admin: { email: string; full_name: string }
   /** Set when provisioning from a company onboarding lead — links + closes it. */
   onboarding_request_id?: string
+  /** Start on a trial of this many days (1–365; platform audit Phase 4b). Omitted: paid from the start. */
+  trial_days?: number
 }
 
 export type OnboardingRequestStatus = 'new' | 'contacted' | 'approved' | 'rejected' | 'provisioned'
@@ -1348,6 +1355,8 @@ export interface TenantListParams {
   q?: string
   health?: TenantHealthBand
   factor?: TenantHealthFactor['key']
+  /** Billing views (platform audit Phase 4b): a running trial, or an overdue subscription invoice. */
+  billing?: 'trial' | 'past_due'
   sort?: TenantListSort
   direction?: 'asc' | 'desc'
   cursor?: string
@@ -1855,7 +1864,10 @@ export interface TenantPlanSummary {
   monthly_price_usd: number | null
   monthly_price_ngn: number | null
   billing_cycle: string
-  renewal_date: string
+  /** Null while on a trial: a trial ends rather than renews (platform audit Phase 4b). */
+  renewal_date: string | null
+  subscription_status: 'trialing' | 'active' | 'expired' | 'cancelled' | null
+  trial_ends_at: string | null
   limits: TenantQuota['limits']
   period: string
   api_calls: number

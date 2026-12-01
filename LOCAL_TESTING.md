@@ -1356,3 +1356,10 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 - **Migration 087** (`make migrate`). Impersonate now asks for a reason. Ending a session from Support → Support sessions signs the impersonating tab back to the console on its next click.
 - Lookup searches the local database: try a seeded customer's email or an invoice number such as one from `/billing`.
 
+
+## Trials and dunning in local dev (platform audit Phase 4b, 2026-12-01)
+
+- **Migration 089** (`make migrate`).
+- A trial: Platform → Tenants → Onboard tenant, tick "Start with a free trial" (the length comes from Settings → General → default trial days). To see reminders and expiry without waiting, shorten it in psql (`UPDATE tenant_subscription SET trial_ends_at = NOW() + INTERVAL '20 hours' WHERE tenant_id = '<id>' RETURNING tenant_id;`) and run the job: `python -m services.scheduled.run --job subscription_billing`.
+- Dunning: record an invoice on a tenant's Subscription tab with a due date in the past (issue date earlier still), then run the same job. The first run sends the latest reminder due; to reach the proposal, set `dunning_last_at` 8 days back on that invoice and run it again. The proposal appears under Approvals as requested by "ShipX (automatic)".
+- Emails go only to `NOTIFICATION_ALLOWLIST` addresses (`shared/platform_mail`). Use your own address as the tenant admin: never a real customer's contact.

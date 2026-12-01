@@ -193,3 +193,14 @@ After approvals and suspensions, the 15-minute job runs `maintenance_windows.sen
 
 After the delivery counts, the hourly job adds a subscription for every tenant that has none (`subscriptions.ensure_all`: on the tier's active plan version; cancelled for an offboarded tenant), so tenants made by scripts or outside the API are counted in revenue. The result adds `subscriptions_added`.
 
+### `subscription_billing`: trials and dunning (platform audit Phase 4b, 2026-12-01)
+
+`services/scheduled/subscription_billing.py`, hourly at :50 (AWS EventBridge `subscription-billing` → Lambda `subscription-billing`; Azure Container App Job `subscription_billing`; in `shared/job_catalog.py` and the deploy smoke list). Two steps, each idempotent (every stage is claimed with a guarded `UPDATE … RETURNING`, so a re-run or an overlapping run sends nothing twice), and each tenant or invoice handled on its own so one failure never blocks the rest:
+
+1. **Trials** (`trials.run`): the reminder 7 days and 1 day before `trial_ends_at` to the tenant's admins and primary contact; then, once the end has passed, `expired` and a `trial_ended` suspension (skipped if the tenant is already suspended for something else). A suspension that fails puts the trial back to `trialing` so the next run retries.
+2. **Dunning** (`dunning.run`): for each issued invoice past due, the latest reminder due (1, 7, 14 days), then at 21 days, and at least 7 days after the final reminder, a `non_payment_suspension` approval proposed by ShipX. Nothing is suspended without a person's approval.
+
+Result: `{trial_reminders, trials_expired, trial_failures, invoice_reminders, suspensions_proposed, dunning_failures}`; the two `*_failures` count as the run's failures on the Operations page.
+
+- [x] Reminders go once each; a trial expires on its date and suspends; an overdue invoice reaches a proposal, and paying withdraws it (`tests/db/test_trials_dunning.py`)
+

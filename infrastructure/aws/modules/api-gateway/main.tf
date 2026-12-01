@@ -372,6 +372,10 @@ locals {
     "POST /v1/platform/tenants/{id}/invoices"                   = "tenant_management"
     "POST /v1/platform/tenants/{id}/invoices/{invoice-id}/paid" = "tenant_management"
     "POST /v1/platform/tenants/{id}/invoices/{invoice-id}/void" = "tenant_management"
+    # Trials and dunning (platform audit Phase 4b, C-04, C-14)
+    "POST /v1/platform/tenants/{id}/subscription/convert"       = "tenant_management"
+    "POST /v1/platform/tenants/{id}/subscription/extend-trial"  = "tenant_management"
+    "POST /v1/platform/tenants/{id}/dunning/propose-suspension" = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

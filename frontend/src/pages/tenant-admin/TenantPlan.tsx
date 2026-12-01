@@ -3,6 +3,9 @@
  *
  * Displays the tenant's current ShipX tier, price, monthly renewal date, effective limits
  * vs real-time usage, available plan comparison, ShipX invoices, and upgrade request flow.
+ *
+ * On a trial (platform audit Phase 4b, C-04) the page says when it ends instead of a renewal date, and what happens
+ * then; overdue invoices say so above the list.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
@@ -80,13 +83,34 @@ export function TenantPlan(): JSX.Element {
 
   const plan = planQ.data
   const tierRank: Record<SubscriptionTier, number> = { starter: 0, business: 1, enterprise: 2 }
+  const onTrial = plan.subscription_status === 'trialing' && plan.trial_ends_at !== null
+  const overdueCount = plan.invoices.filter((inv) => inv.status === 'overdue').length
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader
         title="Plan & billing"
-        meta={`${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`}
+        meta={
+          onTrial
+            ? `${plan.plan_name} plan · Free trial until ${formatDate(plan.trial_ends_at)}`
+            : `${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`
+        }
       />
+
+      {onTrial && (
+        <Banner variant="info" title={`Your trial ends on ${formatDate(plan.trial_ends_at)}`}>
+          To keep using ShipX after that, ask the ShipX team to move you to the {plan.plan_name} plan at{' '}
+          {formatMinor(plan.price_minor, plan.currency)} a month. If the trial ends first, your team cannot sign in until it
+          does; your data is kept.
+        </Banner>
+      )}
+
+      {overdueCount > 0 && (
+        <Banner variant="warning" title={overdueCount === 1 ? 'An invoice is overdue' : `${overdueCount} invoices are overdue`}>
+          Please pay quoting the invoice number below. If you have already paid, reply to the reminder email with the payment
+          reference.
+        </Banner>
+      )}
 
       {plan.pending_upgrade_request && (
         <Banner variant="info" title="Upgrade request submitted">
@@ -121,8 +145,8 @@ export function TenantPlan(): JSX.Element {
           sublabel={`Period ${plan.period}`}
         />
         <StatCard
-          label="Next renewal"
-          value={formatDate(plan.renewal_date)}
+          label={onTrial ? 'Trial ends' : 'Next renewal'}
+          value={formatDate(onTrial ? plan.trial_ends_at : plan.renewal_date)}
           icon="calendar"
           sublabel={`Storage: ${plan.limits.storage_gb.used} / ${formatLimit(plan.limits.storage_gb.max)} GB`}
         />

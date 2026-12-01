@@ -32,7 +32,7 @@ _COMMERCIAL = ("price_minor", "currency", "billing_cycle")
 _VERSIONS_SQL = """
     SELECT pv.id, pv.tier, pv.version, pv.name, pv.description, pv.price_minor, pv.currency, pv.billing_cycle,
            pv.limits, pv.features, pv.status, pv.created_at, pv.retired_at, creator.name AS created_by_name,
-           (SELECT COUNT(*) FROM tenant_subscription ts WHERE ts.plan_version_id = pv.id AND ts.status = 'active')
+           (SELECT COUNT(*) FROM tenant_subscription ts WHERE ts.plan_version_id = pv.id AND ts.status IN ('active', 'trialing'))
                AS subscribers
     FROM plan_version pv
     LEFT JOIN platform_user creator ON creator.id = pv.created_by
@@ -127,7 +127,7 @@ def _create_version(
                 PLATFORM_TENANT_ID,
                 """
                 UPDATE tenant_subscription SET plan_version_id = %(new)s, updated_at = NOW()
-                WHERE plan_version_id = %(old)s AND status = 'active'
+                WHERE plan_version_id = %(old)s AND status IN ('active', 'trialing')
                 RETURNING tenant_id
                 """,
                 {"new": str(row["id"]), "old": previous["id"]},
@@ -244,7 +244,8 @@ def move_subscribers(tier: str, *, actor_id: str, ip_address: str | None = None)
         """
         UPDATE tenant_subscription ts SET plan_version_id = %(target)s, updated_at = NOW()
         FROM plan_version pv
-        WHERE pv.id = ts.plan_version_id AND pv.tier = %(tier)s AND ts.plan_version_id <> %(target)s AND ts.status = 'active'
+        WHERE pv.id = ts.plan_version_id AND pv.tier = %(tier)s AND ts.plan_version_id <> %(target)s
+          AND ts.status IN ('active', 'trialing')
         RETURNING ts.tenant_id
         """,
         {"target": target["id"], "tier": tier},

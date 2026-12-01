@@ -376,6 +376,8 @@ class TestRevenue:
         open_invoices = [{"currency": "NGN", "invoices": 2, "amount_minor": 30000000, "overdue": 1, "overdue_minor": 15000000}]
 
         def read(scope, sql, params=None):
+            if "ts.trial_ends_at" in sql or "pa.status AS proposal_status" in sql:  # trials and past due (Phase 4b)
+                return []
             if "ts.cancelled_at >=" in sql:
                 assert params == {"since": NOW - timedelta(days=30)}
                 return churned

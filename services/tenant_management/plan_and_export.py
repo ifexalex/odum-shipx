@@ -131,7 +131,9 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         monthly_minor = subscriptions.monthly_minor(int(subscription["price_minor"]), subscription["billing_cycle"])
         currency = subscription["currency"]
         billing_cycle = subscription["billing_cycle"]
-        renewal = subscription["renews_on"] or _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date())
+        renewal = subscription["renews_on"]
+        if renewal is None and subscription["status"] != "trialing":  # a trial has no renewal: it ends (Phase 4b)
+            renewal = _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date())
     else:
         current = next((p for p in available_plans if p["tier"] == tier), available_plans[0])
         plan_name = current["name"]
@@ -173,6 +175,9 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "monthly_price_ngn": None,
         "billing_cycle": billing_cycle,
         "renewal_date": renewal,
+        # Phase 4b (C-04): "trialing" until trial_ends_at; "active" once paid. None for a tenant with no subscription yet.
+        "subscription_status": subscription["status"] if subscription else None,
+        "trial_ends_at": _iso(subscription["trial_ends_at"]) if subscription else None,
         "limits": quota["limits"],
         "period": quota["period"],
         "api_calls": quota["api_calls"],

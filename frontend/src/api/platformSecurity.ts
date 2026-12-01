@@ -33,6 +33,7 @@ export type ApprovalAction =
   | 'data_cleanup_rerun'
   | 'admin_transfer'
   | 'maintenance_window'
+  | 'non_payment_suspension'
 
 export type ApprovalStatus =
   | 'pending'
@@ -54,8 +55,9 @@ export interface PlatformApproval {
   payload: { summary?: string } & Record<string, unknown>
   reason: string | null
   status: ApprovalStatus
-  requested_by: string
-  requested_by_name: string
+  /** Null for a request ShipX proposed (an invoice 21 days overdue, Phase 4b); any approver may decide it. */
+  requested_by: string | null
+  requested_by_name: string | null
   requested_at: string
   decided_by: string | null
   decided_by_name: string | null

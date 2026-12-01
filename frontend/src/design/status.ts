@@ -19,7 +19,7 @@ import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
-import type { InvoiceState } from '../api/platformRevenue'
+import type { InvoiceState, SubscriptionStatus } from '../api/platformRevenue'
 import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
@@ -279,6 +279,14 @@ const subscriptionInvoice = {
   void: { label: 'Void', variant: 'neutral' },
 } as const satisfies Record<InvoiceState, StatusEntry>
 
+/** A tenant's subscription (Phase 4b): a trial, paid, a trial that ended unconverted, or cancelled. */
+const subscription = {
+  trialing: { label: 'Trial', variant: 'info' },
+  active: { label: 'Paid', variant: 'success' },
+  expired: { label: 'Trial ended', variant: 'warning' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
+} as const satisfies Record<SubscriptionStatus, StatusEntry>
+
 const planVersion = {
   active: { label: 'Current', variant: 'success' },
   retired: { label: 'Retired', variant: 'neutral' },
@@ -316,6 +324,7 @@ export const STATUS_REGISTRY = {
   platformAnnouncement,
   subscriptionInvoice,
   planVersion,
+  subscription,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

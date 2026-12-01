@@ -81,6 +81,8 @@ locals {
     # had a Lambda or a rule until 2026-11-29, so neither ran on AWS.
     webhook_retry     = { name = "webhook-retry", memory = 256, timeout = 300, handler = "scheduled.webhook_retry.lambda_handler", rule_key = "webhook-retry" }
     scheduled_reports = { name = "scheduled-reports", memory = 256, timeout = 300, handler = "scheduled.scheduled_reports.lambda_handler", rule_key = "scheduled-reports" }
+    # Trial reminders and expiry, overdue-invoice reminders and non-payment suspension proposals (platform audit Phase 4b).
+    subscription_billing = { name = "subscription-billing", memory = 256, timeout = 300, handler = "scheduled.subscription_billing.lambda_handler", rule_key = "subscription-billing" }
   }
 
   # VPC SQS Lambda (metering queue consumer, needs DB)

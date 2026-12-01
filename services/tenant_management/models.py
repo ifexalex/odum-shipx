@@ -74,6 +74,9 @@ class CreateTenantRequest(BaseModel):
     # When provisioning from a company onboarding lead: links the tenant back to
     # the request and flips it to 'provisioned' (see service.create_tenant).
     onboarding_request_id: str | None = None
+    # Start the subscription as a trial of this many days (platform audit Phase 4b, C-04). Omitted: a paid subscription
+    # from the start. The console fills it from the default_trial_days setting.
+    trial_days: int | None = Field(default=None, ge=1, le=365)
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +123,8 @@ class SuspensionCategory(StrEnum):
     security = "security"
     tenant_request = "tenant_request"
     other = "other"
+    # Applied by the subscription_billing job when a trial ends unconverted (Phase 4b, C-04); never chosen by hand.
+    trial_ended = "trial_ended"
 
 
 class SuspendTenantRequest(BaseModel):
@@ -151,6 +156,13 @@ class SuspendTenantRequest(BaseModel):
     def _effective_at_aware(cls, value: datetime | None) -> datetime | None:
         if value is not None and value.tzinfo is None:
             raise ValueError("effective_at must include a timezone")
+        return value
+
+    @field_validator("category")
+    @classmethod
+    def _not_system_category(cls, value: SuspensionCategory) -> SuspensionCategory:
+        if value == SuspensionCategory.trial_ended:
+            raise ValueError("trial_ended is applied when a trial ends; choose another category")
         return value
 
 
@@ -295,6 +307,8 @@ class TenantListQuery(BaseModel):
     health: TenantHealthBand | None = None
     # A factor that lowered the tenant's health score (shared/tenant_health.py), for the Overview's attention links.
     factor: str | None = Field(default=None, pattern=r"^(inactivity|usage_drop|delivery_failures|limit_pressure)$")
+    # The billing views (Phase 4b): a running trial, or an overdue subscription invoice.
+    billing: str | None = Field(default=None, pattern=r"^(trial|past_due)$")
     sort: TenantListSort = TenantListSort.created_at
     direction: str = Field(default="desc", pattern=r"^(asc|desc)$")
 
@@ -1139,3 +1153,50 @@ class MarkInvoicePaidRequest(BaseModel):
 
     paid_at: date | None = None
     payment_reference: str | None = Field(default=None, max_length=120)
+
+
+class ExtendTrialRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/subscription/extend-trial`` (Phase 4b, C-04).
+
+    Also restarts a trial that has expired: the tenant's trial-ended suspension is lifted.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    trial_ends_at: datetime
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("trial_ends_at")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("trial_ends_at must include a timezone")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("reason must not be blank")
+        return stripped
+
+
+class ConvertTrialRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/subscription/convert`` (Phase 4b, C-04): a trial becomes paid."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ProposeSuspensionRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/dunning/propose-suspension`` (Phase 4b, C-14).
+
+    ``confirm`` is the tenant's slug, typed only when no other admin could approve (decision D4).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
+    confirm: str | None = Field(default=None, max_length=120)

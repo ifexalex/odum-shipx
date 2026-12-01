@@ -1,10 +1,10 @@
 /**
- * Plans, subscriptions, invoices and revenue (platform audit Phase 4a, C-12, C-13). Amounts are integer minor units
- * (cents, kobo) with their ISO currency; list prices are USD (decision D10).
+ * Plans, subscriptions, invoices and revenue (platform audit Phase 4a, C-12, C-13), trials and dunning (Phase 4b, C-04,
+ * C-14). Amounts are integer minor units (cents, kobo) with their ISO currency; list prices are USD (decision D10).
  */
 import { apiRequest } from './client'
 import type { ProtectedOutcome } from './platformSecurity'
-import type { SubscriptionTier } from './tenantManagement'
+import type { SubscriptionTier, TenantStatus } from './tenantManagement'
 
 export type BillingCycle = 'monthly' | 'annual'
 export type MoneyByCurrency = Record<string, number>
@@ -66,12 +66,50 @@ export interface SubscriptionInvoice {
   payment_reference: string | null
   notes: string | null
   company_name?: string
+  /** 0 none; 1–3 the reminders sent at 1, 7 and 14 days overdue; 4 a suspension proposed (Phase 4b). */
+  dunning_stage: number
+  dunning_last_at: string | null
+  dunning_approval_id: string | null
+  days_overdue: number
+}
+
+/** What paying or voiding an invoice did to the chase (Phase 4b); null when that step failed. */
+export interface DunningSettlement {
+  overdue_left: number
+  proposal_withdrawn: boolean
+  suspension_cancelled: boolean
+  /** A non-payment suspension is in force: a person lifts it. */
+  suspended_for_non_payment: boolean
+}
+
+export interface PastDueInvoice extends SubscriptionInvoice {
+  company_name: string
+  slug: string
+  tenant_status: TenantStatus
+  proposal_status: string | null
+}
+
+export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'cancelled'
+
+export interface TrialRow {
+  tenant_id: string
+  company_name: string
+  slug: string
+  tenant_status: TenantStatus
+  tier: SubscriptionTier
+  plan_name: string
+  status: 'trialing' | 'expired'
+  trial_ends_at: string
+  reminders_sent: number
 }
 
 export interface TenantSubscription {
   tenant_id: string
-  status: 'active' | 'cancelled'
+  status: SubscriptionStatus
   started_at: string
+  trial_ends_at: string | null
+  trial_reminders_sent: number
+  converted_at: string | null
   cancelled_at: string | null
   cancel_reason: string | null
   plan_version_id: string
@@ -115,6 +153,9 @@ export interface RevenueSummary {
   churn: { days: number; cancelled: number; rate: number | null; mrr_minor: MoneyByCurrency }
   open_invoices: Array<{ currency: string; invoices: number; amount_minor: number; overdue: number; overdue_minor: number }>
   recent_invoices: SubscriptionInvoice[]
+  past_due: PastDueInvoice[]
+  trialing: number
+  trials: TrialRow[]
 }
 
 export const platformRevenueApi = {
@@ -137,7 +178,27 @@ export const platformRevenueApi = {
   recordInvoice: (tenantId: string, body: RecordInvoiceInput) =>
     apiRequest<SubscriptionInvoice>({ method: 'POST', path: `/v1/platform/tenants/${tenantId}/invoices`, body }),
   markInvoicePaid: (tenantId: string, invoiceId: string, body: { paid_at?: string; payment_reference?: string }) =>
-    apiRequest<SubscriptionInvoice>({ method: 'POST', path: `/v1/platform/tenants/${tenantId}/invoices/${invoiceId}/paid`, body }),
+    apiRequest<SubscriptionInvoice & { dunning: DunningSettlement | null }>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${tenantId}/invoices/${invoiceId}/paid`,
+      body,
+    }),
   voidInvoice: (tenantId: string, invoiceId: string) =>
-    apiRequest<SubscriptionInvoice>({ method: 'POST', path: `/v1/platform/tenants/${tenantId}/invoices/${invoiceId}/void` }),
+    apiRequest<SubscriptionInvoice & { dunning: DunningSettlement | null }>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${tenantId}/invoices/${invoiceId}/void`,
+    }),
+  /** A running or expired trial becomes paid from today; lifts a trial-ended suspension (Phase 4b). */
+  convertTrial: (tenantId: string, body: { note?: string } = {}) =>
+    apiRequest<TenantSubscription>({ method: 'POST', path: `/v1/platform/tenants/${tenantId}/subscription/convert`, body }),
+  /** A new end for a trial; an expired one runs again and its suspension is lifted (Phase 4b). */
+  extendTrial: (tenantId: string, body: { trial_ends_at: string; reason: string }) =>
+    apiRequest<TenantSubscription>({ method: 'POST', path: `/v1/platform/tenants/${tenantId}/subscription/extend-trial`, body }),
+  /** Ask to suspend for non-payment; a second admin approves (D4). Needs step-up. */
+  proposeSuspension: (tenantId: string, body: { reason?: string; confirm?: string }) =>
+    apiRequest<ProtectedOutcome<unknown>>({
+      method: 'POST',
+      path: `/v1/platform/tenants/${tenantId}/dunning/propose-suspension`,
+      body,
+    }),
 }

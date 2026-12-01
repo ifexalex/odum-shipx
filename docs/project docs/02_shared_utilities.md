@@ -967,3 +967,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/tier_limits.py`**: limits come from plan versions: `get_effective_limits(tier, tenant_id)` = the tenant's subscribed version (else the tier's active version, else `TIER_LIMITS`) ⊕ its quota override; `get_all_plan_limits()` = each tier's active version; `effective_limits_for(pairs)` in three reads. Fails open to `TIER_LIMITS`. The `plan_limits` setting is no longer read (`PLAN_LIMITS_SETTING_KEY` kept for migration history).
 - **`shared/platform_audit.PlatformAuditAction`** gains `PLAN_VERSION_CREATED`, `PLAN_PRICE_CHANGED`, `PLAN_SUBSCRIBERS_MOVED`, `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`; `PLAN_LIMITS_UPDATED` is no longer written and left the list (older rows keep it).
 - **`shared/tenant_data.NOT_TENANT_DATA`** lists `plan_version`, `tenant_subscription`, `subscription_invoice`.
+
+## `shared/` changes — platform admin audit Phase 4b (2026-12-01)
+
+- **`shared/tenant_admins.email_tenant_admins(tenant, subject, body, *, scope, include_primary_contact=False)`**: emails a platform notice to every active admin of a tenant (each copy addressed by name, deduplicated by address), optionally to its primary contact too; never raises; returns how many were sent. Used by suspension notices (moved from a private helper in `suspensions.py`), trial reminders and overdue-invoice reminders.
+- **`shared/job_catalog.JOBS`** gains `subscription_billing` (hourly).
+- **`shared/platform_audit.PlatformAuditAction`** gains `SUBSCRIPTION_INVOICE_REMINDER_SENT`, `NON_PAYMENT_SUSPENSION_PROPOSED`, `TRIAL_REMINDER_SENT`, `TRIAL_EXPIRED`, `TRIAL_CONVERTED`, `TRIAL_EXTENDED`.

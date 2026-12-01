@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { platformApi, type SubscriptionTier, type Tenant } from '../../api/tenantManagement'
 import { platformTenantKeys } from '../../api/keys'
@@ -33,6 +33,16 @@ import { toast } from '../../design/toast'
 import { DetailPage } from '../../shell/DetailPage'
 import { ImpersonateModal } from './tenant360/ImpersonateModal'
 import { SubscriptionTab } from './tenant360/SubscriptionTab'
+
+const TENANT_360_TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'usage', label: 'Usage & limits' },
+  { key: 'users', label: 'Users & access' },
+  { key: 'subscription', label: 'Subscription' },
+  { key: 'config', label: 'Configuration' },
+  { key: 'support', label: 'Support' },
+  { key: 'audit', label: 'Audit log' },
+]
 
 interface ActionModalProps {
   action: 'activate' | 'offboard'
@@ -599,7 +609,12 @@ export function PlatformTenantDetail(): JSX.Element {
   const [reactivateError, setReactivateError] = useState<string | null>(null)
   const [reactivationNotices, setReactivationNotices] = useState<string[]>([])
   const [cancellingSuspension, setCancellingSuspension] = useState(false)
-  const [tab, setTab] = useState('overview')
+  const [searchParams] = useSearchParams()
+  // ?tab= opens a tab directly: the Revenue page links past-due invoices and trials to the Subscription tab (Phase 4b).
+  const [tab, setTab] = useState(() => {
+    const asked = searchParams.get('tab')
+    return asked && TENANT_360_TABS.some((t) => t.key === asked) ? asked : 'overview'
+  })
   const [impersonating, setImpersonating] = useState(false)
   const [askingReason, setAskingReason] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
@@ -770,15 +785,7 @@ export function PlatformTenantDetail(): JSX.Element {
       )}
 
       <Tabs
-        items={[
-          { key: 'overview', label: 'Overview' },
-          { key: 'usage', label: 'Usage & limits' },
-          { key: 'users', label: 'Users & access' },
-          { key: 'subscription', label: 'Subscription' },
-          { key: 'config', label: 'Configuration' },
-          { key: 'support', label: 'Support' },
-          { key: 'audit', label: 'Audit log' },
-        ]}
+        items={TENANT_360_TABS}
         active={tab}
         onChange={setTab}
       />

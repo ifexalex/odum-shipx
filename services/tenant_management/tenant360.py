@@ -8,7 +8,7 @@ history of support sessions. Platform metadata and counts only, never a tenant's
 Subscription, MRR and renewal date join the header in Phase 4.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from shared.db import execute_with_tenant
@@ -21,6 +21,8 @@ from . import suspensions
 from .tenants import attach_users_limit
 
 TIMELINE_LIMIT = 25
+#: A trial ending within this many days is a warning, not just information (the same window as the Overview's).
+TRIAL_ENDING_DAYS = 7
 
 #: The audit actions that make up a tenant's lifecycle timeline.
 LIFECYCLE_ACTIONS: tuple[str, ...] = (
@@ -34,6 +36,11 @@ LIFECYCLE_ACTIONS: tuple[str, ...] = (
     PlatformAuditAction.TENANT_REACTIVATED,
     PlatformAuditAction.QUOTA_OVERRIDE_SET,
     PlatformAuditAction.QUOTA_OVERRIDE_CLEARED,
+    # Trials and dunning (Phase 4b); reminders stay in the audit log, not the timeline.
+    PlatformAuditAction.TRIAL_EXTENDED,
+    PlatformAuditAction.TRIAL_EXPIRED,
+    PlatformAuditAction.TRIAL_CONVERTED,
+    PlatformAuditAction.NON_PAYMENT_SUSPENSION_PROPOSED,
 )
 
 _TIMELINE_SQL = """
@@ -234,6 +241,20 @@ def _open_issues(tenant: dict[str, Any], suspension: dict[str, Any] | None, coun
                 "at": None,
             }
         )
+    overdue = int(tenant.get("overdue_invoices") or 0)
+    if overdue:  # Phase 4b, C-14
+        issues.append(
+            {
+                "kind": "overdue_invoices",
+                "severity": "error",
+                "label": f"{overdue} overdue {'invoice' if overdue == 1 else 'invoices'}",
+                "at": None,
+            }
+        )
+    trial_ends = tenant.get("trial_ends_at")
+    if tenant.get("subscription_status") == "trialing" and trial_ends is not None:  # Phase 4b, C-04
+        soon = trial_ends <= datetime.now(UTC) + timedelta(days=TRIAL_ENDING_DAYS)
+        issues.append({"kind": "trial", "severity": "warning" if soon else "info", "label": "Trial ends", "at": trial_ends})
     seat_limit = tenant.get("users_limit")
     seats = int(tenant.get("user_count") or 0)
     if isinstance(seat_limit, int) and not isinstance(seat_limit, bool) and 0 < seat_limit <= seats:
