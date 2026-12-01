@@ -123,7 +123,7 @@ locals {
     "GET /v1/claims/seized-items/{id}"  = "claims"
 
     # --- Payments & Release notes (5 routes) --------------------------------
-    "POST /v1/payments/dva-quote"              = "payment_release"
+    "POST /v1/payments/dva-quote"               = "payment_release"
     "POST /v1/payments/{billing-id}/initialize" = "payment_release" # customer Paystack checkout (B12)
     "POST /v1/payments/{billing-id}/confirm"    = "payment_release"
     # Manual bank-transfer payment claims — customer's "I've made this
