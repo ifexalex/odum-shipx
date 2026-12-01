@@ -1815,9 +1815,16 @@ export interface TenantQuota {
 export interface TenantPlanCatalogItem {
   tier: SubscriptionTier
   name: string
-  monthly_price_usd: number
-  monthly_price_ngn: number
+  /** Since platform audit Phase 4a: the tier's current plan version, in its currency (USD list prices, D10). */
+  version: number
+  price_minor: number
+  currency: string
+  billing_cycle: 'monthly' | 'annual'
+  monthly_price_usd: number | null
+  /** No longer set (Phase 4a): list prices are USD. */
+  monthly_price_ngn: number | null
   description: string
+  features: string[]
   limits: {
     users: number
     containers_per_month: number
@@ -1841,8 +1848,12 @@ export interface TenantPlanSummary {
   company_name: string | null
   subscription_tier: SubscriptionTier
   plan_name: string
-  monthly_price_usd: number
-  monthly_price_ngn: number
+  /** The version the tenant is on (it keeps it until moved) and its monthly amount in minor units (Phase 4a). */
+  plan_version: number | null
+  price_minor: number
+  currency: string
+  monthly_price_usd: number | null
+  monthly_price_ngn: number | null
   billing_cycle: string
   renewal_date: string
   limits: TenantQuota['limits']
@@ -1850,7 +1861,19 @@ export interface TenantPlanSummary {
   api_calls: number
   notifications: TenantQuota['notifications']
   available_plans: TenantPlanCatalogItem[]
-  invoices: Array<{ id: string; period: string; amount_usd?: number; amount_ngn?: number; status: string; issued_at?: string }>
+  /** The invoices the platform recorded for the tenant (Phase 4a); `status` is issued, overdue or paid. */
+  invoices: Array<{
+    id: string
+    period: string
+    amount_minor: number
+    currency: string
+    amount_usd: number | null
+    amount_ngn: number | null
+    status: 'issued' | 'overdue' | 'paid'
+    issued_at: string | null
+    due_at: string | null
+    paid_at: string | null
+  }>
   pending_upgrade_request: TenantPlanUpgradeRequest | null
 }
 

@@ -64,6 +64,7 @@ import {
   platformMeKeys,
   platformOpsKeys,
   platformOverviewKeys,
+  platformRevenueKeys,
   platformSettingsKeys,
   platformSupportKeys,
   platformTenantKeys,
@@ -192,6 +193,7 @@ const RULES: Rule[] = [
   {
     test: /^\/v1\/platform\/tenants(\/|$)/,
     roots: [
+      platformRevenueKeys.all,
       platformSupportKeys.all,
       platformTenantKeys.all,
       onboardingRequestKeys.all,
@@ -204,8 +206,8 @@ const RULES: Rule[] = [
   // Plan limits change every tenant's effective limits (the tenant list shows users x/limit). A new gateway key or
   // turning maintenance on opens an approval.
   {
-    test: /^\/v1\/platform\/(settings|plans)(\/|$)/,
-    roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all],
+    test: /^\/v1\/platform\/(settings|plans|plan-versions)(\/|$)/,
+    roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all, platformRevenueKeys.all],
   },
   // A decided approval runs its action: any of the tenant, settings, operations and audit views may now be out of date.
   {
@@ -217,6 +219,7 @@ const RULES: Rule[] = [
       platformDashboardKeys.all,
       platformAuditKeys.all,
       platformOpsKeys.all,
+      platformRevenueKeys.all,
     ],
   },
   // Asking for a job run opens an approval, or (sole admin) queues the run (platform audit Phase 3a).

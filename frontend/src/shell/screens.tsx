@@ -73,6 +73,8 @@ const OperationsMaintenance = lazyNamed(platformArea, 'OperationsMaintenance')
 const OperationsAnnouncements = lazyNamed(platformArea, 'OperationsAnnouncements')
 const SupportSessions = lazyNamed(platformArea, 'SupportSessions')
 const SupportLookup = lazyNamed(platformArea, 'SupportLookup')
+const PlatformRevenue = lazyNamed(platformArea, 'PlatformRevenue')
+const PlatformPlans = lazyNamed(platformArea, 'PlatformPlans')
 const Dashboard = lazyNamed(tenantAdminArea, 'Dashboard')
 const StaffUserList = lazyNamed(tenantAdminArea, 'StaffUserList')
 const StaffUserDetail = lazyNamed(tenantAdminArea, 'StaffUserDetail')
@@ -185,6 +187,8 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/platform/operations/announcements': <OperationsAnnouncements />,
   '/platform/support/sessions': <SupportSessions />,
   '/platform/support/lookup': <SupportLookup />,
+  '/platform/revenue': <PlatformRevenue />,
+  '/platform/plans': <PlatformPlans />,
   '/platform/settings': <PlatformSettings />,
   '/platform/settings/notifications': <PlatformSettings />,
   '/platform/settings/plans': <PlatformSettings />,

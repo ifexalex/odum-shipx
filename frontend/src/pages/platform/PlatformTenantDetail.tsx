@@ -32,6 +32,7 @@ import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { toast } from '../../design/toast'
 import { DetailPage } from '../../shell/DetailPage'
 import { ImpersonateModal } from './tenant360/ImpersonateModal'
+import { SubscriptionTab } from './tenant360/SubscriptionTab'
 
 interface ActionModalProps {
   action: 'activate' | 'offboard'
@@ -773,6 +774,7 @@ export function PlatformTenantDetail(): JSX.Element {
           { key: 'overview', label: 'Overview' },
           { key: 'usage', label: 'Usage & limits' },
           { key: 'users', label: 'Users & access' },
+          { key: 'subscription', label: 'Subscription' },
           { key: 'config', label: 'Configuration' },
           { key: 'support', label: 'Support' },
           { key: 'audit', label: 'Audit log' },
@@ -783,6 +785,7 @@ export function PlatformTenantDetail(): JSX.Element {
 
       {tab === 'users' && <UsersTab tenant={tenant} />}
       {tab === 'usage' && <UsageTab tenantId={tenant.id} />}
+      {tab === 'subscription' && <SubscriptionTab tenant={tenant} />}
       {tab === 'config' && <ConfigTab tenantId={tenant.id} />}
       {tab === 'support' && <SupportTab tenantId={tenant.id} />}
       {tab === 'audit' && <AuditTab tenantId={tenant.id} />}

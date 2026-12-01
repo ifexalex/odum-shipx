@@ -1256,3 +1256,9 @@ AWS, in this order, so nobody is locked out:
 **"Which company is this customer with?"** Support → Lookup with the exact email, tracking code, invoice number or release-note reference. You get the tenant and the kind of record only. Support role or above; 60 an hour each.
 **Still open:** impersonation does not yet pass the AWS API Gateway JWT authorizer (open infrastructure decision #3 above).
 
+### Plans, subscriptions and invoices (platform audit Phase 4a, 2026-12-01)
+
+**Changing a price.** Plans → Edit plan, new price, type the tier; a second owner or admin approves under Approvals. New tenants (and tenants whose plan you change) get the new price; everyone else stays on their version until you press **Move N to current**, which you should do only after telling them. Limits, name, description and features change at once for the current version's tenants.
+**Recording an invoice.** Tenant → Subscription → Record invoice, after sending it from the accounting system, in the currency actually billed. Mark it paid when the money arrives (with the bank reference); void one recorded by mistake. The tenant sees issued, overdue and paid invoices on its Plan page.
+**Revenue looks wrong.** MRR counts every active subscription of a tenant that is not offboarded, at its version's list price (an annual price as a twelfth). A tenant missing from it has no subscription: the hourly usage job adds one, or check `SELECT * FROM tenant_subscription WHERE tenant_id = '<id>'`. Invoices are deleted with the tenant 90 days after offboarding: keep the accounting copy.
+

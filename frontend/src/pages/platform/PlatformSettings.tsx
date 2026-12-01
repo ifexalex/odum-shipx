@@ -4,7 +4,7 @@
  * Three sub-pages on one component, selected by route:
  *  /platform/settings               → General (email-from, max tenants, default tier, maintenance)
  *  /platform/settings/notifications → Providers (stored provider keys + a real test send)
- *  /platform/settings/plans         → Plans & Limits (per-tier limit editor)
+ *  /platform/settings/plans         → Plans & Limits (per-tier limit editor; each save is a new plan version, Phase 4a)
  *
  * Sending reads its keys from the deployment's environment (Africa's Talking, Meta, SES or Azure Communication
  * Services); the keys stored on the Providers page are not used to send yet, and the page says so. "Send test"
@@ -13,7 +13,7 @@
  */
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { platformSettingsKeys } from '../../api/keys'
 import { describeOutcome, isProtectedOutcome } from '../../api/platformSecurity'
@@ -566,9 +566,11 @@ function PlanSettings(): JSX.Element {
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
-      <Banner variant="info" title="How overrides resolve">
-        Static tier defaults → these plan overrides → per-tenant quota overrides (set on a tenant&apos;s
-        Usage tab). Check <strong>Unlimited</strong> on any dimension to lift its cap.
+      <Banner variant="info" title="How limits resolve">
+        Saving a tier here makes a new version of its plan with these limits; tenants on the current version move with it.
+        Each tenant then gets its version&apos;s limits, then any quota override on its Usage tab. Prices, features and
+        earlier versions are on the <Link to="/platform/plans">Plans</Link> page. Check <strong>Unlimited</strong> on any
+        dimension to lift its cap.
       </Banner>
       {TIERS.map((tier) => (
         <PlanEditor key={tier} tier={tier} limits={plans[tier]!} onSaved={setPlans} />

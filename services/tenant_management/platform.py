@@ -242,45 +242,18 @@ def get_plans() -> dict[str, Any]:
     return {"plans": get_all_plan_limits()}
 
 
-def update_plan(tier: str, body: dict[str, Any], actor_id: str, ip_address: str | None = None) -> dict[str, Any]:
-    """Override a tier's default limits platform-wide.
+def update_plan(
+    tier: str, body: dict[str, Any], actor_id: str, ip_address: str | None = None, platform_user_id: str | None = None
+) -> dict[str, Any]:
+    """Change a tier's limits: since Phase 4a a new plan version with the same price, which the previous version's
+    subscribers move to (``plan_catalog.update_limits``). Returns every tier's active limits, as before."""
+    from shared.tier_limits import TIER_LIMITS
 
-    Only the dimensions present in the body are overridden; the rest keep
-    their static defaults. Stored in platform_settings under 'plan_limits'.
-    """
-    from shared.tier_limits import LIMIT_DIMENSIONS, PLAN_LIMITS_SETTING_KEY, TIER_LIMITS
+    from .plan_catalog import update_limits
 
     if tier not in TIER_LIMITS:
         raise ResourceNotFoundError("plan", tier)
-
-    override = {k: v for k, v in body.items() if k in LIMIT_DIMENSIONS and isinstance(v, int | float) and v >= 0}
-    if not override:
-        raise BusinessRuleViolationError(
-            f"No valid limit dimensions in body. Allowed: {', '.join(sorted(LIMIT_DIMENSIONS))}",
-            rule_id="INVALID_PLAN_LIMITS",
-        )
-
-    settings = repo.get_platform_settings()
-    plan_limits = settings.get(PLAN_LIMITS_SETTING_KEY) or {}
-    if not isinstance(plan_limits, dict):
-        plan_limits = {}
-    before = dict(plan_limits.get(tier) or {})
-    plan_limits[tier] = {**before, **override}
-    repo.upsert_platform_setting(PLAN_LIMITS_SETTING_KEY, plan_limits, actor_id)
-
-    try:
-        repo.insert_platform_audit(
-            action="PLAN_LIMITS_UPDATED",
-            actor_id=actor_id,
-            target_tenant_id=None,
-            details={"tier": tier, "override": override},
-            ip_address=ip_address,
-            before_state={"tier": tier, "limits": before},
-            after_state={"tier": tier, "limits": plan_limits[tier]},
-        )
-    except Exception as exc:
-        logger.warning("Platform audit insert failed: %s", exc)
-
+    update_limits(tier, body, actor_id=actor_id, platform_user_id=platform_user_id, ip_address=ip_address)
     return get_plans()
 
 

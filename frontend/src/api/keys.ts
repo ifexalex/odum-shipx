@@ -307,6 +307,14 @@ export const platformOpsKeys = {
   announcements: () => [...platformOpsKeys.all, 'announcements'] as const,
 }
 
+// ─── Plans, subscriptions and revenue (Phase 4a) ───────────────────────────────
+export const platformRevenueKeys = {
+  all: ['platform-revenue'] as const,
+  summary: () => [...platformRevenueKeys.all, 'summary'] as const,
+  catalog: () => [...platformRevenueKeys.all, 'catalog'] as const,
+  subscription: (tenantId: string) => [...platformRevenueKeys.all, 'subscription', tenantId] as const,
+}
+
 // ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
 export const platformSupportKeys = {
   all: ['platform-support'] as const,

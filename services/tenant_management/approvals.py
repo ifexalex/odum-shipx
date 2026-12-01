@@ -135,6 +135,13 @@ def _maintenance_window(payload: dict[str, Any], _secret: dict[str, Any] | None,
     return execute_window(payload, actor_id, ip)
 
 
+def _plan_price_change(payload: dict[str, Any], _secret: dict[str, Any] | None, actor_id: str, ip: str | None) -> dict[str, Any]:
+    """Create the approved plan version (Phase 4a, C-12); existing subscribers keep theirs until moved."""
+    from .plan_catalog import execute_price_change
+
+    return execute_price_change(payload, actor_id, ip)
+
+
 _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.OFFBOARD_TENANT: _offboard,
     ApprovalAction.GATEWAY_SECRET_CHANGE: _gateway,
@@ -142,6 +149,7 @@ _EXECUTORS: dict[str, _Executor] = {
     ApprovalAction.ADMIN_TRANSFER: _admin_transfer,
     ApprovalAction.DATA_CLEANUP_RERUN: _job_rerun,
     ApprovalAction.MAINTENANCE_WINDOW: _maintenance_window,
+    ApprovalAction.PLAN_PRICE_CHANGE: _plan_price_change,
 }
 
 

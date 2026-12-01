@@ -26,7 +26,7 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatDate, formatNgn, formatUsd } from '../../lib/format'
+import { formatDate, formatMinor } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
@@ -85,7 +85,7 @@ export function TenantPlan(): JSX.Element {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader
         title="Plan & billing"
-        meta={`${plan.plan_name} plan · ${formatUsd(plan.monthly_price_usd)}/mo · Renews ${formatDate(plan.renewal_date)}`}
+        meta={`${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`}
       />
 
       {plan.pending_upgrade_request && (
@@ -106,7 +106,7 @@ export function TenantPlan(): JSX.Element {
           label="Current plan"
           value={plan.plan_name}
           icon="star"
-          sublabel={`${formatUsd(plan.monthly_price_usd)} / month (${formatNgn(plan.monthly_price_ngn)})`}
+          sublabel={`${formatMinor(plan.price_minor, plan.currency)} / month`}
         />
         <StatCard
           label="Staff seats"
@@ -161,7 +161,7 @@ export function TenantPlan(): JSX.Element {
                 </div>
                 <div>
                   <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-ink)' }}>
-                    {formatUsd(p.monthly_price_usd)}
+                    {formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)}
                   </span>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}> / month</span>
                 </div>
@@ -190,17 +190,15 @@ export function TenantPlan(): JSX.Element {
           columns={[
             { title: 'Invoice' },
             { title: 'Period' },
-            { title: 'Amount ($)', type: 'money' },
+            { title: 'Amount', align: 'right' }, // in each invoice's own currency
             { title: 'Status' },
           ]}
           rows={plan.invoices.map((inv) => ({
             cells: [
               <Mono key="id">{inv.id}</Mono>,
               <span key="p">{inv.period}</span>,
-              <Mono key="a">
-                {inv.amount_usd != null ? formatUsd(inv.amount_usd) : inv.amount_ngn != null ? formatNgn(inv.amount_ngn) : '—'}
-              </Mono>,
-              <StatusBadge key="s" kind="invoice" status={inv.status} />,
+              <Mono key="a">{formatMinor(inv.amount_minor, inv.currency)}</Mono>,
+              <StatusBadge key="s" kind="subscriptionInvoice" status={inv.status} />,
             ],
           }))}
           emptyState={

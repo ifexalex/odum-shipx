@@ -89,6 +89,18 @@ export function formatNgn(value: string | number | null | undefined): string {
   return `${n < 0 ? '-' : ''}₦${formatAmount(Math.abs(n))}`
 }
 
+/**
+ * Money held in minor units (cents, kobo) with its ISO currency, as the platform's plans and subscription invoices store
+ * it: `29900 USD` → `$299.00`, `15000000 NGN` → `₦150,000.00`, another currency → `1,250.00 GHS`.
+ */
+export function formatMinor(amountMinor: number | null | undefined, currency: string): string {
+  if (amountMinor === null || amountMinor === undefined) return MISSING
+  const major = amountMinor / 100
+  if (currency === 'USD') return formatUsd(major)
+  if (currency === 'NGN') return formatNgn(major)
+  return `${major < 0 ? '-' : ''}${numberFormat(2, 2).format(Math.abs(major))} ${currency}`
+}
+
 /** US dollars, always with cents: `$112.50`. Missing is "—". */
 export function formatUsd(value: string | number | null | undefined): string {
   const n = toNumber(value)
