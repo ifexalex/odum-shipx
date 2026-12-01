@@ -36,8 +36,10 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { formatDateTime, formatNgn } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
@@ -175,6 +177,8 @@ function DecisionDialog({ item, mode, onClose, onDone }: DecisionDialogProps): J
 
 export function ApprovalsInbox(): JSX.Element {
   const navigate = useNavigate()
+  const { hasFeature } = useQuota()
+  const canUseApprovals = hasFeature('approvals_inbox')
   const [filter, setFilter] = useState<TypeFilter>('all')
   const [deciding, setDeciding] = useState<{ item: TenantApprovalItem; mode: 'approve' | 'reject' } | null>(null)
   const [inspecting, setInspecting] = useState<TenantApprovalItem | null>(null)
@@ -183,7 +187,32 @@ export function ApprovalsInbox(): JSX.Element {
     queryKey: tenantApprovalKeys.list(filter),
     queryFn: () => configApi.getApprovals(filter === 'all' ? {} : { type: filter }),
     staleTime: STALE_30S,
+    enabled: canUseApprovals,
   })
+
+  if (!canUseApprovals) {
+    return (
+      <div>
+        <PageHeader
+          title="Approvals"
+          meta="Credit releases, high-value refunds and claims, and customer announcements waiting for approval."
+        />
+        <FeatureGate
+          feature="approvals_inbox"
+          requiredTier="business"
+          title="Unified Approvals Inbox"
+          description="Review and decide every credit release, high-value refund, damage claim, and staff customer broadcast from a single audited queue."
+          benefits={[
+            'Single inbox across credit releases, refunds, claims, and broadcasts',
+            'Automatic credit-limit exposure warnings before approval',
+            'Full before-and-after decision audit trail',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
+  }
 
   const counts = data?.counts ?? { total: 0, credit_release: 0, refund: 0, claim: 0, announcement: 0 }
   const items = data?.items ?? []

@@ -34,8 +34,10 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { formatDate, formatDateTime, formatNgn } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 import styles from './admin.module.css'
@@ -152,11 +154,35 @@ function PolicyCardShell({
 
 export function PoliciesConfig(): JSX.Element {
   const qc = useQueryClient()
+  const { hasFeature } = useQuota()
+  const canUsePolicies = hasFeature('automated_storage_fees')
   const { data, isLoading, error } = useQuery({
     queryKey: configKeys.policies(),
     queryFn: () => configApi.getPolicies(),
     staleTime: STALE_30S,
+    enabled: canUsePolicies,
   })
+
+  if (!canUsePolicies) {
+    return (
+      <div>
+        <PageHeader title="Policies" meta="Storage fees, approval limits, default credit terms, escalation and reminders." />
+        <FeatureGate
+          feature="automated_storage_fees"
+          requiredTier="business"
+          title="Automated Storage Fees & Business Policies"
+          description="Recover unbilled warehouse overstays automatically with effective-dated daily storage fees, customer credit defaults, pickup reminders, and SLA auto-escalation."
+          benefits={[
+            'Automated daily storage-fee accrual past your free grace period',
+            'Automated WhatsApp/SMS pickup reminders before storage fees begin',
+            'Configurable staff approval limits, credit defaults, and dispute escalation',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
+  }
 
   if (isLoading) {
     return (

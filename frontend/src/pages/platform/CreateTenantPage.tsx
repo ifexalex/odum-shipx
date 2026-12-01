@@ -14,6 +14,7 @@ import { Banner, Button, Card, Field, Icon, Mono, PhoneField, Pressable } from '
 import { PageHeader } from '../../shell/PageHeader'
 import { UnsavedChangesGuard } from '../../shell/UnsavedChangesGuard'
 import { SectionHead } from '../../shell/SectionHead'
+import { formatCount } from '../../lib/format'
 import { toast } from '../../design/toast'
 
 /**
@@ -26,9 +27,9 @@ interface ProvisionFromLead {
 }
 
 const DEFAULT_PLANS: { tier: SubscriptionTier; name: string; limits: PlanLimits }[] = [
-  { tier: 'starter', name: 'Starter', limits: { users: 10, containers_per_month: 5, storage_gb: 5 } },
-  { tier: 'business', name: 'Business', limits: { users: 50, containers_per_month: 25, storage_gb: 25 } },
-  { tier: 'enterprise', name: 'Enterprise', limits: { users: 999999, containers_per_month: 999999, storage_gb: 999999 } },
+  { tier: 'starter', name: 'Starter', limits: { users: 5, containers_per_month: 5, storage_gb: 5, warehouses: 2, messages_per_month: 1500 } },
+  { tier: 'business', name: 'Business', limits: { users: 20, containers_per_month: 15, storage_gb: 25, warehouses: 5, messages_per_month: 6000 } },
+  { tier: 'enterprise', name: 'Enterprise', limits: { users: 100, containers_per_month: 40, storage_gb: 100, warehouses: 999999, messages_per_month: 18000 } },
 ]
 
 function formatPlanFeatures(limits: PlanLimits): string[] {
@@ -36,6 +37,12 @@ function formatPlanFeatures(limits: PlanLimits): string[] {
     limits.users >= 999999 ? 'Unlimited staff users' : `${limits.users} staff users`,
     limits.containers_per_month >= 999999 ? 'Unlimited containers / month' : `${limits.containers_per_month} containers / month`,
     limits.storage_gb >= 999999 ? 'Unlimited storage' : `${limits.storage_gb} GB storage`,
+    ...(limits.warehouses !== undefined
+      ? [limits.warehouses >= 999999 ? 'Unlimited warehouses' : `${limits.warehouses} warehouses`]
+      : []),
+    ...(limits.messages_per_month !== undefined
+      ? [limits.messages_per_month >= 999999 ? 'Unlimited WA/SMS messages' : `${formatCount(limits.messages_per_month)} WA/SMS messages / month`]
+      : []),
   ]
 }
 

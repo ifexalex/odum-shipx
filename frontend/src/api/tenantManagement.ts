@@ -602,6 +602,8 @@ export interface BrandingConfig {
   china_warehouse_phone?: string
   /** Multiline boilerplate at the bottom of generated documents. */
   document_footer?: string
+  /** Server-derived entitlement: true on Enterprise plans to hide Powered by ShipX. */
+  white_label?: boolean
 }
 
 /**
@@ -1700,6 +1702,27 @@ export interface GatewayConfigs {
 
 export type GatewayKind = keyof GatewayConfigs
 
+export type PlanFeatureKey =
+  | 'automated_storage_fees'
+  | 'receivables_ageing'
+  | 'approvals_inbox'
+  | 'customer_360_merge'
+  | 'pdf_statements'
+  | 'deeper_reports'
+  | 'scheduled_reports'
+  | 'custom_branding'
+  | 'custom_notification_templates'
+  | 'bulk_announcements'
+  | 'staff_session_controls'
+  | 'unlimited_charge_types'
+  | 'byo_paystack'
+  | 'enforced_mfa'
+  | 'outbound_webhooks'
+  | 'full_data_export'
+  | 'white_label'
+
+export type TierFeatureMap = Record<string, boolean>
+
 export interface GatewayTestResult {
   channel: GatewayKind
   provider: string
@@ -1715,6 +1738,21 @@ export interface PlanLimits {
   users: number
   containers_per_month: number
   storage_gb: number
+  warehouses?: number
+  messages_per_month?: number
+}
+
+export interface PlanPricing {
+  name: string
+  monthly_price_ngn: number
+  monthly_price_usd: number
+  description: string
+}
+
+export interface PlatformPlansResponse {
+  plans: Record<SubscriptionTier, PlanLimits>
+  pricing?: Record<SubscriptionTier, PlanPricing>
+  features?: Record<SubscriptionTier, TierFeatureMap>
 }
 
 export interface TenantUsage {
@@ -1725,7 +1763,10 @@ export interface TenantUsage {
     users: { used: number; max: number }
     containers_per_month: { used: number; max: number }
     storage_gb: { used: number; max: number }
+    warehouses?: { used: number; max: number }
+    messages_per_month?: { used: number; max: number }
   }
+  features?: TierFeatureMap
   api_calls: number
   notifications: { sms_sent: number; whatsapp_sent: number; emails_sent: number }
 }
@@ -1761,9 +1802,9 @@ export const platformSettingsApi = {
       body: { destination },
     }),
 
-  getPlans: () => apiRequest<{ plans: Record<SubscriptionTier, PlanLimits> }>({ method: 'GET', path: '/v1/platform/plans' }),
-  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits>) =>
-    apiRequest<{ plans: Record<SubscriptionTier, PlanLimits> }>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
+  getPlans: () => apiRequest<PlatformPlansResponse>({ method: 'GET', path: '/v1/platform/plans' }),
+  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits & PlanPricing>) =>
+    apiRequest<PlatformPlansResponse>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
 }
 
 export interface PlatformAuditEntry {
@@ -1803,7 +1844,10 @@ export interface TenantQuota {
     users: QuotaDimension
     containers_per_month: QuotaDimension
     storage_gb: QuotaDimension
+    warehouses?: QuotaDimension
+    messages_per_month?: QuotaDimension
   }
+  features?: TierFeatureMap
   api_calls: number
   notifications: {
     sms_sent: number
@@ -1821,15 +1865,16 @@ export interface TenantPlanCatalogItem {
   currency: string
   billing_cycle: 'monthly' | 'annual'
   monthly_price_usd: number | null
-  /** No longer set (Phase 4a): list prices are USD. */
   monthly_price_ngn: number | null
   description: string
-  features: string[]
   limits: {
     users: number
     containers_per_month: number
     storage_gb: number
+    warehouses?: number
+    messages_per_month?: number
   }
+  features?: TierFeatureMap | string[]
   is_current: boolean
 }
 
@@ -1857,6 +1902,7 @@ export interface TenantPlanSummary {
   billing_cycle: string
   renewal_date: string
   limits: TenantQuota['limits']
+  features?: TierFeatureMap
   period: string
   api_calls: number
   notifications: TenantQuota['notifications']

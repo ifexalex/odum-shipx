@@ -288,6 +288,9 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
     if segment == "receivables":
         if method == "GET":
             ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(ctx.tenant_id, "receivables_ageing")
             from . import receivables
 
             return success(receivables.get_receivables(ctx.tenant_id), request_id=request_id)
