@@ -65,7 +65,10 @@ function renderPage() {
 describe('MyBillingDetail — payment options reflect an in-flight claim', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(configApi.getConfig).mockResolvedValue({ bank_transfer_config: null } as never)
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      bank_transfer_config: null,
+      paystack_config: { enabled: true, mode: 'byo_paystack' },
+    } as never)
   })
 
   it('hides Pay online and shows an awaiting-confirmation banner while a claim is pending', async () => {

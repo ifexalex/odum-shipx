@@ -10,6 +10,7 @@ import json
 import logging
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from shared.audit import log_audit
@@ -113,9 +114,9 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     - ``TENANT_ADMIN`` (or internal callers with ``ctx=None``): full config with
       ``webhook_config.secret`` masked and ``paystack_config.secret_key_encrypted`` stripped.
     - Non-admin staff: branding, bank transfer, transit days, warehouse address, and
-      ``paystack_config.enabled`` only.
-    - ``CUSTOMER``: branding, bank transfer, transit days, and ``paystack_config.enabled`` only
-      (never internal FX markup, CBM rates, approval thresholds, or webhook URLs).
+      ``paystack_config.{enabled,mode}`` only.
+    - ``CUSTOMER``: branding, bank transfer, transit days, and ``paystack_config.{enabled,mode}`` only
+      (never internal FX markup, CBM rates, approval thresholds, subaccount codes, or webhook URLs).
     """
     from shared.tenant_context import UserRole
 
@@ -147,7 +148,11 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     allowed_keys = _STAFF_VISIBLE_CONFIG_KEYS if is_staff else _CUSTOMER_VISIBLE_CONFIG_KEYS
     filtered = {k: v for k, v in masked.items() if k in allowed_keys}
     if "paystack_config" in filtered and isinstance(filtered["paystack_config"], dict):
-        filtered["paystack_config"] = {"enabled": bool(filtered["paystack_config"].get("enabled"))}
+        ps_val = filtered["paystack_config"]
+        filtered["paystack_config"] = {
+            "enabled": bool(ps_val.get("enabled")),
+            "mode": ps_val.get("mode") or "byo_paystack",
+        }
     return filtered
 
 
@@ -340,19 +345,147 @@ def update_paystack_config(
     actor_id: str,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    """Connect (or replace) this tenant's Paystack secret key.
+    """Connect (or replace) an Enterprise tenant's own Paystack secret key (Option E1).
 
-    Always a full replace, never a partial merge — there is nothing to
-    preserve across a resubmission, unlike webhook_config's secret.
+    When ODUM settlement bank env vars are configured, automatically registers
+    ODUM's corporate bank account as a subaccount (``ACCT_odum``) and creates a
+    flat transaction split inside the Enterprise tenant's Paystack account.
     """
+    from services.payment_release import paystack as paystack_client
+
     environment = "live" if req.secret_key.startswith("sk_live_") else "test"
     last4 = req.secret_key[-4:]
 
-    new_ps = {
+    new_ps: dict[str, Any] = {
         "enabled": True,
+        "mode": "byo_paystack",
         "secret_key_encrypted": encrypt_field(req.secret_key),
         "last4": last4,
         "environment": environment,
+        "configured_by": actor_id,
+        "configured_at": datetime.now(UTC).isoformat(),
+    }
+
+    odum_bank = paystack_client.get_odum_settlement_bank()
+    if odum_bank:
+        try:
+            sub = paystack_client.create_subaccount(
+                req.secret_key,
+                business_name=odum_bank["business_name"],
+                settlement_bank=odum_bank["bank_code"],
+                account_number=odum_bank["account_number"],
+                percentage_charge=0.0,
+            )
+            sub_code = str(sub["subaccount_code"])
+            flat_fee = paystack_client.calculate_verification_fee_ngn(Decimal("0"), mode="byo_paystack")
+            split = paystack_client.create_flat_split(
+                req.secret_key,
+                name=f"ODUM ShipX Fee ({tenant_id[:8]})",
+                subaccount_code=sub_code,
+                share_kobo=int(flat_fee * 100),
+                bearer_type="account",
+            )
+            new_ps["odum_subaccount_code"] = sub_code
+            new_ps["odum_split_code"] = str(split["split_code"])
+            new_ps["odum_flat_fee_ngn"] = str(flat_fee)
+        except Exception as exc:
+            logger.warning("Could not register ODUM reverse subaccount on BYO-Paystack for tenant %s: %s", tenant_id, exc)
+            raise BusinessRuleViolationError(
+                "Could not register ODUM split settlement on your Paystack account — "
+                "check that your secret key is active and has subaccount permissions.",
+                rule_id="BYO_PAYSTACK_SPLIT_SETUP_FAILED",
+            ) from exc
+
+    repo.upsert_config(tenant_id, "paystack_config", new_ps, updated_by=actor_id)
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="tenant_config",
+        entity_id=tenant_id,
+        action="UPDATE",
+        actor_id=actor_id,
+        actor_role="tenant_admin",
+        after_state={
+            "action": "paystack_configured",
+            "mode": "byo_paystack",
+            "environment": environment,
+            "last4": last4,
+        },
+        ip_address=ip_address,
+    )
+    return {k: v for k, v in new_ps.items() if k != "secret_key_encrypted"}
+
+
+_FALLBACK_NG_BANKS: list[dict[str, str]] = [
+    {"name": "Access Bank", "code": "044"},
+    {"name": "Fidelity Bank", "code": "070"},
+    {"name": "First Bank of Nigeria", "code": "011"},
+    {"name": "Guaranty Trust Bank", "code": "058"},
+    {"name": "Kuda Bank", "code": "50211"},
+    {"name": "Moniepoint MFB", "code": "50515"},
+    {"name": "OPay Digital Services", "code": "999992"},
+    {"name": "Stanbic IBTC Bank", "code": "221"},
+    {"name": "Sterling Bank", "code": "232"},
+    {"name": "United Bank For Africa", "code": "033"},
+    {"name": "Wema Bank", "code": "035"},
+    {"name": "Zenith Bank", "code": "057"},
+]
+
+
+def list_nigerian_banks() -> list[dict[str, str]]:
+    """Return Nigerian banks from Paystack (or curated fallback when platform key is unset)."""
+    from services.payment_release import paystack as paystack_client
+
+    platform_secret = paystack_client.get_platform_paystack_secret()
+    if platform_secret:
+        try:
+            banks = paystack_client.list_banks(platform_secret)
+            if banks:
+                return banks
+        except Exception as exc:
+            logger.warning("Paystack list_banks failed, using fallback list: %s", exc)
+    return list(_FALLBACK_NG_BANKS)
+
+
+def configure_payout_account(
+    tenant_id: str,
+    req: Any,
+    actor_id: str,
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Onboard a Starter/Business tenant onto ODUM-Managed Paystack Subaccount (Option S1)."""
+    from services.payment_release import paystack as paystack_client
+
+    platform_secret = paystack_client.get_platform_paystack_secret()
+    if not platform_secret:
+        raise BusinessRuleViolationError(
+            "Platform Paystack is not configured yet.",
+            rule_id="PLATFORM_PAYSTACK_NOT_CONFIGURED",
+        )
+
+    tenant = repo.get_tenant_by_id(tenant_id)
+    company_name = str((tenant or {}).get("company_name") or f"ShipX Agency {tenant_id[:8]}")
+
+    resolved = paystack_client.resolve_bank_account(
+        platform_secret,
+        account_number=req.account_number,
+        bank_code=req.bank_code,
+    )
+    sub = paystack_client.create_subaccount(
+        platform_secret,
+        business_name=company_name,
+        settlement_bank=req.bank_code,
+        account_number=req.account_number,
+        percentage_charge=0.0,
+    )
+
+    new_ps = {
+        "enabled": True,
+        "mode": "odum_managed",
+        "subaccount_code": str(sub["subaccount_code"]),
+        "bank_code": req.bank_code,
+        "bank_name": req.bank_name,
+        "account_name": resolved.get("account_name") or company_name,
+        "account_number_last4": req.account_number[-4:],
         "configured_by": actor_id,
         "configured_at": datetime.now(UTC).isoformat(),
     }
@@ -364,10 +497,15 @@ def update_paystack_config(
         action="UPDATE",
         actor_id=actor_id,
         actor_role="tenant_admin",
-        after_state={"action": "paystack_configured", "environment": environment, "last4": last4},
+        after_state={
+            "action": "payout_account_configured",
+            "mode": "odum_managed",
+            "bank_code": req.bank_code,
+            "last4": req.account_number[-4:],
+        },
         ip_address=ip_address,
     )
-    return {k: v for k, v in new_ps.items() if k != "secret_key_encrypted"}
+    return new_ps
 
 
 def delete_paystack_config(

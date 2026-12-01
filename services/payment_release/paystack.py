@@ -35,6 +35,7 @@ webhook.py.
 
 import json
 import logging
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,6 +48,7 @@ from shared.ssl_context import verified_ssl_context as _ssl_context
 
 logger = logging.getLogger(__name__)
 
+_PAYSTACK_BASE_URL = "https://api.paystack.co"
 _PAYSTACK_INITIALIZE_URL = "https://api.paystack.co/transaction/initialize"
 _PAYSTACK_VERIFY_URL = "https://api.paystack.co/transaction/verify/"
 _PAYSTACK_TEST_URL = "https://api.paystack.co/transaction?perPage=1"
@@ -55,6 +57,61 @@ _TIMEOUT_SECONDS = 15
 #: Invoices are in naira and every checkout we open asks for naira, so that is the only currency a charge is applied in.
 SETTLEMENT_CURRENCY = "NGN"
 _KOBO_PER_NAIRA = Decimal("100")
+
+ODUM_DVA_FEE_RATE = Decimal("0.02")
+ODUM_DVA_FEE_MIN_NGN = Decimal("500.00")
+ODUM_DVA_FEE_CAP_NGN = Decimal("2000.00")
+ENTERPRISE_DEFAULT_FLAT_FEE_NGN = Decimal("1200.00")
+
+
+def calculate_verification_fee_ngn(
+    invoice_subtotal_ngn: Decimal,
+    *,
+    mode: str = "odum_managed",
+    flat_fee_override: Decimal | None = None,
+) -> Decimal:
+    """Calculate ODUM's importer-paid DVA verification fee.
+
+    - ``odum_managed`` (Option S1): 2% of invoice subtotal, clamped to [₦500, ₦2,000].
+    - ``byo_paystack`` (Option E1): fixed flat fee (default ₦1,200 or env/override).
+    """
+    if mode == "byo_paystack":
+        if flat_fee_override is not None:
+            return Decimal(str(flat_fee_override)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        raw_env = os.environ.get("ENTERPRISE_DVA_FLAT_FEE_NGN", "").strip()
+        if raw_env:
+            try:
+                return Decimal(raw_env).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            except InvalidOperation:
+                pass
+        return ENTERPRISE_DEFAULT_FLAT_FEE_NGN
+
+    subtotal = Decimal(str(invoice_subtotal_ngn))
+    raw_fee = (subtotal * ODUM_DVA_FEE_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if raw_fee < ODUM_DVA_FEE_MIN_NGN:
+        return ODUM_DVA_FEE_MIN_NGN
+    if raw_fee > ODUM_DVA_FEE_CAP_NGN:
+        return ODUM_DVA_FEE_CAP_NGN
+    return raw_fee
+
+
+def get_platform_paystack_secret() -> str | None:
+    """Return ODUM's platform-level Paystack secret key (Option S1), if configured."""
+    return os.environ.get("PAYSTACK_PLATFORM_SECRET_KEY", "").strip() or None
+
+
+def get_odum_settlement_bank() -> dict[str, str] | None:
+    """Return ODUM's corporate bank details for Enterprise reverse subaccount splits (Option E1)."""
+    bank_code = os.environ.get("ODUM_PAYSTACK_BANK_CODE", "").strip()
+    account_number = os.environ.get("ODUM_PAYSTACK_ACCOUNT_NUMBER", "").strip()
+    if not bank_code or not account_number:
+        return None
+    business_name = os.environ.get("ODUM_PAYSTACK_BUSINESS_NAME", "").strip() or "ODUM ShipX Technologies"
+    return {
+        "bank_code": bank_code,
+        "account_number": account_number,
+        "business_name": business_name,
+    }
 
 
 def charge_amount_ngn(data: dict[str, Any]) -> Decimal | None:
@@ -237,3 +294,182 @@ def test_connection(secret_key: str) -> None:
 
     if not payload.get("status"):
         raise ExternalServiceError("Paystack", payload.get("message", "connection test failed"))
+
+
+def _paystack_request(
+    secret_key: str,
+    method: str,
+    path: str,
+    *,
+    body: dict[str, Any] | None = None,
+    operation: str = "request",
+) -> Any:
+    """Shared Paystack REST helper returning ``payload['data']``."""
+    data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {
+        "Authorization": f"Bearer {secret_key}",
+        "User-Agent": "ShipX-Logistics/1.0",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(
+        f"{_PAYSTACK_BASE_URL}{path}",
+        data=data_bytes,
+        headers=headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS, context=_ssl_context()) as resp:  # noqa: S310 — fixed https URL
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        logger.warning("Paystack %s rejected (%s): %s", operation, exc.code, detail)
+        raise ExternalServiceError("Paystack", f"{operation} failed with HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        logger.warning("Paystack unreachable during %s: %s", operation, exc)
+        raise ExternalServiceError("Paystack", "gateway unreachable") from exc
+
+    if not payload.get("status"):
+        raise ExternalServiceError("Paystack", str(payload.get("message") or f"{operation} failed"))
+    return payload.get("data")
+
+
+def list_banks(secret_key: str) -> list[dict[str, str]]:
+    """Fetch active Nigerian banks from Paystack (`GET /bank`)."""
+    data = _paystack_request(
+        secret_key,
+        "GET",
+        "/bank?country=nigeria&currency=NGN",
+        operation="list_banks",
+    )
+    if not isinstance(data, list):
+        return []
+    return [{"name": str(b.get("name") or ""), "code": str(b.get("code") or "")} for b in data if b.get("name") and b.get("code")]
+
+
+def resolve_bank_account(secret_key: str, *, account_number: str, bank_code: str) -> dict[str, str]:
+    """Resolve a Nigerian NUBAN account name (`GET /bank/resolve`)."""
+    qs = urllib.parse.urlencode({"account_number": account_number, "bank_code": bank_code})
+    data = _paystack_request(secret_key, "GET", f"/bank/resolve?{qs}", operation="resolve_bank_account")
+    if not isinstance(data, dict):
+        raise ExternalServiceError("Paystack", "resolve_bank_account returned invalid data")
+    return {
+        "account_number": str(data.get("account_number") or account_number),
+        "account_name": str(data.get("account_name") or ""),
+    }
+
+
+def create_subaccount(
+    secret_key: str,
+    *,
+    business_name: str,
+    settlement_bank: str,
+    account_number: str,
+    percentage_charge: float = 0.0,
+) -> dict[str, Any]:
+    """Create a Paystack subaccount (`POST /subaccount`)."""
+    data = _paystack_request(
+        secret_key,
+        "POST",
+        "/subaccount",
+        body={
+            "business_name": business_name,
+            "settlement_bank": settlement_bank,
+            "account_number": account_number,
+            "percentage_charge": percentage_charge,
+        },
+        operation="create_subaccount",
+    )
+    if not isinstance(data, dict) or not data.get("subaccount_code"):
+        raise ExternalServiceError("Paystack", "create_subaccount returned no subaccount_code")
+    return data
+
+
+def create_customer(
+    secret_key: str,
+    *,
+    email: str,
+    first_name: str,
+    last_name: str,
+    phone: str = "",
+) -> dict[str, Any]:
+    """Create or fetch a Paystack customer (`POST /customer`)."""
+    body: dict[str, Any] = {
+        "email": email,
+        "first_name": first_name,
+        "last_name": last_name,
+    }
+    if phone:
+        body["phone"] = phone
+    data = _paystack_request(secret_key, "POST", "/customer", body=body, operation="create_customer")
+    if not isinstance(data, dict) or not data.get("customer_code"):
+        raise ExternalServiceError("Paystack", "create_customer returned no customer_code")
+    return data
+
+
+def create_dedicated_account(
+    secret_key: str,
+    *,
+    customer_code: str,
+    preferred_bank: str = "wema-bank",
+    subaccount: str | None = None,
+    split_code: str | None = None,
+) -> dict[str, Any]:
+    """Provision a permanent Paystack DVA (`POST /dedicated_account`)."""
+    body: dict[str, Any] = {
+        "customer": customer_code,
+        "preferred_bank": preferred_bank,
+    }
+    if split_code:
+        body["split_code"] = split_code
+    elif subaccount:
+        body["subaccount"] = subaccount
+    data = _paystack_request(secret_key, "POST", "/dedicated_account", body=body, operation="create_dedicated_account")
+    if not isinstance(data, dict) or not data.get("account_number"):
+        raise ExternalServiceError("Paystack", "create_dedicated_account returned no account_number")
+    return data
+
+
+def create_flat_split(
+    secret_key: str,
+    *,
+    name: str,
+    subaccount_code: str,
+    share_kobo: int,
+    bearer_type: str = "account",
+) -> dict[str, Any]:
+    """Create a flat transaction split (`POST /split`, `type='flat'`)."""
+    data = _paystack_request(
+        secret_key,
+        "POST",
+        "/split",
+        body={
+            "name": name[:100],
+            "type": "flat",
+            "currency": SETTLEMENT_CURRENCY,
+            "subaccounts": [{"subaccount": subaccount_code, "share": share_kobo}],
+            "bearer_type": bearer_type,
+        },
+        operation="create_flat_split",
+    )
+    if not isinstance(data, dict) or not data.get("split_code"):
+        raise ExternalServiceError("Paystack", "create_flat_split returned no split_code")
+    return data
+
+
+def attach_dva_split(
+    secret_key: str,
+    *,
+    account_number: str,
+    split_code: str | None = None,
+    subaccount: str | None = None,
+) -> dict[str, Any]:
+    """Attach or update a split on an existing Paystack DVA (`POST /dedicated_account/split`)."""
+    body: dict[str, Any] = {"account_number": account_number}
+    if split_code:
+        body["split_code"] = split_code
+    if subaccount:
+        body["subaccount"] = subaccount
+    data = _paystack_request(secret_key, "POST", "/dedicated_account/split", body=body, operation="attach_dva_split")
+    return data if isinstance(data, dict) else {}

@@ -1600,6 +1600,20 @@ def _tenant_admin_routes(
             result = service.test_webhook_delivery(tenant_id, actor_id=ctx.user_id, request_id=request_id)
             return success(result, request_id=request_id)
 
+        # GET /v1/tenant/config/banks — Nigerian bank list for payout onboarding
+        if config_sub == "banks" and config_action is None and method == "GET":
+            ctx.assert_role(UserRole.TENANT_ADMIN)
+            return success(service.list_nigerian_banks(), request_id=request_id)
+
+        # PUT /v1/tenant/config/payout-account — Option S1 1-step subaccount onboarding (all tiers)
+        if config_sub == "payout-account" and config_action is None and method == "PUT":
+            ctx.assert_role(UserRole.TENANT_ADMIN)
+            from .models import PayoutAccountRequest
+
+            req_payout = parse_validated(PayoutAccountRequest, _parse_body(event))
+            result = service.configure_payout_account(tenant_id, req_payout, actor_id=ctx.user_id, ip_address=ip_address)
+            return success(result, request_id=request_id)
+
         # PUT /v1/tenant/config/paystack — connect/replace this tenant's own key
         if config_sub == "paystack" and config_action is None and method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)

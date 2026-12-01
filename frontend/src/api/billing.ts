@@ -439,6 +439,22 @@ export const billingApi = {
       body: { reference },
     }),
 
+  getDvaQuote: (billingIds: string[]) =>
+    apiRequest<{
+      provider_mode: 'odum_managed' | 'byo_paystack'
+      account_number: string
+      account_name: string
+      bank_name: string
+      billing_ids: string[]
+      invoice_subtotal_ngn: string
+      verification_fee_ngn: string
+      total_to_transfer_ngn: string
+    }>({
+      method: 'POST',
+      path: '/v1/payments/dva-quote',
+      body: { billing_ids: billingIds },
+    }),
+
   recordPayment: (billingId: string, body: RecordPaymentInput, idempotencyKey: string) =>
     apiRequest<{ new_payment_status: string; amount_ngn: string }>({
       method: 'POST',
