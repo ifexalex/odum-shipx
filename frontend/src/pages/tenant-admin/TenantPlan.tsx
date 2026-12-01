@@ -26,13 +26,19 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatCount, formatDate, formatNgn, formatUsd } from '../../lib/format'
+import { formatCount, formatDate, formatMinor, formatNgn, formatUsd } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 
 function formatLimit(n: number): string {
   return n >= 999999 ? 'Unlimited' : String(n)
+}
+
+function hasPlanFeature(features: Record<string, boolean> | string[] | undefined, key: string): boolean {
+  if (!features) return false
+  if (Array.isArray(features)) return features.includes(key)
+  return Boolean(features[key])
 }
 
 export function TenantPlan(): JSX.Element {
@@ -85,7 +91,11 @@ export function TenantPlan(): JSX.Element {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader
         title="Plan & billing"
-        meta={`${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${formatUsd(plan.monthly_price_usd)}) · Renews ${formatDate(plan.renewal_date)}`}
+        meta={
+          plan.monthly_price_ngn
+            ? `${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${formatUsd(plan.monthly_price_usd ?? 0)}) · Renews ${formatDate(plan.renewal_date)}`
+            : `${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`
+        }
       />
 
       {plan.pending_upgrade_request && (
@@ -106,7 +116,11 @@ export function TenantPlan(): JSX.Element {
           label="Current plan"
           value={plan.plan_name}
           icon="star"
-          sublabel={`${formatNgn(plan.monthly_price_ngn)} / month (${formatUsd(plan.monthly_price_usd)})`}
+          sublabel={
+            plan.monthly_price_ngn
+              ? `${formatNgn(plan.monthly_price_ngn)} / month (${formatUsd(plan.monthly_price_usd ?? 0)})`
+              : `${formatMinor(plan.price_minor, plan.currency)} / month`
+          }
         />
         <StatCard
           label="Staff seats"
@@ -177,11 +191,12 @@ export function TenantPlan(): JSX.Element {
                 </div>
                 <div>
                   <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-ink)' }}>
-                    {formatNgn(p.monthly_price_ngn)}
+                    {p.monthly_price_ngn
+                      ? formatNgn(p.monthly_price_ngn)
+                      : formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)}
                   </span>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
-                    {' '}
-                    / month ({formatUsd(p.monthly_price_usd)})
+                    {p.monthly_price_ngn ? ` / month (${formatUsd(p.monthly_price_usd ?? 0)})` : ' / month'}
                   </span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>{p.description}</p>
@@ -193,13 +208,13 @@ export function TenantPlan(): JSX.Element {
                   {p.limits.messages_per_month !== undefined && (
                     <span>{formatLimit(p.limits.messages_per_month)} WA/SMS messages / month</span>
                   )}
-                  {p.features?.automated_storage_fees && (
+                  {hasPlanFeature(p.features, 'automated_storage_fees') && (
                     <span>Automated storage fees, ageing &amp; approvals inbox</span>
                   )}
-                  {p.features?.deeper_reports && (
+                  {hasPlanFeature(p.features, 'deeper_reports') && (
                     <span>Deeper reports, custom branding &amp; PDF statements</span>
                   )}
-                  {p.features?.byo_paystack && (
+                  {hasPlanFeature(p.features, 'byo_paystack') && (
                     <span>BYO-Paystack, white-label, enforced MFA &amp; webhooks</span>
                   )}
                 </div>
@@ -222,17 +237,15 @@ export function TenantPlan(): JSX.Element {
           columns={[
             { title: 'Invoice' },
             { title: 'Period' },
-            { title: 'Amount ($)', type: 'money' },
+            { title: 'Amount', align: 'right' }, // in each invoice's own currency
             { title: 'Status' },
           ]}
           rows={plan.invoices.map((inv) => ({
             cells: [
               <Mono key="id">{inv.id}</Mono>,
               <span key="p">{inv.period}</span>,
-              <Mono key="a">
-                {inv.amount_usd != null ? formatUsd(inv.amount_usd) : inv.amount_ngn != null ? formatNgn(inv.amount_ngn) : '—'}
-              </Mono>,
-              <StatusBadge key="s" kind="invoice" status={inv.status} />,
+              <Mono key="a">{formatMinor(inv.amount_minor, inv.currency)}</Mono>,
+              <StatusBadge key="s" kind="subscriptionInvoice" status={inv.status} />,
             ],
           }))}
           emptyState={

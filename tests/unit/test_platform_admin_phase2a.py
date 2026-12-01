@@ -92,17 +92,21 @@ class TestHealthScore:
 
 
 class TestBulkLimits:
-    def test_two_reads_for_any_number_of_tenants(self):
+    def test_three_reads_for_any_number_of_tenants(self):
+        """Active versions, subscriptions and quota overrides: three reads however many tenants (Phase 4a)."""
         from shared import tier_limits
 
-        rows = [{"key": "quota_override:t2", "value": {"users": 99}}]
-        with (
-            patch.object(tier_limits, "_read_setting", return_value={"starter": {"users": 12}}) as plan,
-            patch("shared.db.execute_with_tenant", return_value=rows) as overrides,
-        ):
+        def read(_scope, sql, params):
+            if "quota_override" in str(params):
+                return [{"key": "quota_override:t2", "value": {"users": 99}}]
+            if "tenant_subscription" in sql:
+                return []
+            return [{"tier": "starter", "limits": {"users": 12}}]
+
+        with patch("shared.db.execute_with_tenant", side_effect=read) as reads:
             limits = tier_limits.effective_limits_for([("t1", "starter"), ("t2", "starter"), ("t3", "business")])
         assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 20)
-        assert plan.call_count == 1 and overrides.call_count == 1
+        assert reads.call_count == 3
 
 
 class TestHealthRefresh:

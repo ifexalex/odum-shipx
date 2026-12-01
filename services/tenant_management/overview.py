@@ -141,7 +141,7 @@ def get_overview(now: datetime | None = None) -> dict[str, Any]:
             "rule": "failed_jobs",
             "label": "Scheduled jobs whose last run failed",
             "count": len(failed_jobs),
-            "link": None,  # the Operations area (Phase 3) gets the job pages
+            "link": "/platform/operations/jobs",  # Operations → Scheduled jobs (Phase 3a)
             "items": [{"job": r["job"], "started_at": r["started_at"]} for r in failed_jobs],
         }
     )

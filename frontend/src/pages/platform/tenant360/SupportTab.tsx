@@ -402,10 +402,20 @@ function SessionsCard({ tenantId }: { tenantId: string }): JSX.Element {
       </div>
       {error && <div style={{ padding: 'var(--space-3) var(--space-5)' }}><Banner variant="error">{message(error, 'Could not load sessions.')}</Banner></div>}
       <Table
-        columns={[{ title: 'Platform admin' }, { title: 'Started', type: 'date' }, { title: 'Ended', type: 'date' }, { title: 'Status', type: 'status' }]}
+        columns={[
+          { title: 'Platform admin' },
+          { title: 'Reason' },
+          { title: 'Started', type: 'date' },
+          { title: 'Ended', type: 'date' },
+          { title: 'Status', type: 'status' },
+        ]}
         rows={sessions.map((s) => ({
           cells: [
             <span key="a">{s.admin_name ?? 'Unknown admin'}</span>,
+            <span key="r">
+              {s.reason ?? 'Not recorded'}
+              {s.ticket_ref && <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>Ticket {s.ticket_ref}</span>}
+            </span>,
             <Mono key="s">{formatDateTime(s.started_at)}</Mono>,
             <Mono key="e">{s.ended_at ? formatDateTime(s.ended_at) : '—'}</Mono>,
             s.active ? (

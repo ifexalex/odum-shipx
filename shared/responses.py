@@ -136,6 +136,10 @@ def error_response(
         problem["instance"] = instance
     if hasattr(error, "threshold_details") and error.threshold_details:
         problem["threshold_details"] = error.threshold_details
+    # Maintenance errors say which kind and until when, so the apps can show the window's message and end.
+    maintenance = getattr(error, "maintenance", None)
+    if maintenance:
+        problem["maintenance"] = maintenance
     # BusinessRuleViolationError carries a rule_id naming *which* rule refused
     # the request. It was never serialized, so every client saw an
     # indistinguishable 422 and had to match on the prose message to branch on

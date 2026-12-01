@@ -58,10 +58,34 @@ variable "grant_acr_pull" {
   default     = true
 }
 
+variable "grant_operations_roles" {
+  description = "Give the app identity Monitoring Reader on the resource group and a start-only role on the re-runnable jobs (platform Operations page). Needs role-assignment rights, like grant_acr_pull."
+  type        = bool
+  default     = true
+}
+
+variable "metrics_db_resource_id" {
+  description = "PostgreSQL flexible server id, read by the platform Operations page (empty: no database metrics)."
+  type        = string
+  default     = ""
+}
+
+variable "metrics_cache_resource_id" {
+  description = "Azure Cache for Redis id, read by the platform Operations page (empty: no cache metrics)."
+  type        = string
+  default     = ""
+}
+
+variable "metrics_servicebus_resource_id" {
+  description = "Service Bus namespace id, read by the platform Operations page (empty: no queue metrics)."
+  type        = string
+  default     = ""
+}
+
 variable "enable_redis" {
   description = "Whether Redis is provisioned. When false, the redis-password secret + REDIS_PASSWORD env are omitted and the cache degrades to DB lookups."
   type        = bool
-  default     = true
+  default     = false
 }
 
 # ─── Data + messaging values (from the Phase-2 modules) ─────────────────────
@@ -465,4 +489,53 @@ variable "require_front_door" {
   EOT
   type        = bool
   default     = false
+}
+
+# ---------------------------------------------------------------------------
+# Paystack tiered DVA monetization (Options S1 & E1)
+# Secret creation is gated on non-sensitive paystack_platform_enabled so
+# Terraform for_each keys stay non-sensitive and empty secrets are omitted.
+# ---------------------------------------------------------------------------
+
+variable "paystack_platform_enabled" {
+  description = "Non-sensitive gate controlling whether the paystack-platform-secret-key Container App secret is created."
+  type        = bool
+  default     = false
+}
+
+variable "paystack_platform_secret_key" {
+  description = "ODUM platform Paystack secret key (Starter/Business ODUM-managed DVAs)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "odum_paystack_bank_code" {
+  description = "ODUM corporate settlement bank code (Enterprise BYO reverse split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_account_number" {
+  description = "ODUM corporate settlement bank account number (Enterprise BYO reverse split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_business_name" {
+  description = "ODUM settlement business name registered on Enterprise BYO Paystack subaccounts."
+  type        = string
+  default     = "ODUM ShipX Technologies"
+}
+
+variable "enterprise_dva_flat_fee_ngn" {
+  description = "Flat NGN platform fee routed to ODUM on Enterprise BYO Paystack DVA settlements."
+  type        = string
+  default     = "2500"
+}
+
+variable "paystack_dva_email_domain" {
+  description = "Domain for deterministic tenant-scoped Paystack customer emails."
+  type        = string
+  default     = "pay.shipx.ng"
 }

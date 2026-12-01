@@ -8,6 +8,14 @@ resource "azurerm_resource_group" "main" {
   name     = "${local.name_prefix}-rg"
   location = var.location
   tags     = local.common_tags
+
+  lifecycle {
+    # Ephemeral dev deploy stamps TTL metadata tags for the safety-net reaper.
+    ignore_changes = [
+      tags["EphemeralCreatedAt"],
+      tags["EphemeralRunId"],
+    ]
+  }
 }
 
 # ─── Auth configuration guard ───────────────────────────────────────────────
@@ -127,10 +135,11 @@ module "storage" {
 module "keyvault" {
   source = "./modules/keyvault"
 
-  name_prefix         = local.name_prefix
-  resource_group_name = azurerm_resource_group.main.name
-  location            = var.location
-  common_tags         = local.common_tags
+  name_prefix              = local.name_prefix
+  resource_group_name      = azurerm_resource_group.main.name
+  location                 = var.location
+  common_tags              = local.common_tags
+  purge_protection_enabled = var.keyvault_purge_protection
 
   # Grant the app identity runtime access (wrap/unwrap keys + read secrets) so
   # KeyVaultKeyProvider/KeyVaultSecretsProvider work via DefaultAzureCredential.
@@ -189,6 +198,7 @@ module "servicebus" {
   resource_group_name = azurerm_resource_group.main.name
   location            = var.location
   common_tags         = local.common_tags
+  sku                 = var.servicebus_sku
 }
 
 module "eventgrid" {
@@ -259,7 +269,12 @@ module "container_app" {
   redis_password = var.enable_redis ? module.redis[0].primary_access_key : ""
 
   grant_acr_pull = var.grant_acr_pull
-  enable_redis   = var.enable_redis
+  # Platform Operations page (platform audit Phase 3a): metrics of these resources, and a start-only job role.
+  grant_operations_roles         = var.grant_operations_roles
+  metrics_db_resource_id         = module.postgres.server_id
+  metrics_cache_resource_id      = var.enable_redis ? module.redis[0].id : ""
+  metrics_servicebus_resource_id = module.servicebus.namespace_id
+  enable_redis                   = var.enable_redis
 
   # Service Bus
   service_bus_connection_string = module.servicebus.connection_string
@@ -343,10 +358,21 @@ module "container_app" {
   cors_allow_origins = ""
 
   # Sizing
-  api_cpu          = var.api_cpu
-  api_memory       = var.api_memory
-  api_min_replicas = var.api_min_replicas
-  api_max_replicas = var.api_max_replicas
+  api_cpu             = var.api_cpu
+  api_memory          = var.api_memory
+  api_min_replicas    = var.api_min_replicas
+  api_max_replicas    = var.api_max_replicas
+  claims_min_replicas = var.claims_min_replicas
+  claims_max_replicas = var.claims_max_replicas
+
+  # Paystack tiered DVA monetization (Options S1 & E1).
+  paystack_platform_enabled    = var.paystack_platform_enabled
+  paystack_platform_secret_key = var.paystack_platform_secret_key
+  odum_paystack_bank_code      = var.odum_paystack_bank_code
+  odum_paystack_account_number = var.odum_paystack_account_number
+  odum_paystack_business_name  = var.odum_paystack_business_name
+  enterprise_dva_flat_fee_ngn  = var.enterprise_dva_flat_fee_ngn
+  paystack_dva_email_domain    = var.paystack_dva_email_domain
 
   # Entra custom-claims provider (OnTokenIssuanceStart) — its own Container App
   # on the shared image, injecting tenant_id + role so all roles resolve on CIAM
@@ -399,6 +425,22 @@ resource "terraform_data" "notification_config_guard" {
         unconfigured token means the main way customers are contacted is dead.
         meta_whatsapp_template_lang must match the language the templates named
         in WA_TEMPLATE_MAP were approved under, or Meta 404s every send.
+      EOT
+    }
+  }
+}
+
+resource "terraform_data" "paystack_config_guard" {
+  input = var.paystack_platform_enabled
+
+  lifecycle {
+    precondition {
+      condition     = !var.paystack_platform_enabled || var.paystack_platform_secret_key != ""
+      error_message = <<-EOT
+        paystack_platform_enabled = true but paystack_platform_secret_key is
+        empty. Azure Container Apps rejects empty-valued secrets — supply
+        TF_VAR_paystack_platform_secret_key (GitHub secret
+        PAYSTACK_PLATFORM_SECRET_KEY) or set paystack_platform_enabled = false.
       EOT
     }
   }

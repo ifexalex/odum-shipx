@@ -4,6 +4,11 @@ Platform admins may "impersonate" a tenant's Tenant Admin for support/debugging:
   - Read-only (GET/HEAD only)
   - Fully audited (IMPERSONATION_START / IMPERSONATION_END)
   - Auto-expiring after 30 minutes
+  - Accountable (platform audit Phase 3c, C-23, decision D5): every session states a reason (and optionally a support
+    ticket), every platform admin sees the live sessions and any of them can end one, and an ended session's token is
+    refused on its next request (``shared.impersonation_sessions``, checked by ``shared.auth.get_tenant_context``).
+    The tenant does not see sessions in its own activity log (decision 7.62, kept by D5); the terms of service say
+    support may look.
 
 Token format: HS256 JWT signed with a platform-level secret from Secrets Manager
 (env var IMPERSONATION_SECRET_ARN or fallback IMPERSONATION_SECRET for local dev).
@@ -44,6 +49,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from shared import impersonation_sessions
 from shared.db import execute_with_tenant, execute_write_with_tenant
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError
 from shared.providers import get_secrets_provider
@@ -189,26 +195,27 @@ def _create_session(data: dict[str, Any]) -> dict[str, Any] | None:
         """
         INSERT INTO impersonation_session (
             id, platform_admin_id, target_tenant_id, target_user_id,
-            target_role, read_only, started_at, expires_at
+            target_role, read_only, started_at, expires_at, reason, ticket_ref, platform_user_id
         ) VALUES (
             %(id)s, %(platform_admin_id)s, %(target_tenant_id)s, %(target_user_id)s,
-            %(target_role)s, %(read_only)s, %(started_at)s, %(expires_at)s
+            %(target_role)s, %(read_only)s, %(started_at)s, %(expires_at)s, %(reason)s, %(ticket_ref)s,
+            %(platform_user_id)s
         ) RETURNING *
         """,
         data,
     )
 
 
-def _end_session(session_id: str, reason: str) -> dict[str, Any] | None:
+def _end_session(session_id: str, reason: str, ended_by: str | None = None) -> dict[str, Any] | None:
     return execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
         UPDATE impersonation_session
-        SET ended_at = NOW(), end_reason = %(reason)s
+        SET ended_at = NOW(), end_reason = %(reason)s, ended_by = %(ended_by)s
         WHERE id = %(id)s AND ended_at IS NULL
         RETURNING *
         """,
-        {"id": session_id, "reason": reason},
+        {"id": session_id, "reason": reason, "ended_by": ended_by},
     )
 
 
@@ -235,8 +242,14 @@ def start_impersonation(
     platform_admin_id: str,
     target_tenant_id: str,
     ip_address: str | None = None,
+    *,
+    reason: str,
+    ticket_ref: str | None = None,
+    platform_user_id: str | None = None,
 ) -> dict[str, Any]:
     """Create an impersonation session and mint a short-lived HS256 token.
+
+    ``reason`` (required) and ``ticket_ref`` are stored on the session and in the platform audit row.
 
     Returns: {"session_id": ..., "token": ..., "expires_at": ..., "target_user_id": ...}
 
@@ -274,6 +287,9 @@ def start_impersonation(
             "read_only": True,
             "started_at": now.isoformat(),
             "expires_at": expires_at.isoformat(),
+            "reason": reason,
+            "ticket_ref": ticket_ref,
+            "platform_user_id": platform_user_id,
         }
     )
     if not session:
@@ -310,8 +326,11 @@ def start_impersonation(
         actor_id=platform_admin_id,
         target_tenant_id=target_tenant_id,
         details={
+            "session_id": session_id,
             "target_user_id": str(target_user["user_id"]),
             "expires_at": expires_at.isoformat(),
+            "reason": reason,
+            "ticket_ref": ticket_ref,
         },
         ip_address=ip_address,
     )
@@ -331,8 +350,12 @@ def end_impersonation(
     platform_admin_id: str,
     end_reason: str = "manual",
     ip_address: str | None = None,
+    *,
+    ended_by: str | None = None,
 ) -> dict[str, Any]:
-    """End an active impersonation session by session_id.
+    """End an active impersonation session by session_id. Any platform admin may end anyone's (Phase 3c).
+
+    ``ended_by`` is the ending admin's directory id. The session's token is refused from the next request.
 
     Raises ResourceNotFoundError if the session doesn't exist or is already ended.
     """
@@ -340,9 +363,10 @@ def end_impersonation(
     if not active:
         raise ResourceNotFoundError("impersonation_session", session_id)
 
-    ended = _end_session(session_id, end_reason)
+    ended = _end_session(session_id, end_reason, ended_by)
     if not ended:
         raise ResourceNotFoundError("impersonation_session", session_id)
+    impersonation_sessions.evict(session_id)
 
     target_tenant_id = str(active["target_tenant_id"])
     from .repository import insert_platform_audit
@@ -372,3 +396,35 @@ def assert_read_only(method: str) -> None:
             "Impersonation sessions are read-only — mutating requests are not allowed",
             rule_id="IMPERSONATION_READ_ONLY",
         )
+
+
+_LIST_SQL = """
+    SELECT s.id, s.target_tenant_id, t.company_name AS tenant_name, t.slug AS tenant_slug, s.started_at, s.expires_at,
+           s.ended_at, s.end_reason, s.reason, s.ticket_ref, s.read_only,
+           COALESCE(starter.name, legacy.name) AS admin_name, ender.name AS ended_by_name
+    FROM impersonation_session s
+    JOIN tenant t ON t.id = s.target_tenant_id
+    LEFT JOIN platform_user starter ON starter.id = s.platform_user_id
+    LEFT JOIN platform_user legacy
+        ON s.platform_user_id IS NULL
+       AND (legacy.subject = s.platform_admin_id OR s.platform_admin_id = ANY(legacy.previous_subjects))
+    LEFT JOIN platform_user ender ON ender.id = s.ended_by
+"""
+
+
+def list_sessions(*, active_only: bool, limit: int = 100) -> list[dict[str, Any]]:
+    """Sessions across every tenant, newest first: the live ones, or the latest ``limit`` of all (Phase 3c, C-23)."""
+    where = "WHERE s.ended_at IS NULL AND s.expires_at > NOW()" if active_only else ""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID, f"{_LIST_SQL} {where} ORDER BY s.started_at DESC LIMIT %(limit)s", {"limit": limit}
+    )
+    moment = datetime.now(UTC)
+    return [
+        {
+            **{k: v for k, v in r.items() if k not in ("id", "target_tenant_id")},
+            "id": str(r["id"]),
+            "target_tenant_id": str(r["target_tenant_id"]),
+            "active": r.get("ended_at") is None and r["expires_at"] > moment,
+        }
+        for r in rows
+    ]

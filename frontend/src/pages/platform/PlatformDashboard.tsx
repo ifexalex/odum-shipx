@@ -6,8 +6,8 @@
  * and queue row links to the filtered list behind it. Below: platform-wide trends, recent platform activity and quick
  * actions. Aggregates only, never a tenant's customer records.
  *
- * Not here yet (later phases): MRR and revenue KPIs, overdue invoices and trials ending (Phase 4); the system status
- * strip and gateway incidents (Phase 3).
+ * Not here yet (later phases): MRR and revenue KPIs, overdue invoices and trials ending (Phase 4). Failed jobs link to
+ * Operations → Scheduled jobs (Phase 3a); system status has its own page there.
  */
 import { type JSX } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -169,7 +169,12 @@ export function PlatformDashboard(): JSX.Element {
             sublabel="two-person requests"
             onSelect={() => navigate('/platform/approvals')}
           />
-          <StatCard label="Failed jobs" value={formatCount(k.failed_jobs)} sublabel="last run failed" />
+          <StatCard
+            label="Failed jobs"
+            value={formatCount(k.failed_jobs)}
+            sublabel="last run failed"
+            onSelect={() => navigate('/platform/operations/jobs')}
+          />
         </div>
       )}
 

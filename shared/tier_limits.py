@@ -4,14 +4,18 @@ Imported by services/metering and services/tenant_management so both use
 identical limits, pricing, and feature gates without duplicating constants or
 coupling service modules.
 
-Resolution order for a tenant's effective limits:
-  1. Static TIER_LIMITS default for the tenant's tier (below)
-  2. Platform-wide per-plan overrides   — platform_settings key 'plan_limits'
-     (shape: {"starter": {"users": 8, ...}, "business": {...}, ...})
-  3. Per-tenant quota override          — platform_settings key
-     'quota_override:{tenant_id}' (shape: {"users": 20, ...})
+Resolution order for a tenant's effective limits (since platform audit Phase 4a, migration 088):
+  1. The limits of the plan version the tenant is subscribed to (``tenant_subscription`` → ``plan_version``):
+     a tenant keeps its version, and its limits, until it is moved.
+  2. Failing that, the tier's active plan version.
+  3. Failing that, the static TIER_LIMITS default for the tier (below).
+  4. Per-tenant quota override — platform_settings key 'quota_override:{tenant_id}' (shape: {"users": 20, ...}).
+
+The ``plan_limits`` platform setting (platform-wide per-plan overrides before Phase 4a) was folded into each tier's
+version 1 by migration 088 and is no longer read.
 
 Overrides are partial — only the dimensions present are replaced.
+
 Reads fail-open to the static defaults: quota enforcement is a soft
 commercial limit, not a security boundary, so an infra failure must not
 block tenant operations (unlike auth checks, which fail closed).
@@ -143,33 +147,6 @@ def _sanitize(override: Any) -> dict[str, Any]:
     return {k: v for k, v in override.items() if k in LIMIT_DIMENSIONS and not isinstance(v, bool) and isinstance(v, int | float)}
 
 
-def get_effective_limits(tier: str, tenant_id: str | None = None) -> dict[str, Any]:
-    """Merge static tier defaults ⊕ plan overrides ⊕ per-tenant override."""
-    limits = dict(TIER_LIMITS.get(tier, TIER_LIMITS[DEFAULT_TIER]))
-
-    plan_overrides = _read_setting(PLAN_LIMITS_SETTING_KEY)
-    if isinstance(plan_overrides, dict):
-        limits.update(_sanitize(plan_overrides.get(tier)))
-
-    if tenant_id:
-        tenant_override = _read_setting(f"{QUOTA_OVERRIDE_KEY_PREFIX}{tenant_id}")
-        limits.update(_sanitize(tenant_override))
-
-    return limits
-
-
-def get_all_plan_limits() -> dict[str, dict[str, Any]]:
-    """All tiers with plan-level overrides applied (no per-tenant overrides)."""
-    plan_overrides = _read_setting(PLAN_LIMITS_SETTING_KEY)
-    result: dict[str, dict[str, Any]] = {}
-    for tier, defaults in TIER_LIMITS.items():
-        merged = dict(defaults)
-        if isinstance(plan_overrides, dict):
-            merged.update(_sanitize(plan_overrides.get(tier)))
-        result[tier] = merged
-    return result
-
-
 def get_all_plan_pricing() -> dict[str, dict[str, Any]]:
     """All tiers' pricing & copy, merged with platform_settings['plan_pricing'] overrides."""
     pricing_overrides = _read_setting(PLAN_PRICING_SETTING_KEY)
@@ -238,32 +215,84 @@ def require_tier_feature(tenant_id: str, feature: str) -> None:
         raise FeatureNotAvailableError(feature, required_tier_for_feature(feature), current_tier=tier)
 
 
-def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """Effective limits for many tenants at once, keyed by tenant id: two settings reads, not two per tenant.
-
-    Args:
-        tenants: ``(tenant_id, tier)`` pairs.
-    """
-    plan_overrides = _read_setting(PLAN_LIMITS_SETTING_KEY)
-    tenant_overrides: dict[str, Any] = {}
+def _query(sql: str, params: Any) -> list[dict[str, Any]] | None:
+    """Run a platform-scope read; None on any failure (callers fall back to the static defaults)."""
     try:
         from shared.db import execute_with_tenant
         from shared.tenant_context import PLATFORM_TENANT_ID
 
-        rows = execute_with_tenant(
-            PLATFORM_TENANT_ID,
-            "SELECT key, value FROM platform_settings WHERE key LIKE %s",
-            (f"{QUOTA_OVERRIDE_KEY_PREFIX}%",),
-        )
-        tenant_overrides = {str(r["key"])[len(QUOTA_OVERRIDE_KEY_PREFIX) :]: r["value"] for r in rows}
+        return execute_with_tenant(PLATFORM_TENANT_ID, sql, params)
     except Exception as exc:
-        logger.warning("tier_limits: could not read quota overrides: %s", exc)
+        logger.warning("tier_limits: plan limits read failed: %s", type(exc).__name__)
+        return None
+
+
+def _active_version_limits() -> dict[str, dict[str, Any]]:
+    """Each tier's active plan version limits (sanitised), over the static defaults; static only if the read fails."""
+    result = {tier: dict(defaults) for tier, defaults in TIER_LIMITS.items()}
+    rows = _query("SELECT tier, limits FROM plan_version WHERE status = 'active'", ())
+    for row in rows or []:
+        tier = str(row["tier"])
+        if tier in result:
+            result[tier].update(_sanitize(row["limits"]))
+    return result
+
+
+def _subscribed_limits(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The limits of the plan version each tenant is subscribed to, for those that have a subscription."""
+    if not tenant_ids:
+        return {}
+    rows = _query(
+        """
+        SELECT ts.tenant_id, pv.tier, pv.limits
+        FROM tenant_subscription ts JOIN plan_version pv ON pv.id = ts.plan_version_id
+        WHERE ts.tenant_id = ANY(%s::uuid[])
+        """,
+        (tenant_ids,),
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows or []:
+        limits = dict(TIER_LIMITS.get(str(row["tier"]), TIER_LIMITS[DEFAULT_TIER]))
+        limits.update(_sanitize(row["limits"]))
+        result[str(row["tenant_id"])] = limits
+    return result
+
+
+def get_effective_limits(tier: str, tenant_id: str | None = None) -> dict[str, Any]:
+    """The tenant's plan version limits (or the tier's active version, or the static default) ⊕ its quota override."""
+    subscribed = _subscribed_limits([tenant_id]) if tenant_id else {}
+    if tenant_id and tenant_id in subscribed:
+        limits = subscribed[tenant_id]
+    else:
+        active = _active_version_limits()
+        limits = dict(active.get(tier, active[DEFAULT_TIER]))
+    if tenant_id:
+        tenant_override = _read_setting(f"{QUOTA_OVERRIDE_KEY_PREFIX}{tenant_id}")
+        limits.update(_sanitize(tenant_override))
+    return limits
+
+
+def get_all_plan_limits() -> dict[str, dict[str, Any]]:
+    """Each tier's active plan version limits (no per-tenant overrides)."""
+    return _active_version_limits()
+
+
+def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    """Effective limits for many tenants at once, keyed by tenant id: three reads, not several per tenant.
+
+    Args:
+        tenants: ``(tenant_id, tier)`` pairs.
+    """
+    active = _active_version_limits()
+    subscribed = _subscribed_limits([tenant_id for tenant_id, _ in tenants])
+    tenant_overrides: dict[str, Any] = {}
+    rows = _query("SELECT key, value FROM platform_settings WHERE key LIKE %s", (f"{QUOTA_OVERRIDE_KEY_PREFIX}%",))
+    for row in rows or []:
+        tenant_overrides[str(row["key"])[len(QUOTA_OVERRIDE_KEY_PREFIX) :]] = row["value"]
 
     result: dict[str, dict[str, Any]] = {}
     for tenant_id, tier in tenants:
-        limits = dict(TIER_LIMITS.get(tier, TIER_LIMITS[DEFAULT_TIER]))
-        if isinstance(plan_overrides, dict):
-            limits.update(_sanitize(plan_overrides.get(tier)))
+        limits = dict(subscribed.get(tenant_id) or active.get(tier, active[DEFAULT_TIER]))
         limits.update(_sanitize(tenant_overrides.get(tenant_id)))
         result[tenant_id] = limits
     return result

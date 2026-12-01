@@ -12,6 +12,7 @@ boto3.
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -281,4 +282,78 @@ class ClaimsMapper(Protocol):
 
     def primary_role(self, claims: dict[str, Any]) -> str | None:
         """The user's primary-role claim value, or None if absent."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# Operations (platform audit Phase 3a, C-17, C-18; decision D7)
+# ---------------------------------------------------------------------------
+
+
+class MetricSignal(StrEnum):
+    """The cloud health numbers the Operations page shows, named by meaning rather than by any cloud's metric names.
+
+    Each adapter maps a signal to its own metric. A queue's depth and dead-letter depth are per queue: see
+    :func:`queue_depth_signal` and :func:`dead_letter_signal`.
+    """
+
+    API_REQUESTS = "api_requests"  # requests in the window
+    API_5XX = "api_5xx"  # server-error responses in the window
+    API_LATENCY_P95_MS = "api_latency_p95_ms"  # 95th-percentile response time
+    DB_CONNECTIONS = "db_connections"  # peak open connections
+    DB_CPU_PERCENT = "db_cpu_percent"  # average CPU
+    CACHE_MEMORY_PERCENT = "cache_memory_percent"  # peak memory used
+    CACHE_EVICTIONS = "cache_evictions"  # keys evicted in the window
+
+
+def queue_depth_signal(queue: str) -> str:
+    """The signal for the peak number of messages waiting in ``queue``."""
+    return f"queue_depth:{queue}"
+
+
+def dead_letter_signal(queue: str) -> str:
+    """The signal for the peak number of messages in ``queue``'s dead-letter queue."""
+    return f"dead_letter_depth:{queue}"
+
+
+def parse_metric_queues(raw: str) -> dict[str, dict[str, str]]:
+    """Parse ``METRICS_QUEUES`` (JSON ``{"sms": {"queue": "<name>", "dlq": "<name>"}}``); {} when unset or invalid."""
+    import json
+    import logging
+
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        logging.getLogger(__name__).warning("METRICS_QUEUES is not valid JSON; queue metrics are off")
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): {str(kk): str(vv) for kk, vv in v.items()} for k, v in parsed.items() if isinstance(v, dict)}
+
+
+@runtime_checkable
+class MetricsReader(Protocol):
+    """Read-only access to this deployment's own cloud metrics.
+
+    Adapters read metrics only (CloudWatch ``GetMetricData``, Azure Monitor's metrics API) and are configured with this
+    deployment's resource names, so they can only describe ShipX's own API, database, cache and queues.
+    """
+
+    def queues(self) -> list[str]:
+        """The logical queue names this deployment has (``sms``, ``email``...)."""
+        ...
+
+    def read(self, signals: list[str], *, minutes: int) -> dict[str, float | None]:
+        """Each signal's value over the last ``minutes``; None where the cloud has no data or no such metric."""
+        ...
+
+
+@runtime_checkable
+class JobTrigger(Protocol):
+    """Starts one extra run of a scheduled job, now, without waiting for it (a console re-run)."""
+
+    def start(self, job: str, run_id: str) -> None:
+        """Start ``job`` so that it claims the queued ``job_run`` row ``run_id``. Raises if it could not be started."""
         ...

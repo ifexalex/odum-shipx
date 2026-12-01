@@ -68,11 +68,24 @@ class TestWarehouseAndMessageQuotas:
 class TestPlatformLivePricingOverride:
     def test_update_plan_saves_both_limits_and_pricing(self) -> None:
         stored: dict[str, object] = {}
+        active_limits = {t: dict(v) for t, v in tier_limits.TIER_LIMITS.items()}
 
         def _fake_upsert(key: str, val: object, _actor: str) -> None:
             stored[key] = val
 
+        def _fake_update_limits(
+            tier: str,
+            body: dict[str, object],
+            *,
+            actor_id: str,
+            platform_user_id: str | None = None,
+            ip_address: str | None = None,
+        ) -> None:
+            active_limits[tier].update(body)
+
         with (
+            patch("services.tenant_management.plan_catalog.update_limits", side_effect=_fake_update_limits) as mock_lim,
+            patch("shared.tier_limits._active_version_limits", side_effect=lambda: active_limits),
             patch.object(platform_service.repo, "get_platform_settings", return_value={}),
             patch.object(platform_service.repo, "upsert_platform_setting", side_effect=_fake_upsert),
             patch.object(platform_service.repo, "insert_platform_audit"),
@@ -84,6 +97,7 @@ class TestPlatformLivePricingOverride:
                 actor_id="pa-1",
             )
 
+        mock_lim.assert_called_once()
         assert res["plans"]["starter"]["users"] == 6
         assert res["pricing"]["starter"]["monthly_price_ngn"] == 90000
         assert res["pricing"]["starter"]["monthly_price_usd"] == 62

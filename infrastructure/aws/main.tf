@@ -128,10 +128,14 @@ module "lambda" {
   ses_identity_arn               = module.ses.ses_identity_arn
   scheduled_rule_arns            = module.eventbridge.scheduled_rule_arns
   api_execution_arn              = module.api_gateway.execution_arn
-  encryption_kms_key_arn         = module.kms.field_encryption_key_arn
-  redis_host                     = module.elasticache.redis_host
-  local_env_overrides            = var.local_env_overrides
-  permissions_boundary_arn       = module.iam_oidc.permissions_boundary_arn
+  # The platform Operations page reads these resources' CloudWatch metrics (platform audit Phase 3a).
+  api_id                   = module.api_gateway.api_id
+  metrics_db_cluster_id    = "${var.project_name}-${var.environment}-aurora"
+  metrics_cache_cluster_id = module.elasticache.cluster_id
+  encryption_kms_key_arn   = module.kms.field_encryption_key_arn
+  redis_host               = module.elasticache.redis_host
+  local_env_overrides      = var.local_env_overrides
+  permissions_boundary_arn = module.iam_oidc.permissions_boundary_arn
 
   # Notification channels — see modules/lambda/variables.tf. Empty values mean
   # that channel simply does not send; the notification_config_guard below

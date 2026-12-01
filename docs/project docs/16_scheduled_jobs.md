@@ -20,10 +20,13 @@ Implement all 7 scheduled Lambda functions triggered by EventBridge cron rules.
 | Usage Aggregation | Hourly | `logistics-usage-aggregation-{env}` |
 | Release Note Expiry | Daily 00:00 UTC | `logistics-release-expiry-{env}` |
 | Offboarding Export | Hourly (AWS `rate(1 hour)`; Azure `30 * * * *`) | `logistics-offboarding-export-{env}` (1024 MB, 900 s) |
+| Platform Approvals | Every 15 minutes | `logistics-platform-approvals-{env}` (`services/scheduled/platform_approvals.py`) |
 | Webhook Retry | Every 5 minutes | `logistics-webhook-retry-{env}` (`services/scheduled/webhook_retry.py`) |
 | Scheduled Reports | Daily 07:00 UTC | `logistics-scheduled-reports-{env}` (`services/scheduled/scheduled_reports.py`) |
 
 All jobs iterate over **all active tenants** and process each tenant's data within tenant scope.
+
+**One list (platform audit Phase 3a, 2026-11-29).** `shared/job_catalog.py` names every job once, with its label, cadence in words and minutes between runs (for the Operations page's "late" state) and whether it may be re-run from the console. `services/scheduled/run.py` (the Azure entry point) accepts exactly these names, and `tests/unit/test_platform_admin_phase3a.py::TestJobCatalog` checks the AWS Lambda configs and EventBridge rules, the Azure job schedules and the deploy workflow against it. **Ground-truth gap found:** Webhook Retry and Scheduled Reports were listed here, but neither cloud had a Lambda, rule or schedule for them, so failed tenant webhooks were never retried and report digests never sent. Both now run on AWS and Azure.
 
 ## File: `services/scheduled/storage_fee.py`
 
@@ -174,3 +177,19 @@ After consolidating usage records, the hourly job calls `tenant_metrics.refresh_
 `services/scheduled/platform_approvals.py` calls `services.tenant_management.approvals.run_due()`: it runs each `scheduled` approval whose `execute_after` has passed (a sole admin's offboarding, 24 hours after the request, as the requester) and moves undecided `pending` requests past `expires_at` to `expired`. Returns `{executed, failed, expired}`; a failed action is recorded on its row and counted as `scheduled_job_step`. AWS: EventBridge `rate(15 minutes)` → Lambda `platform-approvals`; Azure: Container App Job `*/15 * * * *`. The 90-day cleanup also anonymises a deleted tenant's approvals now (payload, reason, secret and target cleared; open ones cancelled). Tests: `tests/unit/test_platform_admin_phase1.py::TestScheduledRun`.
 
 **Scheduled suspensions (platform audit Phase 2b, 2026-11-29).** The same run then calls `services.tenant_management.suspensions.apply_due()`: up to 100 `tenant_suspension` rows with `status = 'scheduled'` and `effective_at <= now`, oldest first, each in its own transaction. A row is claimed with `UPDATE … WHERE status = 'scheduled' RETURNING`; if its tenant is still active it is suspended (status cache evicted, sessions ended, `TenantSuspended` published, `TENANT_SUSPENDED` audited with no actor, notices sent unless turned off); otherwise the row is cancelled with `end_reason = 'tenant_not_active'`. A failure is logged with the exception class only and retried next run. The result gains `suspensions_applied`, `suspensions_cancelled`, `suspensions_failed`; any failure counts as `scheduled_job_step`. A suspension therefore takes hold up to 15 minutes after its time. Tests: `tests/unit/test_platform_admin_phase2b.py::TestApplyDue`, `tests/db/test_tenant_support_tables.py`.
+
+### Console re-runs, and delivery counts in `usage_aggregation` (platform audit Phase 3a, 2026-11-29)
+
+- **A manual run.** Operations → Scheduled jobs can start an extra `data_cleanup` run (the only job with `rerunnable=True`) after a second admin approves. The request writes a `job_run` row with status `queued` and `requested_by` (`shared/job_runs.queue_manual_run`), then the `JobTrigger` port starts the job in its own runner with that row's id: on AWS an asynchronous invoke of the job's Lambda with `{"trigger": "manual", "run_id": ...}` (IAM: `lambda:InvokeFunction` on that function only); on Azure a start of its Container App Job with `JOB_RUN_ID` in the environment (a custom role allowing `jobs/read` and `jobs/start/action` on that job only), which `run.py` turns into the same event; locally a thread (`JOB_TRIGGER=inline`). `tracked_job` claims the queued row (`queued → running`) instead of opening a new one, so the run is recorded as `manual`. A run the trigger could not start is closed `failed` with the reason. A scheduled run never claims a queued row.
+- **Delivery counts.** After the tenant metrics and health scores, the hourly job refreshes yesterday and today in `notification_delivery_daily` for every active or suspended tenant (`services/scheduled/delivery_metrics.py`): counts by channel, provider, status and redacted reason, read from `notification_log` in the tenant's own scope. The result adds `delivery_days` and `delivery_errors`.
+- [x] Every job in `shared/job_catalog.py` is scheduled on AWS and Azure and deployed (checked by a unit test)
+- [x] A queued manual run is claimed by its job (`tests/db/test_operations.py`)
+
+### Maintenance notices and announcement emails, in `platform_approvals` (platform audit Phase 3b, 2026-11-29)
+
+After approvals and suspensions, the 15-minute job runs `maintenance_windows.send_due_notices` (posts each window's advance notice as an announcement once, claiming `notice_sent_at`) and then `announcements.send_due_emails` (emails each live `send_email` announcement once to every targeted tenant admin, claiming `emailed_at`), so a notice posted in a run is emailed in the same run. A failing step is logged and counted and the others still run; the result adds `notices_sent`, `notices_failed`, `announcements_emailed`, `announcement_emails`, `announcement_email_failures`. Windows themselves start and end by their times (`shared/maintenance.py`), not by this job.
+
+### Missing subscriptions, in `usage_aggregation` (platform audit Phase 4a, 2026-12-01)
+
+After the delivery counts, the hourly job adds a subscription for every tenant that has none (`subscriptions.ensure_all`: on the tier's active plan version; cancelled for an offboarded tenant), so tenants made by scripts or outside the API are counted in revenue. The result adds `subscriptions_added`.
+

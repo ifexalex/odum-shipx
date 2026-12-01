@@ -4,10 +4,10 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from shared.url_safety import UnsafeUrlError, validate_public_https_url
 
@@ -932,3 +932,227 @@ class TransferTenantAdminRequest(BaseModel):
         if self.deactivate_previous and self.from_user_id is None:
             raise ValueError("deactivate_previous needs from_user_id")
         return self
+
+
+# ---------------------------------------------------------------------------
+# Operations (platform audit Phase 3a)
+# ---------------------------------------------------------------------------
+
+
+class JobRerunRequest(BaseModel):
+    """Body of ``POST /v1/platform/ops/jobs/{job}/run``: an extra run of a job, now (a second admin approves).
+
+    ``confirm`` (the job name) is read only from a sole admin, as for the other protected actions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+
+class JobRunsQuery(BaseModel):
+    """Query of ``GET /v1/platform/ops/jobs/{job}/runs``: ``limit`` runs older than ``before``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=25, ge=1, le=100)
+    before: datetime | None = None
+
+
+class DeliveryQuery(BaseModel):
+    """Query of ``GET /v1/platform/ops/notifications``: the window in days (1, 7, 30 or 90)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(default=7)
+
+
+class GatewayTestRequest(BaseModel):
+    """Body of ``POST /v1/platform/settings/{kind}-gateway/test``: where to send the test message.
+
+    A phone number for SMS and WhatsApp (local ``0…`` numbers take the Nigerian code), an email address for email.
+    Typed by the admin; the console never offers customer contacts.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    destination: str = Field(min_length=3, max_length=254)
+
+
+# ---------------------------------------------------------------------------
+# Maintenance windows and announcements (platform audit Phase 3b)
+# ---------------------------------------------------------------------------
+
+
+class ScheduleMaintenanceWindowRequest(BaseModel):
+    """Body of ``POST /v1/platform/maintenance-windows``: a window a second admin approves (decision D4).
+
+    ``mode`` is ``read_only`` by default (decision D9). Times must carry a timezone. ``confirm`` (``maintenance``) is
+    read only from a sole admin.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    mode: Literal["full", "read_only"] = "read_only"
+    message: str = Field(min_length=1, max_length=500)
+    notice_hours: int = Field(default=24, ge=0, le=168)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("message")
+    @classmethod
+    def _message_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+
+class CreatePlatformAnnouncementRequest(BaseModel):
+    """Body of ``POST /v1/platform/announcements``: a notice to tenant admins.
+
+    ``audience``: ``all``, ``plans`` (``plans`` lists subscription tiers) or ``tenants`` (``tenant_ids``). ``starts_at``
+    defaults to now; ``expires_at`` is optional.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=2000)
+    severity: Literal["info", "warning", "critical"] = "info"
+    audience: Literal["all", "plans", "tenants"] = "all"
+    plans: list[SubscriptionTier] = Field(default_factory=list, max_length=3)
+    tenant_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    send_email: bool = False
+    starts_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
+
+    @field_validator("title", "body")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+    @model_validator(mode="after")
+    def _audience_has_targets(self) -> "CreatePlatformAnnouncementRequest":
+        if self.audience == "plans" and not self.plans:
+            raise ValueError("Choose at least one plan")
+        if self.audience == "tenants" and not self.tenant_ids:
+            raise ValueError("Choose at least one tenant")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Support: accountable impersonation and lookup (platform audit Phase 3c)
+# ---------------------------------------------------------------------------
+
+
+class StartImpersonationRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/impersonate``: why support is looking (decision D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+    ticket_ref: str | None = Field(default=None, max_length=100)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _reason_text(value)
+
+    @field_validator("ticket_ref")
+    @classmethod
+    def _ticket_or_none(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+
+class ImpersonationListQuery(BaseModel):
+    """Query of ``GET /v1/platform/impersonation``: ``active=true`` (default) for live sessions only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    active: bool = True
+    limit: int = Field(default=100, ge=1, le=200)
+
+
+class PlatformLookupQuery(BaseModel):
+    """Query of ``GET /v1/platform/lookup``: an email, tracking code, invoice number or release-note reference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: str = Field(min_length=3, max_length=254)
+
+
+# ---------------------------------------------------------------------------
+# Plans, subscriptions and invoices (platform audit Phase 4a)
+# ---------------------------------------------------------------------------
+
+
+class PlanLimitsBody(BaseModel):
+    """Limits a plan version sets; any left out keep the current value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    users: int | None = Field(default=None, ge=0)
+    containers_per_month: int | None = Field(default=None, ge=0)
+    storage_gb: float | None = Field(default=None, ge=0)
+
+
+class PlanVersionRequest(BaseModel):
+    """Body of ``POST /v1/platform/plan-versions/{tier}``: what the new version changes. A change to the price,
+    currency or cycle needs a second admin (decision D4); ``confirm`` (the tier) is read only from a sole admin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    price_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    billing_cycle: Literal["monthly", "annual"] | None = None
+    limits: PlanLimitsBody | None = None
+    features: list[str] | None = Field(default=None, max_length=30)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("features")
+    @classmethod
+    def _features(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [f.strip() for f in value if f.strip()]
+        if any(len(f) > 120 for f in cleaned):
+            raise ValueError("Each feature is at most 120 characters")
+        return cleaned
+
+    def changes(self) -> dict[str, Any]:
+        """The fields to change, limits as a plain dict without the ones left out."""
+        data = self.model_dump(exclude={"confirm"}, exclude_none=True)
+        if self.limits is not None:
+            data["limits"] = self.limits.model_dump(exclude_none=True)
+        return data
+
+
+class RecordSubscriptionInvoiceRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/invoices``: an invoice raised outside ShipX (decision D1), in the
+    currency actually billed (D10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    period_start: date
+    period_end: date
+    amount_minor: int = Field(ge=0, le=10_000_000_000)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    issued_at: date | None = None
+    due_at: date
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class MarkInvoicePaidRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/invoices/{invoice_id}/paid``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paid_at: date | None = None
+    payment_reference: str | None = Field(default=None, max_length=120)

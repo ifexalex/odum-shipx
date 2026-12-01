@@ -28,8 +28,11 @@ describe('TenantPlan', () => {
       company_name: 'Acme Freight',
       subscription_tier: 'starter',
       plan_name: 'Starter',
+      plan_version: 1,
+      price_minor: 9900,
+      currency: 'USD',
       monthly_price_usd: 99,
-      monthly_price_ngn: 150000,
+      monthly_price_ngn: null,
       billing_cycle: 'monthly',
       renewal_date: '2026-12-15',
       limits: {
@@ -44,23 +47,46 @@ describe('TenantPlan', () => {
         {
           tier: 'starter',
           name: 'Starter',
+          version: 1,
+          price_minor: 9900,
+          currency: 'USD',
+          billing_cycle: 'monthly',
           monthly_price_usd: 99,
-          monthly_price_ngn: 150000,
+          monthly_price_ngn: null,
           description: 'Starter plan',
+          features: [],
           limits: { users: 10, containers_per_month: 5, storage_gb: 5 },
           is_current: true,
         },
         {
           tier: 'business',
           name: 'Business',
+          version: 1,
+          price_minor: 29900,
+          currency: 'USD',
+          billing_cycle: 'monthly',
           monthly_price_usd: 299,
-          monthly_price_ngn: 450000,
+          monthly_price_ngn: null,
           description: 'Business plan',
+          features: [],
           limits: { users: 50, containers_per_month: 25, storage_gb: 25 },
           is_current: false,
         },
       ],
-      invoices: [],
+      invoices: [
+        {
+          id: 'SX-2026-00001',
+          period: '01 Nov 2026 to 30 Nov 2026',
+          amount_minor: 9900,
+          currency: 'USD',
+          amount_usd: 99,
+          amount_ngn: null,
+          status: 'overdue',
+          issued_at: '2026-11-01',
+          due_at: '2026-11-15',
+          paid_at: null,
+        },
+      ],
       pending_upgrade_request: null,
     })
     vi.mocked(quotaApi.requestPlanUpgrade).mockResolvedValue({
@@ -81,6 +107,9 @@ describe('TenantPlan', () => {
     )
 
     expect(await screen.findByText('4 / 10')).toBeInTheDocument()
+    // The platform's recorded invoices, with their state (platform audit Phase 4a).
+    expect(screen.getByText('SX-2026-00001')).toBeInTheDocument()
+    expect(screen.getByText('Overdue')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Request Business/i }))
     await userEvent.type(screen.getByLabelText(/Notes for the ShipX team/i), 'Growing fast')
     await userEvent.click(screen.getByRole('button', { name: /Send upgrade request/i }))

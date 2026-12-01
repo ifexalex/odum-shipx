@@ -1,4 +1,4 @@
-"""085 — Paystack Dedicated Virtual Accounts & Platform Fee Ledger (Track 2).
+"""089 — Paystack Dedicated Virtual Accounts & Platform Fee Ledger (Track 2).
 
 1. ``customer_virtual_account``: permanent per-customer Paystack DVA (NUBAN)
    for ODUM-Managed (Option S1) and Enterprise BYO-Paystack (Option E1), with
@@ -7,14 +7,14 @@
    ODUM verification fees collected or split-tampering incidents on Enterprise
    BYO-Paystack DVAs.
 
-Revision ID: 085
-Revises: 084
+Revision ID: 089
+Revises: 088
 """
 
 from alembic import op
 
-revision = "085"
-down_revision = "084"
+revision = "089"
+down_revision = "088"
 branch_labels = None
 depends_on = None
 

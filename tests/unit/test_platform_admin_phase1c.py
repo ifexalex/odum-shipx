@@ -169,6 +169,8 @@ class TestUsageJobRunsTheMetrics:
             patch.object(job.tenant_metrics, "refresh_recent", return_value={"metric_rows": 4, "metric_errors": 0}),
             patch.object(job.tenant_metrics, "refresh_health", return_value={"health_scored": 3, "health_errors": 0}),
             patch.object(job.tenant_metrics, "prune_job_runs", return_value=2),
+            patch.object(job.delivery_metrics, "refresh_recent", return_value={"delivery_days": 6, "delivery_errors": 0}),
+            patch("services.tenant_management.subscriptions.ensure_all", return_value=1),
             patch("shared.job_runs._start", return_value=None),
         ):
             result = job.lambda_handler({}, None)
@@ -179,6 +181,9 @@ class TestUsageJobRunsTheMetrics:
             "metric_errors": 0,
             "health_scored": 3,
             "health_errors": 0,
+            "delivery_days": 6,
+            "delivery_errors": 0,
+            "subscriptions_added": 1,
             "job_runs_pruned": 2,
         }
 

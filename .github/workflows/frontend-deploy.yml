@@ -130,12 +130,23 @@ jobs:
           ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          TARGET_ENV: ${{ needs.resolve.outputs.environment }}
         run: |
           set -euo pipefail
-          terraform init -backend-config="environments/${{ needs.resolve.outputs.environment }}.backend.hcl"
-          SA=$(terraform output -raw frontend_storage_account)
+          terraform init -backend-config="environments/${TARGET_ENV}.backend.hcl"
+          SA=$(terraform output -raw frontend_storage_account 2>/dev/null || true)
+          if [ -z "$SA" ]; then
+            if [ "$TARGET_ENV" = "dev" ]; then
+              echo "::notice::Ephemeral Azure dev stack is not currently provisioned — skipping dev frontend upload (Frontend CI already verified build/tests; dispatch Deploy Pipeline with keep_alive=true to test the dev SPA)."
+              echo "skip_deploy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::frontend_storage_account output is missing for persistent environment ${TARGET_ENV}."
+            exit 1
+          fi
           RG=$(terraform output -raw resource_group)
           {
+            echo "skip_deploy=false"
             echo "storage_account=$SA"
             echo "rg=$RG"
             echo "profile=$(terraform output -raw frontend_frontdoor_profile)"
@@ -152,6 +163,7 @@ jobs:
           echo "storage_key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: Build (${{ needs.resolve.outputs.cloud }} / ${{ needs.resolve.outputs.environment }})
+        if: steps.tf.outputs.skip_deploy != 'true'
         run: npm run build
         env:
           VITE_API_BASE_URL: ${{ steps.tf.outputs.api_base || secrets.VITE_API_BASE_URL }}
@@ -207,8 +219,11 @@ jobs:
             --paths "/index.html" "/theme-init.js"
 
       # --------------------------------------------------------------- Azure
+      # NOTE: Keep hashed `/assets/*` additive (do NOT pass --delete) so older
+      # releases' immutable JS/CSS chunks remain servable when rolling back via
+      # rollback-azure.yml (`releases/<sha>/index.html` -> `$web/index.html`).
       - name: Azure — upload hashed assets (immutable)
-        if: needs.resolve.outputs.cloud == 'azure'
+        if: needs.resolve.outputs.cloud == 'azure' && steps.tf.outputs.skip_deploy != 'true'
         run: |
           set -euo pipefail
           az storage blob upload-batch \
@@ -221,12 +236,13 @@ jobs:
             --overwrite
 
       - name: Azure — upload unhashed root files and index.html (no-cache)
-        if: needs.resolve.outputs.cloud == 'azure'
+        if: needs.resolve.outputs.cloud == 'azure' && steps.tf.outputs.skip_deploy != 'true'
         run: |
           set -euo pipefail
           # Upload non-hashed public files (favicon.svg, theme-init.js) with no-cache
-          # so they never get frozen for 1 year, then upload index.html LAST so there
-          # is zero race window where index.html carries immutable cache headers.
+          # so they never get frozen for 1 year, archive releases/<sha>/index.html for
+          # zero-cost SPA Blue-Green rollback, then upload live index.html LAST so there
+          # is zero race window where index.html references missing chunks.
           for file in dist/*; do
             [ -f "$file" ] || continue
             base=$(basename "$file")
@@ -244,13 +260,21 @@ jobs:
             --account-name "${{ steps.tf.outputs.storage_account }}" \
             --account-key "${{ steps.tf.outputs.storage_key }}" \
             --container-name '$web' \
+            --name "releases/${{ steps.meta.outputs.sha }}/index.html" \
+            --file dist/index.html \
+            --content-cache 'no-cache, no-store, must-revalidate' \
+            --overwrite
+          az storage blob upload \
+            --account-name "${{ steps.tf.outputs.storage_account }}" \
+            --account-key "${{ steps.tf.outputs.storage_key }}" \
+            --container-name '$web' \
             --name index.html \
             --file dist/index.html \
             --content-cache 'no-cache, no-store, must-revalidate' \
             --overwrite
 
       - name: Azure — purge Front Door entry points
-        if: needs.resolve.outputs.cloud == 'azure'
+        if: needs.resolve.outputs.cloud == 'azure' && steps.tf.outputs.skip_deploy != 'true'
         run: |
           az afd endpoint purge \
             --resource-group "${{ steps.tf.outputs.rg }}" \
@@ -259,4 +283,9 @@ jobs:
             --content-paths '/' '/index.html' '/theme-init.js'
 
       - name: Summary
-        run: echo "Frontend deployed to ${{ needs.resolve.outputs.cloud }} (${{ needs.resolve.outputs.environment }}) — commit ${{ steps.meta.outputs.sha }}"
+        run: |
+          if [ "${{ steps.tf.outputs.skip_deploy }}" = "true" ]; then
+            echo "Skipped frontend upload for ephemeral Azure dev (not currently provisioned)."
+          else
+            echo "Frontend deployed to ${{ needs.resolve.outputs.cloud }} (${{ needs.resolve.outputs.environment }}) — commit ${{ steps.meta.outputs.sha }}"
+          fi

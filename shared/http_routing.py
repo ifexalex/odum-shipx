@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # prefixes must come first. Mirrors the production API Gateway routes.
 ROUTES: list[tuple[str, str]] = [
     ("/v1/health", "tenant_management"),  # public health check
+    ("/v1/status", "tenant_management"),  # public maintenance status (platform audit Phase 3b)
     ("/v1/auth", "auth"),  # httpOnly-cookie session refresh — see services/auth/handler.py
     ("/v1/register", "tenant_management"),  # customer self-registration (public)
     ("/v1/onboarding-requests", "tenant_management"),  # shipping-company onboarding lead (public)
@@ -77,6 +78,7 @@ _EXCEL_PDF_PREFIXES = (
 PUBLIC_ROUTES: frozenset[str] = frozenset(
     {
         "GET /v1/health",
+        "GET /v1/status/maintenance",
         "GET /v1/shipments/{tracking-code}",
         "GET /v1/webhooks/whatsapp",
         "POST /v1/webhooks/whatsapp",

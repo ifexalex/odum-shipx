@@ -41,14 +41,21 @@ from shared.validation import parse_validated
 
 from . import (
     admin_recovery,
+    announcements,
     approvals,
     branding_logo,
+    gateway_test,
     impersonation,
+    lookup,
+    maintenance_windows,
+    operations,
     overview,
+    plan_catalog,
     platform,
     platform_admins,
     service,
     step_up,
+    subscriptions,
     tenant360,
     tenant_support,
     tenants,
@@ -60,22 +67,34 @@ from .models import (
     ApprovalListQuery,
     CreateCustomerNoteRequest,
     CreateOnboardingRequest,
+    CreatePlatformAnnouncementRequest,
     CreateScheduledReportRequest,
     CreateTenantContactRequest,
     CreateTenantNoteRequest,
     CreateTenantRequest,
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
+    DeliveryQuery,
+    GatewayTestRequest,
+    ImpersonationListQuery,
     InvitePlatformAdminRequest,
+    JobRerunRequest,
+    JobRunsQuery,
     LogoUploadRequest,
+    MarkInvoicePaidRequest,
     MergeCustomersRequest,
     MetricSeriesQuery,
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
     PlanUpgradeRequest,
+    PlanVersionRequest,
+    PlatformLookupQuery,
+    RecordSubscriptionInvoiceRequest,
+    ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
+    StartImpersonationRequest,
     StepUpRequest,
     SuspendTenantRequest,
     TenantAdminRecoveryRequest,
@@ -130,6 +149,9 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     public_parts = path.strip("/").split("/")
     if method == "GET" and path.strip("/") == "v1/health":
         return _health_response(request_id)
+    # Maintenance status — public, so the sign-in page and a blocked app can show it (platform audit Phase 3b).
+    if method == "GET" and path.strip("/") == "v1/status/maintenance":
+        return _maintenance_status_response(event, request_id)
     # Company (shipping-company) onboarding lead — public, NOT customer sign-up:
     # creates no account/tenant, just records a lead for a platform admin to provision.
     if method == "POST" and path == "/v1/onboarding-requests":
@@ -611,10 +633,43 @@ def _platform_routes(
         tier = parts[3] if len(parts) > 3 else None
         if method == "GET" and tier is None:
             return success(service.get_plans(), request_id=request_id)
-        if method == "PUT" and tier:
+        if method == "PUT" and tier and len(parts) == 4:
             body = _parse_body(event)
-            data = service.update_plan(tier, body, actor_id=ctx.user_id, ip_address=ip_address)
+            data = service.update_plan(
+                tier, body, actor_id=ctx.user_id, ip_address=ip_address, platform_user_id=ctx.platform_user_id
+            )
             return success(data, request_id=request_id)
+        # POST /v1/platform/plans/{tier}/move-subscribers — every tenant on an older version moves to the current one
+        if method == "POST" and tier and len(parts) == 5 and parts[4] == "move-subscribers":
+            step_up.require_step_up(event, ctx)
+            return success(
+                plan_catalog.move_subscribers(tier, actor_id=ctx.user_id, ip_address=ip_address), request_id=request_id
+            )
+
+    # GET /v1/platform/plan-versions, POST /v1/platform/plan-versions/{tier} — the plan catalogue (Phase 4a, C-12)
+    if resource == "plan-versions":
+        tier = parts[3] if len(parts) > 3 else None
+        if method == "GET" and tier is None:
+            return success(plan_catalog.list_catalog(), request_id=request_id)
+        if method == "POST" and tier and len(parts) == 4:
+            version_body = parse_validated(PlanVersionRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = plan_catalog.request_version(
+                ctx, tier, version_body.changes(), confirm=version_body.confirm, ip_address=ip_address
+            )
+            return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
+
+    # GET /v1/platform/revenue — MRR, ARR, churn, subscriptions by plan, open invoices (Phase 4a, C-13)
+    if resource == "revenue" and method == "GET" and len(parts) == 3:
+        return success(subscriptions.revenue_summary(), request_id=request_id)
+
+    # /v1/platform/maintenance-windows[/{id}/cancel|end] and /v1/platform/announcements[/{id}/withdraw] (Phase 3b)
+    if resource in ("maintenance-windows", "announcements"):
+        return _maintenance_and_announcement_routes(event, parts, method, ctx, request_id, ip_address)
+
+    # /v1/platform/ops/* — Operations: status, scheduled jobs, notification delivery (platform audit Phase 3a)
+    if resource == "ops":
+        return _ops_routes(event, parts, method, ctx, request_id, ip_address)
 
     # /v1/platform/settings[/{kind}-gateway[/test]]
     if resource == "settings":
@@ -629,7 +684,10 @@ def _platform_routes(
         if sub and sub.endswith("-gateway"):
             kind = sub.removesuffix("-gateway")
             if sub_action == "test" and method == "POST":
-                return success(service.test_gateway(kind), request_id=request_id)
+                # A real send through the provider that delivers this channel, to a destination the admin typed
+                # (platform audit Phase 3a, C-20); it was a field check before.
+                test = parse_validated(GatewayTestRequest, _parse_body(event))
+                return success(gateway_test.send_test(ctx, kind, test.destination, ip_address=ip_address), request_id=request_id)
             if sub_action is None and method == "PUT":
                 body = _parse_body(event)
                 confirm = body.pop("confirm", None)
@@ -673,16 +731,27 @@ def _platform_routes(
             data = service.update_platform_settings(body, actor_id=ctx.user_id, ip_address=ip_address)
             return success(data, request_id=request_id)
 
-    # /v1/platform/impersonation/{session_id}
+    # GET /v1/platform/lookup?q= — which tenant holds this email, tracking code, invoice or release note (Phase 3c)
+    if resource == "lookup" and method == "GET" and len(parts) == 3:
+        lookup_query = parse_validated(PlatformLookupQuery, {k: v for k in ("q",) if (v := _qp(event, k))})
+        return success(lookup.find(ctx, lookup_query.q, ip_address=ip_address), request_id=request_id)
+
+    # /v1/platform/impersonation[/{session_id}]
     if resource == "impersonation":
         session_id = parts[3] if len(parts) > 3 else None
-        # DELETE /v1/platform/impersonation/{session_id} — end session
+        # GET /v1/platform/impersonation?active=true — support sessions across every tenant (Phase 3c, C-23)
+        if session_id is None and method == "GET":
+            list_query = parse_validated(ImpersonationListQuery, {k: v for k in ("active", "limit") if (v := _qp(event, k))})
+            sessions = impersonation.list_sessions(active_only=list_query.active, limit=list_query.limit)
+            return success(sessions, request_id=request_id)
+        # DELETE /v1/platform/impersonation/{session_id} — end a session; any platform admin may end anyone's
         if session_id and method == "DELETE":
             result = impersonation.end_impersonation(
                 session_id=session_id,
                 platform_admin_id=ctx.user_id,
                 end_reason="manual",
                 ip_address=ip_address,
+                ended_by=ctx.platform_user_id,
             )
             return success(result, request_id=request_id)
 
@@ -735,6 +804,10 @@ def _platform_routes(
         else:
             if action in _TENANT_360_ACTIONS:
                 return _tenant_360_routes(event, parts, method, ctx, request_id, ip_address)
+
+            # Subscription and invoices (Phase 4a, C-13): GET …/subscription; POST …/invoices; POST …/invoices/{id}/paid|void
+            if action in ("subscription", "invoices"):
+                return _subscription_routes(event, parts, method, ctx, tenant_id, request_id, ip_address)
 
             # PATCH /v1/platform/tenants/{id}/suspend — body {category, reason, effective_at?, notify_tenant?}
             # Returns {"tenant", "suspension"}; an effective_at in the future schedules it (Phase 2b, C-05).
@@ -834,10 +907,15 @@ def _platform_routes(
 
             # POST /v1/platform/tenants/{id}/impersonate — start impersonation session
             if action == "impersonate" and method == "POST":
+                # A stated reason, and an optional support ticket, for every session (Phase 3c, decision D5).
+                start = parse_validated(StartImpersonationRequest, _parse_body(event))
                 result = impersonation.start_impersonation(
                     platform_admin_id=ctx.user_id,
                     target_tenant_id=tenant_id,
                     ip_address=ip_address,
+                    reason=start.reason,
+                    ticket_ref=start.ticket_ref,
+                    platform_user_id=ctx.platform_user_id,
                 )
                 return created(result, location=f"/v1/platform/impersonation/{result['session_id']}", request_id=request_id)
 
@@ -961,7 +1039,11 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
     action = parts[4] if len(parts) > 4 else None
     if resource == "auth":  # re-authenticating is open to every platform role
         return PlatformPermission.READ
+    if resource == "lookup":  # finding which tenant holds a person or record is a support task (C-25)
+        return PlatformPermission.SUPPORT
     if method in _PLATFORM_READ_METHODS:
+        return PlatformPermission.READ
+    if resource == "impersonation":  # ending a support session is a safety stop, open to every platform role (C-23)
         return PlatformPermission.READ
     if resource == "approvals":
         verb = parts[4] if len(parts) > 4 else None
@@ -976,14 +1058,161 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
             return PlatformPermission.SUPPORT
         if action == "users":  # tenant admin recovery: resend invite, reset password, sign out (Phase 2c)
             return PlatformPermission.SUPPORT
+        if action == "invoices":  # recording subscription invoices (Phase 4a)
+            return PlatformPermission.PLANS
         return PlatformPermission.TENANT_LIFECYCLE
     return {
         "admins": PlatformPermission.ADMINS,
         "plans": PlatformPermission.PLANS,
+        "plan-versions": PlatformPermission.PLANS,  # Phase 4a
         "settings": PlatformPermission.SETTINGS,
+        "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
+        "maintenance-windows": PlatformPermission.SETTINGS,  # Phase 3b
+        "announcements": PlatformPermission.SETTINGS,  # Phase 3b
         "impersonation": PlatformPermission.SUPPORT,
         "onboarding-requests": PlatformPermission.SUPPORT,
     }.get(resource, PlatformPermission.ADMINS)
+
+
+def _subscription_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    tenant_id: str,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """A tenant's subscription and the invoices the platform records for it (platform audit Phase 4a)."""
+    action = parts[4]
+    if action == "subscription" and method == "GET" and len(parts) == 5:
+        service.get_tenant(tenant_id)
+        data = {"subscription": subscriptions.get_subscription(tenant_id), "invoices": subscriptions.list_invoices(tenant_id)}
+        return success(data, request_id=request_id)
+    if action == "invoices" and method == "POST" and len(parts) == 5:
+        invoice_body = parse_validated(RecordSubscriptionInvoiceRequest, _parse_body(event))
+        invoice = subscriptions.record_invoice(ctx, tenant_id, invoice_body, ip_address=ip_address)
+        return created(invoice, location=f"/v1/platform/tenants/{tenant_id}/subscription", request_id=request_id)
+    if action == "invoices" and method == "POST" and len(parts) == 7 and parts[6] in ("paid", "void"):
+        try:
+            uuid.UUID(parts[5])
+        except ValueError as exc:
+            raise ResourceNotFoundError("invoice", parts[5]) from exc
+        if parts[6] == "paid":
+            paid_body = parse_validated(MarkInvoicePaidRequest, _parse_body(event))
+            return success(
+                subscriptions.mark_paid(ctx, tenant_id, parts[5], paid_body, ip_address=ip_address), request_id=request_id
+            )
+        return success(subscriptions.void_invoice(ctx, tenant_id, parts[5], ip_address=ip_address), request_id=request_id)
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _maintenance_and_announcement_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """Maintenance windows (schedule needs step-up and approval) and announcements to tenant admins (Phase 3b)."""
+    resource = parts[2]
+    item = parts[3] if len(parts) > 3 else None
+    verb = parts[4] if len(parts) > 4 else None
+    if item is not None:
+        try:
+            uuid.UUID(item)
+        except ValueError as exc:
+            raise ResourceNotFoundError(resource, item) from exc
+
+    if resource == "maintenance-windows":
+        if item is None and method == "GET":
+            return success(maintenance_windows.list_windows(), request_id=request_id)
+        if item is None and method == "POST":
+            body = parse_validated(ScheduleMaintenanceWindowRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = maintenance_windows.request_window(
+                ctx,
+                starts_at=body.starts_at,
+                ends_at=body.ends_at,
+                mode=body.mode,
+                message=body.message,
+                notice_hours=body.notice_hours,
+                confirm=body.confirm,
+                ip_address=ip_address,
+            )
+            return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
+        if item and verb == "cancel" and method == "POST" and len(parts) == 5:
+            return success(maintenance_windows.cancel_window(ctx, item, ip_address=ip_address), request_id=request_id)
+        if item and verb == "end" and method == "POST" and len(parts) == 5:
+            return success(maintenance_windows.end_window(ctx, item, ip_address=ip_address), request_id=request_id)
+
+    if resource == "announcements":
+        if item is None and method == "GET":
+            return success(announcements.list_announcements(), request_id=request_id)
+        if item is None and method == "POST":
+            body = parse_validated(CreatePlatformAnnouncementRequest, _parse_body(event))
+            created_row = announcements.create_announcement(ctx, body, ip_address=ip_address)
+            return created(created_row, location=f"/v1/platform/announcements/{created_row['id']}", request_id=request_id)
+        if item and verb == "withdraw" and method == "POST" and len(parts) == 5:
+            return success(announcements.withdraw_announcement(ctx, item, ip_address=ip_address), request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _maintenance_status_response(event: dict[str, Any], request_id: str) -> dict[str, Any]:
+    """``GET /v1/status/maintenance``: the window in force and the next one, for any caller (no tenant data)."""
+    from shared import maintenance
+
+    try:
+        rate_limit.hit_for_client(rate_limit.STATUS_IP, event)
+        return success(maintenance.public_status(), request_id=request_id)
+    except LogisticsBaseError as exc:
+        return error_response(exc, request_id=request_id)
+
+
+def _ops_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """``/v1/platform/ops/…``: status, providers, jobs and their runs, a job re-run, delivery counts."""
+    sub = parts[3] if len(parts) > 3 else None
+    job = parts[4] if len(parts) > 4 else None
+    verb = parts[5] if len(parts) > 5 else None
+
+    if method == "GET" and len(parts) == 4:
+        # GET /v1/platform/ops/status — cloud metrics, ShipX's own checks, providers in use
+        if sub == "status":
+            return success(operations.system_status(), request_id=request_id)
+        # GET /v1/platform/ops/providers — which provider sends each channel, and whether it is configured
+        if sub == "providers":
+            return success(gateway_test.provider_status(), request_id=request_id)
+        # GET /v1/platform/ops/jobs — every scheduled job with its last run and state
+        if sub == "jobs":
+            return success(operations.list_jobs(), request_id=request_id)
+        # GET /v1/platform/ops/notifications?days=7 — delivery counts by channel, provider and tenant
+        if sub == "notifications":
+            query = parse_validated(DeliveryQuery, {k: v for k in ("days",) if (v := _qp(event, k))})
+            return success(operations.delivery_summary(query.days), request_id=request_id)
+
+    if sub == "jobs" and job and len(parts) == 6:
+        # GET /v1/platform/ops/jobs/{job}/runs?limit=&before=
+        if verb == "runs" and method == "GET":
+            query = parse_validated(JobRunsQuery, {k: v for k in ("limit", "before") if (v := _qp(event, k))})
+            return success(operations.list_job_runs(job, limit=query.limit, before=query.before), request_id=request_id)
+        # POST /v1/platform/ops/jobs/{job}/run — an extra run now; a second admin approves (decision D4)
+        if verb == "run" and method == "POST":
+            body = parse_validated(JobRerunRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = operations.request_job_rerun(ctx, job, reason=body.reason, confirm=body.confirm, ip_address=ip_address)
+            status_code = 200 if outcome["outcome"] == "executed" else 202
+            return success(outcome, status_code=status_code, request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
 
 
 def _protected_response(
@@ -1083,6 +1312,18 @@ def _tenant_admin_routes(
 ) -> dict[str, Any]:
     tenant_id = ctx.tenant_id
     resource = parts[2] if len(parts) > 2 else ""
+
+    # GET /v1/tenant/platform-notices, POST /v1/tenant/platform-notices/{id}/read — notices from ShipX to the tenant's
+    # admins (platform audit Phase 3b, C-22). Tenant admins only (the blanket check above).
+    if resource == "platform-notices":
+        if len(parts) == 3 and method == "GET":
+            return success(announcements.notices_for_tenant(ctx), request_id=request_id)
+        if len(parts) == 5 and parts[4] == "read" and method == "POST":
+            try:
+                uuid.UUID(parts[3])
+            except ValueError as exc:
+                raise ResourceNotFoundError("announcement", parts[3]) from exc
+            return success(announcements.mark_read(ctx, parts[3]), request_id=request_id)
 
     # GET /v1/tenant/reports
     if resource == "reports" and method == "GET":

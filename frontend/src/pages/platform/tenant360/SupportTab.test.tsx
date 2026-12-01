@@ -172,11 +172,16 @@ describe('SupportTab sessions', () => {
         end_reason: null,
         read_only: true,
         target_role: 'tenant_admin',
+        reason: 'Invoice missing',
+        ticket_ref: 'ZD-41',
+        ended_by_name: null,
         active: true,
       },
     ])
     render(withQuery(<SupportTab tenantId={TENANT_ID} />))
     expect(await screen.findAllByText('Tunde Bakare')).not.toHaveLength(0)
     expect(screen.getAllByText('Live').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Invoice missing').length).toBeGreaterThan(0) // why it was opened (Phase 3c)
+    expect(screen.getAllByText('Ticket ZD-41').length).toBeGreaterThan(0)
   })
 })

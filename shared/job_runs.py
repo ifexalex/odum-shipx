@@ -9,6 +9,11 @@ Counts come from the dict the handler returns: integer values whose key names an
 and the error summary is the exception class, not its message, which can carry customer details.
 
 Recording is best effort: a database problem while writing the row is logged and never changes what the job does.
+
+A manual re-run from the console (Phase 3a) is recorded before it starts: :func:`queue_manual_run` writes a ``queued``
+row, the cloud's job trigger starts the job with that row's id (``{"trigger": "manual", "run_id": ...}``), and the run
+claims the row instead of opening a new one. If the job cannot be started, :func:`fail_queued_run` closes the row with
+the reason.
 """
 
 import functools
@@ -39,10 +44,35 @@ def count_result(result: Any) -> tuple[int, int]:
     return items, failures
 
 
-def _start(job: str, trigger: str) -> str | None:
+def _claim(job: str, run_id: str) -> str | None:
+    """Move this job's queued run ``run_id`` to running; None when there is no such queued run."""
     from shared.db import execute_write_with_tenant
     from shared.tenant_context import PLATFORM_TENANT_ID
 
+    try:
+        row = execute_write_with_tenant(
+            PLATFORM_TENANT_ID,
+            """
+            UPDATE job_run SET status = 'running', started_at = NOW(), request_id = %(request_id)s
+            WHERE id = %(id)s AND job = %(job)s AND status = 'queued'
+            RETURNING id
+            """,
+            {"id": run_id, "job": job, "request_id": current_request_id()},
+        )
+        return str(row["id"]) if row else None
+    except Exception as exc:
+        logger.warning("Could not claim queued job_run for %s: %s", job, type(exc).__name__)
+        return None
+
+
+def _start(job: str, trigger: str, run_id: str | None = None) -> str | None:
+    from shared.db import execute_write_with_tenant
+    from shared.tenant_context import PLATFORM_TENANT_ID
+
+    if run_id:
+        claimed = _claim(job, run_id)
+        if claimed:
+            return claimed
     try:
         row = execute_write_with_tenant(
             PLATFORM_TENANT_ID,
@@ -92,14 +122,16 @@ def _finish(run_id: str | None, status: str, result: Any, error: BaseException |
 def tracked_job(job: str) -> Callable[[_F], _F]:
     """Decorate a scheduled ``lambda_handler(event, context)`` so each run is recorded under ``job``.
 
-    An event with ``"trigger": "manual"`` (a re-run asked for from the console, Phase 3) is recorded as such.
+    An event with ``"trigger": "manual"`` (a re-run asked for from the console, Phase 3a) is recorded as such; with a
+    ``run_id`` too, the run claims that queued row.
     """
 
     def decorator(handler: _F) -> _F:
         @functools.wraps(handler)
         def wrapper(event: Any, context: Any) -> Any:
-            trigger = "manual" if isinstance(event, dict) and event.get("trigger") == "manual" else "schedule"
-            run_id = _start(job, trigger)
+            manual = isinstance(event, dict) and event.get("trigger") == "manual"
+            queued_id = str(event.get("run_id") or "") if manual else ""
+            run_id = _start(job, "manual" if manual else "schedule", queued_id or None)
             try:
                 result = handler(event, context)
             except BaseException as exc:
@@ -111,3 +143,41 @@ def tracked_job(job: str) -> Callable[[_F], _F]:
         return wrapper  # type: ignore[return-value]
 
     return decorator
+
+
+def queue_manual_run(job: str, *, requested_by: str | None) -> dict[str, Any]:
+    """Record a console re-run of ``job`` as ``queued``; return the row. Raises on a database error (unlike the rest)."""
+    from shared.db import execute_write_with_tenant
+    from shared.tenant_context import PLATFORM_TENANT_ID
+
+    row = execute_write_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        INSERT INTO job_run (job, status, trigger, requested_by, request_id)
+        VALUES (%(job)s, 'queued', 'manual', %(requested_by)s, %(request_id)s)
+        RETURNING id, job, status, trigger, started_at
+        """,
+        {"job": job, "requested_by": requested_by, "request_id": current_request_id()},
+    )
+    if not row:
+        raise RuntimeError("job_run insert returned no row")
+    return dict(row)
+
+
+def fail_queued_run(run_id: str, reason: str) -> None:
+    """Close a queued run that could not be started. ``reason`` is shown on the console, so keep it free of PII."""
+    from shared.db import execute_write_with_tenant
+    from shared.tenant_context import PLATFORM_TENANT_ID
+
+    try:
+        execute_write_with_tenant(
+            PLATFORM_TENANT_ID,
+            """
+            UPDATE job_run SET status = 'failed', finished_at = NOW(), failures = 1, error_summary = %(reason)s
+            WHERE id = %(id)s AND status = 'queued'
+            RETURNING id
+            """,
+            {"id": run_id, "reason": reason[:200]},
+        )
+    except Exception as exc:
+        logger.warning("Could not close queued job_run %s: %s", run_id, type(exc).__name__)

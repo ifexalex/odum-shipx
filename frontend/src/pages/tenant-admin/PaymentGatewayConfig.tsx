@@ -396,7 +396,6 @@ export function PaymentGatewayConfig(): JSX.Element {
           setTestResult(null)
         }}
       />
-
       <FeatureGate
         feature="byo_paystack"
         requiredTier="enterprise"
