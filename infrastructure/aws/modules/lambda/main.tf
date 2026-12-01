@@ -721,6 +721,10 @@ resource "aws_lambda_function" "non_vpc_api" {
 
   environment {
     variables = merge(local.common_env_vars, {
+      # Outside the VPC it cannot reach Aurora either, so it writes no security events (platform audit Phase 5a;
+      # shared/security_events.py): one would only wait for a connection that never comes.
+      SECURITY_EVENTS = "off"
+
       COGNITO_CLIENT_ID = var.cognito_client_id
 
       # Outside the VPC this function cannot reach ElastiCache, and trying would only add a connection

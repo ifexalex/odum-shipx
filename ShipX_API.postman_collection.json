@@ -3775,6 +3775,178 @@
           }
         },
         {
+          "name": "Platform Audit Log (filtered)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/audit-log?action=TENANT_SUSPENDED&date_from=2026-11-01&q=unpaid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "audit-log"
+              ],
+              "query": [
+                {
+                  "key": "action",
+                  "value": "TENANT_SUSPENDED"
+                },
+                {
+                  "key": "date_from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "q",
+                  "value": "unpaid"
+                }
+              ]
+            },
+            "description": "Phase 5a. tenant_id, action, actor (platform_user id), date_from, date_to (inclusive), q (2-100 chars)."
+          }
+        },
+        {
+          "name": "Export Platform Audit Log (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/audit-log/export?date_from=2026-11-01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "audit-log",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "date_from",
+                  "value": "2026-11-01"
+                }
+              ]
+            },
+            "description": "Phase 5a. Same filters; up to 10,000 rows; formulas neutralised; the export is audited."
+          }
+        },
+        {
+          "name": "Security Events",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/security-events?kind=rate_limited",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "security-events"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "rate_limited"
+                }
+              ]
+            },
+            "description": "Phase 5a. kind, tenant_id, date_from, date_to, ip; paginated."
+          }
+        },
+        {
+          "name": "Security Events Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/security-events/summary",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "security-events",
+                "summary"
+              ]
+            },
+            "description": "Phase 5a. Counts per kind for 24 h and 7 days, top rate-limited addresses."
+          }
+        },
+        {
           "name": "My Feature Flags (tenant)",
           "request": {
             "method": "GET",

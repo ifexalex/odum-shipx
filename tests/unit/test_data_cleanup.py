@@ -44,6 +44,7 @@ class TestNoDeletionWithoutAnExport:
             patch.object(data_cleanup, "_get_offboarded_tenants", return_value=tenants),
             patch.object(data_cleanup.tenant_export, "has_completed_export", return_value=has_export) as check,
             patch.object(data_cleanup, "_delete_tenant") as delete,
+            patch.object(data_cleanup, "_purge_security_events", return_value={"security_events_purged": 0}),
         ):
             result = data_cleanup.lambda_handler({}, None)
         return result, check, delete
@@ -52,7 +53,7 @@ class TestNoDeletionWithoutAnExport:
         with caplog.at_level("WARNING"):
             result, check, delete = self._run(has_export=False)
         delete.assert_not_called()
-        assert result == {"deleted": 0, "errors": 0, "refused": 1}
+        assert result == {"deleted": 0, "errors": 0, "refused": 1, "security_events_purged": 0}
         assert any("Refusing to delete tenant" in r.getMessage() for r in caplog.records)
 
     def test_the_export_must_be_from_the_latest_offboarding(self):
@@ -62,7 +63,7 @@ class TestNoDeletionWithoutAnExport:
     def test_a_tenant_with_a_completed_export_is_deleted(self):
         result, _, delete = self._run(has_export=True)
         delete.assert_called_once()
-        assert result == {"deleted": 1, "errors": 0, "refused": 0}
+        assert result == {"deleted": 1, "errors": 0, "refused": 0, "security_events_purged": 0}
 
 
 class TestDeletingATenant:

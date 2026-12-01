@@ -90,6 +90,13 @@ class TenantContext:
         from shared.exceptions import InsufficientPermissionsError
 
         if not self.has_platform_permission(permission):
+            from shared import security_events
+
+            security_events.record(
+                "permission_refused",
+                actor_ref=self.user_id,
+                detail={"permission": str(permission), "platform_role": self.platform_role},
+            )
             raise InsufficientPermissionsError(
                 f"Your platform role ({self.platform_role or 'none'}) does not allow this ({permission})."
             )
@@ -99,6 +106,14 @@ class TenantContext:
         from shared.exceptions import InsufficientPermissionsError
 
         if not self.is_platform_admin and self.tenant_id != target_tenant_id:
+            from shared import security_events
+
+            security_events.record(
+                "cross_tenant_refused",
+                tenant_id=self.tenant_id,
+                actor_ref=self.user_id,
+                detail={"target_tenant_id": str(target_tenant_id)},
+            )
             raise InsufficientPermissionsError(
                 action="cross-tenant access",
                 required_role=UserRole.PLATFORM_ADMIN.value,

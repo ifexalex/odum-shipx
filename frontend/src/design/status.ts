@@ -20,6 +20,7 @@ import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
 import type { FlagSource, OverrideStatus } from '../api/platformControls'
+import type { SecurityEventKind } from '../api/platformSecurityEvents'
 import type { InvoiceState, SubscriptionStatus } from '../api/platformRevenue'
 import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
@@ -280,6 +281,16 @@ const subscriptionInvoice = {
   void: { label: 'Void', variant: 'neutral' },
 } as const satisfies Record<InvoiceState, StatusEntry>
 
+/** A security event's kind (Phase 5a, C-32). */
+const securityEvent = {
+  rate_limited: { label: 'Rate limited', variant: 'warning' },
+  step_up_failed: { label: 'Re-authentication failed', variant: 'error' },
+  cross_tenant_refused: { label: 'Cross-tenant request refused', variant: 'error' },
+  permission_refused: { label: 'Permission refused', variant: 'warning' },
+  impersonation_started: { label: 'Support session started', variant: 'info' },
+  ended_session_token: { label: 'Ended session token used', variant: 'error' },
+} as const satisfies Record<SecurityEventKind, StatusEntry>
+
 /** A limit override in the register (Phase 4c). */
 const limitOverride = {
   active: { label: 'In force', variant: 'success' },
@@ -343,6 +354,7 @@ export const STATUS_REGISTRY = {
   subscription,
   limitOverride,
   flagSource,
+  securityEvent,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

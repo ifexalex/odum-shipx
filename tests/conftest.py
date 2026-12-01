@@ -303,6 +303,17 @@ def _rate_limiter_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _security_events_off(monkeypatch):
+    """Write no security events (platform audit Phase 5a), so no test needs the table. The tests of
+    `shared/security_events.py` and `tests/db` turn them on."""
+    monkeypatch.setenv("SECURITY_EVENTS", "off")
+    from shared import security_events
+
+    security_events.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _active_user_check_stubbed(request, monkeypatch):
     """Treat every caller as an active user, so handler-level tests need no `tenant_user` row.
 

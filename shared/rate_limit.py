@@ -112,8 +112,22 @@ def _log_unavailable(policy: RateLimit) -> None:
         logger.error("rate_limiter_unavailable: Redis could not be reached, allowing requests (policy=%s)", policy.name)
 
 
-def hit(policy: RateLimit, identifier: str) -> None:
-    """Count one request against `identifier`; raise RateLimitExceededError once it is past the limit."""
+def _report_refusal(policy: RateLimit, identifier: str, ip_address: str | None) -> None:
+    """A refused request is a security event (platform audit Phase 5a): the policy and a hash of what it counted."""
+    from shared import security_events
+
+    security_events.record(
+        "rate_limited",
+        ip_address=ip_address,
+        detail={"policy": policy.name, "key": security_events.fingerprint(identifier)},
+    )
+
+
+def hit(policy: RateLimit, identifier: str, *, ip_address: str | None = None) -> None:
+    """Count one request against `identifier`; raise RateLimitExceededError once it is past the limit.
+
+    ``ip_address`` is recorded with the security event when the limit is per client address.
+    """
     if not enabled() or not identifier:
         return
     effective = _effective(policy)
@@ -126,6 +140,7 @@ def hit(policy: RateLimit, identifier: str) -> None:
     count, retry_after = state
     if count > effective.limit:
         logger.warning("Rate limit exceeded (policy=%s, key=%s)", effective.name, _key(effective, identifier)[-8:])
+        _report_refusal(effective, identifier, ip_address)
         raise RateLimitExceededError(retry_after)
 
 
@@ -143,6 +158,7 @@ def peek(policy: RateLimit, identifier: str) -> None:
     count, retry_after = state
     if count >= effective.limit:
         logger.warning("Rate limit exceeded (policy=%s, key=%s)", effective.name, _key(effective, identifier)[-8:])
+        _report_refusal(effective, identifier, None)
         raise RateLimitExceededError(retry_after or effective.window_seconds)
 
 
@@ -174,4 +190,4 @@ def hit_for_client(policy: RateLimit, event: dict[str, Any]) -> None:
     """
     address = client_ip(event)
     if address:
-        hit(policy, address)
+        hit(policy, address, ip_address=address)

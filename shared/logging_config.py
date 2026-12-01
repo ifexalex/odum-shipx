@@ -107,6 +107,16 @@ def current_request_id() -> str | None:
     return _request_id.get()
 
 
+def current_tenant_id() -> str | None:
+    """Return the tenant bound for this execution context, if any (e.g. to stamp a security event)."""
+    return _tenant_id.get()
+
+
+def current_user_id() -> str | None:
+    """Return the user (Cognito ``sub``) bound for this execution context, if any."""
+    return _user_id.get()
+
+
 def clear_log_context() -> None:
     """Reset all bound trace identifiers.
 

@@ -25,7 +25,7 @@ import time
 import uuid
 from typing import Any
 
-from shared import rate_limit
+from shared import rate_limit, security_events
 from shared.exceptions import LogisticsBaseError, StepUpRequiredError
 from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.platform_identity import platform_client_id
@@ -145,6 +145,7 @@ def step_up(
             _verify_cognito(ctx, email, password, mfa_code)
     except StepUpFailedError:
         rate_limit.record_failure(rate_limit.LOGIN_FAILURES, rate_key)
+        security_events.record("step_up_failed", actor_ref=ctx.user_id, ip_address=ip_address, detail={"scope": "platform"})
         raise
     rate_limit.clear(rate_limit.LOGIN_FAILURES, rate_key)
 
@@ -185,6 +186,7 @@ def tenant_step_up(
             _verify_cognito(ctx, email, password, mfa_code)
     except StepUpFailedError:
         rate_limit.record_failure(rate_limit.LOGIN_FAILURES, rate_key)
+        security_events.record("step_up_failed", actor_ref=ctx.user_id, ip_address=ip_address, detail={"scope": "tenant"})
         raise
     rate_limit.clear(rate_limit.LOGIN_FAILURES, rate_key)
 

@@ -123,6 +123,7 @@ export const PLATFORM_AREAS: NavLinkGroup[] = [
       { icon: 'check', label: 'Approvals', path: '/platform/approvals' },
       { icon: 'users', label: 'Platform admins', path: '/platform/admins' },
       { icon: 'log', label: 'Audit log', path: '/platform/audit-log' },
+      { icon: 'shield', label: 'Security events', path: '/platform/security-events' },
     ],
   },
   { group: 'Settings', items: [{ icon: 'settings', label: 'Settings', path: '/platform/settings' }] },

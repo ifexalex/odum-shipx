@@ -210,3 +210,7 @@ After the announcement emails, the 15-minute job runs `limit_overrides.lapse_due
 
 - [x] An expired override stops counting before the sweep, and the sweep marks and audits it (`tests/db/test_overrides_flags.py`)
 
+### Security event retention, in `data_cleanup` (platform audit Phase 5a, 2026-12-01)
+
+After the tenant deletions, the daily job calls `purge_security_events(180)` (migration 091's `SECURITY DEFINER` function; the app role cannot delete security events itself). The result adds `security_events_purged`, or `security_event_purge_failures` (also a scheduled-job failure) when it fails.
+

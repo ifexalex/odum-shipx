@@ -1,8 +1,10 @@
 /**
  * The cross-tenant audit log: its action filter offers only actions the backend writes (PA-05), each row names its
- * tenant from the server (PA-02) and shows who acted (PA-06).
+ * tenant from the server (PA-02) and shows who acted (PA-06). Since platform audit Phase 5a (C-31): actor and search
+ * filters go to the server, and the filtered list exports as CSV.
  */
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PLATFORM_AUDIT_ACTIONS } from '../../api/platformAuditActions'
@@ -12,7 +14,17 @@ import { PlatformAuditLog } from './PlatformAuditLog'
 
 vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
-  return { ...original, platformApi: { ...original.platformApi, auditLog: vi.fn(), listAllTenants: vi.fn() } }
+  return {
+    ...original,
+    platformApi: { ...original.platformApi, auditLog: vi.fn(), listAllTenants: vi.fn(), exportAuditLog: vi.fn() },
+  }
+})
+vi.mock('../../hooks/usePlatformSecurity', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../hooks/usePlatformSecurity')>()
+  return {
+    ...original,
+    usePlatformAdmins: () => ({ data: [{ id: 'pu-ada', name: 'Ada Nwachukwu' }] }),
+  }
 })
 
 beforeEach(() => {
@@ -63,11 +75,35 @@ describe('PlatformAuditLog', () => {
   it('names the actor from the directory and shows what changed (Phase 1)', async () => {
     const { default: userEvent } = await import('@testing-library/user-event')
     renderPage()
-    expect(await screen.findByText('Ada Nwachukwu')).toBeInTheDocument()
+    await screen.findByText('Acme Logistics') // the rows; the name is also an option of the Actor filter
+    expect(screen.getByText('Ada Nwachukwu', { selector: 'span' })).toBeInTheDocument()
     const buttons = screen.getAllByRole('button', { name: 'Details' })
     await userEvent.click(buttons.at(-1)!)
     expect(await screen.findByText('Before')).toBeInTheDocument()
     expect(screen.getByText('After')).toBeInTheDocument()
     expect(screen.getByText(/"suspended"/)).toBeInTheDocument()
+  })
+
+  it('filters by actor and searches on the server (Phase 5a)', async () => {
+    renderPage()
+    await screen.findByText('Acme Logistics')
+    await userEvent.selectOptions(screen.getByLabelText('Actor'), 'pu-ada')
+    await waitFor(() => expect(platformApi.auditLog).toHaveBeenLastCalledWith(expect.objectContaining({ actor: 'pu-ada' })))
+    await userEvent.type(screen.getByPlaceholderText(/Search actions/), 'unpaid')
+    await waitFor(() =>
+      expect(platformApi.auditLog).toHaveBeenLastCalledWith(expect.objectContaining({ actor: 'pu-ada', q: 'unpaid' })),
+    )
+  })
+
+  it('exports the filtered list as CSV (Phase 5a)', async () => {
+    vi.mocked(platformApi.exportAuditLog).mockResolvedValue('When (UTC),Action\n')
+    const createObjectURL = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() })
+    renderPage()
+    await screen.findByText('Acme Logistics')
+    await userEvent.selectOptions(screen.getByLabelText('Action'), 'TENANT_SUSPENDED')
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    await waitFor(() => expect(platformApi.exportAuditLog).toHaveBeenCalledWith({ action: 'TENANT_SUSPENDED' }))
+    expect(createObjectURL).toHaveBeenCalled()
   })
 })

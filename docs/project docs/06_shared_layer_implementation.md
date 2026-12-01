@@ -462,3 +462,11 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/tier_limits.py`**: the per-tenant override step reads `tenant_limit_override` (active and unexpired, one row per dimension; `_overrides(tenant_ids)` in one query for any number of tenants) instead of the `quota_override:{tenant_id}` setting; `QUOTA_OVERRIDE_KEY_PREFIX` and `_read_setting` are gone.
 - **`shared/platform_audit.PlatformAuditAction`** gains `QUOTA_OVERRIDE_LAPSED`, `FEATURE_FLAG_CREATED`, `FEATURE_FLAG_UPDATED`, `FEATURE_FLAG_DELETED`, `FEATURE_FLAG_TENANT_SET`, `FEATURE_FLAG_TENANT_CLEARED`.
 - **`shared/tenant_data.NOT_TENANT_DATA`** lists `tenant_limit_override`, `feature_flag`, `feature_flag_tenant`.
+
+## `shared/` changes — platform admin audit Phase 5a (2026-12-01)
+
+- **New `shared/security_events.py`**: `record(kind, *, tenant_id, actor_ref, ip_address, detail)` writes one `security_event` row in the `PLATFORM` scope; never raises; at most once a minute per identical event per process; off where `SECURITY_EVENTS=off`. `fingerprint(value)` (12-hex sha256) for identifiers that must not be stored. `KINDS`.
+- **Recording points**: `shared/rate_limit.hit`/`peek` (refusal; `hit` gains `ip_address=`, passed by `hit_for_client`), `TenantContext.assert_tenant_scope` and `assert_platform_permission`, `shared/auth._check_impersonation_session` (ended session).
+- **`shared/logging_config`** gains `current_tenant_id()` and `current_user_id()` beside `current_request_id()`.
+- **`shared/pagination.ALLOWED_SORT_FIELDS`** gains `occurred_at`.
+- **`shared/platform_audit.PlatformAuditAction`** gains `PLATFORM_AUDIT_EXPORTED`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `security_event`.
