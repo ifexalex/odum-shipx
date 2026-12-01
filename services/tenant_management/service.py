@@ -127,10 +127,12 @@ from .tenant_approvals import (
     get_tenant_approvals,
 )
 from .tenant_config import (
+    configure_payout_account,
     delete_paystack_config,
     get_notification_template,
     get_tenant_config,
     get_tenant_report,
+    list_nigerian_banks,
     list_notification_templates,
     rotate_webhook_secret,
     test_paystack_connection,
@@ -271,6 +273,8 @@ __all__ = [
     "update_dollar_rate",
     "update_gateway_settings",
     "update_onboarding_request_status",
+    "configure_payout_account",
+    "list_nigerian_banks",
     "update_paystack_config",
     "update_plan",
     "update_platform_settings",

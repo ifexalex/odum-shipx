@@ -12,10 +12,11 @@
  */
 import { useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
-import { configApi, type BankTransferConfig, type PaystackConfig } from '../../api/tenantManagement'
-import { Banner, Button, Card, ConfirmDialog, Field, Icon, Mono, PageSkeleton } from '../../design/components'
+import { configApi, type BankTransferConfig, type NigerianBank, type PaystackConfig } from '../../api/tenantManagement'
+import { Banner, Button, Card, ConfirmDialog, Field, Icon, Mono, PageSkeleton, Select } from '../../design/components'
 import { useTenantConfig } from '../../hooks/useConfig'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
+import { formatNgn } from '../../lib/format'
 import { SectionHead } from '../../shell/SectionHead'
 import { FeatureGate } from '../../shell/FeatureGate'
 import styles from './PaymentGatewayConfig.module.css'
@@ -149,6 +150,156 @@ function BankTransferSettings({ initial }: { initial: BankTransferConfig | null 
 
 const KEY_PATTERN = /^sk_(test|live)_[A-Za-z0-9]{20,}$/
 
+const DEFAULT_BANKS: NigerianBank[] = [
+  { name: 'Access Bank', code: '044' },
+  { name: 'Fidelity Bank', code: '070' },
+  { name: 'First Bank of Nigeria', code: '011' },
+  { name: 'Guaranty Trust Bank', code: '058' },
+  { name: 'Kuda Bank', code: '50211' },
+  { name: 'Moniepoint MFB', code: '50515' },
+  { name: 'OPay Digital Services', code: '999992' },
+  { name: 'Stanbic IBTC Bank', code: '221' },
+  { name: 'Sterling Bank', code: '232' },
+  { name: 'United Bank For Africa', code: '033' },
+  { name: 'Wema Bank', code: '035' },
+  { name: 'Zenith Bank', code: '057' },
+]
+
+function ManagedPayoutCard({
+  config,
+  onConfigured,
+  onDisconnected,
+}: {
+  config: PaystackConfig | null
+  onConfigured: (next: PaystackConfig) => void
+  onDisconnected: () => void
+}): JSX.Element {
+  const [banks, setBanks] = useState<NigerianBank[]>(DEFAULT_BANKS)
+  const [selectedBankCode, setSelectedBankCode] = useState<string | null>(null)
+  const [accountNumber, setAccountNumber] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [disconnecting, setDisconnecting] = useState(false)
+  const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const isManaged = config?.enabled === true && config?.mode === 'odum_managed'
+  const bankCode = selectedBankCode ?? config?.bank_code ?? '058'
+  const validNuban = /^\d{10}$/.test(accountNumber.trim())
+
+  async function loadBanksIfNeeded(): Promise<void> {
+    try {
+      const list = await configApi.listNigerianBanks()
+      if (Array.isArray(list) && list.length > 0) setBanks(list)
+    } catch {
+      // Fallback list already loaded
+    }
+  }
+
+  async function handleSavePayout(): Promise<void> {
+    if (!validNuban || !bankCode) return
+    setSaving(true)
+    setError(null)
+    const bankName = banks.find((b) => b.code === bankCode)?.name ?? bankCode
+    try {
+      const updated = await configApi.savePayoutAccount({
+        bank_code: bankCode,
+        bank_name: bankName,
+        account_number: accountNumber.trim(),
+      })
+      onConfigured(updated)
+      setAccountNumber('')
+      toast.success('Payout account connected', 'Instant verified DVA transfers are now active.')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not verify payout bank account.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDisconnectPayout(): Promise<void> {
+    setDisconnecting(true)
+    setError(null)
+    try {
+      await configApi.deletePaystackConfig()
+      toast.success('Payout account disconnected')
+      setShowDisconnectConfirm(false)
+      onDisconnected()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not disconnect payout account.')
+    } finally {
+      setDisconnecting(false)
+    }
+  }
+
+  return (
+    <Card padding="large" style={{ marginBottom: 'var(--space-4)' }}>
+      <SectionHead
+        title="Instant Verified Bank Transfer (ODUM-Managed DVA)"
+        sub="1-step bank setup: importers pay into a dedicated virtual account and receive their QR Release Note automatically. Zero Paystack KYC required."
+        action={
+          isManaged ? (
+            <span className={styles.badgeLive}>Active</span>
+          ) : (
+            <span className={styles.badgeUnconfigured}>Not set</span>
+          )
+        }
+      />
+      {isManaged && (
+        <div className={styles.statusRow}>
+          <Icon name="check" size={15} color="var(--color-primary)" />
+          <span>
+            {config?.bank_name} · {config?.account_name} · <Mono>••••{config?.account_number_last4}</Mono>
+          </span>
+        </div>
+      )}
+      {error && (
+        <div style={{ marginTop: 'var(--space-3)' }}>
+          <Banner variant="error">{error}</Banner>
+        </div>
+      )}
+      <div className={styles.bankGrid} style={{ marginTop: 'var(--space-4)' }}>
+        <Select
+          label="Settlement bank"
+          name="payout_bank_code"
+          value={bankCode}
+          onFocus={() => void loadBanksIfNeeded()}
+          onChange={(e) => setSelectedBankCode(e.target.value)}
+          options={banks.map((b) => ({ value: b.code, label: b.name }))}
+        />
+        <Field
+          label="10-digit NUBAN account number"
+          name="payout_account_number"
+          placeholder="0123456789"
+          value={accountNumber}
+          onChange={(e) => setAccountNumber(e.target.value)}
+          error={accountNumber.length > 0 && !validNuban ? 'Must be a 10-digit NUBAN.' : undefined}
+        />
+      </div>
+      <div className={styles.footer}>
+        {isManaged && (
+          <Button variant="danger-ghost" onClick={() => setShowDisconnectConfirm(true)}>
+            Disconnect payout account
+          </Button>
+        )}
+        <Button variant="primary" loading={saving} disabled={!validNuban} onClick={() => void handleSavePayout()}>
+          {isManaged ? 'Update payout account' : 'Connect payout account'}
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={showDisconnectConfirm}
+        title="Disconnect payout account"
+        confirmLabel="Disconnect"
+        undo="You can reconnect a payout bank account at any time. Manual bank transfer stays available."
+        busy={disconnecting}
+        onConfirm={() => void handleDisconnectPayout()}
+        onCancel={() => setShowDisconnectConfirm(false)}
+      >
+        Instant verified DVA transfers will be disabled immediately. Customers will only see manual bank transfer until you reconnect.
+      </ConfirmDialog>
+    </Card>
+  )
+}
+
 export function PaymentGatewayConfig(): JSX.Element {
   const [config, setConfig] = useState<PaystackConfig | null>(null)
   const tenantConfig = useTenantConfig({ freshOnOpen: true })
@@ -218,7 +369,7 @@ export function PaymentGatewayConfig(): JSX.Element {
 
   if (loading) return <PageSkeleton kind="form" label="Loading the page" />
 
-  const connected = config?.enabled === true
+  const byoConnected = config?.enabled === true && config?.mode !== 'odum_managed'
 
   return (
     <div>
@@ -233,6 +384,18 @@ export function PaymentGatewayConfig(): JSX.Element {
       )}
 
       <BankTransferSettings initial={tenantConfig.data?.bank_transfer_config ?? null} />
+
+      <ManagedPayoutCard
+        config={config}
+        onConfigured={(next) => {
+          setConfig(next)
+          setTestResult(null)
+        }}
+        onDisconnected={() => {
+          setConfig(null)
+          setTestResult(null)
+        }}
+      />
 
       <FeatureGate
         feature="byo_paystack"
@@ -250,7 +413,7 @@ export function PaymentGatewayConfig(): JSX.Element {
           title="Paystack (optional online checkout)"
           sub="Customer payments go straight to your own Paystack account — ShipX never holds or touches your funds."
           action={
-            connected ? (
+            byoConnected ? (
               <span className={config?.environment === 'live' ? styles.badgeLive : styles.badgeTest}>
                 {config?.environment === 'live' ? 'Live mode' : 'Test mode'}
               </span>
@@ -260,13 +423,23 @@ export function PaymentGatewayConfig(): JSX.Element {
           }
         />
 
-        {connected && (
+        {byoConnected && (
           <div className={styles.statusRow}>
             <Icon name="shield" size={15} color="var(--color-ink-4)" />
             <Mono color="var(--color-ink-2)">sk_{config?.environment}_••••••••••••••••{config?.last4}</Mono>
             <Button variant="secondary" size="sm" loading={testing} onClick={() => void handleTest()}>
               Test connection
             </Button>
+          </div>
+        )}
+
+        {byoConnected && config?.odum_subaccount_code && (
+          <div className={styles.statusRow} style={{ marginTop: 'var(--space-2)' }}>
+            <Icon name="check" size={15} color="var(--color-primary)" />
+            <span>
+              ODUM split active · {formatNgn(Number(config.odum_flat_fee_ngn ?? '1200'))}/transfer (
+              <Mono>{config.odum_subaccount_code}</Mono>)
+            </span>
           </div>
         )}
 
@@ -278,7 +451,7 @@ export function PaymentGatewayConfig(): JSX.Element {
 
         <div style={{ marginTop: 'var(--space-4)' }}>
           <Field
-            label={connected ? 'Replace secret key' : 'Secret key'}
+            label={byoConnected ? 'Replace secret key' : 'Secret key'}
             name="secret_key"
             type="password"
             icon="shield"
@@ -295,7 +468,7 @@ export function PaymentGatewayConfig(): JSX.Element {
         </div>
 
         <div className={styles.footer}>
-          {connected && (
+          {byoConnected && (
             <Button variant="danger-ghost" onClick={() => setShowDisconnectConfirm(true)}>
               Disconnect
             </Button>
@@ -306,12 +479,12 @@ export function PaymentGatewayConfig(): JSX.Element {
             disabled={newKey.length === 0 || !keyValid}
             onClick={() => void handleSave()}
           >
-            {connected ? 'Replace key' : 'Connect Paystack'}
+            {byoConnected ? 'Replace key' : 'Connect Paystack'}
           </Button>
         </div>
       </Card>
 
-      {!connected && (
+      {!byoConnected && (
         <Banner variant="info" title="Online payment is unavailable until you connect a key">
           Customers can still pay by bank transfer in the meantime — connecting Paystack just adds the
           instant card/transfer/USSD option.

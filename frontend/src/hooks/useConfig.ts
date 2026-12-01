@@ -137,7 +137,12 @@ export function useBankTransferConfig(enabled = true) {
     staleTime: STALE_FOREVER,
     enabled,
   })
-  return { ...query, bankConfig: query.data?.bank_transfer_config ?? null }
+  return {
+    ...query,
+    bankConfig: query.data?.bank_transfer_config ?? null,
+    paystackConfig: query.data?.paystack_config ?? null,
+    branding: query.data?.branding_config ?? null,
+  }
 }
 
 type SaveCompanySettingsInput =

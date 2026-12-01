@@ -82,6 +82,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("customer"),  # → tenant_user
     TenantTable("customer_note"),  # → customer, tenant_user
     TenantTable("customer_invite", omit=frozenset({"token_hash"})),  # → customer
+    TenantTable("customer_virtual_account"),  # → customer
     TenantTable("manifest"),  # → container
     TenantTable("manifest_evidence", via=("manifest_id", "manifest")),
     TenantTable("packing_list"),  # → container, customer, manifest
@@ -133,6 +134,7 @@ NOT_TENANT_DATA: dict[str, str] = {
     "tenant_suspension": "the platform's suspension history for the tenant; cascades with the tenant",
     "tenant_note": "platform staff's internal notes about the tenant; cascades with the tenant",
     "tenant_contact": "the platform's contacts at the tenant; cascades with the tenant",
+    "platform_fee_ledger": "ODUM's platform DVA fee collection and split-tampering ledger; cascades with the tenant",
 }
 
 #: Keys inside ``tenant_config.config_value`` that hold credentials, by config key.

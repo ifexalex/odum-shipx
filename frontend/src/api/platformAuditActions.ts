@@ -47,6 +47,7 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'APPROVAL_EXECUTED',
   'APPROVAL_FAILED',
   'APPROVAL_EXPIRED',
+  'BYO_PAYSTACK_SPLIT_TAMPERED',
 ] as const
 
 export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number]

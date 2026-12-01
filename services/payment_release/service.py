@@ -6,6 +6,8 @@ carryover ledger creation when releasing with outstanding balances.
 """
 
 import logging
+import os
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -610,6 +612,8 @@ def process_webhook_payment(
     payment_reference: str,
     gateway_transaction_id: str,
     request_id: str = "",
+    *,
+    suppress_auto_release: bool = False,
 ) -> dict[str, Any] | None:
     """Confirm a payment received via gateway webhook.
 
@@ -673,6 +677,7 @@ def process_webhook_payment(
             "new_status": new_status,
             "source": "gateway_webhook",
             "gateway": payment_method,
+            "suppress_auto_release": suppress_auto_release,
         },
         request_id=request_id,
     )
@@ -697,6 +702,7 @@ def process_webhook_payment(
             "amount_ngn": str(amount_ngn),
             "billing_status": new_status,
             "gateway": payment_method,
+            "suppress_auto_release": suppress_auto_release,
         },
     )
 
@@ -707,7 +713,7 @@ def process_webhook_payment(
         "amount_ngn": amount_ngn,
         "new_payment_status": new_status,
         "outstanding_ngn": outstanding,
-        "release_note_available": new_status in {"paid", "overpaid"},
+        "release_note_available": (new_status in {"paid", "overpaid"}) and not suppress_auto_release,
         "confirmed_at": payment.get("created_at") or datetime.now(UTC),
     }
 
@@ -2309,6 +2315,379 @@ def confirm_online_payment(
         }
 
     return {"gateway_status": "success", **result}
+
+
+_LEGAL_SUFFIX_RE = re.compile(r"\b(LIMITED|LTD|NIGERIA|NIG|INC|LLC|PLC|CORP)\b", re.IGNORECASE)
+
+
+def _split_customer_name(full_name: str) -> tuple[str, str]:
+    parts = [p for p in full_name.strip().split() if p]
+    if not parts:
+        return "ShipX", "Customer"
+    if len(parts) == 1:
+        return parts[0], "Customer"
+    return parts[0], " ".join(parts[1:])
+
+
+def _build_dva_customer_identity(
+    mode: str,
+    tenant_id: str,
+    customer: dict[str, Any],
+    tenant_company_name: str | None,
+) -> tuple[str, str, str]:
+    """Return ``(email, first_name, last_name)`` for Paystack DVA customer provisioning.
+
+    - ``byo_paystack`` (Option E1): uses the customer's real email & name so Paystack
+      renders ``[Tenant Business Name] / [Customer First] [Customer Last]``.
+    - ``odum_managed`` (Option S1): co-brands the DVA as
+      ``SHIPX / <SHORT COMPANY NAME> <CUSTOMER FIRST>`` (within the ~35–40 char
+      NIBSS limit) and namespaces the Paystack customer email per ``(tenant_id, customer_id)``
+      so the same importer shipping with two tenants never collides on ODUM's account.
+    """
+    if mode == "byo_paystack":
+        email = (customer.get("email") or "").strip()
+        if not email:
+            raise BusinessRuleViolationError(
+                "Add an email address to your profile to generate a dedicated transfer account.",
+                rule_id="BR-PAY-INIT-003",
+            )
+        first_name, last_name = _split_customer_name(str(customer.get("name") or "ShipX Customer"))
+        return email, first_name, last_name
+
+    raw_company = _LEGAL_SUFFIX_RE.sub("", tenant_company_name or "")
+    cleaned_company = re.sub(r"[^A-Za-z0-9 ]+", " ", raw_company)
+    cleaned_company = re.sub(r"\s+", " ", cleaned_company).strip().upper()
+    short_company = cleaned_company[:18].strip() or "SHIPX AGENCY"
+
+    raw_cust_tokens = re.sub(r"[^A-Za-z0-9 ]+", " ", str(customer.get("name") or "")).split()
+    short_customer = (raw_cust_tokens[0].upper()[:10] if raw_cust_tokens else "") or "CLIENT"
+
+    domain = os.environ.get("PAYSTACK_DVA_EMAIL_DOMAIN", "pay.shipx.ng").strip() or "pay.shipx.ng"
+    tid_part = tenant_id.replace("-", "")[:8]
+    cid_part = str(customer.get("id") or "cust").replace("-", "")[:8]
+    scoped_email = f"dva+{tid_part}.{cid_part}@{domain}"
+    return scoped_email, short_company, short_customer
+
+
+def create_dva_quote(
+    tenant_id: str,
+    billing_ids: list[str],
+    ctx: Any,
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Provision/reuse a permanent Paystack DVA and quote an exact transfer (Options S1 & E1)."""
+    from . import paystack
+
+    customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
+    if not customer:
+        raise InsufficientPermissionsError(action="create_dva_quote", required_role="owner")
+    customer_id = str(customer["id"])
+
+    subtotal_ngn = Decimal("0.00")
+    for b_id in billing_ids:
+        billing = repo.get_billing_by_id(tenant_id, b_id)
+        if not billing:
+            raise ResourceNotFoundError("billing", b_id)
+        if str(billing["customer_id"]) != customer_id:
+            raise InsufficientPermissionsError(action="create_dva_quote", required_role="owner")
+        if billing["status"] in {"cancelled", "waived"}:
+            raise BusinessRuleViolationError(
+                f"Billing {b_id} is '{billing['status']}' and cannot accept payments.",
+                rule_id="BR-PAY-INIT-001",
+            )
+        bal = Decimal(str(billing["balance_ngn"]))
+        if bal <= 0:
+            raise BusinessRuleViolationError(
+                f"Nothing is outstanding on billing {b_id}.",
+                rule_id="BR-PAY-INIT-002",
+            )
+        subtotal_ngn += bal
+
+    ps_cfg = repo.get_tenant_paystack_config(tenant_id)
+    if not ps_cfg or not ps_cfg.get("enabled"):
+        raise BusinessRuleViolationError(
+            "Instant DVA transfer isn't set up for this shipping company yet — please use manual bank transfer.",
+            rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
+        )
+
+    mode = str(ps_cfg.get("mode") or "byo_paystack")
+    if mode == "odum_managed":
+        secret_key = paystack.get_platform_paystack_secret()
+        if not secret_key:
+            raise BusinessRuleViolationError(
+                "Platform Paystack is not configured yet.",
+                rule_id="PLATFORM_PAYSTACK_NOT_CONFIGURED",
+            )
+        subaccount_code = str(ps_cfg.get("subaccount_code") or "")
+        if not subaccount_code:
+            raise BusinessRuleViolationError(
+                "Payout bank account is not configured yet.",
+                rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
+            )
+    else:
+        secret_key = repo.get_tenant_paystack_secret(tenant_id)
+        if not secret_key:
+            raise BusinessRuleViolationError(
+                "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
+                rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
+            )
+        if paystack.get_odum_settlement_bank() and not ps_cfg.get("odum_split_code"):
+            raise BusinessRuleViolationError(
+                "Reconnect your Paystack key so ODUM split settlement is configured before issuing DVAs.",
+                rule_id="BYO_PAYSTACK_SPLIT_NOT_CONFIGURED",
+            )
+
+    flat_override: Decimal | None = None
+    if mode == "byo_paystack" and ps_cfg.get("odum_flat_fee_ngn"):
+        flat_override = Decimal(str(ps_cfg["odum_flat_fee_ngn"]))
+
+    fee_ngn = paystack.calculate_verification_fee_ngn(
+        subtotal_ngn,
+        mode=mode,
+        flat_fee_override=flat_override,
+    )
+    total_ngn = (subtotal_ngn + fee_ngn).quantize(Decimal("0.01"))
+
+    dva = repo.get_active_customer_dva(tenant_id, customer_id, mode)
+    if not dva:
+        tenant_company_name = repo.get_tenant_company_name(tenant_id) if mode == "odum_managed" else None
+        ps_email, first_name, last_name = _build_dva_customer_identity(
+            mode,
+            tenant_id,
+            customer,
+            tenant_company_name,
+        )
+        ps_cust = paystack.create_customer(
+            secret_key,
+            email=ps_email,
+            first_name=first_name,
+            last_name=last_name,
+            phone=str(customer.get("phone") or ""),
+        )
+        cust_code = str(ps_cust["customer_code"])
+        dva_resp = paystack.create_dedicated_account(
+            secret_key,
+            customer_code=cust_code,
+            preferred_bank="wema-bank",
+            split_code=str(ps_cfg.get("odum_split_code") or "") if mode == "byo_paystack" else None,
+        )
+        raw_bank = dva_resp.get("bank")
+        bank_info: dict[str, Any] = raw_bank if isinstance(raw_bank, dict) else {}
+        dva = repo.upsert_customer_dva(
+            tenant_id,
+            {
+                "customer_id": customer_id,
+                "provider_mode": mode,
+                "paystack_customer_code": cust_code,
+                "account_number": str(dva_resp["account_number"]),
+                "account_name": str(dva_resp.get("account_name") or f"{first_name} {last_name}"),
+                "bank_name": str(bank_info.get("name") or "Wema Bank"),
+                "bank_slug": str(bank_info.get("slug") or "wema-bank"),
+                "paystack_dva_id": dva_resp.get("id"),
+                "active_split_code": ps_cfg.get("odum_split_code") if mode == "byo_paystack" else None,
+            },
+        )
+
+    active_split_code = dva.get("active_split_code")
+    if mode == "odum_managed":
+        # Option S1: reuse active split when the exact same quote is already attached;
+        # otherwise create a fresh dynamic per-invoice / bundled flat split.
+        existing_bids = [str(b) for b in (dva.get("pending_billing_ids") or [])]
+        existing_sub = (
+            Decimal(str(dva["pending_invoice_subtotal_ngn"])) if dva.get("pending_invoice_subtotal_ngn") is not None else None
+        )
+        existing_fee = (
+            Decimal(str(dva["pending_verification_fee_ngn"])) if dva.get("pending_verification_fee_ngn") is not None else None
+        )
+        quote_unchanged = (
+            bool(active_split_code) and existing_bids == billing_ids and existing_sub == subtotal_ngn and existing_fee == fee_ngn
+        )
+        if not quote_unchanged:
+            split = paystack.create_flat_split(
+                secret_key,
+                name=f"ShipX {billing_ids[0][:8]}",
+                subaccount_code=str(ps_cfg["subaccount_code"]),
+                share_kobo=int(subtotal_ngn * 100),
+                bearer_type="account",
+            )
+            active_split_code = str(split["split_code"])
+            paystack.attach_dva_split(
+                secret_key,
+                account_number=str(dva["account_number"]),
+                split_code=active_split_code,
+            )
+    elif mode == "byo_paystack" and ps_cfg.get("odum_split_code"):
+        active_split_code = str(ps_cfg["odum_split_code"])
+        if dva.get("active_split_code") != active_split_code:
+            paystack.attach_dva_split(
+                secret_key,
+                account_number=str(dva["account_number"]),
+                split_code=active_split_code,
+            )
+
+    repo.update_customer_dva_quote(
+        tenant_id,
+        str(dva["id"]),
+        active_split_code=active_split_code,
+        pending_billing_ids=billing_ids,
+        subtotal_ngn=subtotal_ngn,
+        fee_ngn=fee_ngn,
+        total_ngn=total_ngn,
+    )
+
+    return {
+        "provider_mode": mode,
+        "account_number": dva["account_number"],
+        "account_name": dva["account_name"],
+        "bank_name": dva["bank_name"],
+        "billing_ids": billing_ids,
+        "invoice_subtotal_ngn": str(subtotal_ngn),
+        "verification_fee_ngn": str(fee_ngn),
+        "total_to_transfer_ngn": str(total_ngn),
+    }
+
+
+def process_dva_webhook_payment(
+    dva_row: dict[str, Any],
+    extracted: dict[str, Any],
+    *,
+    tenant_paystack_cfg: dict[str, Any] | None,
+    request_id: str = "",
+) -> dict[str, Any] | None:
+    """Reconcile an inbound Paystack DVA transfer with Mandatory Webhook Split Guard (Option E1)."""
+    from . import paystack
+    from . import webhook as wh
+
+    tenant_id = str(dva_row["tenant_id"])
+    mode = str(dva_row["provider_mode"])
+    amount_ngn = Decimal(str(extracted["amount_ngn"]))
+    gateway_tx_id = str(extracted.get("gateway_transaction_id") or "")
+    payment_reference = str(extracted.get("payment_reference") or gateway_tx_id)
+
+    expected_fee = Decimal(str(dva_row.get("pending_verification_fee_ngn") or "0.00"))
+    pending_total = Decimal(str(dva_row.get("pending_total_ngn") or "0.00"))
+    raw_bids = dva_row.get("pending_billing_ids") or []
+    billing_ids = [str(b) for b in raw_bids] if isinstance(raw_bids, list) else []
+    primary_billing_id = billing_ids[0] if billing_ids else None
+
+    # Determine full vs. partial payment before recording platform_fee_ledger so
+    # partial transfers never overstate collected platform fees.
+    is_full_quoted_transfer = expected_fee > 0 and pending_total > 0 and amount_ngn >= (pending_total - Decimal("1.00"))
+    if is_full_quoted_transfer:
+        remaining_credit = max(Decimal("0.00"), amount_ngn - expected_fee)
+    else:
+        remaining_credit = amount_ngn
+
+    suppress_auto_release = False
+    ledger_status = "collected"
+    collected_fee = expected_fee if is_full_quoted_transfer else Decimal("0.00")
+    ledger_notes: str | None = (
+        None if is_full_quoted_transfer else "Partial or unquoted DVA transfer; fee not stripped from invoice credit"
+    )
+    odum_sub = str((tenant_paystack_cfg or {}).get("odum_subaccount_code") or "")
+
+    if mode == "byo_paystack" and expected_fee > 0 and (odum_sub or paystack.get_odum_settlement_bank()):
+        is_valid, actual_fee = wh.verify_enterprise_split_settlement(
+            extracted.get("split_data"),
+            expected_subaccount_code=odum_sub,
+            expected_fee_ngn=expected_fee,
+        )
+        collected_fee = actual_fee
+        if not is_valid:
+            ledger_status = "split_tampered"
+            ledger_notes = "Enterprise BYO-Paystack split mismatch"
+            suppress_auto_release = True
+            logger.error(
+                "BYO-Paystack split tampered for tenant=%s gateway_tx=%s expected=%s actual=%s",
+                tenant_id,
+                gateway_tx_id,
+                expected_fee,
+                actual_fee,
+            )
+            try:
+                notify_staff(
+                    tenant_id=tenant_id,
+                    event_type="byo_paystack_split_tampered",
+                    entity_type="billing",
+                    entity_id=primary_billing_id or tenant_id,
+                    title="Paystack split verification failed",
+                    body=(
+                        f"DVA payment {gateway_tx_id} arrived without the expected ODUM platform split. "
+                        "Automatic QR release is paused; please contact ShipX support."
+                    ),
+                    target_role="tenant_admin",
+                )
+            except Exception:
+                logger.exception("Failed to notify tenant_admin of split tampering")
+            try:
+                from shared.platform_audit import PlatformAuditAction
+
+                repo.insert_platform_audit_alert(
+                    action=PlatformAuditAction.BYO_PAYSTACK_SPLIT_TAMPERED,
+                    target_tenant_id=tenant_id,
+                    details={
+                        "gateway_transaction_id": gateway_tx_id,
+                        "billing_ids": billing_ids,
+                        "expected_fee_ngn": str(expected_fee),
+                        "collected_fee_ngn": str(actual_fee),
+                        "expected_subaccount_code": odum_sub or None,
+                    },
+                )
+            except Exception:
+                logger.exception("Failed to write platform_audit_log for split tampering")
+
+    repo.record_platform_fee_ledger(
+        {
+            "tenant_id": tenant_id,
+            "billing_id": primary_billing_id,
+            "gateway_transaction_id": gateway_tx_id,
+            "provider_mode": mode,
+            "invoice_amount_ngn": amount_ngn,
+            "expected_fee_ngn": expected_fee,
+            "collected_fee_ngn": collected_fee,
+            "paystack_subaccount_code": odum_sub or str((tenant_paystack_cfg or {}).get("subaccount_code") or "") or None,
+            "status": ledger_status,
+            "notes": ledger_notes,
+        }
+    )
+
+    if not billing_ids:
+        logger.warning("DVA payment %s for tenant=%s has no pending_billing_ids", gateway_tx_id, tenant_id)
+        return None
+
+    last_result: dict[str, Any] | None = None
+    for idx, b_id in enumerate(billing_ids):
+        if remaining_credit <= 0:
+            break
+        billing = repo.get_billing_by_id(tenant_id, b_id)
+        if not billing:
+            continue
+        bal = Decimal(str(billing["balance_ngn"]))
+        if bal <= 0:
+            continue
+        apply_amt = min(remaining_credit, bal) if idx < len(billing_ids) - 1 else remaining_credit
+        sub_tx_id = gateway_tx_id if idx == 0 else f"{gateway_tx_id}:{idx}"
+        res = process_webhook_payment(
+            tenant_id=tenant_id,
+            billing_id=b_id,
+            amount_ngn=apply_amt,
+            payment_method="paystack",
+            payment_reference=payment_reference,
+            gateway_transaction_id=sub_tx_id,
+            request_id=request_id,
+            suppress_auto_release=suppress_auto_release,
+        )
+        if res is not None:
+            last_result = res
+        remaining_credit -= apply_amt
+
+    if last_result is not None and dva_row.get("id"):
+        try:
+            repo.clear_customer_dva_quote(tenant_id, str(dva_row["id"]))
+        except Exception:
+            logger.exception("Failed to clear pending quote on DVA %s", dva_row.get("id"))
+
+    return last_result
 
 
 # ---------------------------------------------------------------------------

@@ -617,10 +617,23 @@ export interface BrandingConfig {
  */
 export interface PaystackConfig {
   enabled: boolean
-  last4: string | null
-  environment: 'test' | 'live' | null
-  configured_by: string | null
-  configured_at: string | null
+  mode?: 'odum_managed' | 'byo_paystack'
+  last4?: string | null
+  environment?: 'test' | 'live' | null
+  subaccount_code?: string | null
+  bank_code?: string | null
+  bank_name?: string | null
+  account_name?: string | null
+  account_number_last4?: string | null
+  odum_subaccount_code?: string | null
+  odum_flat_fee_ngn?: string | null
+  configured_by?: string | null
+  configured_at?: string | null
+}
+
+export interface NigerianBank {
+  name: string
+  code: string
 }
 
 /**
@@ -788,6 +801,14 @@ export const configApi = {
 
   testWebhook: () =>
     apiRequest<WebhookTestResult>({ method: 'POST', path: '/v1/tenant/config/webhook/test', body: {} }),
+
+  /** List Nigerian banks for 1-step ODUM-Managed payout onboarding (Option S1). */
+  listNigerianBanks: () =>
+    apiRequest<NigerianBank[]>({ method: 'GET', path: '/v1/tenant/config/banks' }),
+
+  /** Connect a Nigerian payout bank account for ODUM-Managed Paystack DVAs (Option S1). */
+  savePayoutAccount: (body: { bank_code: string; bank_name: string; account_number: string }) =>
+    apiRequest<PaystackConfig>({ method: 'PUT', path: '/v1/tenant/config/payout-account', body }),
 
   /** Connect (or replace) this tenant's own Paystack secret key. Always a
    * full replace — there's nothing to partially merge, unlike webhook_config. */
