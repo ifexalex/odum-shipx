@@ -975,6 +975,12 @@ environments (including a near-miss like `productionish`) still suppress.
 **Before go-live:** confirm a real notification actually sends from production —
 the failure mode here is silence, not an error.
 
+### 2026-12-01 — `cross-spawn` advisory blocks CI
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 1 | **`cross-spawn` ≤ 7.0.6** (GHSA-ghv9-86vm-4v8m: command injection on Windows when spawning batch files), pulled in only by `eslint` (a dev dependency). Published after PR #216 passed; `npm audit --audit-level=high` in `frontend-ci.yml` then failed every PR into main. Not reachable in production: the frontend bundle does not include it, and it runs only on developer and CI machines (Linux CI, macOS developers). `npm audit` also reported 5 moderate `minimatch` advisories through `@typescript-eslint`. | CRITICAL (tool rating; dev-only, low exposure) | **Fixed** the same day, lockfile only (`npm audit fix --package-lock-only`, dedicated PR): `cross-spawn` 7.0.6 → 7.1.2, `@typescript-eslint/*` 8.72.1 / 8.73.0 → 8.74.0, `minimatch` → 11.0.10. `npm audit` reports 0; `tsc -b` and `eslint src` pass (the 19 existing warnings, no errors). |
+
 ## Severity SLA
 
 | Severity | Patch Within |
