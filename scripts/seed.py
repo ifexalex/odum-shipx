@@ -7,7 +7,7 @@ login testing (LOCAL_TESTING.md §14.2, via scripts/bootstrap_local.sh) can
 sign in as any specific tenant, staff, or customer account. Acme additionally
 gets one multi-role staff member (nigeria_office_staff + warehouse_attendant,
 migration 039) to exercise the role-switch toggle and Cognito group-sync fix:
-  - Tenant A: "Acme Shipping Ltd"   (starter tier,  @acmeshipping.com,  2 containers)
+  - Tenant A: "Acme Shipping Ltd"   (enterprise tier, @acmeshipping.com, 2 containers)
   - Tenant B: "Global Cargo Co"     (business tier, @globalcargo.com,   1 container)
   - Tenant C: "Demo Shipping Ltd"   (business tier, @demoshipping.com,  1 container)
 
@@ -472,7 +472,7 @@ DEMO_CUST5_ID = "20000000-0000-0000-0000-000000000025"
 
 
 def seed_tenant_a(cur) -> dict:
-    """Acme Shipping Ltd — starter tier, 2 containers, varied billing states."""
+    """Acme Shipping Ltd — enterprise tier, 2 containers, varied billing states."""
     today = date.today()
     print("\n--- Tenant A: Acme Shipping Ltd ---")
 

@@ -47,6 +47,13 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     for tenant in tenants:
         tenant_id = str(tenant["id"])
         bind_log_context(tenant_id=tenant_id)
+        tier = tenant.get("subscription_tier")
+        if tier:
+            from shared.tier_limits import has_tier_feature
+
+            if not has_tier_feature(str(tier), "automated_storage_fees"):
+                skipped += 1
+                continue
         try:
             fees_accrued = _process_tenant(tenant_id)
             processed += 1
@@ -244,7 +251,7 @@ def _accrue_for_note(
 def _get_active_tenants() -> list[dict[str, Any]]:
     return execute_with_tenant(
         PLATFORM_TENANT_ID,
-        "SELECT id FROM tenant WHERE status = 'active'",
+        "SELECT id, subscription_tier FROM tenant WHERE status = 'active'",
     )
 
 

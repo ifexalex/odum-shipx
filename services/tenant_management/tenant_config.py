@@ -123,7 +123,15 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     config_map = {row["config_key"]: row["config_value"] for row in rows}
     # The logo is shown through a short-lived link, never its storage key (FD-29).
     if "branding_config" in config_map:
-        config_map["branding_config"] = with_logo_url(tenant_id, config_map["branding_config"])
+        branding_val = with_logo_url(tenant_id, config_map["branding_config"])
+        if isinstance(branding_val, dict):
+            from shared.tier_limits import get_tenant_tier, has_tier_feature
+
+            branding_val = {
+                **branding_val,
+                "white_label": has_tier_feature(get_tenant_tier(tenant_id), "white_label"),
+            }
+        config_map["branding_config"] = branding_val
     # Always expose the effective default transit duration (45 days unless overridden).
     config_map["default_transit_days"] = _parse_transit_days(config_map.get("default_transit_days"))
     masked = _mask_paystack_config(_mask_webhook_config(config_map))

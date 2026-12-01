@@ -857,6 +857,9 @@ def _dispatch_announcements(
 
         if p5 == "approve" and method == "PATCH":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(ctx.tenant_id, "bulk_announcements")
             result = service.approve_announcement_request(ctx.tenant_id, request_id_param, ctx.user_id, str(ctx.role))
             return success(result, request_id=request_id)
 

@@ -46,6 +46,7 @@ export function CustomerLayout({ children }: CustomerLayoutProps): JSX.Element |
 
   const links = navConfig.customer.flatMap((group) => group.items)
   const tenantName = branding?.display_name?.trim()
+  const showPoweredBy = Boolean(tenantName) && !branding?.white_label
 
   return (
     <ThemeProvider primaryColor={branding?.primary_color ?? null} style={{ height: '100%' }}>
@@ -76,7 +77,7 @@ export function CustomerLayout({ children }: CustomerLayoutProps): JSX.Element |
                     />
                   ) : undefined
                 }
-                drawerFooter={tenantName ? <PoweredByShipx surface="light" /> : undefined}
+                drawerFooter={showPoweredBy ? <PoweredByShipx surface="light" /> : undefined}
                 onLogout={logout}
                 search={<GlobalSearch audience="customer" placeholder={searchPlaceholderFor('customer') ?? 'Search…'} />}
                 notifications={unreadData?.unread_count ?? 0}
@@ -86,7 +87,7 @@ export function CustomerLayout({ children }: CustomerLayoutProps): JSX.Element |
                 }
               />
             }
-            footer={tenantName ? <PoweredByShipx surface="light" /> : undefined}
+            footer={showPoweredBy ? <PoweredByShipx surface="light" /> : undefined}
           >
             <BreadcrumbContext.Provider value={breadcrumbLabels}>
               <QuietBoundary>

@@ -28,8 +28,10 @@ import {
   ToggleSwitch,
 } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { formatDateTime, formatNgn, formatNgnCompact } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { SectionHead } from '../../shell/SectionHead'
 
 function formatMetricValue(m: DeeperReportMetric): string {
@@ -64,6 +66,8 @@ export function DeeperReportPanel({
   createdAfter,
   createdBefore,
 }: DeeperReportPanelProps): JSX.Element {
+  const { hasFeature } = useQuota()
+  const canUseReports = hasFeature('deeper_reports')
   const query = useQuery({
     queryKey: configKeys.deeperReport(kind, { createdAfter, createdBefore }),
     queryFn: () =>
@@ -72,7 +76,26 @@ export function DeeperReportPanel({
         created_before: createdBefore || undefined,
       }),
     staleTime: STALE_30S,
+    enabled: canUseReports,
   })
+
+  if (!canUseReports) {
+    return (
+      <FeatureGate
+        feature="deeper_reports"
+        requiredTier="business"
+        title="Executive Analytics & Deeper Reports"
+        description="Unlock period-over-period comparisons for receivables, SLA turnaround, team activity, claims & refunds, and accrued storage fees."
+        benefits={[
+          '5 deeper operational & financial report tabs with period deltas',
+          'Weekly and monthly scheduled email digests for leadership',
+          'Full customer and container breakdowns',
+        ]}
+      >
+        {null}
+      </FeatureGate>
+    )
+  }
 
   if (query.isPending) {
     return <PageSkeleton kind="list" label="Loading report" />

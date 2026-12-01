@@ -26,7 +26,7 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatDate, formatNgn, formatUsd } from '../../lib/format'
+import { formatCount, formatDate, formatNgn, formatUsd } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
@@ -85,7 +85,7 @@ export function TenantPlan(): JSX.Element {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader
         title="Plan & billing"
-        meta={`${plan.plan_name} plan · ${formatUsd(plan.monthly_price_usd)}/mo · Renews ${formatDate(plan.renewal_date)}`}
+        meta={`${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${formatUsd(plan.monthly_price_usd)}) · Renews ${formatDate(plan.renewal_date)}`}
       />
 
       {plan.pending_upgrade_request && (
@@ -120,6 +120,22 @@ export function TenantPlan(): JSX.Element {
           icon="container"
           sublabel={`Period ${plan.period}`}
         />
+        {plan.limits.warehouses && (
+          <StatCard
+            label="Warehouses"
+            value={`${plan.limits.warehouses.used} / ${formatLimit(plan.limits.warehouses.max)}`}
+            icon="building"
+            sublabel="Active branch locations"
+          />
+        )}
+        {plan.limits.messages_per_month && (
+          <StatCard
+            label="Messages this month"
+            value={`${formatCount(plan.limits.messages_per_month.used)} / ${formatLimit(plan.limits.messages_per_month.max)}`}
+            icon="bell"
+            sublabel="WhatsApp & SMS alerts"
+          />
+        )}
         <StatCard
           label="Next renewal"
           value={formatDate(plan.renewal_date)}
@@ -176,6 +192,15 @@ export function TenantPlan(): JSX.Element {
                   <span>{formatLimit(p.limits.storage_gb)} GB document storage</span>
                   {p.limits.messages_per_month !== undefined && (
                     <span>{formatLimit(p.limits.messages_per_month)} WA/SMS messages / month</span>
+                  )}
+                  {p.features?.automated_storage_fees && (
+                    <span>Automated storage fees, ageing &amp; approvals inbox</span>
+                  )}
+                  {p.features?.deeper_reports && (
+                    <span>Deeper reports, custom branding &amp; PDF statements</span>
+                  )}
+                  {p.features?.byo_paystack && (
+                    <span>BYO-Paystack, white-label, enforced MFA &amp; webhooks</span>
                   )}
                 </div>
                 {canUpgrade && (

@@ -602,6 +602,8 @@ export interface BrandingConfig {
   china_warehouse_phone?: string
   /** Multiline boilerplate at the bottom of generated documents. */
   document_footer?: string
+  /** Server-derived entitlement: true on Enterprise plans to hide Powered by ShipX. */
+  white_label?: boolean
 }
 
 /**

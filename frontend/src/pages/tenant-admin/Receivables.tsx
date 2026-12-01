@@ -24,8 +24,10 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { formatDate, formatNgn, formatNgnCompact } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
@@ -34,6 +36,8 @@ type DebtorFilter = 'all' | 'on_credit' | 'past_due_credit' | 'over_limit'
 
 export function Receivables(): JSX.Element {
   const navigate = useNavigate()
+  const { hasFeature } = useQuota()
+  const canUseReceivables = hasFeature('receivables_ageing')
   const [filter, setFilter] = useState<DebtorFilter>('all')
   const [search, setSearch] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -42,6 +46,7 @@ export function Receivables(): JSX.Element {
     queryKey: billingKeys.receivables(),
     queryFn: () => billingApi.receivables(),
     staleTime: STALE_30S,
+    enabled: canUseReceivables,
   })
 
   const filteredDebtors = useMemo(() => {
@@ -71,6 +76,30 @@ export function Receivables(): JSX.Element {
   }
 
   const buckets = data?.buckets ?? []
+
+  if (!canUseReceivables) {
+    return (
+      <div>
+        <PageHeader
+          title="Receivables"
+          meta="Ageing buckets and customers with open balances or goods released on credit."
+        />
+        <FeatureGate
+          feature="receivables_ageing"
+          requiredTier="business"
+          title="Receivables Ageing & Debtor Control"
+          description="Track 0–30, 31–60, 61–90, and 90+ day overdue balances, spot customers exceeding their credit limit, and export debtor reports to Excel or CSV."
+          benefits={[
+            'Live ageing buckets reconciled to open invoices',
+            'Per-customer credit exposure and past-due credit filters',
+            'One-click Excel and CSV ageing exports',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
+  }
 
   return (
     <ListPage

@@ -427,7 +427,7 @@ function PlanEditor({
         ...(description.trim() !== '' ? { description: description.trim() } : {}),
       }
       const result = await platformSettingsApi.updatePlan(tier, payload)
-      toast.success('Plan limits saved')
+      toast.success(pricing ? 'Plan updated' : 'Plan limits saved')
       onSaved(result)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update plan.')
@@ -512,7 +512,7 @@ function PlanEditor({
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--space-3)' }}>
         <Button variant="primary" size="sm" icon="check" loading={saving} onClick={() => void handleSave()}>
-          Save {tier} limits
+          {pricing ? `Save ${tier} plan` : `Save ${tier} limits`}
         </Button>
       </div>
     </Card>
