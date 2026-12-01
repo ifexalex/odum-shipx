@@ -119,16 +119,32 @@ class TestTC20PlanAndUpgradeRequest:
         with (
             patch.object(plan_and_export, "get_tenant", return_value=tenant),
             patch.object(plan_and_export.platform_service, "get_tenant_quota", return_value=quota),
-            patch.object(plan_and_export.repo, "get_platform_settings", return_value={}),
             patch.object(plan_and_export.repo, "get_all_configs", return_value=[]),
-            patch.object(plan_and_export, "get_all_plan_limits", return_value=plan_and_export.TIER_LIMITS),
+            patch("services.tenant_management.plan_catalog.list_catalog", return_value=_catalog()),
+            patch("services.tenant_management.subscriptions.get_subscription", return_value=None),
+            patch("services.tenant_management.subscriptions.list_invoices", return_value=[_invoice()]),
         ):
             summary = plan_and_export.get_tenant_plan(TENANT_ID)
 
+        # Since platform audit Phase 4a: prices from the plan catalogue, invoices from the platform's records.
         assert summary["subscription_tier"] == "starter"
-        assert summary["monthly_price_usd"] == 52
-        assert summary["monthly_price_ngn"] == 75000
+        assert summary["monthly_price_usd"] == 99.0
+        assert summary["monthly_price_ngn"] is None
         assert len(summary["available_plans"]) == 3
+        assert summary["invoices"] == [
+            {
+                "id": "SX-2026-00001",
+                "period": "01 Nov 2026 to 30 Nov 2026",
+                "amount_minor": 9900,
+                "currency": "USD",
+                "amount_usd": 99.0,
+                "amount_ngn": None,
+                "status": "overdue",
+                "issued_at": "2026-11-01",
+                "due_at": "2026-11-15",
+                "paid_at": None,
+            }
+        ]
 
         with (
             patch.object(plan_and_export, "get_tenant", return_value=tenant),
@@ -276,3 +292,45 @@ class TestPhase4HandlerRoutes:
         assert r_eg["statusCode"] == 200
         assert r_ep["statusCode"] == 202
         assert r_el["statusCode"] == 200
+
+
+def _catalog() -> dict:
+    """The plan catalogue as plan_catalog.list_catalog returns it: each tier's active version 1."""
+    prices = {"starter": 9900, "business": 29900, "enterprise": 79900}
+    return {
+        "tiers": [
+            {
+                "tier": tier,
+                "active": {
+                    "tier": tier,
+                    "version": 1,
+                    "name": tier.title(),
+                    "description": "",
+                    "price_minor": price,
+                    "currency": "USD",
+                    "billing_cycle": "monthly",
+                    "limits": {},
+                    "features": [],
+                },
+                "versions": [],
+            }
+            for tier, price in prices.items()
+        ]
+    }
+
+
+def _invoice() -> dict:
+    from datetime import date
+
+    return {
+        "number": "SX-2026-00001",
+        "period_start": date(2026, 11, 1),
+        "period_end": date(2026, 11, 30),
+        "amount_minor": 9900,
+        "currency": "USD",
+        "status": "issued",
+        "state": "overdue",
+        "issued_at": date(2026, 11, 1),
+        "due_at": date(2026, 11, 15),
+        "paid_at": None,
+    }

@@ -32,6 +32,7 @@ export type ApprovalAction =
   | 'plan_price_change'
   | 'data_cleanup_rerun'
   | 'admin_transfer'
+  | 'maintenance_window'
 
 export type ApprovalStatus =
   | 'pending'

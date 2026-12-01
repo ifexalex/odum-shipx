@@ -31,6 +31,8 @@ import { formatCount, formatDate, formatDateTime } from '../../lib/format'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { toast } from '../../design/toast'
 import { DetailPage } from '../../shell/DetailPage'
+import { ImpersonateModal } from './tenant360/ImpersonateModal'
+import { SubscriptionTab } from './tenant360/SubscriptionTab'
 
 interface ActionModalProps {
   action: 'activate' | 'offboard'
@@ -623,6 +625,7 @@ export function PlatformTenantDetail(): JSX.Element {
   const [cancellingSuspension, setCancellingSuspension] = useState(false)
   const [tab, setTab] = useState('overview')
   const [impersonating, setImpersonating] = useState(false)
+  const [askingReason, setAskingReason] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
   // What the caller's platform role allows (Phase 1); the API enforces the same, this only hides what would be refused.
   const canLifecycle = useCanPlatform('tenant_lifecycle')
@@ -642,16 +645,17 @@ export function PlatformTenantDetail(): JSX.Element {
     void qc.invalidateQueries({ queryKey: platformTenantKeys.suspensions(id ?? '') })
   }
 
-  async function handleImpersonate(): Promise<void> {
+  async function handleImpersonate(reason: string, ticketRef: string | undefined): Promise<void> {
     if (!tenant) return
     setImpersonating(true)
     try {
-      const result = await platformApi.impersonate(tenant.id)
+      const result = await platformApi.impersonate(tenant.id, { reason, ticket_ref: ticketRef })
       startImpersonation(result.token, tenant.company_name)
       navigate('/dashboard')
     } catch (err) {
       setPageError(err instanceof ApiError ? err.message : 'Could not start impersonation.')
       setImpersonating(false)
+      setAskingReason(false)
     }
   }
 
@@ -733,7 +737,7 @@ export function PlatformTenantDetail(): JSX.Element {
           }
           actions={
             tenant.status === 'active' && canSupport && (
-              <Button variant="secondary" icon="eye" loading={impersonating} onClick={() => void handleImpersonate()}>
+              <Button variant="secondary" icon="eye" loading={impersonating} onClick={() => setAskingReason(true)}>
                 Impersonate
               </Button>
             )
@@ -794,6 +798,7 @@ export function PlatformTenantDetail(): JSX.Element {
           { key: 'overview', label: 'Overview' },
           { key: 'usage', label: 'Usage & limits' },
           { key: 'users', label: 'Users & access' },
+          { key: 'subscription', label: 'Subscription' },
           { key: 'config', label: 'Configuration' },
           { key: 'support', label: 'Support' },
           { key: 'audit', label: 'Audit log' },
@@ -804,6 +809,7 @@ export function PlatformTenantDetail(): JSX.Element {
 
       {tab === 'users' && <UsersTab tenant={tenant} />}
       {tab === 'usage' && <UsageTab tenantId={tenant.id} />}
+      {tab === 'subscription' && <SubscriptionTab tenant={tenant} />}
       {tab === 'config' && <ConfigTab tenantId={tenant.id} />}
       {tab === 'support' && <SupportTab tenantId={tenant.id} />}
       {tab === 'audit' && <AuditTab tenantId={tenant.id} />}
@@ -874,6 +880,14 @@ export function PlatformTenantDetail(): JSX.Element {
             applyUpdate(updated)
             setActiveModal(null)
           }}
+        />
+      )}
+      {askingReason && (
+        <ImpersonateModal
+          tenantName={tenant.company_name}
+          busy={impersonating}
+          onStart={(reason, ticketRef) => void handleImpersonate(reason, ticketRef)}
+          onClose={() => setAskingReason(false)}
         />
       )}
     </DetailPage>

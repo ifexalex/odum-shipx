@@ -16,28 +16,18 @@ is marked failed and alerting fires, exactly as a failed Lambda would.
 import argparse
 import importlib
 import logging
+import os
 import sys
 
+from shared.job_catalog import JOB_NAMES
 from shared.logging_config import bind_log_context, clear_log_context, setup_logging
 
 setup_logging()
 logger = logging.getLogger("shipx_scheduled")
 
-# job name → module exposing lambda_handler(event, context). Mirrors the
-# EventBridge rules in infrastructure/aws/modules/eventbridge.
-JOBS: tuple[str, ...] = (
-    "data_cleanup",
-    "dispute_escalation",
-    "offboarding_export",
-    "platform_approvals",
-    "release_expiry",
-    "scheduled_reports",
-    "sla_check",
-    "storage_fee",
-    "storage_reminders",
-    "usage_aggregation",
-    "webhook_retry",
-)
+# Job names are the ``services.scheduled`` modules exposing lambda_handler(event, context). The list lives in
+# shared/job_catalog.py, which a unit test checks against the EventBridge rules and the Azure job schedules.
+JOBS: tuple[str, ...] = JOB_NAMES
 
 
 def run_job(job: str) -> int:
@@ -51,8 +41,14 @@ def run_job(job: str) -> int:
     clear_log_context()
     bind_log_context(request_id=f"cron:{job}")
     logger.info("Scheduled job starting: %s", job)
+    event: dict[str, str] = {"source": "cron", "job": job}
+    # A console re-run (platform audit Phase 3a) starts this job with its queued job_run id in the environment, so the
+    # run claims that row and is recorded as manual (shared/providers/azure/container_jobs.py sets these).
+    run_id = os.environ.get("JOB_RUN_ID", "").strip()
+    if run_id:
+        event.update({"trigger": "manual", "run_id": run_id})
     try:
-        handler({"source": "cron", "job": job}, {})
+        handler(event, {})
     except Exception:
         logger.exception("Scheduled job failed: %s", job)
         return 1

@@ -22,7 +22,7 @@ from shared.logging_config import bind_log_context, clear_log_context, setup_log
 from shared.observability import init_tracing, record_failure
 from shared.tenant_context import PLATFORM_TENANT_ID
 
-from . import tenant_metrics
+from . import delivery_metrics, tenant_metrics
 
 setup_logging()
 init_tracing()
@@ -62,6 +62,16 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     metrics = tenant_metrics.refresh_recent()
     # Then each tenant's health score from those metrics (platform audit Phase 2a).
     metrics.update(tenant_metrics.refresh_health())
+    # And the delivery counts the platform's Delivery view reads (platform audit Phase 3a).
+    metrics.update(delivery_metrics.refresh_recent())
+    # Every tenant has a subscription, including ones created outside the API (platform audit Phase 4a).
+    try:
+        from services.tenant_management import subscriptions
+
+        metrics["subscriptions_added"] = subscriptions.ensure_all()
+    except Exception:
+        logger.exception("Adding missing subscriptions failed")
+        errors += 1
     pruned = 0
     try:
         pruned = tenant_metrics.prune_job_runs()
@@ -71,12 +81,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     logger.info(
         "Usage aggregation job done: groups_aggregated=%d errors=%d metric_rows=%d metric_errors=%d health_scored=%d "
-        "job_runs_pruned=%d",
+        "delivery_days=%d delivery_errors=%d job_runs_pruned=%d",
         aggregated,
         errors,
         metrics["metric_rows"],
         metrics["metric_errors"],
         metrics["health_scored"],
+        metrics["delivery_days"],
+        metrics["delivery_errors"],
         pruned,
     )
     return {"groups_aggregated": aggregated, "errors": errors, **metrics, "job_runs_pruned": pruned}

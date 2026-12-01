@@ -233,4 +233,17 @@ All `extra="forbid"`.
 - `UpdateTenantContactRequest` (Phase 2b) — the same fields, all optional; only the fields sent change (`model_fields_set`), at least one; `""` clears `email` / `phone`.
 - `TenantAdminRecoveryRequest` (Phase 2c) — `extra="forbid"`; `reason` (1–500, stripped, not blank). Body of the resend-invite, reset-password and sign-out platform routes.
 - `TransferTenantAdminRequest` (Phase 2c) — `extra="forbid"`; `to_user_id: UUID`, `from_user_id: UUID | None`, `deactivate_previous` (default false; needs `from_user_id`), `reason` (1–2000), `confirm` (≤ 200, the slug from a sole admin); the two ids must differ.
+- `JobRerunRequest` (Phase 3a) — `extra="forbid"`; `reason` (1–500, stripped, not blank), `confirm` (≤ 200, the job name from a sole admin). Body of `POST /v1/platform/ops/jobs/{job}/run`.
+- `JobRunsQuery` (Phase 3a) — `limit` (1–100, default 25), `before: datetime | None`. Query of `GET /v1/platform/ops/jobs/{job}/runs`.
+- `DeliveryQuery` (Phase 3a) — `days` (default 7; the service accepts 1, 7, 30 or 90). Query of `GET /v1/platform/ops/notifications`.
+- `GatewayTestRequest` (Phase 3a) — `extra="forbid"`; `destination` (3–254). Body of `POST /v1/platform/settings/{kind}-gateway/test`; the service checks it is a phone number or an email address.
+- `notification_unit_costs` (Phase 3a) is a general setting validated in `platform._validate_unit_costs`: `{sms, whatsapp, email}`, each a number 0–10 (USD) or null.
+- `ScheduleMaintenanceWindowRequest` (Phase 3b) — `extra="forbid"`; `starts_at`, `ends_at` (`AwareDatetime`: a timezone is required), `mode` (`full|read_only`, default `read_only`), `message` (1–500, not blank), `notice_hours` (0–168, default 24), `confirm` (≤ 200). The service checks order, the past and the 72-hour limit.
+- `CreatePlatformAnnouncementRequest` (Phase 3b) — `extra="forbid"`; `title` (1–120), `body` (1–2000), `severity` (`info|warning|critical`), `audience` (`all|plans|tenants`), `plans: list[SubscriptionTier]` (≤ 3), `tenant_ids: list[UUID]` (≤ 500), `send_email`, `starts_at` / `expires_at` (aware). The audience must name its plans or tenants.
+- `StartImpersonationRequest` (Phase 3c) — `extra="forbid"`; `reason` (1–500, stripped, not blank), `ticket_ref` (≤ 100; blank becomes None). Body of `POST /v1/platform/tenants/{id}/impersonate`, now required.
+- `ImpersonationListQuery` (Phase 3c) — `active` (default true), `limit` (1–200, default 100).
+- `PlatformLookupQuery` (Phase 3c) — `q` (3–254).
+- `PlanLimitsBody` / `PlanVersionRequest` (Phase 4a) — `extra="forbid"`; optional `name` (1–80), `description` (≤ 500), `price_minor` (0–100,000,000), `currency` (`^[A-Z]{3}$`), `billing_cycle` (`monthly|annual`), `limits` (`users`, `containers_per_month`, `storage_gb`, each ≥ 0), `features` (≤ 30, each ≤ 120, blanks dropped), `confirm` (≤ 200). `changes()` returns only what was sent.
+- `RecordSubscriptionInvoiceRequest` (Phase 4a) — `extra="forbid"`; `period_start`, `period_end`, `amount_minor` (0–10^10), `currency` (`^[A-Z]{3}$`), `issued_at?`, `due_at`, `notes?` (≤ 1000). The service checks the period and due date order.
+- `MarkInvoicePaidRequest` (Phase 4a) — `paid_at?` (default today), `payment_reference?` (≤ 120).
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

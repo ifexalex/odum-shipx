@@ -63,11 +63,12 @@ _PRIMARY_CONTACT_SQL = """
 """
 
 _SESSIONS_SQL = """
-    SELECT s.id, s.started_at, s.expires_at, s.ended_at, s.end_reason, s.read_only, s.target_role,
-           pu.name AS admin_name
+    SELECT s.id, s.started_at, s.expires_at, s.ended_at, s.end_reason, s.read_only, s.target_role, s.reason,
+           s.ticket_ref, pu.name AS admin_name, ender.name AS ended_by_name
     FROM impersonation_session s
     LEFT JOIN platform_user pu
         ON pu.subject = s.platform_admin_id OR s.platform_admin_id = ANY(pu.previous_subjects)
+    LEFT JOIN platform_user ender ON ender.id = s.ended_by
     WHERE s.target_tenant_id = %(tenant_id)s
     ORDER BY s.started_at DESC
     LIMIT %(limit)s
@@ -138,6 +139,10 @@ def list_impersonation_sessions(tenant_id: str, limit: int = 50) -> list[dict[st
             "end_reason": r.get("end_reason"),
             "read_only": bool(r.get("read_only", True)),
             "target_role": r.get("target_role"),
+            # Why it was opened and who closed it (platform audit Phase 3c); NULL for sessions from before.
+            "reason": r.get("reason"),
+            "ticket_ref": r.get("ticket_ref"),
+            "ended_by_name": r.get("ended_by_name"),
             "active": r.get("ended_at") is None and r["expires_at"] > moment,
         }
         for r in rows

@@ -113,7 +113,7 @@ class TestRoutePermissions:
             ("PUT", "/v1/platform/plans/starter", PlatformPermission.PLANS),
             ("PUT", "/v1/platform/settings", PlatformPermission.SETTINGS),
             ("PUT", "/v1/platform/settings/sms-gateway", PlatformPermission.SETTINGS),
-            ("DELETE", "/v1/platform/impersonation/s-1", PlatformPermission.SUPPORT),
+            ("DELETE", "/v1/platform/impersonation/s-1", PlatformPermission.READ),  # any admin may end a session (3c)
             ("PATCH", "/v1/platform/onboarding-requests/r-1", PlatformPermission.SUPPORT),
             ("POST", "/v1/platform/admins", PlatformPermission.ADMINS),
             ("POST", "/v1/platform/approvals/a-1/approve", PlatformPermission.APPROVE),
@@ -636,7 +636,9 @@ class TestRequesting:
         protected = approvals.ProtectedAction(
             action=approvals.ApprovalAction.PLAN_PRICE_CHANGE, target_label="starter", summary="x", confirm_text="x"
         )
-        with pytest.raises(BusinessRuleViolationError):
+        # Every action has an executor since Phase 4a; take one away to prove the guard still holds.
+        executors = {k: v for k, v in approvals._EXECUTORS.items() if k != approvals.ApprovalAction.PLAN_PRICE_CHANGE}
+        with patch.object(approvals, "_EXECUTORS", executors), pytest.raises(BusinessRuleViolationError):
             approvals.request_protected_action(_ctx(), protected, confirm=None)
 
 

@@ -295,6 +295,39 @@ export const platformOverviewKeys = {
   all: ['platform-overview'] as const,
 }
 
+// ─── Platform Operations (Phase 3a) ────────────────────────────────────────────
+export const platformOpsKeys = {
+  all: ['platform-ops'] as const,
+  status: () => [...platformOpsKeys.all, 'status'] as const,
+  providers: () => [...platformOpsKeys.all, 'providers'] as const,
+  jobs: () => [...platformOpsKeys.all, 'jobs'] as const,
+  runs: (job: string) => [...platformOpsKeys.all, 'runs', job] as const,
+  delivery: (days: number) => [...platformOpsKeys.all, 'delivery', days] as const,
+  windows: () => [...platformOpsKeys.all, 'maintenance-windows'] as const,
+  announcements: () => [...platformOpsKeys.all, 'announcements'] as const,
+}
+
+// ─── Plans, subscriptions and revenue (Phase 4a) ───────────────────────────────
+export const platformRevenueKeys = {
+  all: ['platform-revenue'] as const,
+  summary: () => [...platformRevenueKeys.all, 'summary'] as const,
+  catalog: () => [...platformRevenueKeys.all, 'catalog'] as const,
+  subscription: (tenantId: string) => [...platformRevenueKeys.all, 'subscription', tenantId] as const,
+}
+
+// ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
+export const platformSupportKeys = {
+  all: ['platform-support'] as const,
+  sessions: (active: boolean) => [...platformSupportKeys.all, 'sessions', active] as const,
+}
+
+// ─── Maintenance status and platform notices, as tenants see them (Phase 3b) ──
+export const maintenanceKeys = {
+  all: ['maintenance'] as const,
+  status: () => [...maintenanceKeys.all, 'status'] as const,
+  notices: () => [...maintenanceKeys.all, 'notices'] as const,
+}
+
 // ─── Platform security: the caller, the admin directory, approvals (Phase 1) ──
 export const platformMeKeys = {
   all: ['platform-me'] as const,

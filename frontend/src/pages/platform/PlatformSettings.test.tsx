@@ -2,11 +2,12 @@
  * PlatformSettings' three panels read through React Query (audit FE-05). Each used to fetch in an effect and had no
  * tests. These pin what the effects did: fill the form from the server, report a failed read, and show a save at once.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
+import { platformOpsApi } from '../../api/platformOps'
 import { platformSettingsApi } from '../../api/tenantManagement'
 import { withQuery } from '../../test/queryWrapper'
 import { PlatformSettings } from './PlatformSettings'
@@ -20,6 +21,8 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
     },
   }
 })
+
+vi.mock('../../api/platformOps', () => ({ platformOpsApi: { providers: vi.fn() } }))
 
 const PLANS = {
   starter: { users: 5, containers_per_month: 10, storage_gb: 5 },
@@ -35,6 +38,11 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   for (const fn of Object.values(platformSettingsApi)) vi.mocked(fn).mockReset()
+  vi.mocked(platformOpsApi.providers).mockResolvedValue([
+    { channel: 'sms', provider: "Africa's Talking", configured: true, warning: null },
+    { channel: 'whatsapp', provider: 'Meta WhatsApp Cloud API', configured: false, warning: null },
+    { channel: 'email', provider: 'Amazon SES', configured: true, warning: null },
+  ])
 })
 
 describe('PlatformSettings — what the page promises (PA-01, PA-08, PA-09)', () => {
@@ -66,18 +74,36 @@ describe('PlatformSettings — what the page promises (PA-01, PA-08, PA-09)', ()
       expect(platformSettingsApi.update).toHaveBeenCalledWith({
         platform_name: 'ShipX Africa', support_email: 'help@shipx.test', platform_email_from: 'ops@shipx.test',
         max_tenants: 40, default_trial_days: 14, maintenance_mode: false,
+        notification_unit_costs: { sms: null, whatsapp: null, email: null },
       }),
     )
   })
 
-  it('says the gateway check sends nothing', async () => {
+  it('says which providers actually send, and that the stored keys are not used yet', async () => {
     vi.mocked(platformSettingsApi.getGateways).mockResolvedValue({ sms: { api_key: '****', sender_id: 'ShipX' }, whatsapp: {}, email: {} })
-    vi.mocked(platformSettingsApi.testGateway).mockResolvedValue({ success: true, error: null })
     renderAt('/platform/settings/notifications')
-    const [smsCheck] = await screen.findAllByRole('button', { name: 'Check fields' })
-    await userEvent.click(smsCheck!)
-    expect(await screen.findByText(/it sends no message/)).toBeInTheDocument()
-    expect(screen.queryByText(/Configuration valid/)).toBeNull()
+    expect(await screen.findByText(/Africa's Talking for SMS/)).toBeInTheDocument()
+    expect(screen.getByText(/Meta WhatsApp Cloud API for WhatsApp \(not configured\)/)).toBeInTheDocument()
+    expect(screen.getByText(/not\s+used to send yet/)).toBeInTheDocument()
+  })
+
+  it('sends a real test to the typed number and shows what the provider said', async () => {
+    vi.mocked(platformSettingsApi.getGateways).mockResolvedValue({ sms: { api_key: '****', sender_id: 'ShipX' }, whatsapp: {}, email: {} })
+    vi.mocked(platformSettingsApi.testGateway).mockResolvedValue({
+      channel: 'sms', provider: "Africa's Talking", success: false, destination: '+23481****253', message_id: null,
+      error: "Africa's Talking refused the request: HTTP 401 (check the API key and username)", tested_at: '2026-11-29T10:00:00Z',
+    })
+    renderAt('/platform/settings/notifications')
+    const [smsTest] = await screen.findAllByRole('button', { name: 'Send test' })
+    await userEvent.click(smsTest!)
+    const dialog = await screen.findByRole('dialog')
+    const send = within(dialog).getByRole('button', { name: 'Send test' })
+    expect(send).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('Phone number'), '0816 976 0253')
+    await userEvent.click(send)
+    expect(platformSettingsApi.testGateway).toHaveBeenCalledWith('sms', '0816 976 0253')
+    expect(await within(dialog).findByText(/HTTP 401 \(check the API key and username\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Check fields' })).toBeNull()
   })
 })
 
@@ -105,10 +131,25 @@ describe('PlatformSettings — General', () => {
     await userEvent.type(max, '60')
     await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() =>
-      expect(platformSettingsApi.update).toHaveBeenCalledWith({ platform_email_from: 'ops@shipx.test', max_tenants: 60, maintenance_mode: false }),
+      expect(platformSettingsApi.update).toHaveBeenCalledWith({
+        platform_email_from: 'ops@shipx.test', max_tenants: 60, maintenance_mode: false,
+        notification_unit_costs: { sms: null, whatsapp: null, email: null },
+      }),
     )
     expect(await screen.findByText('Platform settings saved')).toBeInTheDocument()
     expect(screen.getByDisplayValue('60')).toBeInTheDocument()
+  })
+
+  it('saves a cost per message, and a blank one as no estimate', async () => {
+    vi.mocked(platformSettingsApi.get).mockResolvedValue({ max_tenants: 40, notification_unit_costs: { sms: 0.025, whatsapp: null, email: null } })
+    vi.mocked(platformSettingsApi.update).mockResolvedValue({ max_tenants: 40 })
+    renderAt('/platform/settings')
+    expect(await screen.findByDisplayValue('0.025')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Per email'), '0.0001')
+    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() =>
+      expect(vi.mocked(platformSettingsApi.update).mock.calls[0]?.[0].notification_unit_costs).toEqual({ sms: 0.025, whatsapp: null, email: 0.0001 }),
+    )
   })
 
   it('keeps the form and reports a failed save', async () => {

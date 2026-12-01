@@ -14,7 +14,9 @@ from shared.providers.base import (
     EmailProvider,
     EventProvider,
     IdentityProvider,
+    JobTrigger,
     KeyProvider,
+    MetricsReader,
     QueueProvider,
     SecretsProvider,
     StorageProvider,
@@ -237,3 +239,36 @@ def get_claims_mapper() -> ClaimsMapper:
 
         _claims_mapper = CognitoClaimsMapper()
     return _claims_mapper
+
+
+def get_metrics_reader() -> MetricsReader | None:
+    """Return the cloud metrics reader, or None when this deployment configured no metrics (local dev, tests).
+
+    Not cached: it is read once per Operations page load, and building it reads only environment variables.
+    """
+    if CLOUD_PROVIDER == "azure":
+        from shared.providers.azure.monitor import AzureMonitorMetricsReader
+
+        return AzureMonitorMetricsReader() if AzureMonitorMetricsReader.configured() else None
+    from shared.providers.aws.cloudwatch import CloudWatchMetricsReader
+
+    return CloudWatchMetricsReader() if CloudWatchMetricsReader.configured() else None
+
+
+def get_job_trigger() -> JobTrigger | None:
+    """Return what starts a console re-run of a scheduled job, or None when nothing can.
+
+    ``JOB_TRIGGER=inline`` (local dev only) runs the job in a thread of this process; otherwise the cloud's own job
+    runner, when Terraform configured one.
+    """
+    if os.environ.get("JOB_TRIGGER", "").strip().lower() == "inline":
+        from shared.providers.inline_jobs import InlineJobTrigger
+
+        return InlineJobTrigger()
+    if CLOUD_PROVIDER == "azure":
+        from shared.providers.azure.container_jobs import ContainerAppJobTrigger
+
+        return ContainerAppJobTrigger() if ContainerAppJobTrigger.configured() else None
+    from shared.providers.aws.lambda_jobs import LambdaJobTrigger
+
+    return LambdaJobTrigger() if LambdaJobTrigger.configured() else None

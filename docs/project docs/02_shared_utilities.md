@@ -313,7 +313,7 @@ def log_audit(
 
 ## shared/tier_limits.py (updated 2026-07-09)
 
-`TIER_LIMITS` static defaults plus **runtime override resolution**: `get_effective_limits(tier, tenant_id=None)` merges static defaults → platform_settings `plan_limits` (per-tier, platform-wide) → platform_settings `quota_override:{tenant_id}` (per-tenant). `get_all_plan_limits()` powers the platform Plans editor. DB reads are lazy imports and **fail open** to the static defaults — quota enforcement is a soft commercial limit, so an infra failure must not block tenant operations (auth checks, by contrast, fail closed). Only `users`, `containers_per_month`, `storage_gb` may be overridden (`LIMIT_DIMENSIONS` allowlist).
+`TIER_LIMITS` static defaults plus **runtime override resolution**: `get_effective_limits(tier, tenant_id=None)` merges ~~static defaults → platform_settings `plan_limits` (per-tier, platform-wide)~~ (since Phase 4a) the tenant's subscribed plan version's limits, else the tier's active version, else the static default → platform_settings `quota_override:{tenant_id}` (per-tenant). `get_all_plan_limits()` returns each tier's active version limits; `effective_limits_for` reads versions, subscriptions and overrides in three queries. DB reads are lazy imports and **fail open** to the static defaults — quota enforcement is a soft commercial limit, so an infra failure must not block tenant operations (auth checks, by contrast, fail closed). Only `users`, `containers_per_month`, `storage_gb` may be overridden (`LIMIT_DIMENSIONS` allowlist).
 
 ## shared/notifications.py — channel selection (updated 2026-09-06)
 
@@ -935,3 +935,35 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/platform_mail.py`**: `send_platform_email(to, subject, text)` for approval and owner notices; honours the non-production allowlist, never raises.
 - **`shared/logging_config.py`**: `current_request_id()` returns the bound request id.
 - **`shared/exceptions.py`**: `PlatformAdminNotEnrolledError` (403 `PLATFORM_ADMIN_NOT_ENROLLED`) and `StepUpRequiredError` (403 `STEP_UP_REQUIRED`).
+
+## `shared/` additions — platform admin audit Phase 3a (2026-11-29)
+
+- **`shared/job_catalog.py`**: `JobSpec(name, label, description, schedule, expected_every_minutes, rerunnable)`, `JOBS`, `JOB_NAMES`, `get_job(name)`. The one list of scheduled jobs: `services/scheduled/run.py` accepts exactly these, the Operations page shows them, and a unit test checks both clouds' schedules against it.
+- **`shared/job_runs.py`**: `tracked_job` now claims a queued row when the event carries `{"trigger": "manual", "run_id": ...}` (a scheduled run never does); `queue_manual_run(job, *, requested_by)` writes the `queued` row (raises on a database error, unlike the rest of the module); `fail_queued_run(run_id, reason)` closes one that could not start.
+- **`shared/providers/base.py`**: two read/act ports for Operations (decision D7). `MetricsReader` (`queues()`, `read(signals, *, minutes) -> {signal: float | None}`) with `MetricSignal` (`api_requests`, `api_5xx`, `api_latency_p95_ms`, `db_connections`, `db_cpu_percent`, `cache_memory_percent`, `cache_evictions`) and the per-queue `queue_depth_signal(q)` / `dead_letter_signal(q)`; `JobTrigger` (`start(job, run_id)`); `parse_metric_queues(raw)` for `METRICS_QUEUES`.
+- **Adapters**: `shared/providers/aws/cloudwatch.py` (`CloudWatchMetricsReader`, one `GetMetricData` call; env `METRICS_API_ID`, `METRICS_DB_CLUSTER_ID`, `METRICS_CACHE_CLUSTER_ID`, `METRICS_QUEUES`), `shared/providers/azure/monitor.py` (`AzureMonitorMetricsReader`, the Azure Monitor REST API with the managed identity, no new dependency; env `METRICS_AZURE_*_RESOURCE_ID`, `METRICS_QUEUES`), `shared/providers/aws/lambda_jobs.py` (`LambdaJobTrigger`, async invoke; env `SCHEDULED_JOB_FUNCTIONS`), `shared/providers/azure/container_jobs.py` (`ContainerAppJobTrigger`, Container App Job `start` with `JOB_RUN_ID`; env `SCHEDULED_JOB_RESOURCE_IDS`), `shared/providers/inline_jobs.py` (`InlineJobTrigger`, a thread, local dev only).
+- **`shared/providers/__init__.py`**: `get_metrics_reader()` and `get_job_trigger()`, each `None` when this deployment configures none (`JOB_TRIGGER=inline` selects the thread).
+- **`shared/redaction.py`**: `redact_contacts(text, limit=160)`: emails and phone-number-shaped digit runs replaced, one line, capped. For provider errors shown to platform staff.
+- **`shared/distributed_cache.DistributedCache.ping()`**: Redis round trip in ms, or None (respects the circuit breaker).
+- **`shared/rate_limit.GATEWAY_TEST`**: 10 real gateway tests per platform admin per hour.
+- **`shared/platform_audit.PlatformAuditAction`** gains `GATEWAY_TESTED` and `JOB_RUN_STARTED`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `notification_delivery_daily`.
+
+## `shared/` additions — platform admin audit Phase 3b (2026-11-29)
+
+- **`shared/maintenance.py`**: `check_request(method)` (raises `MaintenanceModeError` for the switch or a `full` window, `MaintenanceReadOnlyError` for a write during a `read_only` one), `current_state()` (cached up to 5 s and never past the next window boundary; None when the lookup fails, which lets requests through), `public_status()` (`{current, upcoming}` without ids), `evict()`. `shared/auth._check_maintenance_mode(method)` and `evict_maintenance_cache()` now delegate here.
+- **`shared/exceptions.py`**: `MaintenanceModeError(message=None, ends_at=None)` and the new `MaintenanceReadOnlyError` (503 `MAINTENANCE_READ_ONLY`), each with a `maintenance` dict that `shared/responses.error_response` adds to the problem body.
+- **`shared/rate_limit.STATUS_IP`**: 120 public maintenance-status reads per address per minute.
+- **`shared/http_routing.py`**: `/v1/status` → `tenant_management`; `GET /v1/status/maintenance` is public.
+- **`shared/platform_audit.PlatformAuditAction`** gains `MAINTENANCE_WINDOW_SCHEDULED|CANCELLED|ENDED`, `ANNOUNCEMENT_PUBLISHED|WITHDRAWN`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `maintenance_window`, `platform_announcement`, `platform_announcement_read`.
+
+## `shared/` additions — platform admin audit Phase 3c (2026-11-29)
+
+- **`shared/impersonation_sessions.py`**: `is_live(session_id)` (ended or expired → False; cached 10 s; raises on a database error) and `evict(session_id)`. `shared/auth._check_impersonation_session` calls it for every impersonated request: no session id or a dead session → 401; a failed lookup → 503 (fail closed).
+- **`shared/rate_limit.PLATFORM_LOOKUP`**: 60 cross-tenant lookups per platform admin per hour.
+- **`shared/platform_audit.PlatformAuditAction.PLATFORM_LOOKUP`**.
+
+## `shared/` changes — platform admin audit Phase 4a (2026-12-01)
+
+- **`shared/tier_limits.py`**: limits come from plan versions: `get_effective_limits(tier, tenant_id)` = the tenant's subscribed version (else the tier's active version, else `TIER_LIMITS`) ⊕ its quota override; `get_all_plan_limits()` = each tier's active version; `effective_limits_for(pairs)` in three reads. Fails open to `TIER_LIMITS`. The `plan_limits` setting is no longer read (`PLAN_LIMITS_SETTING_KEY` kept for migration history).
+- **`shared/platform_audit.PlatformAuditAction`** gains `PLAN_VERSION_CREATED`, `PLAN_PRICE_CHANGED`, `PLAN_SUBSCRIBERS_MOVED`, `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`; `PLAN_LIMITS_UPDATED` is no longer written and left the list (older rows keep it).
+- **`shared/tenant_data.NOT_TENANT_DATA`** lists `plan_version`, `tenant_subscription`, `subscription_invoice`.

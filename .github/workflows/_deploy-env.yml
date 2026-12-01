@@ -140,13 +140,13 @@ jobs:
             notif-webhook
             # VPC SQS + HTTP dual-mode Lambda (1)
             metering
-            # Non-VPC notification SQS consumers (3)
+            # VPC notification SQS consumers (3; in the VPC since ADR-011)
             notif-sms
             notif-whatsapp
             notif-email
             # Non-VPC auth session Lambda (1)
             auth
-            # VPC EventBridge scheduled Lambdas (9)
+            # VPC EventBridge scheduled Lambdas (11)
             storage-fee
             dispute-escalation
             sla-check
@@ -156,6 +156,8 @@ jobs:
             release-expiry
             offboarding-export
             platform-approvals
+            webhook-retry
+            scheduled-reports
           )
 
           MAX_PARALLEL=6

@@ -8,11 +8,13 @@ import { ThemeProvider } from '../design/ThemeProvider'
 import { useBranding } from '../hooks/useConfig'
 import { AppSidebar } from './AppSidebar'
 import { ImpersonationBanner } from './ImpersonationBanner'
+import { MaintenanceBanner } from './MaintenanceBanner'
 import { useStaffBanner, useStaffNotifUnreadCount } from '../hooks/useStaffNotifications'
 import { roleForPath, visualRoleFor } from './navConfig'
 import { PageShell } from './PageShell'
 import { ShellNotice } from './ShellNotice'
 import { StaffNotificationPanel } from './StaffNotificationPanel'
+import { PlatformNoticesBanner } from './PlatformNoticesBanner'
 import { TenantBlockedGate } from './TenantBlockedScreen'
 import { GlobalSearch } from './GlobalSearch'
 import { searchPlaceholderFor } from './searchRoutes'
@@ -140,6 +142,12 @@ export function StaffLayout({ children }: StaffLayoutProps): JSX.Element | null 
             <QuietBoundary>
               <ShellNotice announcement={banner} />
             </QuietBoundary>
+            {!isPlatformShell && (
+              <QuietBoundary>
+                <MaintenanceBanner />
+                <PlatformNoticesBanner enabled={session.role === 'tenant_admin' && !session.readOnly} />
+              </QuietBoundary>
+            )}
             <Breadcrumb trail={breadcrumb} />
             <ContentErrorBoundary>{children}</ContentErrorBoundary>
           </PageShell>

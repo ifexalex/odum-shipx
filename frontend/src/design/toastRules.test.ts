@@ -41,6 +41,7 @@ const RESULT_SCREENS: Record<string, string> = {
   'pages/tenant-admin/WebhookConfig.tsx': 'new secret and test result panels',
   'pages/customer/Account.tsx': 'erasure signs the customer out',
   'shell/StepUpHost.tsx': 're-authentication resumes the action, which shows its own toast',
+  'shell/PlatformNoticesBanner.tsx': 'dismissing a notice hides it; the read receipt is a side effect',
 }
 
 describe('toast rules (FD-21)', () => {

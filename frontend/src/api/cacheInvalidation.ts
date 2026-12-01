@@ -51,6 +51,7 @@ import {
   customerKeys,
   customerNotifKeys,
   disputeKeys,
+  maintenanceKeys,
   manifestKeys,
   missingItemKeys,
   notifLogKeys,
@@ -61,8 +62,11 @@ import {
   platformAuditKeys,
   platformDashboardKeys,
   platformMeKeys,
+  platformOpsKeys,
   platformOverviewKeys,
+  platformRevenueKeys,
   platformSettingsKeys,
+  platformSupportKeys,
   platformTenantKeys,
   refundKeys,
   releaseNoteKeys,
@@ -189,6 +193,8 @@ const RULES: Rule[] = [
   {
     test: /^\/v1\/platform\/tenants(\/|$)/,
     roots: [
+      platformRevenueKeys.all,
+      platformSupportKeys.all,
       platformTenantKeys.all,
       onboardingRequestKeys.all,
       platformDashboardKeys.all,
@@ -200,10 +206,10 @@ const RULES: Rule[] = [
   // Plan limits change every tenant's effective limits (the tenant list shows users x/limit). A new gateway key or
   // turning maintenance on opens an approval.
   {
-    test: /^\/v1\/platform\/(settings|plans)(\/|$)/,
-    roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all],
+    test: /^\/v1\/platform\/(settings|plans|plan-versions)(\/|$)/,
+    roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all, platformRevenueKeys.all],
   },
-  // A decided approval runs its action: any of the tenant, settings and audit views may now be out of date.
+  // A decided approval runs its action: any of the tenant, settings, operations and audit views may now be out of date.
   {
     test: /^\/v1\/platform\/approvals(\/|$)/,
     roots: [
@@ -212,13 +218,24 @@ const RULES: Rule[] = [
       platformSettingsKeys.all,
       platformDashboardKeys.all,
       platformAuditKeys.all,
+      platformOpsKeys.all,
+      platformRevenueKeys.all,
     ],
   },
+  // Asking for a job run opens an approval, or (sole admin) queues the run (platform audit Phase 3a).
+  { test: /^\/v1\/platform\/ops(\/|$)/, roots: [platformOpsKeys.all, platformApprovalKeys.all, platformAuditKeys.all] },
+  // Scheduling a window opens an approval; cancelling or ending one, or an announcement, changes what tenants see.
+  {
+    test: /^\/v1\/platform\/(maintenance-windows|announcements)(\/|$)/,
+    roots: [platformOpsKeys.all, platformApprovalKeys.all, platformAuditKeys.all, maintenanceKeys.all],
+  },
+  // A tenant admin read a notice from ShipX.
+  { test: /^\/v1\/tenant\/platform-notices(\/|$)/, roots: [maintenanceKeys.all] },
   { test: /^\/v1\/platform\/admins(\/|$)/, roots: [platformAdminKeys.all, platformMeKeys.all, platformAuditKeys.all] },
   // Re-authenticating writes an audit row and changes nothing on screen.
   { test: /^\/v1\/platform\/auth\/step-up$/, roots: [platformAuditKeys.all] },
-  // Ending an impersonation session appends to the platform audit log.
-  { test: /^\/v1\/platform\/impersonation(\/|$)/, roots: [platformAuditKeys.all] },
+  // Ending an impersonation session appends to the platform audit log and changes the session lists (Phase 3c).
+  { test: /^\/v1\/platform\/impersonation(\/|$)/, roots: [platformAuditKeys.all, platformSupportKeys.all, platformTenantKeys.all] },
 ]
 
 /** The rule for a path, or undefined when nothing matches. */

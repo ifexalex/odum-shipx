@@ -151,6 +151,18 @@
     {
       "key": "staff_user_id",
       "value": ""
+    },
+    {
+      "key": "maintenance_window_id",
+      "value": ""
+    },
+    {
+      "key": "announcement_id",
+      "value": ""
+    },
+    {
+      "key": "subscription_invoice_id",
+      "value": ""
     }
   ],
   "item": [
@@ -327,6 +339,25 @@
               ]
             },
             "description": "Entra only (Phase 1b). purpose=step_up returns an authorize URL that forces a fresh sign-in (prompt=login, max_age=0) with a state starting su.; the matching POST /v1/auth/callback returns {id_token, purpose: step_up} and sets no session cookie. Send that id_token to POST /v1/platform/auth/step-up."
+          }
+        },
+        {
+          "name": "Maintenance Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/status/maintenance",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "status",
+                "maintenance"
+              ]
+            },
+            "description": "Phase 3b. Public. {current, upcoming}: the maintenance in force and the next window within 7 days. No ids or tenant data."
           }
         }
       ]
@@ -2276,6 +2307,903 @@
               "raw": "{\n  \"to_user_id\": \"{{staff_user_id}}\",\n  \"from_user_id\": \"{{tenant_admin_user_id}}\",\n  \"deactivate_previous\": true,\n  \"reason\": \"The only admin left the company\",\n  \"confirm\": \"{{tenant_slug}}\"\n}"
             }
           }
+        },
+        {
+          "name": "Operations Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "status"
+              ]
+            },
+            "description": "Phase 3a (C-18). ShipX's own checks (DB round trip, cache ping, failed or late jobs) plus cloud metrics from CloudWatch / Azure Monitor over 15 minutes, each graded ok|warning|critical|unknown; overall is the worst. Needs read."
+          }
+        },
+        {
+          "name": "Operations Providers",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/providers",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "providers"
+              ]
+            },
+            "description": "Phase 3a. The provider that sends each channel in this deployment and whether its keys are set. Never returns a key. Needs read."
+          }
+        },
+        {
+          "name": "Operations Jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs"
+              ]
+            },
+            "description": "Phase 3a (C-17). Every scheduled job in shared/job_catalog.py with its state (ok|failed|late|running|never_run), last run, last success, 7-day figures, any queued or running console run and any pending re-run approval. Needs read."
+          }
+        },
+        {
+          "name": "Operations Job Runs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs/data_cleanup/runs?limit=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs",
+                "data_cleanup",
+                "runs"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Phase 3a. One job's runs, newest first. limit 1-100 (default 25); before = the next_before of the previous page. 404 for an unknown job. Needs read."
+          }
+        },
+        {
+          "name": "Operations Run Job Now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/jobs/data_cleanup/run",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "jobs",
+                "data_cleanup",
+                "run"
+              ]
+            },
+            "description": "Phase 3a. An extra data_cleanup run now (the only re-runnable job). Needs settings, X-Step-Up-Token and a second platform admin (decision D4): 202 {outcome: pending_approval} while it waits; 200 {outcome: executed, result: {job, run_id, status: queued}} for a sole admin who sends the job name in confirm. 422 JOB_NOT_RERUNNABLE | JOB_TRIGGER_UNAVAILABLE | JOB_ALREADY_RUNNING | JOB_START_FAILED. Locally set JOB_TRIGGER=inline.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Last night's run failed\",\n  \"confirm\": \"data_cleanup\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Operations Delivery",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/ops/notifications?days=7",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "ops",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "7"
+                }
+              ]
+            },
+            "description": "Phase 3a (C-19). Notification counts by channel, provider and tenant (top 20), the commonest failure reasons (contact details removed) and a daily series, from notification_delivery_daily (refreshed hourly). days = 1, 7, 30 or 90. Spend estimated from the notification_unit_costs setting. Needs read."
+          }
+        },
+        {
+          "name": "Gateway Test Send (SMS)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/settings/sms-gateway/test",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "settings",
+                "sms-gateway",
+                "test"
+              ]
+            },
+            "description": "Phase 3a (C-20). A real test message through the provider that sends this channel (Africa's Talking for SMS), to the destination typed. Use 08169760253, never a customer's number. Returns {channel, provider, success, destination (masked), message_id, error, tested_at}; a provider refusal is success false with its reason. Allowlist applies outside production; 10 per admin per hour. Same route for whatsapp-gateway (hello_world template) and email-gateway (an email address). Needs settings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"08169760253\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Maintenance Windows",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/maintenance-windows",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "maintenance-windows"
+              ]
+            },
+            "description": "Phase 3b (C-21). Live windows (upcoming, in progress) and the last 20 past. Needs read."
+          }
+        },
+        {
+          "name": "Schedule Maintenance Window",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/maintenance-windows",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "maintenance-windows"
+              ]
+            },
+            "description": "Phase 3b. Times need a timezone; mode read_only (default) or full; at most 72 h; notice_hours 0-168. Needs settings, X-Step-Up-Token and a second admin (D4): 202 pending_approval, or 200 executed for a sole admin who sends confirm \"maintenance\". 422 MAINTENANCE_WINDOW_OVERLAP.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"starts_at\": \"2026-12-06T01:00:00Z\",\n  \"ends_at\": \"2026-12-06T03:00:00Z\",\n  \"mode\": \"read_only\",\n  \"message\": \"Database upgrade. You can view everything; changes must wait.\",\n  \"notice_hours\": 24,\n  \"confirm\": \"maintenance\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Cancel Maintenance Window",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/maintenance-windows/{{maintenance_window_id}}/cancel",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "maintenance-windows",
+                "{{maintenance_window_id}}",
+                "cancel"
+              ]
+            },
+            "description": "Phase 3b. Only before it starts; withdraws its notice. Needs settings."
+          }
+        },
+        {
+          "name": "End Maintenance Window Now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/maintenance-windows/{{maintenance_window_id}}/end",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "maintenance-windows",
+                "{{maintenance_window_id}}",
+                "end"
+              ]
+            },
+            "description": "Phase 3b. Only while in progress; its notice expires. Needs settings."
+          }
+        },
+        {
+          "name": "Platform Announcements",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/announcements",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "announcements"
+              ]
+            },
+            "description": "Phase 3b (C-22). Newest 50 with state, tenants/admins targeted, reads, emailed count. Needs read."
+          }
+        },
+        {
+          "name": "Publish Platform Announcement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/announcements",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "announcements"
+              ]
+            },
+            "description": "Phase 3b. audience all | plans (plans) | tenants (tenant_ids). send_email: emailed once by the 15-minute job. Needs settings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"New billing page\",\n  \"body\": \"Invoices now show the exchange rate used.\",\n  \"severity\": \"info\",\n  \"audience\": \"plans\",\n  \"plans\": [\n    \"business\",\n    \"enterprise\"\n  ],\n  \"send_email\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Withdraw Platform Announcement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/announcements/{{announcement_id}}/withdraw",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "announcements",
+                "{{announcement_id}}",
+                "withdraw"
+              ]
+            },
+            "description": "Phase 3b. Takes it out of tenant apps; sent emails stay sent. Needs settings."
+          }
+        },
+        {
+          "name": "Support Sessions (live)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation?active=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation"
+              ],
+              "query": [
+                {
+                  "key": "active",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Phase 3c (C-23). Live support sessions across every tenant with reason and ticket; active=false for the latest 100. Needs read; any platform admin may end one with DELETE /v1/platform/impersonation/{id}."
+          }
+        },
+        {
+          "name": "Platform Lookup",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/lookup?q=INV-0042",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "INV-0042"
+                }
+              ]
+            },
+            "description": "Phase 3c (C-25). Exact email, tracking code, invoice number or release-note reference → the tenant(s) and record types only, never the record. Needs support; 60 per admin per hour; audited masked."
+          }
+        },
+        {
+          "name": "Plan Catalogue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plan-versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plan-versions"
+              ]
+            },
+            "description": "Phase 4a (C-12). Each tier's versions with subscriber counts; `active` is the current one. Needs read."
+          }
+        },
+        {
+          "name": "New Plan Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plan-versions/business",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plan-versions",
+                "business"
+              ]
+            },
+            "description": "Phase 4a. A price/currency/cycle change is the plan_price_change two-person action (202; sole admin sends confirm = the tier for 200) and existing tenants keep their version; other changes are made now (200) and carry the current version's tenants. Needs plans and X-Step-Up-Token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price_minor\": 34900,\n  \"features\": [\n    \"Scheduled reports\",\n    \"Multiple warehouses\"\n  ],\n  \"confirm\": \"business\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Move Tenants To Current Plan Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plans/business/move-subscribers",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plans",
+                "business",
+                "move-subscribers"
+              ]
+            },
+            "description": "Phase 4a. Every tenant on an older version of the tier moves to the current one. Needs plans and X-Step-Up-Token."
+          }
+        },
+        {
+          "name": "Revenue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/revenue",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "revenue"
+              ]
+            },
+            "description": "Phase 4a (C-13). MRR, ARR (minor units per currency), active subscriptions, by plan, 30-day churn, open and overdue invoices, latest invoices. Needs read."
+          }
+        },
+        {
+          "name": "Tenant Subscription",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/subscription",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "subscription"
+              ]
+            },
+            "description": "Phase 4a. The plan version the tenant is on, renewal, monthly amount, and its invoices. Needs read."
+          }
+        },
+        {
+          "name": "Record Subscription Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices"
+              ]
+            },
+            "description": "Phase 4a (D1). An invoice raised outside ShipX, in the currency billed (D10). Numbered SX-YYYY-NNNNN. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"period_start\": \"2026-12-01\",\n  \"period_end\": \"2026-12-31\",\n  \"amount_minor\": 29900,\n  \"currency\": \"USD\",\n  \"due_at\": \"2026-12-15\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Mark Subscription Invoice Paid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices/{{subscription_invoice_id}}/paid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "paid"
+              ]
+            },
+            "description": "Phase 4a. Only an issued invoice (422 INVOICE_NOT_OPEN). Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_at\": \"2026-12-10\",\n  \"payment_reference\": \"TRF-0091\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Void Subscription Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices/{{subscription_invoice_id}}/void",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "void"
+              ]
+            },
+            "description": "Phase 4a. An issued invoice recorded in error. Needs plans."
+          }
         }
       ]
     },
@@ -3308,6 +4236,72 @@
               ]
             },
             "description": "POST /v1/tenant/users/{id}/reactivate — undo a deactivation; re-enables the identity and sets status back to active, returning the updated row (tenant_admin). 422 if the user is not deactivated; 429 if the tenant is at its tier seat limit."
+          }
+        },
+        {
+          "name": "ShipX Notices",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/platform-notices",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "platform-notices"
+              ]
+            },
+            "description": "Phase 3b. Live notices from ShipX to this tenant's admins, with read flags. Tenant admins only."
+          }
+        },
+        {
+          "name": "Mark ShipX Notice Read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/platform-notices/{{announcement_id}}/read",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "platform-notices",
+                "{{announcement_id}}",
+                "read"
+              ]
+            },
+            "description": "Phase 3b. Idempotent; 404 when not live for this tenant."
           }
         }
       ]
