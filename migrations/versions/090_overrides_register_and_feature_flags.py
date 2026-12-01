@@ -108,6 +108,10 @@ def upgrade() -> None:
             END LOOP;
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'logistics_app') THEN
                 GRANT SELECT, INSERT, UPDATE ON tenant_limit_override TO logistics_app;
+                -- The schema's default privileges (migration 059) give the app every privilege on a new table; an
+                -- override is history, so take DELETE back. Tenant deletion still removes the rows: a foreign-key
+                -- cascade runs as the table owner.
+                REVOKE DELETE, TRUNCATE ON tenant_limit_override FROM logistics_app;
                 GRANT SELECT, INSERT, UPDATE, DELETE ON feature_flag, feature_flag_tenant TO logistics_app;
             END IF;
         END $outer$;
