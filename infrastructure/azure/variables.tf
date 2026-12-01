@@ -42,6 +42,23 @@ variable "redis_sku_name" {
   default     = "Basic"
 }
 
+variable "servicebus_sku" {
+  description = "Service Bus namespace SKU (Basic / Standard / Premium). Basic is queues-only ($0 base vs $10/mo Standard). Note: downgrading an existing Standard namespace to Basic forces replacement in Azure."
+  type        = string
+  default     = "Basic"
+
+  validation {
+    condition     = contains(["Basic", "Standard", "Premium"], var.servicebus_sku)
+    error_message = "servicebus_sku must be one of Basic, Standard, or Premium."
+  }
+}
+
+variable "keyvault_purge_protection" {
+  description = "Enable Key Vault purge protection. Keep false on ephemeral dev/staging so terraform destroy cleans up; set true in prod to protect encryption keys."
+  type        = bool
+  default     = false
+}
+
 variable "acs_data_location" {
   description = "ACS data residency region (Europe / United States / ...). Not the deployment region."
   type        = string
@@ -233,6 +250,18 @@ variable "api_max_replicas" {
   default     = 3
 }
 
+variable "claims_min_replicas" {
+  description = "Entra claims-provider minimum replicas (keep >=1 in persistent staging/prod so Entra's ~2s OnTokenIssuanceStart webhook does not time out; 0 is fine on ephemeral dev)."
+  type        = number
+  default     = 1
+}
+
+variable "claims_max_replicas" {
+  description = "Entra claims-provider maximum replicas."
+  type        = number
+  default     = 2
+}
+
 # ─── Subscription-capability toggles (set false on Free Trial/Student) ──────
 
 variable "enable_frontend" {
@@ -242,9 +271,9 @@ variable "enable_frontend" {
 }
 
 variable "enable_redis" {
-  description = "Provision Azure Cache for Redis. Classic Redis is retiring/blocked on some subscriptions — set false to run without it (the cache degrades to DB lookups)."
+  description = "Provision Azure Cache for Redis. Classic Redis is retiring/blocked on some subscriptions — defaults to false (the cache degrades gracefully to DB lookups)."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "grant_acr_pull" {
@@ -350,4 +379,54 @@ variable "alerts_email" {
   description = "Email for failure alerts (audit OPS-04). Empty skips the alert rules entirely (no cost)."
   type        = string
   default     = ""
+}
+
+# ---------------------------------------------------------------------------
+# Paystack tiered DVA monetization (Options S1 & E1)
+# Passed through to modules/container_app. Secret creation is gated on the
+# non-sensitive paystack_platform_enabled flag (Azure rejects empty secrets
+# and Terraform forbids sensitive predicates in for_each keys).
+# ---------------------------------------------------------------------------
+
+variable "paystack_platform_enabled" {
+  description = "Non-sensitive gate for provisioning the PAYSTACK_PLATFORM_SECRET_KEY Container App secret. Set automatically by CI when secrets.PAYSTACK_PLATFORM_SECRET_KEY is configured."
+  type        = bool
+  default     = false
+}
+
+variable "paystack_platform_secret_key" {
+  description = "ODUM platform Paystack secret key (Starter/Business ODUM-managed DVAs). Supplied via TF_VAR_paystack_platform_secret_key, never committed to tfvars."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "odum_paystack_bank_code" {
+  description = "ODUM corporate settlement bank code (Enterprise BYO reverse subaccount flat split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_account_number" {
+  description = "ODUM corporate settlement bank account number (Enterprise BYO reverse subaccount flat split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_business_name" {
+  description = "ODUM settlement business name registered on Enterprise BYO Paystack subaccounts."
+  type        = string
+  default     = "ODUM ShipX Technologies"
+}
+
+variable "enterprise_dva_flat_fee_ngn" {
+  description = "Flat NGN platform fee routed to ODUM on Enterprise BYO Paystack DVA settlements."
+  type        = string
+  default     = "2500"
+}
+
+variable "paystack_dva_email_domain" {
+  description = "Domain for deterministic tenant-scoped Paystack customer emails (dva+<tenant>.<customer>@<domain>)."
+  type        = string
+  default     = "pay.shipx.ng"
 }
