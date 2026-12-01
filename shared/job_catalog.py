@@ -63,7 +63,7 @@ JOBS: tuple[JobSpec, ...] = (
     JobSpec(
         "platform_approvals",
         "Platform approvals",
-        "Runs due scheduled approvals and suspensions, and expires undecided requests.",
+        "Runs due scheduled approvals and suspensions, expires undecided requests and records lapsed limit overrides.",
         "Every 15 minutes",
         15,
     ),

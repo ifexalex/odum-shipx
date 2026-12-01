@@ -187,7 +187,7 @@ local dev and would have returned 404 in AWS — the third occurrence of this gr
 | Payments / warehouses | `POST /v1/payments/{billing-id}/verify`, `GET/POST /v1/warehouses`, `PATCH /v1/warehouses/{id}`, `PATCH /v1/warehouses/{id}/set-default`, `PATCH /v1/warehouses/{id}/deactivate`, `DELETE /v1/warehouses/{id}` |
 | Containers | `DELETE /v1/containers/{id}`, `…/cancel`, `…/events`, `…/documents` (+ `presigned-url`, `{doc-id}/download`) |
 | Tenant admin | `GET/PUT /v1/tenant/cbm-rate`, `GET /v1/tenant/rate-history`, `PATCH /v1/tenant/me`, `GET /v1/tenants/me/quota`, Paystack config (`PUT`/`DELETE`/`POST …/test`), webhook `rotate-secret`/`test`, notification-templates, `POST /v1/tenant/users/{id}/resend-invite|reset-password`, `POST /v1/customers/{id}/invite` |
-| Platform admin | `GET/PUT /v1/platform/plans`, `GET /v1/platform/settings/gateways`, `PUT`/`POST …/test` on `/v1/platform/settings/{gateway}`, `GET /v1/platform/tenants/{id}/config|users`, `POST …/quota-override|impersonate`, `DELETE /v1/platform/impersonation/{id}` |
+| Platform admin | `GET/PUT /v1/platform/plans`, `GET /v1/platform/settings/gateways`, `PUT`/`POST …/test` on `/v1/platform/settings/{gateway}`, `GET /v1/platform/tenants/{id}/config|users`, `POST …/impersonate` (~~`…/quota-override`~~ removed in Phase 4c; see the overrides routes below), `DELETE /v1/platform/impersonation/{id}` |
 | Notifications | all 29 `/v1/notifications/*` routes (delivery log, staff + customer bells, banners, announcements) → new `notification_api` service key |
 
 **New service keys.** `notification_api` (`notification.handler.http_handler`) and `notification_webhook`
@@ -227,6 +227,7 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 - Routes added 2026-11-29 (platform audit Phase 3c): `GET /v1/platform/impersonation` and `GET /v1/platform/lookup` → `tenant_management`. (Impersonation tokens still cannot pass the native JWT authorizer on AWS: runbook open decision #3.)
 - Routes added 2026-12-01 (platform audit Phase 4a): `GET /v1/platform/plan-versions`, `POST …/plan-versions/{tier}`, `POST /v1/platform/plans/{tier}/move-subscribers`, `GET /v1/platform/revenue`, `GET /v1/platform/tenants/{id}/subscription`, `POST …/tenants/{id}/invoices`, `POST …/invoices/{invoice-id}/paid|void` → `tenant_management`.
 - Routes added 2026-12-01 (platform audit Phase 4b): `POST /v1/platform/tenants/{id}/subscription/convert`, `POST …/subscription/extend-trial`, `POST …/tenants/{id}/dunning/propose-suspension` → `tenant_management`.
+- Routes added 2026-12-01 (platform audit Phase 4c): `GET /v1/platform/overrides`; `GET|POST /v1/platform/tenants/{id}/overrides`, `POST …/overrides/{override-id}/remove`; `GET /v1/platform/tenants/{id}/features`, `PUT|DELETE …/features/{key}`; `GET|POST /v1/platform/feature-flags`, `GET|PATCH|DELETE …/feature-flags/{key}`; `GET /v1/tenants/me/features` → `tenant_management`. Removed: `POST /v1/platform/tenants/{id}/quota-override`.
 
 **Tenant logo routes (FD-29, 2026-11-21):** `POST /v1/tenant/config/logo/upload-url`, `PUT /v1/tenant/config/logo` and `DELETE /v1/tenant/config/logo` → `tenant_management` (added to `infrastructure/aws/modules/api-gateway/main.tf`). JWT-authorised like the other tenant-admin routes; the handler asserts `tenant_admin`.
 

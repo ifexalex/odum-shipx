@@ -16,5 +16,7 @@ export { OperationsAnnouncements } from '../../pages/platform/operations/Operati
 export { OperationsMaintenance } from '../../pages/platform/operations/OperationsMaintenance'
 export { SupportLookup } from '../../pages/platform/support/SupportLookup'
 export { SupportSessions } from '../../pages/platform/support/SupportSessions'
+export { PlatformFeatureFlags } from '../../pages/platform/revenue/PlatformFeatureFlags'
+export { PlatformOverrides } from '../../pages/platform/revenue/PlatformOverrides'
 export { PlatformPlans } from '../../pages/platform/revenue/PlatformPlans'
 export { PlatformRevenue } from '../../pages/platform/revenue/PlatformRevenue'

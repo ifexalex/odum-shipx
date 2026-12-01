@@ -393,3 +393,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 
 `plan_version`: `platform_only`, `FORCE`d (the tenant Plan page reads the catalogue in the `PLATFORM` scope). `tenant_subscription` and `subscription_invoice`: the canonical `tenant_or_platform` predicate in `USING` and `WITH CHECK`, `FORCE`d; the tenant reads its own invoices in its own scope, and only the platform writes. `logistics_app` gets `SELECT, INSERT, UPDATE` on all three (no `DELETE`: versions are retired, subscriptions cancelled, invoices voided) and `USAGE` on `subscription_invoice_number_seq`. Rows of the two tenant tables cascade with the tenant.
 
+
+## Overrides register and feature flags (migration 090, 2026-12-01)
+
+`feature_flag`: `platform_only`, `FORCE`d (flags are evaluated in the `PLATFORM` scope by `shared/feature_flags`; tenants get only the keys that are on, through `GET /v1/tenants/me/features`). `tenant_limit_override` and `feature_flag_tenant`: the canonical `tenant_or_platform` predicate in `USING` and `WITH CHECK`, `FORCE`d; only the platform writes. `logistics_app` gets `SELECT, INSERT, UPDATE` on `tenant_limit_override` (no `DELETE`: overrides lapse, are removed or replaced, and stay as history) and `SELECT, INSERT, UPDATE, DELETE` on the two flag tables (a flag can be deleted; a tenant's own value is cleared by deleting its row). Checked by `tests/tenant_isolation/test_rls_enforcement.py`.

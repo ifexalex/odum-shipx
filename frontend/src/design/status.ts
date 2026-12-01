@@ -19,6 +19,7 @@ import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
+import type { FlagSource, OverrideStatus } from '../api/platformControls'
 import type { InvoiceState, SubscriptionStatus } from '../api/platformRevenue'
 import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
@@ -279,6 +280,21 @@ const subscriptionInvoice = {
   void: { label: 'Void', variant: 'neutral' },
 } as const satisfies Record<InvoiceState, StatusEntry>
 
+/** A limit override in the register (Phase 4c). */
+const limitOverride = {
+  active: { label: 'In force', variant: 'success' },
+  lapsed: { label: 'Lapsed', variant: 'neutral' },
+  removed: { label: 'Removed', variant: 'neutral' },
+  replaced: { label: 'Replaced', variant: 'neutral' },
+} as const satisfies Record<OverrideStatus, StatusEntry>
+
+/** Where a tenant's feature flag value comes from (Phase 4c). */
+const flagSource = {
+  tenant: { label: 'Set for this tenant', variant: 'info' },
+  plan: { label: 'From its plan', variant: 'neutral' },
+  default: { label: 'Default', variant: 'neutral' },
+} as const satisfies Record<FlagSource, StatusEntry>
+
 /** A tenant's subscription (Phase 4b): a trial, paid, a trial that ended unconverted, or cancelled. */
 const subscription = {
   trialing: { label: 'Trial', variant: 'info' },
@@ -325,6 +341,8 @@ export const STATUS_REGISTRY = {
   subscriptionInvoice,
   planVersion,
   subscription,
+  limitOverride,
+  flagSource,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

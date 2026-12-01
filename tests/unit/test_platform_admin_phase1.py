@@ -109,7 +109,7 @@ class TestRoutePermissions:
             ("PATCH", f"/v1/platform/tenants/{TENANT_ID}/suspend", PlatformPermission.TENANT_LIFECYCLE),
             ("DELETE", f"/v1/platform/tenants/{TENANT_ID}", PlatformPermission.TENANT_LIFECYCLE),
             ("POST", f"/v1/platform/tenants/{TENANT_ID}/impersonate", PlatformPermission.SUPPORT),
-            ("POST", f"/v1/platform/tenants/{TENANT_ID}/quota-override", PlatformPermission.PLANS),
+            ("POST", f"/v1/platform/tenants/{TENANT_ID}/overrides", PlatformPermission.PLANS),
             ("PUT", "/v1/platform/plans/starter", PlatformPermission.PLANS),
             ("PUT", "/v1/platform/settings", PlatformPermission.SETTINGS),
             ("PUT", "/v1/platform/settings/sms-gateway", PlatformPermission.SETTINGS),

@@ -1200,3 +1200,127 @@ class ProposeSuspensionRequest(BaseModel):
 
     reason: str | None = Field(default=None, max_length=500)
     confirm: str | None = Field(default=None, max_length=120)
+
+
+# ---------------------------------------------------------------------------
+# Overrides register and feature flags (platform audit Phase 4c, C-15, C-16)
+# ---------------------------------------------------------------------------
+
+LimitDimension = Literal["users", "containers_per_month", "storage_gb"]
+_UNLIMITED = 999999
+
+
+def _not_blank(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be blank")
+    return stripped
+
+
+class AddLimitOverrideRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/overrides``: one limit, its value, why, and until when."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: LimitDimension
+    value: float = Field(ge=0, le=_UNLIMITED)
+    reason: str = Field(min_length=1, max_length=500)
+    expires_at: AwareDatetime
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
+    @model_validator(mode="after")
+    def _whole_counts(self) -> "AddLimitOverrideRequest":
+        if self.dimension != "storage_gb" and not float(self.value).is_integer():
+            raise ValueError(f"{self.dimension} must be a whole number")
+        return self
+
+
+class RemoveLimitOverrideRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/overrides/{override_id}/remove``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
+
+class OverrideRegisterQuery(BaseModel):
+    """Query string of ``GET /v1/platform/overrides``: ``expiring_days`` narrows to those ending that soon."""
+
+    expiring_days: int | None = Field(default=None, ge=1, le=365)
+
+
+def _plan_values(value: dict[str, bool]) -> dict[str, bool]:
+    unknown = set(value) - {tier.value for tier in SubscriptionTier}
+    if unknown:
+        raise ValueError(f"unknown plans: {', '.join(sorted(unknown))}")
+    return value
+
+
+class CreateFeatureFlagRequest(BaseModel):
+    """Body of ``POST /v1/platform/feature-flags``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(pattern=r"^[a-z][a-z0-9_]{2,59}$")
+    description: str = Field(min_length=1, max_length=300)
+    default_enabled: bool = False
+    # Plan → on/off; a plan left out follows the default.
+    plan_values: dict[str, bool] = Field(default_factory=dict)
+
+    @field_validator("description")
+    @classmethod
+    def _description_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
+    @field_validator("plan_values")
+    @classmethod
+    def _known_plans(cls, value: dict[str, bool]) -> dict[str, bool]:
+        return _plan_values(value)
+
+
+class UpdateFeatureFlagRequest(BaseModel):
+    """Body of ``PATCH /v1/platform/feature-flags/{key}``; only what is sent changes, and ``plan_values`` replaces the
+    whole map."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = Field(default=None, min_length=1, max_length=300)
+    default_enabled: bool | None = None
+    plan_values: dict[str, bool] | None = None
+
+    @field_validator("plan_values")
+    @classmethod
+    def _plans(cls, value: dict[str, bool] | None) -> dict[str, bool] | None:
+        return None if value is None else _plan_values(value)
+
+    @model_validator(mode="after")
+    def _something(self) -> "UpdateFeatureFlagRequest":
+        if not self.model_fields_set:
+            raise ValueError("nothing to change")
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class SetTenantFeatureFlagRequest(BaseModel):
+    """Body of ``PUT /v1/platform/tenants/{id}/features/{key}``: this tenant's own value, and why."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        return _not_blank(value)

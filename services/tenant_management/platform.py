@@ -257,49 +257,6 @@ def update_plan(
     return get_plans()
 
 
-def set_quota_override(
-    tenant_id: str,
-    body: dict[str, Any],
-    actor_id: str,
-    ip_address: str | None = None,
-) -> dict[str, Any]:
-    """Set (or clear, with an empty body) a per-tenant quota override.
-
-    Overrides win over both the tier default and any plan-level override —
-    see shared/tier_limits.get_effective_limits.
-    """
-    from shared.tier_limits import LIMIT_DIMENSIONS, QUOTA_OVERRIDE_KEY_PREFIX, get_effective_limits
-
-    tenant = repo.get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise ResourceNotFoundError("tenant", tenant_id)
-
-    override = {k: v for k, v in body.items() if k in LIMIT_DIMENSIONS and isinstance(v, int | float) and v >= 0}
-    key = f"{QUOTA_OVERRIDE_KEY_PREFIX}{tenant_id}"
-    previous = repo.get_platform_settings().get(key) or {}
-    repo.upsert_platform_setting(key, override, actor_id)
-
-    try:
-        repo.insert_platform_audit(
-            action="QUOTA_OVERRIDE_SET" if override else "QUOTA_OVERRIDE_CLEARED",
-            actor_id=actor_id,
-            target_tenant_id=tenant_id,
-            details={"override": override},
-            ip_address=ip_address,
-            before_state={"override": previous if isinstance(previous, dict) else {}},
-            after_state={"override": override},
-        )
-    except Exception as exc:
-        logger.warning("Platform audit insert failed: %s", exc)
-
-    tier = tenant.get("subscription_tier") or "starter"
-    return {
-        "tenant_id": tenant_id,
-        "override": override,
-        "effective_limits": get_effective_limits(tier, tenant_id),
-    }
-
-
 # ---------------------------------------------------------------------------
 # Notification provider gateway settings (B-1)
 # ---------------------------------------------------------------------------

@@ -60,6 +60,7 @@ import {
   platformAdminKeys,
   platformApprovalKeys,
   platformAuditKeys,
+  platformControlKeys,
   platformDashboardKeys,
   platformMeKeys,
   platformOpsKeys,
@@ -194,6 +195,7 @@ const RULES: Rule[] = [
     test: /^\/v1\/platform\/tenants(\/|$)/,
     roots: [
       platformRevenueKeys.all,
+      platformControlKeys.all,
       platformSupportKeys.all,
       platformTenantKeys.all,
       onboardingRequestKeys.all,
@@ -209,6 +211,8 @@ const RULES: Rule[] = [
     test: /^\/v1\/platform\/(settings|plans|plan-versions)(\/|$)/,
     roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all, platformRevenueKeys.all],
   },
+  // A flag change alters what every tenant on a plan, or one tenant, sees (Phase 4c).
+  { test: /^\/v1\/platform\/feature-flags(\/|$)/, roots: [platformControlKeys.all, platformAuditKeys.all] },
   // A decided approval runs its action: any of the tenant, settings, operations and audit views may now be out of date.
   {
     test: /^\/v1\/platform\/approvals(\/|$)/,

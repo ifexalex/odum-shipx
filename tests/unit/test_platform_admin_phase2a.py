@@ -97,8 +97,8 @@ class TestBulkLimits:
         from shared import tier_limits
 
         def read(_scope, sql, params):
-            if "quota_override" in str(params):
-                return [{"key": "quota_override:t2", "value": {"users": 99}}]
+            if "tenant_limit_override" in sql:  # the overrides register (Phase 4c)
+                return [{"tenant_id": "t2", "dimension": "users", "value": 99}]
             if "tenant_subscription" in sql:
                 return []
             return [{"tier": "starter", "limits": {"users": 12}}]

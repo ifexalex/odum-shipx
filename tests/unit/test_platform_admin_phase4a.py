@@ -65,7 +65,7 @@ class TestTierLimits:
 
         with (
             patch.object(tier_limits, "_query", side_effect=query),
-            patch.object(tier_limits, "_read_setting", return_value={"containers_per_month": 40}),
+            patch.object(tier_limits, "_overrides", return_value={TENANT_ID: {"containers_per_month": 40}}),
         ):
             limits = tier_limits.get_effective_limits("business", TENANT_ID)
         assert limits == {"users": 70, "containers_per_month": 40, "storage_gb": 25.0}  # its version, not the active one
@@ -78,7 +78,7 @@ class TestTierLimits:
 
         with (
             patch.object(tier_limits, "_query", side_effect=query),
-            patch.object(tier_limits, "_read_setting", return_value=None),
+            patch.object(tier_limits, "_overrides", return_value={}),
         ):
             assert tier_limits.get_effective_limits("starter", TENANT_ID)["users"] == 12
             assert tier_limits.get_all_plan_limits()["starter"]["users"] == 12
@@ -88,7 +88,7 @@ class TestTierLimits:
 
         with (
             patch.object(tier_limits, "_query", return_value=None),
-            patch.object(tier_limits, "_read_setting", return_value=None),
+            patch.object(tier_limits, "_overrides", return_value={}),
         ):
             assert tier_limits.get_effective_limits("starter", TENANT_ID) == tier_limits.TIER_LIMITS["starter"]
             assert tier_limits.effective_limits_for([(TENANT_ID, "business")])[TENANT_ID] == tier_limits.TIER_LIMITS["business"]
@@ -102,8 +102,8 @@ class TestTierLimits:
             if "tenant_subscription" in sql:
                 assert params == ([TENANT_ID, other],)
                 return [{"tenant_id": TENANT_ID, "tier": "business", "limits": {"users": 70}}]
-            if "quota_override" in str(params):
-                return [{"key": f"quota_override:{other}", "value": {"users": 3}}]
+            if "tenant_limit_override" in sql:  # the overrides register (Phase 4c)
+                return [{"tenant_id": other, "dimension": "users", "value": 3}]
             return []
 
         with patch.object(tier_limits, "_query", side_effect=query) as read:
