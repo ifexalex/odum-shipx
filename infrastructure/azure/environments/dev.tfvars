@@ -14,6 +14,7 @@ api_base_url = "https://api-dev.shipx.example"
 #   - api/claims_min_replicas=0      → scale-to-zero during short-lived runs
 #   - keyvault_purge_protection=false → allows terraform destroy to cleanly purge ephemeral vault
 #   - grant_acr_pull=false           → pull from ACR with admin creds (Contributor-only identity)
+#   - grant_operations_roles=false   → skip RBAC role definitions/assignments (Contributor-only identity)
 enable_frontend           = true
 enable_redis              = false
 servicebus_sku            = "Basic"
@@ -21,6 +22,7 @@ api_min_replicas          = 0
 claims_min_replicas       = 0
 keyvault_purge_protection = false
 grant_acr_pull            = false
+grant_operations_roles    = false
 
 # ── Entra auth (dev = External ID / CIAM tenant "Shipx Customer") ─────────────
 # Public identifiers, not secrets. Tenant 062cb98d-8990-4947-81c4-223cb1e9b8f3,
