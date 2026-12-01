@@ -14,7 +14,7 @@ from shared.db import execute_with_tenant
 from shared.exceptions import BusinessRuleViolationError
 from shared.providers import get_storage_provider
 from shared.tenant_context import PLATFORM_TENANT_ID
-from shared.tier_limits import TIER_LIMITS, get_all_plan_limits
+from shared.tier_limits import TIER_LIMITS
 
 from . import platform as platform_service
 from . import repository as repo
@@ -83,52 +83,96 @@ def _next_renewal_date(created_at: Any, today: date) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _price_major(price_minor: int) -> float:
+    return round(price_minor / 100, 2)
+
+
 def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
-    """Return the tenant's subscription plan, price, renewal date, usage, invoices, and upgrade status."""
+    """The tenant's plan, price, renewal date, usage, plan comparison, ShipX invoices and upgrade request.
+
+    Since platform audit Phase 4a the plans come from the plan catalogue (each tier's active version), the tenant's own
+    plan and renewal from its subscription (it keeps its version, and price, until moved), and the invoices from the
+    invoices the platform records (``subscription_invoice``). Before, the prices were constants and the invoice list
+    read a setting nothing wrote, so it was always empty.
+    """
+    from . import plan_catalog, subscriptions
+
     tenant = get_tenant(tenant_id)
     quota = platform_service.get_tenant_quota(tenant_id)
     tier = str(tenant.get("subscription_tier") or "starter")
-    all_limits = get_all_plan_limits()
-
-    platform_settings = repo.get_platform_settings()
-    pricing_overrides = platform_settings.get("plan_pricing")
-    if not isinstance(pricing_overrides, dict):
-        pricing_overrides = {}
+    catalog = {t["tier"]: t["active"] for t in plan_catalog.list_catalog()["tiers"] if t["active"]}
+    subscription = subscriptions.get_subscription(tenant_id)
 
     available_plans: list[dict[str, Any]] = []
     for t_key in ("starter", "business", "enterprise"):
-        base = DEFAULT_PLAN_CATALOG[t_key]
-        raw_ov = pricing_overrides.get(t_key)
-        ov: dict[str, Any] = raw_ov if isinstance(raw_ov, dict) else {}
+        version = catalog.get(t_key)
+        if version is None:
+            continue
+        monthly = subscriptions.monthly_minor(int(version["price_minor"]), version["billing_cycle"])
         available_plans.append(
             {
                 "tier": t_key,
-                "name": str(ov.get("name") or base["name"]),
-                "monthly_price_usd": int(ov.get("monthly_price_usd", base["monthly_price_usd"])),
-                "monthly_price_ngn": int(ov.get("monthly_price_ngn", base["monthly_price_ngn"])),
-                "description": str(ov.get("description") or base["description"]),
-                "limits": all_limits.get(t_key, TIER_LIMITS[t_key]),
+                "name": version["name"],
+                "version": version["version"],
+                "price_minor": int(version["price_minor"]),
+                "currency": version["currency"],
+                "billing_cycle": version["billing_cycle"],
+                "monthly_price_usd": _price_major(monthly) if version["currency"] == "USD" else None,
+                "monthly_price_ngn": None,
+                "description": version["description"] or DEFAULT_PLAN_CATALOG[t_key]["description"],
+                "features": list(version["features"] or []),
+                "limits": {**TIER_LIMITS[t_key], **dict(version["limits"] or {})},
                 "is_current": t_key == tier,
             }
         )
 
-    current_plan = next((p for p in available_plans if p["tier"] == tier), available_plans[0])
+    if subscription:
+        plan_name = subscription["plan_name"]
+        monthly_minor = subscriptions.monthly_minor(int(subscription["price_minor"]), subscription["billing_cycle"])
+        currency = subscription["currency"]
+        billing_cycle = subscription["billing_cycle"]
+        renewal = subscription["renews_on"] or _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date())
+    else:
+        current = next((p for p in available_plans if p["tier"] == tier), available_plans[0])
+        plan_name = current["name"]
+        monthly_minor = subscriptions.monthly_minor(current["price_minor"], current["billing_cycle"])
+        currency = current["currency"]
+        billing_cycle = current["billing_cycle"]
+        renewal = _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date())
+
     configs = {r["config_key"]: r["config_value"] for r in repo.get_all_configs(tenant_id)}
-    raw_invoices = configs.get("shipx_invoices")
-    invoices = raw_invoices if isinstance(raw_invoices, list) else []
     pending_upgrade = configs.get("plan_upgrade_request")
     if not isinstance(pending_upgrade, dict):
         pending_upgrade = None
+    invoices = [
+        {
+            "id": inv["number"],
+            "period": f"{inv['period_start']:%d %b %Y} to {inv['period_end']:%d %b %Y}",
+            "amount_minor": int(inv["amount_minor"]),
+            "currency": inv["currency"],
+            "amount_usd": _price_major(int(inv["amount_minor"])) if inv["currency"] == "USD" else None,
+            "amount_ngn": _price_major(int(inv["amount_minor"])) if inv["currency"] == "NGN" else None,
+            "status": inv["state"],
+            "issued_at": _iso(inv["issued_at"]),
+            "due_at": _iso(inv["due_at"]),
+            "paid_at": _iso(inv["paid_at"]),
+        }
+        for inv in subscriptions.list_invoices(tenant_id, scope=tenant_id)
+        if inv["status"] != "void"
+    ]
 
     return {
         "tenant_id": tenant_id,
         "company_name": tenant.get("company_name"),
         "subscription_tier": tier,
-        "plan_name": current_plan["name"],
-        "monthly_price_usd": current_plan["monthly_price_usd"],
-        "monthly_price_ngn": current_plan["monthly_price_ngn"],
-        "billing_cycle": "monthly",
-        "renewal_date": _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date()),
+        "plan_name": plan_name,
+        "plan_version": subscription["version"] if subscription else None,
+        "price_minor": monthly_minor,
+        "currency": currency,
+        "monthly_price_usd": _price_major(monthly_minor) if currency == "USD" else None,
+        "monthly_price_ngn": None,
+        "billing_cycle": billing_cycle,
+        "renewal_date": renewal,
         "limits": quota["limits"],
         "period": quota["period"],
         "api_calls": quota["api_calls"],

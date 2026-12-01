@@ -636,7 +636,9 @@ class TestRequesting:
         protected = approvals.ProtectedAction(
             action=approvals.ApprovalAction.PLAN_PRICE_CHANGE, target_label="starter", summary="x", confirm_text="x"
         )
-        with pytest.raises(BusinessRuleViolationError):
+        # Every action has an executor since Phase 4a; take one away to prove the guard still holds.
+        executors = {k: v for k, v in approvals._EXECUTORS.items() if k != approvals.ApprovalAction.PLAN_PRICE_CHANGE}
+        with patch.object(approvals, "_EXECUTORS", executors), pytest.raises(BusinessRuleViolationError):
             approvals.request_protected_action(_ctx(), protected, confirm=None)
 
 

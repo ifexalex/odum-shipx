@@ -443,3 +443,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/impersonation_sessions.py`**: `is_live(session_id)` (ended or expired → False; cached 10 s; raises on a database error) and `evict(session_id)`. `shared/auth._check_impersonation_session` calls it for every impersonated request: no session id or a dead session → 401; a failed lookup → 503 (fail closed).
 - **`shared/rate_limit.PLATFORM_LOOKUP`**: 60 cross-tenant lookups per platform admin per hour.
 - **`shared/platform_audit.PlatformAuditAction.PLATFORM_LOOKUP`**.
+
+## `shared/` changes — platform admin audit Phase 4a (2026-12-01)
+
+- **`shared/tier_limits.py`**: limits come from plan versions: `get_effective_limits(tier, tenant_id)` = the tenant's subscribed version (else the tier's active version, else `TIER_LIMITS`) ⊕ its quota override; `get_all_plan_limits()` = each tier's active version; `effective_limits_for(pairs)` in three reads. Fails open to `TIER_LIMITS`. The `plan_limits` setting is no longer read (`PLAN_LIMITS_SETTING_KEY` kept for migration history).
+- **`shared/platform_audit.PlatformAuditAction`** gains `PLAN_VERSION_CREATED`, `PLAN_PRICE_CHANGED`, `PLAN_SUBSCRIBERS_MOVED`, `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`; `PLAN_LIMITS_UPDATED` is no longer written and left the list (older rows keep it).
+- **`shared/tenant_data.NOT_TENANT_DATA`** lists `plan_version`, `tenant_subscription`, `subscription_invoice`.

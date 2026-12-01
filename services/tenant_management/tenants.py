@@ -26,6 +26,7 @@ from shared.providers import get_identity_provider
 from shared.tenant_context import PLATFORM_TENANT_ID
 
 from . import repository as repo
+from . import subscriptions
 from .models import (
     CreateOnboardingRequest,
     CreateTenantRequest,
@@ -277,6 +278,9 @@ def create_tenant(
         )
     except Exception as exc:
         logger.warning("TenantOnboarded event publish failed: %s", exc)
+
+    # 5b. Its subscription on the tier's active plan version (platform audit Phase 4a).
+    subscriptions.safely("create", subscriptions.ensure_subscription, tenant_id, req.subscription_tier.value)
 
     # 6. Platform audit
     try:
@@ -539,6 +543,9 @@ def update_tenant(
         raise RuntimeError("update_tenant returned None unexpectedly")
     if "branding_config" in updates and isinstance(updates["branding_config"], dict):
         repo.upsert_config(tenant_id, "branding_config", updates["branding_config"], updated_by=None)
+    if "subscription_tier" in updates and updates["subscription_tier"] != existing.get("subscription_tier"):
+        # A plan change moves the subscription to the new tier's active version (platform audit Phase 4a).
+        subscriptions.safely("tier change", subscriptions.change_tier, tenant_id, str(updates["subscription_tier"]))
     try:
         repo.insert_platform_audit(
             action="TENANT_UPDATED",
@@ -615,6 +622,8 @@ def offboard_tenant(
     except Exception as exc:
         logger.warning("Cognito session revocation failed for tenant %s: %s", tenant_id, exc)
 
+    subscriptions.safely("cancel", subscriptions.cancel, tenant_id, "offboarded")  # platform audit Phase 4a
+
     try:
         repo.insert_platform_audit(
             action="TENANT_OFFBOARDED",
@@ -655,6 +664,8 @@ def reactivate_tenant(
         if updated is None:
             raise RuntimeError("reactivate_tenant returned None unexpectedly")
         tenant_export.cancel_open_exports(tenant_id)
+    # After the transaction, so a subscription failure cannot abort the reactivation (platform audit Phase 4a).
+    subscriptions.safely("reactivate", subscriptions.reactivate, tenant_id, str(updated.get("subscription_tier") or "starter"))
 
     # Evict cached status so requests are unblocked immediately
     try:

@@ -19,6 +19,7 @@ import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
+import type { InvoiceState } from '../api/platformRevenue'
 import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
 import type { RefundStatus } from '../api/refunds'
 import type { ReleaseNoteStatus } from '../api/releaseNotes'
@@ -270,6 +271,19 @@ const platformAnnouncement = {
   withdrawn: { label: 'Withdrawn', variant: 'neutral' },
 } as const satisfies Record<AnnouncementState, StatusEntry>
 
+// The platform's invoices to tenants, and a plan version (platform audit Phase 4a).
+const subscriptionInvoice = {
+  issued: { label: 'Issued', variant: 'info' },
+  overdue: { label: 'Overdue', variant: 'error' },
+  paid: { label: 'Paid', variant: 'success' },
+  void: { label: 'Void', variant: 'neutral' },
+} as const satisfies Record<InvoiceState, StatusEntry>
+
+const planVersion = {
+  active: { label: 'Current', variant: 'success' },
+  retired: { label: 'Retired', variant: 'neutral' },
+} as const satisfies Record<'active' | 'retired', StatusEntry>
+
 export const STATUS_REGISTRY = {
   container,
   invoice,
@@ -300,6 +314,8 @@ export const STATUS_REGISTRY = {
   jobRun,
   maintenanceWindow,
   platformAnnouncement,
+  subscriptionInvoice,
+  planVersion,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY

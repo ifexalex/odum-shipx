@@ -243,4 +243,7 @@ All `extra="forbid"`.
 - `StartImpersonationRequest` (Phase 3c) — `extra="forbid"`; `reason` (1–500, stripped, not blank), `ticket_ref` (≤ 100; blank becomes None). Body of `POST /v1/platform/tenants/{id}/impersonate`, now required.
 - `ImpersonationListQuery` (Phase 3c) — `active` (default true), `limit` (1–200, default 100).
 - `PlatformLookupQuery` (Phase 3c) — `q` (3–254).
+- `PlanLimitsBody` / `PlanVersionRequest` (Phase 4a) — `extra="forbid"`; optional `name` (1–80), `description` (≤ 500), `price_minor` (0–100,000,000), `currency` (`^[A-Z]{3}$`), `billing_cycle` (`monthly|annual`), `limits` (`users`, `containers_per_month`, `storage_gb`, each ≥ 0), `features` (≤ 30, each ≤ 120, blanks dropped), `confirm` (≤ 200). `changes()` returns only what was sent.
+- `RecordSubscriptionInvoiceRequest` (Phase 4a) — `extra="forbid"`; `period_start`, `period_end`, `amount_minor` (0–10^10), `currency` (`^[A-Z]{3}$`), `issued_at?`, `due_at`, `notes?` (≤ 1000). The service checks the period and due date order.
+- `MarkInvoicePaidRequest` (Phase 4a) — `paid_at?` (default today), `payment_reference?` (≤ 120).
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

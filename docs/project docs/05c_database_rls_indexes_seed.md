@@ -388,3 +388,8 @@ Both are `ENABLE` + `FORCE ROW LEVEL SECURITY` with the `platform_only` policy (
 ## `impersonation_session` (migration 087, 2026-11-29)
 
 No policy change: still `platform_only` (migration 074). The new partial index `idx_impersonation_session_live` serves the console's live-sessions list; the per-request live check reads by primary key. The lookup (Phase 3c) reads `tenant_user`, `customer`, `shipment_tracking`, `billing` and `release_note` in the `PLATFORM` scope through their canonical `tenant_or_platform` policies and returns only tenant ids.
+
+## Plans, subscriptions and invoices (migration 088, 2026-12-01)
+
+`plan_version`: `platform_only`, `FORCE`d (the tenant Plan page reads the catalogue in the `PLATFORM` scope). `tenant_subscription` and `subscription_invoice`: the canonical `tenant_or_platform` predicate in `USING` and `WITH CHECK`, `FORCE`d; the tenant reads its own invoices in its own scope, and only the platform writes. `logistics_app` gets `SELECT, INSERT, UPDATE` on all three (no `DELETE`: versions are retired, subscriptions cancelled, invoices voided) and `USAGE` on `subscription_invoice_number_seq`. Rows of the two tenant tables cascade with the tenant.
+

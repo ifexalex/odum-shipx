@@ -50,10 +50,12 @@ from . import (
     maintenance_windows,
     operations,
     overview,
+    plan_catalog,
     platform,
     platform_admins,
     service,
     step_up,
+    subscriptions,
     tenant360,
     tenant_support,
     tenants,
@@ -79,13 +81,16 @@ from .models import (
     JobRerunRequest,
     JobRunsQuery,
     LogoUploadRequest,
+    MarkInvoicePaidRequest,
     MergeCustomersRequest,
     MetricSeriesQuery,
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
     PaystackConfigRequest,
     PlanUpgradeRequest,
+    PlanVersionRequest,
     PlatformLookupQuery,
+    RecordSubscriptionInvoiceRequest,
     ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
@@ -628,10 +633,35 @@ def _platform_routes(
         tier = parts[3] if len(parts) > 3 else None
         if method == "GET" and tier is None:
             return success(service.get_plans(), request_id=request_id)
-        if method == "PUT" and tier:
+        if method == "PUT" and tier and len(parts) == 4:
             body = _parse_body(event)
-            data = service.update_plan(tier, body, actor_id=ctx.user_id, ip_address=ip_address)
+            data = service.update_plan(
+                tier, body, actor_id=ctx.user_id, ip_address=ip_address, platform_user_id=ctx.platform_user_id
+            )
             return success(data, request_id=request_id)
+        # POST /v1/platform/plans/{tier}/move-subscribers — every tenant on an older version moves to the current one
+        if method == "POST" and tier and len(parts) == 5 and parts[4] == "move-subscribers":
+            step_up.require_step_up(event, ctx)
+            return success(
+                plan_catalog.move_subscribers(tier, actor_id=ctx.user_id, ip_address=ip_address), request_id=request_id
+            )
+
+    # GET /v1/platform/plan-versions, POST /v1/platform/plan-versions/{tier} — the plan catalogue (Phase 4a, C-12)
+    if resource == "plan-versions":
+        tier = parts[3] if len(parts) > 3 else None
+        if method == "GET" and tier is None:
+            return success(plan_catalog.list_catalog(), request_id=request_id)
+        if method == "POST" and tier and len(parts) == 4:
+            version_body = parse_validated(PlanVersionRequest, _parse_body(event))
+            step_up.require_step_up(event, ctx)
+            outcome = plan_catalog.request_version(
+                ctx, tier, version_body.changes(), confirm=version_body.confirm, ip_address=ip_address
+            )
+            return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
+
+    # GET /v1/platform/revenue — MRR, ARR, churn, subscriptions by plan, open invoices (Phase 4a, C-13)
+    if resource == "revenue" and method == "GET" and len(parts) == 3:
+        return success(subscriptions.revenue_summary(), request_id=request_id)
 
     # /v1/platform/maintenance-windows[/{id}/cancel|end] and /v1/platform/announcements[/{id}/withdraw] (Phase 3b)
     if resource in ("maintenance-windows", "announcements"):
@@ -774,6 +804,10 @@ def _platform_routes(
         else:
             if action in _TENANT_360_ACTIONS:
                 return _tenant_360_routes(event, parts, method, ctx, request_id, ip_address)
+
+            # Subscription and invoices (Phase 4a, C-13): GET …/subscription; POST …/invoices; POST …/invoices/{id}/paid|void
+            if action in ("subscription", "invoices"):
+                return _subscription_routes(event, parts, method, ctx, tenant_id, request_id, ip_address)
 
             # PATCH /v1/platform/tenants/{id}/suspend — body {category, reason, effective_at?, notify_tenant?}
             # Returns {"tenant", "suspension"}; an effective_at in the future schedules it (Phase 2b, C-05).
@@ -1024,10 +1058,13 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
             return PlatformPermission.SUPPORT
         if action == "users":  # tenant admin recovery: resend invite, reset password, sign out (Phase 2c)
             return PlatformPermission.SUPPORT
+        if action == "invoices":  # recording subscription invoices (Phase 4a)
+            return PlatformPermission.PLANS
         return PlatformPermission.TENANT_LIFECYCLE
     return {
         "admins": PlatformPermission.ADMINS,
         "plans": PlatformPermission.PLANS,
+        "plan-versions": PlatformPermission.PLANS,  # Phase 4a
         "settings": PlatformPermission.SETTINGS,
         "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
         "maintenance-windows": PlatformPermission.SETTINGS,  # Phase 3b
@@ -1035,6 +1072,39 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "impersonation": PlatformPermission.SUPPORT,
         "onboarding-requests": PlatformPermission.SUPPORT,
     }.get(resource, PlatformPermission.ADMINS)
+
+
+def _subscription_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    tenant_id: str,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """A tenant's subscription and the invoices the platform records for it (platform audit Phase 4a)."""
+    action = parts[4]
+    if action == "subscription" and method == "GET" and len(parts) == 5:
+        service.get_tenant(tenant_id)
+        data = {"subscription": subscriptions.get_subscription(tenant_id), "invoices": subscriptions.list_invoices(tenant_id)}
+        return success(data, request_id=request_id)
+    if action == "invoices" and method == "POST" and len(parts) == 5:
+        invoice_body = parse_validated(RecordSubscriptionInvoiceRequest, _parse_body(event))
+        invoice = subscriptions.record_invoice(ctx, tenant_id, invoice_body, ip_address=ip_address)
+        return created(invoice, location=f"/v1/platform/tenants/{tenant_id}/subscription", request_id=request_id)
+    if action == "invoices" and method == "POST" and len(parts) == 7 and parts[6] in ("paid", "void"):
+        try:
+            uuid.UUID(parts[5])
+        except ValueError as exc:
+            raise ResourceNotFoundError("invoice", parts[5]) from exc
+        if parts[6] == "paid":
+            paid_body = parse_validated(MarkInvoicePaidRequest, _parse_body(event))
+            return success(
+                subscriptions.mark_paid(ctx, tenant_id, parts[5], paid_body, ip_address=ip_address), request_id=request_id
+            )
+        return success(subscriptions.void_invoice(ctx, tenant_id, parts[5], ip_address=ip_address), request_id=request_id)
+    raise ResourceNotFoundError("route", "/".join(parts))
 
 
 def _maintenance_and_announcement_routes(

@@ -68,6 +68,12 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 087 (platform audit Phase 3c)** adds to `impersonation_session`: `reason` (1–500; required by the API for new sessions, NULL on older rows), `ticket_ref` (≤ 100), `platform_user_id` and `ended_by` (FK `platform_user`, `ON DELETE SET NULL`), and the partial index `idx_impersonation_session_live (started_at DESC) WHERE ended_at IS NULL`.
 
+15. **`plan_version`** (migration 088, platform audit Phase 4a) — `tier` (`starter|business|enterprise`), `version` (≥ 1; unique per tier), `name` (1–80), `description` (≤ 500), `price_minor BIGINT` (≥ 0), `currency CHAR(3)` (default USD, D10), `billing_cycle` (`monthly|annual`), `limits JSONB`, `features TEXT[]`, `status` (`active|retired`; unique partial index `uq_plan_version_active (tier) WHERE status = 'active'`), `created_by` (FK `platform_user`), `created_at`, `retired_at`. Seeded with version 1 of each tier at 99 / 299 / 799 USD a month, limits = static defaults ⊕ the old `plan_limits` setting.
+
+16. **`tenant_subscription`** (migration 088) — PK `tenant_id` (cascades), `plan_version_id` (FK), `status` (`active|cancelled`; cancelled needs `cancelled_at`), `started_at`, `cancelled_at`, `cancel_reason`, `updated_at`. Index `(plan_version_id)`. Backfilled for every tenant.
+
+17. **`subscription_invoice`** (migration 088) — `tenant_id` (cascades), `number` (unique, `SX-YYYY-NNNNN` from `subscription_invoice_number_seq`), `period_start`/`period_end` (end ≥ start), `amount_minor BIGINT` (≥ 0), `currency CHAR(3)` (billed), `status` (`issued|paid|void`; paid needs `paid_at`), `issued_at`, `due_at` (≥ issued), `paid_at`, `payment_reference` (≤ 120), `notes` (≤ 1000), `created_by`, timestamps. Indexes `(tenant_id, issued_at DESC)`, `(due_at) WHERE status = 'issued'`.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

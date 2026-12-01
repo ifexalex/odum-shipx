@@ -159,6 +159,10 @@
     {
       "key": "announcement_id",
       "value": ""
+    },
+    {
+      "key": "subscription_invoice_id",
+      "value": ""
     }
   ],
   "item": [
@@ -2896,6 +2900,309 @@
               ]
             },
             "description": "Phase 3c (C-25). Exact email, tracking code, invoice number or release-note reference → the tenant(s) and record types only, never the record. Needs support; 60 per admin per hour; audited masked."
+          }
+        },
+        {
+          "name": "Plan Catalogue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plan-versions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plan-versions"
+              ]
+            },
+            "description": "Phase 4a (C-12). Each tier's versions with subscriber counts; `active` is the current one. Needs read."
+          }
+        },
+        {
+          "name": "New Plan Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plan-versions/business",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plan-versions",
+                "business"
+              ]
+            },
+            "description": "Phase 4a. A price/currency/cycle change is the plan_price_change two-person action (202; sole admin sends confirm = the tier for 200) and existing tenants keep their version; other changes are made now (200) and carry the current version's tenants. Needs plans and X-Step-Up-Token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price_minor\": 34900,\n  \"features\": [\n    \"Scheduled reports\",\n    \"Multiple warehouses\"\n  ],\n  \"confirm\": \"business\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Move Tenants To Current Plan Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plans/business/move-subscribers",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plans",
+                "business",
+                "move-subscribers"
+              ]
+            },
+            "description": "Phase 4a. Every tenant on an older version of the tier moves to the current one. Needs plans and X-Step-Up-Token."
+          }
+        },
+        {
+          "name": "Revenue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/revenue",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "revenue"
+              ]
+            },
+            "description": "Phase 4a (C-13). MRR, ARR (minor units per currency), active subscriptions, by plan, 30-day churn, open and overdue invoices, latest invoices. Needs read."
+          }
+        },
+        {
+          "name": "Tenant Subscription",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/subscription",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "subscription"
+              ]
+            },
+            "description": "Phase 4a. The plan version the tenant is on, renewal, monthly amount, and its invoices. Needs read."
+          }
+        },
+        {
+          "name": "Record Subscription Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices"
+              ]
+            },
+            "description": "Phase 4a (D1). An invoice raised outside ShipX, in the currency billed (D10). Numbered SX-YYYY-NNNNN. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"period_start\": \"2026-12-01\",\n  \"period_end\": \"2026-12-31\",\n  \"amount_minor\": 29900,\n  \"currency\": \"USD\",\n  \"due_at\": \"2026-12-15\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Mark Subscription Invoice Paid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices/{{subscription_invoice_id}}/paid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "paid"
+              ]
+            },
+            "description": "Phase 4a. Only an issued invoice (422 INVOICE_NOT_OPEN). Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_at\": \"2026-12-10\",\n  \"payment_reference\": \"TRF-0091\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Void Subscription Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/invoices/{{subscription_invoice_id}}/void",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "void"
+              ]
+            },
+            "description": "Phase 4a. An issued invoice recorded in error. Needs plans."
           }
         }
       ]

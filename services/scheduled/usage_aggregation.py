@@ -64,6 +64,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     metrics.update(tenant_metrics.refresh_health())
     # And the delivery counts the platform's Delivery view reads (platform audit Phase 3a).
     metrics.update(delivery_metrics.refresh_recent())
+    # Every tenant has a subscription, including ones created outside the API (platform audit Phase 4a).
+    try:
+        from services.tenant_management import subscriptions
+
+        metrics["subscriptions_added"] = subscriptions.ensure_all()
+    except Exception:
+        logger.exception("Adding missing subscriptions failed")
+        errors += 1
     pruned = 0
     try:
         pruned = tenant_metrics.prune_job_runs()

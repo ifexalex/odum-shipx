@@ -83,6 +83,9 @@ export const routeTable: RouteDef[] = [
   // Support (platform audit Phase 3c)
   { path: '/platform/support/sessions', allow: ['platform_admin'], title: 'Support sessions', layout: 'staff' },
   { path: '/platform/support/lookup', allow: ['platform_admin'], title: 'Lookup', layout: 'staff' },
+  // Revenue and plans (platform audit Phase 4a)
+  { path: '/platform/revenue', allow: ['platform_admin'], title: 'Revenue', layout: 'staff' },
+  { path: '/platform/plans', allow: ['platform_admin'], title: 'Plans', layout: 'staff' },
   { path: '/platform/admins', allow: ['platform_admin'], title: 'Platform admins', layout: 'staff' },
 
   // Tenant admin

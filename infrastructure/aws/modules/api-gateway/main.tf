@@ -363,6 +363,15 @@ locals {
     # Support: live support sessions across tenants and the cross-tenant lookup (platform audit Phase 3c, C-23, C-25)
     "GET /v1/platform/impersonation" = "tenant_management"
     "GET /v1/platform/lookup"        = "tenant_management"
+    # Plan catalogue, subscriptions, invoices and revenue (platform audit Phase 4a, C-12, C-13)
+    "GET /v1/platform/plan-versions"                            = "tenant_management"
+    "POST /v1/platform/plan-versions/{tier}"                    = "tenant_management"
+    "POST /v1/platform/plans/{tier}/move-subscribers"           = "tenant_management"
+    "GET /v1/platform/revenue"                                  = "tenant_management"
+    "GET /v1/platform/tenants/{id}/subscription"                = "tenant_management"
+    "POST /v1/platform/tenants/{id}/invoices"                   = "tenant_management"
+    "POST /v1/platform/tenants/{id}/invoices/{invoice-id}/paid" = "tenant_management"
+    "POST /v1/platform/tenants/{id}/invoices/{invoice-id}/void" = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

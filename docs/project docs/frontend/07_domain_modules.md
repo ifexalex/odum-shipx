@@ -325,6 +325,15 @@ Implementation notes / ground-truth gaps found:
 - **Tenant 360 Support tab**: the sessions table gains a Reason column (with the ticket).
 - **Sidebar**: the Support area shows (Support sessions, Lookup). **API client**: `platformApi.supportSessions(active)`, `platformApi.lookup(q)`, types `PlatformSupportSession`, `PlatformLookupMatch`; `ImpersonationSession` gains `reason`, `ticket_ref`, `ended_by_name`. Hook `usePlatformSupport.useSupportSessions`; keys `platformSupportKeys`.
 
+
+### Platform admin audit Phase 4a (2026-12-01): plans, subscriptions, invoices, revenue
+
+- **Revenue** (`/platform/revenue`, `revenue/PlatformRevenue.tsx`, sidebar Revenue area): MRR, ARR, active subscriptions, 30-day churn and overdue invoices (amounts per currency via `formatMinor`), subscriptions by plan version, latest invoices (tenant links, `subscriptionInvoice` badges).
+- **Plans** (`/platform/plans`, `revenue/PlatformPlans.tsx`; the sidebar's Plans item now points here): a card per tier with its current version and all versions (price, limits, tenants, made by), **Edit plan** (name, description, price, cycle, limits, features one per line; a price or cycle change turns the button into "Request price change", explains that existing tenants keep their version, and asks for the tier typed) and **Move N to current** when tenants sit on older versions. Settings → Plans & limits still edits limits (each save is a new version) and links here.
+- **Tenant 360 → Subscription** (`tenant360/SubscriptionTab.tsx`): plan version (flagging when it is not the current one), price, status, renewal; invoices with **Record invoice** (period, amount, currency billed, due date, notes), **Mark paid** (date, reference) and **Void**.
+- **Tenant Plan page** (`tenant-admin/TenantPlan.tsx`): prices from the plan versions in their currency, the recorded invoices with `subscriptionInvoice` states (Issued, Overdue, Paid); the naira price line is gone (D10). Wire change in `TenantPlanSummary` / `TenantPlanCatalogItem` (see 07 API).
+- **Shared:** `lib/format.formatMinor(amountMinor, currency)`; status kinds `subscriptionInvoice`, `planVersion`; `api/platformRevenue.ts` (`platformRevenueApi`), `hooks/usePlatformRevenue.ts`, keys `platformRevenueKeys`.
+
 ## 7.10 Reports & Notification Log ✅
 
 Backend: `15_api_notifications.md`. Notification log (`NotificationLog`, `NotifDetailModal`) shows delivery status per channel with a retry action (`POST /v1/notifications/log/{id}/retry`, tenant_admin only) — surface provider error detail (`gateway_response`) on the detail modal for debugging delivery failures, but never the full raw payload if it could contain PII beyond what's already masked server-side.

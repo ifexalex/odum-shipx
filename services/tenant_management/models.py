@@ -1067,3 +1067,75 @@ class PlatformLookupQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     q: str = Field(min_length=3, max_length=254)
+
+
+# ---------------------------------------------------------------------------
+# Plans, subscriptions and invoices (platform audit Phase 4a)
+# ---------------------------------------------------------------------------
+
+
+class PlanLimitsBody(BaseModel):
+    """Limits a plan version sets; any left out keep the current value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    users: int | None = Field(default=None, ge=0)
+    containers_per_month: int | None = Field(default=None, ge=0)
+    storage_gb: float | None = Field(default=None, ge=0)
+
+
+class PlanVersionRequest(BaseModel):
+    """Body of ``POST /v1/platform/plan-versions/{tier}``: what the new version changes. A change to the price,
+    currency or cycle needs a second admin (decision D4); ``confirm`` (the tier) is read only from a sole admin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    price_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    billing_cycle: Literal["monthly", "annual"] | None = None
+    limits: PlanLimitsBody | None = None
+    features: list[str] | None = Field(default=None, max_length=30)
+    confirm: str | None = Field(default=None, max_length=200)
+
+    @field_validator("features")
+    @classmethod
+    def _features(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [f.strip() for f in value if f.strip()]
+        if any(len(f) > 120 for f in cleaned):
+            raise ValueError("Each feature is at most 120 characters")
+        return cleaned
+
+    def changes(self) -> dict[str, Any]:
+        """The fields to change, limits as a plain dict without the ones left out."""
+        data = self.model_dump(exclude={"confirm"}, exclude_none=True)
+        if self.limits is not None:
+            data["limits"] = self.limits.model_dump(exclude_none=True)
+        return data
+
+
+class RecordSubscriptionInvoiceRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/invoices``: an invoice raised outside ShipX (decision D1), in the
+    currency actually billed (D10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    period_start: date
+    period_end: date
+    amount_minor: int = Field(ge=0, le=10_000_000_000)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    issued_at: date | None = None
+    due_at: date
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class MarkInvoicePaidRequest(BaseModel):
+    """Body of ``POST /v1/platform/tenants/{id}/invoices/{invoice_id}/paid``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    paid_at: date | None = None
+    payment_reference: str | None = Field(default=None, max_length=120)
