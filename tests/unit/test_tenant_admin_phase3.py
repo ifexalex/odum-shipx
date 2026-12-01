@@ -252,6 +252,7 @@ class TestPhase3HandlerRoutes:
             patch("services.tenant_management.handler.check_idempotency", return_value=None),
             patch("services.tenant_management.handler.store_idempotency"),
             patch("services.tenant_management.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch.object(tm_handler.service, "get_tenant_security_settings", return_value={"require_mfa_admins": True}),
             patch.object(tm_handler.service, "update_tenant_security_settings", return_value={"require_mfa_admins": True}),
             patch.object(tm_handler.service, "get_user_sessions", return_value={"user_id": STAFF_ID}),

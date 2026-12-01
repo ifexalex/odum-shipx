@@ -262,9 +262,13 @@ export function MyBillingDetail(): JSX.Element {
 
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
+  const [dvaLoading, setDvaLoading] = useState(false)
+  const [dvaQuote, setDvaQuote] = useState<Awaited<ReturnType<typeof billingApi.getDvaQuote>> | null>(null)
   const [invoiceLoading, setInvoiceLoading] = useState(false)
 
-  const { bankConfig } = useBankTransferConfig()
+  const { bankConfig, paystackConfig, branding } = useBankTransferConfig()
+  const dvaEnabled = paystackConfig?.enabled === true
+  const checkoutEnabled = paystackConfig?.enabled === true && paystackConfig?.mode !== 'odum_managed'
 
   const claimsKey = [...billingKeys.detail(id ?? ''), 'payment-claims']
   const { data: claims = [] } = useQuery({
@@ -296,6 +300,29 @@ export function MyBillingDetail(): JSX.Element {
       await runDocument('your invoice', () => billingApi.invoicePdf(billing.id))
     } finally {
       setInvoiceLoading(false)
+    }
+  }
+
+  async function handleCopyText(label: string, value: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast.success(`${label} copied`)
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}`)
+    }
+  }
+
+  async function handleGetDvaQuote(): Promise<void> {
+    if (!billing) return
+    setDvaLoading(true)
+    setPayError(null)
+    try {
+      const quote = await billingApi.getDvaQuote([billing.id])
+      setDvaQuote(quote)
+    } catch (err) {
+      setPayError(err instanceof ApiError ? err.message : 'Could not generate instant transfer account.')
+    } finally {
+      setDvaLoading(false)
     }
   }
 
@@ -464,26 +491,73 @@ export function MyBillingDetail(): JSX.Element {
                   </div>
                 )}
                 <div className={styles.paymentOptions}>
-                  {/* Pay online — Paystack hosted checkout (B12) */}
-                  <div className={styles.paymentOption}>
-                    <p className={styles.paymentOptionTitle}>Pay online</p>
-                    <p className={styles.paymentOptionDesc}>
-                      Instant card, transfer, or USSD payment via Paystack. You'll be redirected to
-                      a secure checkout page.
-                    </p>
-                    <Button
-                      variant="accent"
-                      loading={payLoading}
-                      onClick={() => void handlePayOnline()}
-                    >
-                      Pay {formatNgn(outstanding)} online
-                    </Button>
-                    <p className={styles.fieldHint}>
-                      {billing.released_with_outstanding
-                        ? 'Payments are confirmed automatically and your balance updates right away.'
-                        : 'Payments are confirmed automatically — your release note is issued once settled.'}
-                    </p>
-                  </div>
+                  {/* Instant Verified Bank Transfer (DVA) */}
+                  {dvaEnabled && (
+                    <div className={styles.paymentOption}>
+                      <p className={styles.paymentOptionTitle}>Instant verified transfer (DVA)</p>
+                      <p className={styles.paymentOptionDesc}>
+                        Transfer to your dedicated virtual account for instant verification and automatic QR release note delivery.
+                      </p>
+                      {dvaQuote ? (
+                        <div className={styles.bankDetails}>
+                          <p style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                            Verified ShipX instant-release account for{' '}
+                            <strong>{branding?.display_name?.trim() || 'your shipping company'}</strong> — transfer the exact
+                            total below so your payment confirms automatically and unlocks your QR Release Note.
+                          </p>
+                          <strong>Bank:</strong> {dvaQuote.bank_name}<br />
+                          <strong>Account number:</strong> <Mono>{dvaQuote.account_number}</Mono>{' '}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon="copy"
+                            onClick={() => void handleCopyText('Account number', dvaQuote.account_number)}
+                          >
+                            Copy account
+                          </Button><br />
+                          <strong>Account name:</strong> {dvaQuote.account_name}<br />
+                          <strong>Invoice subtotal:</strong> {formatNgn(dvaQuote.invoice_subtotal_ngn)}<br />
+                          <strong>Verification fee:</strong> {formatNgn(dvaQuote.verification_fee_ngn)}<br />
+                          <strong>Transfer exact total:</strong> <Mono>{formatNgn(dvaQuote.total_to_transfer_ngn)}</Mono>{' '}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon="copy"
+                            onClick={() => void handleCopyText('Exact total', dvaQuote.total_to_transfer_ngn)}
+                          >
+                            Copy total
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button variant="primary" loading={dvaLoading} onClick={() => void handleGetDvaQuote()}>
+                          Get instant transfer account
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Pay online — Paystack hosted checkout (Enterprise BYO-Paystack) */}
+                  {checkoutEnabled && (
+                    <div className={styles.paymentOption}>
+                      <p className={styles.paymentOptionTitle}>Pay online</p>
+                      <p className={styles.paymentOptionDesc}>
+                        Instant card, transfer, or USSD payment via Paystack. You'll be redirected to
+                        a secure checkout page.
+                      </p>
+                      <Button
+                        variant="accent"
+                        loading={payLoading}
+                        onClick={() => void handlePayOnline()}
+                      >
+                        Pay {formatNgn(outstanding)} online
+                      </Button>
+                      <p className={styles.fieldHint}>
+                        {billing.released_with_outstanding
+                          ? 'Payments are confirmed automatically and your balance updates right away.'
+                          : 'Payments are confirmed automatically — your release note is issued once settled.'}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Manual bank transfer */}
                   <div className={styles.paymentOption}>

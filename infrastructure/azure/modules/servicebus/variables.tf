@@ -19,7 +19,7 @@ variable "common_tags" {
 }
 
 variable "sku" {
-  description = "Service Bus namespace SKU. Standard supports the queue features used here; Basic is queues-only but lacks some controls."
+  description = "Service Bus namespace SKU. Basic ($0 base + $0.05/M ops) supports queues with max_delivery_count, lock_duration <= PT5M, dead-lettering on expiration, and default_message_ttl <= P14D. Use Standard only if Topics/Subscriptions or duplicate detection are needed."
   type        = string
-  default     = "Standard"
+  default     = "Basic"
 }

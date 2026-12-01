@@ -290,3 +290,17 @@ class PlatformMfaRequiredError(LogisticsBaseError):
             error_code="PLATFORM_MFA_REQUIRED",
             status_code=403,
         )
+
+
+class FeatureNotAvailableError(LogisticsBaseError):
+    """403 when a tenant's subscription tier does not include a gated feature."""
+
+    def __init__(self, feature: str, required_tier: str, current_tier: str | None = None) -> None:
+        super().__init__(
+            message=f"This feature requires the {required_tier.title()} plan or higher.",
+            error_code="FEATURE_NOT_AVAILABLE",
+            status_code=403,
+        )
+        self.feature = feature
+        self.required_tier = required_tier
+        self.current_tier = current_tier

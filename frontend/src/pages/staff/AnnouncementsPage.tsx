@@ -24,6 +24,8 @@ import {
   useUpdateAnnouncementRequest,
 } from '../../hooks/useAnnouncements'
 import styles from './AnnouncementsPage.module.css'
+import { useQuota } from '../../hooks/useQuota'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 
 function audienceLabel(audience: AnnouncementAudience): string {
@@ -354,16 +356,42 @@ function MyRequestRow({ req }: { req: AnnouncementRequest }): JSX.Element {
  */
 export function AnnouncementsPage(): JSX.Element {
   const { session } = useSession()
+  const { hasFeature } = useQuota()
+  const canUseAnnouncements = hasFeature('bulk_announcements')
   const isAdmin = session?.role === 'tenant_admin'
   const [composeOpen, setComposeOpen] = useState(false)
 
-  const pendingQuery = useAnnouncementPending(isAdmin)
-  const historyQuery = useAnnouncementHistory(isAdmin)
-  const mineQuery = useMyAnnouncementRequests(!isAdmin)
+  const pendingQuery = useAnnouncementPending(isAdmin && canUseAnnouncements)
+  const historyQuery = useAnnouncementHistory(isAdmin && canUseAnnouncements)
+  const mineQuery = useMyAnnouncementRequests(!isAdmin && canUseAnnouncements)
 
   const pending = pendingQuery.data?.data ?? []
   const history = historyQuery.data ?? []
   const mine = mineQuery.data ?? []
+
+  if (!canUseAnnouncements) {
+    return (
+      <div>
+        <PageHeader
+          title="Announcements"
+          meta="Broadcast operational updates to every staff member or every customer with admin approval."
+        />
+        <FeatureGate
+          feature="bulk_announcements"
+          requiredTier="business"
+          title="Bulk Customer & Staff Announcements"
+          description="Broadcast port delays, holiday schedules, or rate notices across your customer portal and staff dashboard with admin approval controls."
+          benefits={[
+            'Targeted announcements for all customers or all staff',
+            'Staff submission queue with tenant-admin approval workflow',
+            'Activate, edit, or deactivate live portal banners anytime',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
+  }
 
   return (
     <div>

@@ -679,7 +679,7 @@ def run_due_scheduled_reports() -> dict[str, int]:
     due = execute_with_tenant(
         PLATFORM_TENANT_ID,
         """
-        SELECT sr.id, sr.tenant_id, sr.report_kind, sr.frequency, sr.recipient_user_ids, t.company_name
+        SELECT sr.id, sr.tenant_id, sr.report_kind, sr.frequency, sr.recipient_user_ids, t.company_name, t.subscription_tier
         FROM scheduled_report sr
         JOIN tenant t ON t.id = sr.tenant_id
         WHERE sr.enabled = TRUE
@@ -696,6 +696,12 @@ def run_due_scheduled_reports() -> dict[str, int]:
     sent = 0
     errors = 0
     for sched in due:
+        tier = sched.get("subscription_tier")
+        if tier:
+            from shared.tier_limits import has_tier_feature
+
+            if not has_tier_feature(str(tier), "scheduled_reports"):
+                continue
         tid = str(sched["tenant_id"])
         kind = str(sched["report_kind"])
         try:

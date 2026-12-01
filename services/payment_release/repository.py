@@ -17,6 +17,7 @@ Notes:
   - tenant_config has RLS.
 """
 
+import json
 import logging
 from dataclasses import dataclass
 from decimal import Decimal
@@ -113,6 +114,182 @@ def get_tenant_paystack_secret(tenant_id: str) -> str | None:
     if not isinstance(config, dict) or not config.get("enabled") or not config.get("secret_key_encrypted"):
         return None
     return decrypt_field(config["secret_key_encrypted"])
+
+
+def get_tenant_paystack_config(tenant_id: str) -> dict[str, Any] | None:
+    """Return the raw ``paystack_config`` dict for ``tenant_id``, or None."""
+    try:
+        rows = execute_with_tenant(
+            tenant_id,
+            "SELECT config_value FROM tenant_config WHERE tenant_id = %s AND config_key = 'paystack_config' LIMIT 1",
+            (tenant_id,),
+        )
+    except Exception:
+        logger.exception("Could not fetch paystack_config for tenant %s", tenant_id)
+        return None
+    if not rows:
+        return None
+    cfg = rows[0]["config_value"]
+    return cfg if isinstance(cfg, dict) else None
+
+
+def get_active_customer_dva(tenant_id: str, customer_id: str, provider_mode: str) -> dict[str, Any] | None:
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT * FROM customer_virtual_account
+        WHERE tenant_id = %s AND customer_id = %s AND provider_mode = %s AND is_active = TRUE
+        LIMIT 1
+        """,
+        (tenant_id, customer_id, provider_mode),
+    )
+    return rows[0] if rows else None
+
+
+def upsert_customer_dva(tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO customer_virtual_account (
+            tenant_id, customer_id, provider_mode, paystack_customer_code,
+            account_number, account_name, bank_name, bank_slug,
+            paystack_dva_id, active_split_code
+        ) VALUES (
+            %(tenant_id)s, %(customer_id)s, %(provider_mode)s, %(paystack_customer_code)s,
+            %(account_number)s, %(account_name)s, %(bank_name)s, %(bank_slug)s,
+            %(paystack_dva_id)s, %(active_split_code)s
+        )
+        ON CONFLICT (tenant_id, customer_id, provider_mode) WHERE is_active = TRUE
+        DO UPDATE SET
+            account_number = EXCLUDED.account_number,
+            account_name = EXCLUDED.account_name,
+            bank_name = EXCLUDED.bank_name,
+            bank_slug = EXCLUDED.bank_slug,
+            paystack_dva_id = EXCLUDED.paystack_dva_id,
+            active_split_code = EXCLUDED.active_split_code,
+            updated_at = NOW()
+        RETURNING *
+        """,
+        {"tenant_id": tenant_id, **data},
+    )
+    if row is None:
+        raise RuntimeError("upsert_customer_dva returned None unexpectedly")
+    return row
+
+
+def update_customer_dva_quote(
+    tenant_id: str,
+    dva_id: str,
+    *,
+    active_split_code: str | None,
+    pending_billing_ids: list[str],
+    subtotal_ngn: Any,
+    fee_ngn: Any,
+    total_ngn: Any,
+) -> dict[str, Any] | None:
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET active_split_code = %s,
+            pending_billing_ids = %s::jsonb,
+            pending_invoice_subtotal_ngn = %s,
+            pending_verification_fee_ngn = %s,
+            pending_total_ngn = %s,
+            pending_quoted_at = NOW(),
+            updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING *
+        """,
+        (
+            active_split_code,
+            json.dumps(pending_billing_ids),
+            subtotal_ngn,
+            fee_ngn,
+            total_ngn,
+            tenant_id,
+            dva_id,
+        ),
+    )
+
+
+def find_dva_by_account_number(account_number: str) -> dict[str, Any] | None:
+    """PLATFORM-scope lookup of an active DVA by NUBAN for inbound Paystack webhooks."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT * FROM customer_virtual_account
+        WHERE account_number = %s AND is_active = TRUE
+        LIMIT 1
+        """,
+        (account_number,),
+    )
+    return rows[0] if rows else None
+
+
+def record_platform_fee_ledger(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Record a DVA fee collection or split_tampered event (PLATFORM scope, idempotent)."""
+    return execute_write_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        INSERT INTO platform_fee_ledger (
+            tenant_id, billing_id, gateway_transaction_id, provider_mode,
+            invoice_amount_ngn, expected_fee_ngn, collected_fee_ngn,
+            paystack_subaccount_code, status, notes
+        ) VALUES (
+            %(tenant_id)s, %(billing_id)s, %(gateway_transaction_id)s, %(provider_mode)s,
+            %(invoice_amount_ngn)s, %(expected_fee_ngn)s, %(collected_fee_ngn)s,
+            %(paystack_subaccount_code)s, %(status)s, %(notes)s
+        )
+        ON CONFLICT (gateway_transaction_id) DO NOTHING
+        RETURNING *
+        """,
+        data,
+    )
+
+
+def get_tenant_company_name(tenant_id: str) -> str | None:
+    """Return ``tenant.company_name`` (PLATFORM scope) for co-branded Option S1 DVA naming."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        "SELECT company_name FROM tenant WHERE id = %s LIMIT 1",
+        (tenant_id,),
+    )
+    if not rows:
+        return None
+    name = rows[0].get("company_name")
+    return str(name).strip() if name else None
+
+
+def clear_customer_dva_quote(tenant_id: str, dva_id: str) -> None:
+    """Clear pending quote metadata on a DVA after settlement so repeat transfers never match stale quotes."""
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET pending_billing_ids = '[]'::jsonb,
+            pending_invoice_subtotal_ngn = NULL,
+            pending_verification_fee_ngn = NULL,
+            pending_total_ngn = NULL,
+            pending_quoted_at = NULL,
+            updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (tenant_id, dva_id),
+    )
+
+
+def insert_platform_audit_alert(action: str, target_tenant_id: str, details: dict[str, Any]) -> None:
+    """Write a PLATFORM-scoped security/audit alert to ``platform_audit_log``."""
+    from shared.platform_audit import insert_platform_audit
+
+    insert_platform_audit(
+        action=action,
+        actor_id=None,
+        target_tenant_id=target_tenant_id,
+        details=details,
+    )
 
 
 def get_default_warehouse(tenant_id: str) -> dict[str, Any] | None:

@@ -126,10 +126,12 @@ from .tenant_approvals import (
     get_tenant_approvals,
 )
 from .tenant_config import (
+    configure_payout_account,
     delete_paystack_config,
     get_notification_template,
     get_tenant_config,
     get_tenant_report,
+    list_nigerian_banks,
     list_notification_templates,
     rotate_webhook_secret,
     test_paystack_connection,
@@ -178,6 +180,7 @@ __all__ = [
     "activate_tenant",
     "anonymise_customer",
     "cancel_scheduled_suspension",
+    "configure_payout_account",
     "create_charge_type",
     "create_container_capacity",
     "create_customer",
@@ -231,6 +234,7 @@ __all__ = [
     "list_container_capacities",
     "list_customer_notes",
     "list_customers",
+    "list_nigerian_banks",
     "list_notification_templates",
     "list_onboarding_requests",
     "list_platform_audit_log",

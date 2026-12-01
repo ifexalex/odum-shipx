@@ -86,6 +86,8 @@ class PlatformAuditAction(StrEnum):
     APPROVAL_EXECUTED = "APPROVAL_EXECUTED"
     APPROVAL_FAILED = "APPROVAL_FAILED"
     APPROVAL_EXPIRED = "APPROVAL_EXPIRED"
+    # Paystack DVA split-guard security alert (Option E1)
+    BYO_PAYSTACK_SPLIT_TAMPERED = "BYO_PAYSTACK_SPLIT_TAMPERED"
 
 
 def insert_platform_audit(

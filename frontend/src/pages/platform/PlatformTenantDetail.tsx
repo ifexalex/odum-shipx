@@ -247,7 +247,13 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
     enabled: !!tenantId,
     staleTime: STALE_30S,
   })
-  const [override, setOverride] = useState<{ users: string; containers: string; storage: string }>({ users: '', containers: '', storage: '' })
+  const [override, setOverride] = useState<{
+    users: string
+    containers: string
+    storage: string
+    warehouses: string
+    messages: string
+  }>({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
   const [saving, setSaving] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -261,7 +267,11 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
       : null)
 
   const hasOverrideInput =
-    override.users.trim() !== '' || override.containers.trim() !== '' || override.storage.trim() !== ''
+    override.users.trim() !== '' ||
+    override.containers.trim() !== '' ||
+    override.storage.trim() !== '' ||
+    override.warehouses.trim() !== '' ||
+    override.messages.trim() !== ''
 
   async function handleOverride(): Promise<void> {
     if (!hasOverrideInput) return
@@ -272,10 +282,12 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
       if (override.users.trim()) body.users = Number(override.users)
       if (override.containers.trim()) body.containers_per_month = Number(override.containers)
       if (override.storage.trim()) body.storage_gb = Number(override.storage)
+      if (override.warehouses.trim()) body.warehouses = Number(override.warehouses)
+      if (override.messages.trim()) body.messages_per_month = Number(override.messages)
       await platformExtras.setQuotaOverride(tenantId, body)
       await qc.invalidateQueries({ queryKey: platformTenantKeys.usage(tenantId) })
       toast.success('Plan override applied', 'The bars above show the new limits.')
-      setOverride({ users: '', containers: '', storage: '' })
+      setOverride({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not set override.')
     } finally {
@@ -290,7 +302,7 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
       await platformExtras.setQuotaOverride(tenantId, {})
       await qc.invalidateQueries({ queryKey: platformTenantKeys.usage(tenantId) })
       setConfirmReset(false)
-      setOverride({ users: '', containers: '', storage: '' })
+      setOverride({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
       toast.success('Overrides cleared', 'This tenant now uses its plan tier defaults.')
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not reset overrides.')
@@ -310,6 +322,16 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
         <QuotaBar label="Staff users" used={usage.limits.users.used} max={usage.limits.users.max} />
         <QuotaBar label="Containers this month" used={usage.limits.containers_per_month.used} max={usage.limits.containers_per_month.max} />
         <QuotaBar label="Storage (GB)" used={usage.limits.storage_gb.used} max={usage.limits.storage_gb.max} />
+        {usage.limits.warehouses && (
+          <QuotaBar label="Warehouses" used={usage.limits.warehouses.used} max={usage.limits.warehouses.max} />
+        )}
+        {usage.limits.messages_per_month && (
+          <QuotaBar
+            label="Messages this month (WA + SMS)"
+            used={usage.limits.messages_per_month.used}
+            max={usage.limits.messages_per_month.max}
+          />
+        )}
         <div style={{ display: 'flex', gap: 'var(--space-5)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', marginTop: 'var(--space-2)', flexWrap: 'wrap' }}>
           <span>API calls: <Mono>{usage.api_calls}</Mono></span>
           <span>SMS: <Mono>{usage.notifications.sms_sent}</Mono></span>
@@ -325,6 +347,8 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
           <Field label="Users" name="ovr_users" type="number" optional value={override.users} onChange={(e) => setOverride((p) => ({ ...p, users: e.target.value }))} />
           <Field label="Containers / month" name="ovr_containers" type="number" optional value={override.containers} onChange={(e) => setOverride((p) => ({ ...p, containers: e.target.value }))} />
           <Field label="Storage (GB)" name="ovr_storage" type="number" optional value={override.storage} onChange={(e) => setOverride((p) => ({ ...p, storage: e.target.value }))} />
+          <Field label="Warehouses" name="ovr_warehouses" type="number" optional value={override.warehouses} onChange={(e) => setOverride((p) => ({ ...p, warehouses: e.target.value }))} />
+          <Field label="Messages / month" name="ovr_messages" type="number" optional value={override.messages} onChange={(e) => setOverride((p) => ({ ...p, messages: e.target.value }))} />
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
           <Button variant="danger-ghost" size="sm" disabled={saving} onClick={() => setConfirmReset(true)}>

@@ -28,9 +28,9 @@ resource "azurerm_key_vault" "main" {
   tenant_id           = data.azurerm_client_config.current.tenant_id
   sku_name            = "standard"
 
-  # Test-friendly: soft-delete is always on; leave purge protection off so a
-  # test vault can be fully removed. Turn purge_protection ON for prod.
-  purge_protection_enabled = false
+  # Soft-delete is always on in Azure; keep purge protection off on ephemeral
+  # dev/staging vaults so terraform destroy can clean up, and enable in prod.
+  purge_protection_enabled = var.purge_protection_enabled
 
   # Deploying principal: manage keys + secrets (so the resources below apply).
   access_policy {

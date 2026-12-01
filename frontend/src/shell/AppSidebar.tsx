@@ -66,6 +66,7 @@ export function AppSidebar(): JSX.Element | null {
   const groups = toNavGroups(navConfig[session.role], location.pathname, navigate, liveCounts)
 
   const tenantName = !isPlatformShell ? branding?.display_name?.trim() : undefined
+  const showPoweredBy = Boolean(tenantName) && !branding?.white_label
 
   return (
     <Sidebar
@@ -79,7 +80,7 @@ export function AppSidebar(): JSX.Element | null {
           />
         ) : undefined
       }
-      footer={tenantName ? <PoweredByShipx surface="dark" /> : undefined}
+      footer={showPoweredBy ? <PoweredByShipx surface="dark" /> : undefined}
       items={groups}
     />
   )

@@ -150,6 +150,12 @@ def error_response(
     rule_id = getattr(error, "rule_id", None)
     if rule_id:
         problem["rule_id"] = rule_id
+    feature = getattr(error, "feature", None)
+    if feature:
+        problem["feature"] = feature
+    required_tier = getattr(error, "required_tier", None)
+    if required_tier:
+        problem["required_tier"] = required_tier
 
     headers = _standard_headers(request_id)
     # A rate-limited client is told how long to wait (RFC 9110 §10.2.3), so a well-behaved one backs off.

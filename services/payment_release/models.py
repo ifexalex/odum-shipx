@@ -1,10 +1,11 @@
 """Pydantic models for the Payment Release service."""
 
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -267,3 +268,19 @@ class WarehouseResponse(BaseModel):
     country: str | None = None
     phone: str | None = None
     is_default: bool = False
+
+
+class DvaQuoteRequest(BaseModel):
+    """Request a Dedicated Virtual Account transfer quote for 1..20 invoices."""
+
+    billing_ids: list[str] = Field(..., min_length=1, max_length=20)
+
+    @field_validator("billing_ids")
+    @classmethod
+    def check_uuids(cls, v: list[str]) -> list[str]:
+        seen: list[str] = []
+        for raw in v:
+            parsed = str(uuid.UUID(str(raw).strip()))
+            if parsed not in seen:
+                seen.append(parsed)
+        return seen
