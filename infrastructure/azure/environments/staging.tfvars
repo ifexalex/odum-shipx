@@ -2,6 +2,19 @@ environment  = "staging"
 location     = "northeurope"
 api_base_url = "https://api-staging.shipx.example"
 
+# Lean persistent UAT sizing (persistent pre-release environment for v*.*.*-rc*):
+#   - Burstable B1ms Postgres (32 GiB) + no retiring classic Redis + Basic Service Bus
+#   - API scales to zero when idle (~2s cold wake on first UAT hit)
+#   - Keep claims_min_replicas = 1 so Entra's ~2s OnTokenIssuanceStart webhook does not time out
+#   - Keep purge protection off so staging can be rebuilt cleanly if needed
+postgres_sku_name         = "B_Standard_B1ms"
+postgres_storage_mb       = 32768
+enable_redis              = false
+servicebus_sku            = "Basic"
+api_min_replicas          = 0
+claims_min_replicas       = 1
+keyvault_purge_protection = false
+
 # Non-production recipient guard (shared/notifications.is_recipient_allowed).
 # Fails CLOSED: empty means every notification is suppressed. Staging, like dev,
 # can hold real customer contacts imported from client manifests, so only real
