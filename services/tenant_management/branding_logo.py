@@ -52,7 +52,7 @@ def _delete_quietly(key: str) -> None:
     """Delete a replaced or removed logo file; a failure leaves an orphan, never a broken logo."""
     try:
         get_storage_provider().delete_object(key)
-    except Exception:  # noqa: BLE001 — any provider failure is logged and left; the logo itself is already updated
+    except Exception:
         logger.warning("Could not delete a replaced tenant logo file", exc_info=True)
 
 

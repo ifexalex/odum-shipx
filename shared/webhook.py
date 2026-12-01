@@ -450,7 +450,7 @@ def list_webhook_deliveries(
         WHERE {" AND ".join(clauses)}
         ORDER BY created_at DESC
         LIMIT %(limit)s
-        """,  # noqa: S608 - clauses are fixed literals
+        """,
         params,
     )
     return [_serialize_delivery(r) for r in rows]

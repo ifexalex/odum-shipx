@@ -19,7 +19,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from shared.exceptions import AuthenticationRequiredError, ExternalServiceError
 
@@ -71,7 +71,7 @@ def _token_request(form_fields: dict[str, str]) -> dict[str, str]:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 - Entra token endpoint only
+        with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read())  # type: ignore[no-any-return]
     except urllib.error.HTTPError as exc:
         body = exc.read().decode(errors="replace") if hasattr(exc, "read") else str(exc)
@@ -169,7 +169,7 @@ def refresh_id_token(refresh_token: str) -> RefreshResult:
     # Preserve rotated refresh tokens returned by Entra so _refresh updates shipx_rt.
     if data.get("refresh_token"):
         result["refresh_token"] = str(data["refresh_token"])
-    return result  # type: ignore[return-value]
+    return cast(RefreshResult, result)
 
 
 def revoke_refresh_token(refresh_token: str, *, subject: str = "") -> None:
@@ -185,5 +185,5 @@ def revoke_refresh_token(refresh_token: str, *, subject: str = "") -> None:
         from shared.providers import get_identity_provider
 
         get_identity_provider().global_sign_out(subject)
-    except Exception as exc:  # noqa: BLE001 - best-effort on logout
+    except Exception as exc:
         logger.warning("Best-effort Entra global_sign_out failed during logout: %s", exc)

@@ -95,7 +95,7 @@ class TestTenantMetrics:
     def test_a_day_is_read_in_the_tenants_own_scope_with_utc_bounds(self):
         from services.scheduled import tenant_metrics as tm
 
-        row = {c: None for c in tm._COLUMNS} | {"customers_total": 5, "api_calls": 12.0, "storage_bytes": "2048"}
+        row = dict.fromkeys(tm._COLUMNS) | {"customers_total": 5, "api_calls": 12.0, "storage_bytes": "2048"}
         with patch.object(tm, "execute_with_tenant", return_value=[row]) as read:
             figures = tm.compute_day(TENANT, date(2026, 11, 27))
         scope, sql, params = read.call_args.args
@@ -110,7 +110,7 @@ class TestTenantMetrics:
         from services.scheduled import tenant_metrics as tm
 
         with patch.object(tm, "execute_write_with_tenant") as write:
-            tm.store_day(TENANT, date(2026, 11, 27), {c: 0 for c in tm._COLUMNS})
+            tm.store_day(TENANT, date(2026, 11, 27), dict.fromkeys(tm._COLUMNS, 0))
         sql = " ".join(write.call_args.args[1].split())
         assert "ON CONFLICT (tenant_id, metric_date) DO UPDATE" in sql and "RETURNING tenant_id" in sql
 

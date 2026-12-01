@@ -159,7 +159,7 @@ class TestProvisioningLinksLead:
         ):
             service.create_tenant(self._req(onboarding_request_id="req-1"), actor_id="platform-admin")
         upd.assert_called_once()
-        args, kwargs = upd.call_args
+        args, _kwargs = upd.call_args
         assert args[0] == "req-1"
         assert args[1]["status"] == "provisioned"
         assert args[1]["tenant_id"] == "tenant-123"

@@ -151,7 +151,7 @@ def execute_window(payload: dict[str, Any], actor_id: str, ip_address: str | Non
     Raises:
         BusinessRuleViolationError: ``MAINTENANCE_WINDOW_OVER`` or ``MAINTENANCE_WINDOW_OVERLAP``.
     """
-    import psycopg2
+    import psycopg2.errors
 
     from shared.auth import evict_maintenance_cache
 
@@ -176,7 +176,7 @@ def execute_window(payload: dict[str, Any], actor_id: str, ip_address: str | Non
                 "created_by": payload.get("requested_by"),
             },
         )
-    except psycopg2.errors.ExclusionViolation as exc:
+    except psycopg2.errors.ExclusionViolation as exc:  # ty: ignore[missing-attribute]
         raise BusinessRuleViolationError(
             "This overlaps another maintenance window", rule_id="MAINTENANCE_WINDOW_OVERLAP"
         ) from exc

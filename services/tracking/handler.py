@@ -74,8 +74,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         # Public customer tracking lookup — no JWT required
         if method == "GET" and len(parts) == 3 and parts[0] == "v1" and parts[1] == "shipments" and _qp(event, "phone"):
-            response = _handle_public_tracking(event, parts[2], request_id)
-            return response
+            return _handle_public_tracking(event, parts[2], request_id)
 
         # All other routes require authentication
         tenant_ctx = get_tenant_context(event)

@@ -82,7 +82,7 @@ def count_manifests(tenant_id: str, filters: dict[str, Any]) -> int:
     where_clause, params = _manifest_predicates(tenant_id, filters)
     rows = execute_with_tenant(
         tenant_id,
-        f"SELECT COUNT(*)::int AS total FROM manifest m WHERE {where_clause}",  # noqa: S608 - fixed fragments only
+        f"SELECT COUNT(*)::int AS total FROM manifest m WHERE {where_clause}",
         params,
     )
     return int(rows[0]["total"]) if rows else 0

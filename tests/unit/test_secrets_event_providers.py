@@ -53,7 +53,7 @@ class TestEventBridgeProvider:
         from shared.providers.aws import eventbridge
 
         class _FakeClient:
-            def put_events(self, Entries):  # noqa: N803 — boto3 kwarg name
+            def put_events(self, Entries):
                 return {
                     "FailedEntryCount": 1,
                     "Entries": [{"ErrorCode": "ThrottlingException", "ErrorMessage": "slow down"}],

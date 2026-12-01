@@ -566,7 +566,7 @@ def get_container_billing(
         GROUP BY COALESCE(c.container_number, b.container_id::text)
         ORDER BY billed DESC, container_number
         LIMIT %(limit)s
-        """,  # noqa: S608 - only the fixed date predicates are interpolated; every value is a bound parameter
+        """,
         params,
     )
 
@@ -1552,7 +1552,7 @@ def count_all_disputes(tenant_id: str, filters: dict[str, Any]) -> int:
     where_clause, params = _dispute_predicates(tenant_id, filters)
     rows = execute_with_tenant(
         tenant_id,
-        f"SELECT COUNT(*)::int AS total FROM cbm_dispute d WHERE {where_clause}",  # noqa: S608 - fixed fragments only
+        f"SELECT COUNT(*)::int AS total FROM cbm_dispute d WHERE {where_clause}",
         params,
     )
     return int(rows[0]["total"]) if rows else 0
@@ -1580,7 +1580,7 @@ def list_all_disputes(
         LEFT JOIN customer  cu ON cu.id = d.customer_id  AND cu.tenant_id = d.tenant_id
         LEFT JOIN container c  ON c.id  = b.container_id AND c.tenant_id  = b.tenant_id
         WHERE {where_clause}
-    """  # noqa: S608 - only fixed fragments are interpolated; every value is a bound parameter
+    """
     query, params = build_paginated_query(base, cursor, limit, sort_field="d.created_at")
     params.update(extra)
     rows = execute_with_tenant(tenant_id, query, params)

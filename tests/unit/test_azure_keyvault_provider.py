@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("azure.keyvault.keys")
 
-from shared.providers.base import KeyProvider, SecretsProvider  # noqa: E402
+from shared.providers.base import KeyProvider, SecretsProvider
 
 
 class _FakeCrypto:
@@ -20,10 +20,10 @@ class _FakeCrypto:
 
     _MARK = b"WRAP::"
 
-    def wrap_key(self, algorithm, key):  # noqa: ANN001
+    def wrap_key(self, algorithm, key):
         return SimpleNamespace(encrypted_key=self._MARK + key)
 
-    def unwrap_key(self, algorithm, encrypted_key):  # noqa: ANN001
+    def unwrap_key(self, algorithm, encrypted_key):
         assert encrypted_key.startswith(self._MARK)
         return SimpleNamespace(key=encrypted_key[len(self._MARK) :])
 

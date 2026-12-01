@@ -139,12 +139,11 @@ def list_warehouses(tenant_id: str, include_inactive: bool = False) -> list[dict
     one beyond migration 041's single backfilled default still works
     (generate_release_note falls back to get_default_warehouse)."""
     clause = "" if include_inactive else "AND is_active"
-    rows = execute_with_tenant(
+    return execute_with_tenant(
         tenant_id,
         f"SELECT * FROM warehouse WHERE tenant_id = %s {clause} ORDER BY is_default DESC, name ASC",
         (tenant_id,),
     )
-    return rows
 
 
 def create_warehouse(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:

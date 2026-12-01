@@ -454,8 +454,8 @@ def update_container_capacity(
         overrides = _default_recommended_overrides(tenant_id)
         if rec_cleared:
             overrides.pop(name, None)  # revert to the built-in recommended
-        else:
-            overrides[name] = recommended  # type: ignore[assignment]
+        elif recommended is not None:
+            overrides[name] = recommended
         repo.upsert_config(tenant_id, _CAPACITY_OVERRIDES_KEY, overrides, updated_by=actor_id)
         log_audit(
             tenant_id=tenant_id,

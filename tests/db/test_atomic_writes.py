@@ -97,7 +97,7 @@ def foreign_billing(admin):
         cur.execute("DELETE FROM misc_charge WHERE billing_id = %s", (billing,))
         cur.execute("DELETE FROM storage_fee_log WHERE tenant_id = %s", (tenant,))
         for table in ("billing", "container", "customer"):
-            cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant,))  # noqa: S608 - fixed table list
+            cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant,))
         cur.execute("DELETE FROM tenant WHERE id = %s", (tenant,))
 
 
@@ -308,7 +308,7 @@ class TestDisputeResolution:
         _pay(world, billing_id, "100000.00")
         dispute_id = self._dispute(admin, world, billing_id)
 
-        dispute, updated, overpayment = self._resolve(world, dispute_id, billing_id)
+        dispute, _updated, overpayment = self._resolve(world, dispute_id, billing_id)
 
         assert dispute["status"] == "resolved_adjusted"
         assert overpayment == Decimal("20000.00")
@@ -433,7 +433,7 @@ class TestStorageFees:
         _accrue(world, note)
         assert _billing(admin, billing_id)["total"] == Decimal("110000.00"), "two days of N5,000"
 
-        updated, waived = repo.waive_storage_fees_for_billing(world["tenant"], billing_id, "goodwill")
+        _updated, waived = repo.waive_storage_fees_for_billing(world["tenant"], billing_id, "goodwill")
 
         assert waived == Decimal("10000.00")
         after = _billing(admin, billing_id)

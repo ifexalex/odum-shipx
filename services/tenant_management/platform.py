@@ -74,7 +74,7 @@ def update_platform_settings(
     if unknown:
         raise ValidationError(
             f"Unsupported or protected platform setting key(s): {', '.join(unknown)}",
-            field_errors={k: "Use the dedicated settings endpoint or provide an allowed general setting key." for k in unknown},
+            field_errors=dict.fromkeys(unknown, "Use the dedicated settings endpoint or provide an allowed general setting key."),
         )
 
     validated: dict[str, Any] = {}

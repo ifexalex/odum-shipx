@@ -772,7 +772,7 @@ def _brand(tenant_id: str, branding: dict[str, Any] | None = None) -> pdf_theme.
                     _store_cached_logo(tenant_id, key, logo)
                 else:
                     logo = fetched
-            except Exception:  # noqa: BLE001 — any storage failure falls back to the initials tile
+            except Exception:
                 logger.warning("Could not read the tenant logo for a document", exc_info=True)
     return pdf_theme.Brand.from_branding(resolved_branding, logo=logo)
 
@@ -1668,7 +1668,7 @@ def _parse_metadata_date(raw: Any) -> date | None:
         return None
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).date()
+            return datetime.strptime(text, fmt).replace(tzinfo=UTC).date()
         except ValueError:
             continue
     return None

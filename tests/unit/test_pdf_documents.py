@@ -399,12 +399,12 @@ def test_every_table_in_every_document_is_a_wrapping_table():
 # Routes (FD-39): one PDF route per record; the data exports are spreadsheets only
 # ---------------------------------------------------------------------------
 
-import json  # noqa: E402
-from unittest.mock import patch  # noqa: E402
+import json
+from unittest.mock import patch
 
-from services.excel import handler, service  # noqa: E402
-from shared.http_routing import resolve_service  # noqa: E402
-from shared.tenant_context import TenantContext, UserRole  # noqa: E402
+from services.excel import handler, service
+from shared.http_routing import resolve_service
+from shared.tenant_context import TenantContext, UserRole
 
 TENANT = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 

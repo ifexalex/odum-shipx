@@ -21,7 +21,7 @@ ALEMBIC_INI = PROJECT_ROOT / "migrations" / "alembic.ini"
 def main() -> None:
     args = sys.argv[1:] or ["upgrade", "head"]
     result = subprocess.run(
-        ["alembic", "-c", str(ALEMBIC_INI)] + args,
+        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
         cwd=PROJECT_ROOT,
     )
     if result.returncode == 0 and args[0] == "upgrade":

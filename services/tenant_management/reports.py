@@ -68,9 +68,9 @@ def _metric(key: str, label: str, current: float | int | Decimal, previous: floa
     return {
         "key": key,
         "label": label,
-        "current": round(curr_f, 2) if unit in ("ngn", "pct", "hours") else int(round(curr_f)),
-        "previous": round(prev_f, 2) if unit in ("ngn", "pct", "hours") else int(round(prev_f)),
-        "delta": round(delta, 2) if unit in ("ngn", "pct", "hours") else int(round(delta)),
+        "current": round(curr_f, 2) if unit in ("ngn", "pct", "hours") else round(curr_f),
+        "previous": round(prev_f, 2) if unit in ("ngn", "pct", "hours") else round(prev_f),
+        "delta": round(delta, 2) if unit in ("ngn", "pct", "hours") else round(delta),
         "delta_pct": delta_pct,
         "unit": unit,
     }

@@ -23,7 +23,7 @@ def _standard_headers(request_id: str = "") -> dict[str, str]:
 
 
 def success(
-    data: dict[str, Any] | list[Any],
+    data: dict[str, Any] | list[Any] | None,
     status_code: int = 200,
     meta: dict[str, Any] | None = None,
     request_id: str = "",

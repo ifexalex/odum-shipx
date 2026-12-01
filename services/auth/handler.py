@@ -311,10 +311,10 @@ def _session_context(id_token: str) -> dict[str, Any]:
                 subject,
                 mfa_used=token_proves_tenant_mfa(claims, providers.AUTH_PROVIDER),
             )
-        except Exception as exc:  # noqa: BLE001 - sign-in timestamp is best-effort
+        except Exception as exc:
             logger.debug("Skipping last_sign_in_at update for subject %s: %s", subject, exc)
         return {"tenant_id": tenant_id, "role": role, "roles": roles}
-    except Exception as exc:  # noqa: BLE001 - never fail a login over an enrichment
+    except Exception as exc:
         logger.warning("Could not resolve the session context for the issued token: %s", exc)
         return {}
 
@@ -338,7 +338,7 @@ def _log_id_token_shape(id_token: str, request_id: str) -> None:
         return
     try:
         claims = _decode_claims(id_token)
-    except Exception as exc:  # noqa: BLE001 - diagnostics must never break login
+    except Exception as exc:
         logger.warning("Could not decode the issued id_token for diagnostics: %s", exc)
         return
     logger.info(
@@ -529,7 +529,7 @@ def _logout(event: dict[str, Any], request_id: str) -> dict[str, Any]:
             try:
                 claims = _decode_claims(auth_header[7:].strip())
                 subject = str(claims.get("oid") or claims.get("sub") or "")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 subject = ""
         refresher = _refresher()
         if subject and providers.AUTH_PROVIDER == "azure":
