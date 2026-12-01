@@ -59,8 +59,8 @@ def test_the_tenant_cannot_see_its_platform_records(admin, tenant):
             (tenant,),
         )
     for table in ("tenant_note", "tenant_contact", "tenant_suspension"):
-        assert _scalar(tenant, f"SELECT COUNT(*) AS n FROM {table}") == 0, table  # noqa: S608 - fixed names
-        assert _scalar("PLATFORM", f"SELECT COUNT(*) AS n FROM {table} WHERE tenant_id = %s", (tenant,)) == 1, table  # noqa: S608
+        assert _scalar(tenant, f"SELECT COUNT(*) AS n FROM {table}") == 0, table
+        assert _scalar("PLATFORM", f"SELECT COUNT(*) AS n FROM {table} WHERE tenant_id = %s", (tenant,)) == 1, table
 
 
 def test_suspension_history_cannot_be_deleted(tenant):

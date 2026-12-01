@@ -24,8 +24,8 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.tenant_management.repository import create_customer  # noqa: E402
-from shared.invites import create_invite, delete_unconsumed_invites, hash_token, mint_token  # noqa: E402
+from services.tenant_management.repository import create_customer
+from shared.invites import create_invite, delete_unconsumed_invites, hash_token, mint_token
 
 DEFAULT_TENANT_ID = "10000000-0000-0000-0000-000000000001"  # Acme Shipping Ltd
 

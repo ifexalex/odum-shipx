@@ -180,7 +180,7 @@ def main() -> None:
     print("\nRows that belong to these tenants:")
     total = 0
     for table in order:
-        cur.execute(f'SELECT count(*) AS n FROM "{table}" WHERE tenant_id = ANY(%s::uuid[])', (ids,))  # noqa: S608
+        cur.execute(f'SELECT count(*) AS n FROM "{table}" WHERE tenant_id = ANY(%s::uuid[])', (ids,))
         n = cur.fetchone()["n"]
         if n:
             print(f"  {n:>7}  {table}")
@@ -194,7 +194,7 @@ def main() -> None:
 
     print("\nDeleting (single transaction, children first)…")
     for table in order:
-        cur.execute(f'DELETE FROM "{table}" WHERE tenant_id = ANY(%s::uuid[])', (ids,))  # noqa: S608
+        cur.execute(f'DELETE FROM "{table}" WHERE tenant_id = ANY(%s::uuid[])', (ids,))
         if cur.rowcount:
             print(f"  -{cur.rowcount:<7} {table}")
     # Platform-level rows that point at the tenant but carry no tenant_id column.

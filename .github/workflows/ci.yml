@@ -96,6 +96,8 @@ jobs:
         run: uv run ruff check .
       - name: Check formatting with ruff
         run: uv run ruff format --check .
+      - name: Type-check with ty
+        run: uv run ty check shared/ services/
       - name: Type-check with mypy
         run: uv run mypy shared/ services/ --ignore-missing-imports
 
@@ -208,10 +210,10 @@ jobs:
       - name: SAST scan (bandit)
         # Isolated tool env via uvx — immune to project-env plugin discovery quirks.
         run: uvx bandit@1.9.4 -r services/ shared/ -ll -q -c pyproject.toml
-      - name: Dependency vulnerability scan (safety)
+      - name: Dependency vulnerability scan (pip-audit)
         run: |
           uv export --frozen --no-hashes --no-emit-project --no-default-groups --extra azure -o requirements-scan.txt
-          uv run safety check -r requirements-scan.txt
+          uv run pip-audit -r requirements-scan.txt
       - name: Trivy filesystem scan
         # Pinned by SHA — update via Dependabot, never float @master.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0

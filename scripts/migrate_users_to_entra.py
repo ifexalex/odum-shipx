@@ -33,10 +33,10 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from shared.db import execute_with_tenant, execute_write_with_tenant  # noqa: E402
-from shared.exceptions import DuplicateResourceError  # noqa: E402
-from shared.providers import get_identity_provider  # noqa: E402
-from shared.tenant_context import PLATFORM_TENANT_ID  # noqa: E402
+from shared.db import execute_with_tenant, execute_write_with_tenant
+from shared.exceptions import DuplicateResourceError
+from shared.providers import get_identity_provider
+from shared.tenant_context import PLATFORM_TENANT_ID
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
 logger = logging.getLogger("migrate_users_to_entra")

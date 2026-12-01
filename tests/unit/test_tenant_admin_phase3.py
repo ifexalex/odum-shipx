@@ -230,7 +230,7 @@ class TestTC11CustomerMerge:
         with (
             patch.object(customer_merge.repo, "get_customer_by_id", side_effect=[src, tgt, {**tgt, "email": "dup@test.com"}]),
             patch.object(
-                customer_merge, "_count_source_records", return_value={t: 1 for t in customer_merge._CUSTOMER_CHILD_TABLES}
+                customer_merge, "_count_source_records", return_value=dict.fromkeys(customer_merge._CUSTOMER_CHILD_TABLES, 1)
             ),
             patch.object(customer_merge, "tenant_transaction", _fake_tx),
             patch.object(customer_merge, "log_audit") as mock_audit,

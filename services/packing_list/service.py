@@ -1127,7 +1127,7 @@ def reject_packing_list(
         "item_rejections": [{"item_id": r.item_id, "reason": r.reason} for r in (req.item_rejections or [])],
         "at": datetime.now(UTC).isoformat(),
     }
-    updated_comments = existing_comments + [new_entry]
+    updated_comments = [*existing_comments, new_entry]
 
     items = repo.get_items_by_packing_list(tenant_id, pl_id)
 

@@ -14,12 +14,13 @@ See 00_CROSS_CUTTING_STANDARDS.md §2.2 for SQL injection prevention rules.
 import json
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 import psycopg2
+import psycopg2.extensions
 import psycopg2.extras
 
 from shared.providers import get_secrets_provider
@@ -293,7 +294,7 @@ def execute_transaction(
 
 
 @contextmanager
-def tenant_transaction(tenant_id: str) -> Iterator[psycopg2.extensions.cursor]:
+def tenant_transaction(tenant_id: str) -> Generator[psycopg2.extensions.cursor]:
     """Run a multi-statement unit of work atomically within a tenant scope.
 
     The tenant RLS variable is set once; the transaction commits when the block

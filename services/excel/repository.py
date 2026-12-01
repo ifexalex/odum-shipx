@@ -307,7 +307,7 @@ def list_billing_for_export(
         LEFT JOIN customer  cu ON cu.id = b.customer_id  AND cu.tenant_id = b.tenant_id
         LEFT JOIN container c  ON c.id  = b.container_id AND c.tenant_id  = b.tenant_id
         WHERE {where_clause}
-    """  # noqa: S608 - only a fixed filter clause is interpolated; every value is a bound parameter
+    """
     query, page_params = build_paginated_query(base, None, limit, sort_field=f"b.{sort_field}", sort_direction=sort_direction)
     rows = execute_with_tenant(tenant_id, query, {**params, **page_params})
     page, _, has_more = extract_page(rows, limit)
@@ -337,7 +337,7 @@ def list_containers_for_export(
                   AND pl2.status <> 'rejected') AS total_cbm_packed
         FROM container c
         WHERE {where_clause}
-    """  # noqa: S608 - only a fixed filter clause is interpolated; every value is a bound parameter
+    """
     base = f"SELECT * FROM ({inner}) AS t WHERE 1=1"
     query, page_params = build_paginated_query(base, None, limit, sort_field=sort_field, sort_direction=sort_direction)
     rows = execute_with_tenant(tenant_id, query, {**params, **page_params})

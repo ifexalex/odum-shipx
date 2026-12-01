@@ -74,7 +74,7 @@ def update_platform_settings(
     if unknown:
         raise ValidationError(
             f"Unsupported or protected platform setting key(s): {', '.join(unknown)}",
-            field_errors={k: "Use the dedicated settings endpoint or provide an allowed general setting key." for k in unknown},
+            field_errors=dict.fromkeys(unknown, "Use the dedicated settings endpoint or provide an allowed general setting key."),
         )
 
     validated: dict[str, Any] = {}
@@ -289,7 +289,7 @@ def update_plan(
                     f"{price_key} must be a non-negative number",
                     field_errors={price_key: "Must be >= 0"},
                 )
-            pricing_override[price_key] = int(round(val))
+            pricing_override[price_key] = round(val)
 
     for text_key, max_len in (("name", 80), ("description", 400)):
         if text_key in body and body[text_key] is not None:

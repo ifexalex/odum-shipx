@@ -83,5 +83,5 @@ def world(admin):
             "tenant_user",
             "tenant_counter",
         ):
-            cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", tenant)  # noqa: S608 - fixed table list
+            cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", tenant)
         cur.execute("DELETE FROM tenant WHERE id = %s", tenant)

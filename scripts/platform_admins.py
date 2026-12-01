@@ -118,7 +118,7 @@ def move_to_platform_pool(cur: Any, *, dry_run: bool, disable_old: bool) -> list
         if disable_old and row["subject"]:
             try:
                 client.admin_disable_user(UserPoolId=os.environ["COGNITO_USER_POOL_ID"], Username=row["email"])
-            except Exception as exc:  # noqa: BLE001 - report and carry on; the directory row is already rebound
+            except Exception as exc:
                 report.append(f"could not disable the tenant-pool account of {row['email']}: {type(exc).__name__}")
         report.append(f"moved {row['email']}{' (account created, temporary password emailed)' if created else ''}")
     return report

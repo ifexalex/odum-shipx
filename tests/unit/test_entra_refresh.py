@@ -97,7 +97,7 @@ class TestEntraPasswordGrant:
         payload = {"id_token": "id.jwt", "access_token": "a", "refresh_token": "r", "expires_in": 60}
         captured: dict = {}
 
-        def _fake(req, timeout=None):  # noqa: ANN001
+        def _fake(req, timeout=None):
             captured["form"] = urllib.parse.parse_qs(req.data.decode())
             return _urlopen_returning(payload)
 
@@ -111,7 +111,7 @@ class TestEntraPasswordGrant:
         payload = {"id_token": "id.jwt", "access_token": "a", "refresh_token": "r", "expires_in": 60}
         captured: dict = {}
 
-        def _fake(req, timeout=None):  # noqa: ANN001
+        def _fake(req, timeout=None):
             captured["form"] = urllib.parse.parse_qs(req.data.decode())
             return _urlopen_returning(payload)
 

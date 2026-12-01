@@ -303,7 +303,7 @@ def _dispatch(
                     ip_address=ip_address,
                 )
                 return created(result, location="/v1/tenants", request_id=request_id)
-            aliased_parts = ["v1", "platform", "tenants"] + parts[2:]
+            aliased_parts = ["v1", "platform", "tenants", *parts[2:]]
             return _platform_routes(event, aliased_parts, method, ctx, request_id, ip_address)
 
         if section == "tenant":

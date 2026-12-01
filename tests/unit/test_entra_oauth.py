@@ -91,7 +91,7 @@ class TestAuthorizationCodeGrant:
     def test_sends_code_verifier_and_grant(self):
         captured: dict = {}
 
-        def _fake(req, timeout=None):  # noqa: ANN001
+        def _fake(req, timeout=None):
             captured["form"] = urllib.parse.parse_qs(req.data.decode())
             captured["req"] = req
             return _urlopen_returning({"id_token": "x", "refresh_token": "r", "expires_in": 60})
@@ -109,7 +109,7 @@ class TestAuthorizationCodeGrant:
     def test_refresh_does_not_send_origin_header(self):
         captured: dict = {}
 
-        def _fake(req, timeout=None):  # noqa: ANN001
+        def _fake(req, timeout=None):
             captured["req"] = req
             return _urlopen_returning({"id_token": "x", "access_token": "a", "expires_in": 60})
 

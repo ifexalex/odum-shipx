@@ -45,22 +45,19 @@ class TenantTable:
     def select_sql(self) -> str:
         """``SELECT`` for this tenant's rows, with one ``%s`` for the tenant id."""
         if self.via is None:
-            return f"SELECT * FROM {self.name} WHERE tenant_id = %s"  # noqa: S608 - fixed identifiers, see __post_init__
+            return f"SELECT * FROM {self.name} WHERE tenant_id = %s"
         column, parent = self.via
         return (
-            f"SELECT child.* FROM {self.name} child "  # noqa: S608 - fixed identifiers, see __post_init__
+            f"SELECT child.* FROM {self.name} child "
             f"JOIN {parent} parent ON parent.id = child.{column} WHERE parent.tenant_id = %s"
         )
 
     def delete_sql(self) -> str:
         """``DELETE`` of this tenant's rows, with one ``%(tenant_id)s`` parameter, ``RETURNING 1``."""
         if self.via is None:
-            return f"DELETE FROM {self.name} WHERE tenant_id = %(tenant_id)s RETURNING 1"  # noqa: S608 - fixed identifiers
+            return f"DELETE FROM {self.name} WHERE tenant_id = %(tenant_id)s RETURNING 1"
         column, parent = self.via
-        return (
-            f"DELETE FROM {self.name} WHERE {column} IN "  # noqa: S608 - fixed identifiers, see __post_init__
-            f"(SELECT id FROM {parent} WHERE tenant_id = %(tenant_id)s) RETURNING 1"
-        )
+        return f"DELETE FROM {self.name} WHERE {column} IN (SELECT id FROM {parent} WHERE tenant_id = %(tenant_id)s) RETURNING 1"
 
 
 #: Parent-first. Comments name the references that fix a table's place.

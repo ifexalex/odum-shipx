@@ -1,8 +1,6 @@
 .PHONY: install lint check test test-unit test-integration test-isolation test-db test-all migrate migrate_db seed seed-stress deploy clean security-scan \
         up down bootstrap dev frontend e2e
 
-PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-
 # ─── Local stack ─────────────────────────────────────────────────────────────
 
 # Start Docker containers (Postgres + Moto + Redis + Adminer)
@@ -32,7 +30,7 @@ bootstrap: .env.local
 # Start the local Flask API server (loads .env.local automatically)
 dev: .env.local
 	@lsof -ti :3000 | xargs kill -9 2>/dev/null || true
-	set -a; source .env.local; set +a; PYTHONPATH=. $(PYTHON) scripts/local_server.py
+	set -a; source .env.local; set +a; PYTHONPATH=. uv run python scripts/local_server.py
 
 # Start the Vite frontend dev server on http://localhost:5173
 frontend:
@@ -42,8 +40,8 @@ frontend:
 # Usage: make stack
 stack: up bootstrap
 	@echo "==> Resetting database..."
-	set -a; source .env.local; set +a && PYTHONPATH=. $(PYTHON) scripts/reset_db.py
-	set -a; source .env.local; set +a && PYTHONPATH=. $(PYTHON) scripts/migrate.py && PYTHONPATH=. $(PYTHON) scripts/seed.py
+	set -a; source .env.local; set +a && PYTHONPATH=. uv run python scripts/reset_db.py
+	set -a; source .env.local; set +a && PYTHONPATH=. uv run python scripts/migrate.py && PYTHONPATH=. uv run python scripts/seed.py
 	@echo ""
 	@echo "Stack is ready. Run 'make dev' to start the API server on http://localhost:3000"
 	@echo ""
@@ -56,12 +54,12 @@ install:
 lint:
 	uv run ruff check .
 	uv run ruff format --check .
+	uv run ty check shared/ services/
 	uv run mypy shared/ services/ --ignore-missing-imports
 
 security-scan:
 	uvx bandit@1.9.4 -r services/ shared/ -ll -q -c pyproject.toml
-	uv export --frozen --no-hashes --no-emit-project --no-default-groups --extra azure -o requirements-scan.txt
-	uv run safety check -r requirements-scan.txt
+	uv export --frozen --no-hashes --no-emit-project --no-default-groups --extra azure | uv run pip-audit -r /dev/stdin
 
 test: test-unit
 
@@ -86,6 +84,7 @@ test-all:
 check:
 	uv run ruff check .
 	uv run ruff format --check .
+	uv run ty check shared/ services/
 	uv run mypy shared/ services/ --ignore-missing-imports
 	PYTHONPATH=.:services uv run pytest tests/unit/ -v --cov=services --cov=shared --cov-report=term-missing
 
@@ -95,21 +94,21 @@ check:
 #        make e2e ARGS="--stop-on-fail --output results.json"
 e2e:
 	@echo "Tip: ensure 'make dev' is running in another terminal."
-	$(PYTHON) scripts/e2e_test.py $(ARGS)
+	uv run python scripts/e2e_test.py $(ARGS)
 
 # Run Alembic database migrations using .env.local and the project virtualenv.
 migrate_db: .env.local
-	set -a; source .env.local; set +a; PYTHONPATH=. $(PYTHON) scripts/migrate.py
+	set -a; source .env.local; set +a; PYTHONPATH=. uv run python scripts/migrate.py
 
 migrate: migrate_db
 
 seed: .env.local
-	set -a; source .env.local; set +a; PYTHONPATH=. $(PYTHON) scripts/seed.py
+	set -a; source .env.local; set +a; PYTHONPATH=. uv run python scripts/seed.py
 
 # Adds ~200 containers / ~50 customers to Acme Shipping Ltd for volume/UI
 # testing. Additive — run after `make seed` (or `make stack`).
 seed-stress: .env.local
-	set -a; source .env.local; set +a; PYTHONPATH=. $(PYTHON) scripts/seed_stress.py
+	set -a; source .env.local; set +a; PYTHONPATH=. uv run python scripts/seed_stress.py
 
 package-layer:
 	mkdir -p build/layer/python
