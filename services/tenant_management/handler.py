@@ -1088,6 +1088,9 @@ def _tenant_admin_routes(
     if resource == "reports" and method == "GET":
         report_kind = parts[3] if len(parts) > 3 else None
         if report_kind:
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "deeper_reports")
             data = service.get_deeper_report(
                 tenant_id,
                 report_kind,
@@ -1106,6 +1109,9 @@ def _tenant_admin_routes(
             if method == "GET":
                 return success(service.list_scheduled_reports(tenant_id), request_id=request_id)
             if method == "POST":
+                from shared.tier_limits import require_tier_feature
+
+                require_tier_feature(tenant_id, "scheduled_reports")
                 req_sched = parse_validated(CreateScheduledReportRequest, _parse_body(event))
                 result = service.create_scheduled_report(tenant_id, req_sched, actor_id=ctx.user_id, ip_address=ip_address)
                 return created(result, location=f"/v1/tenant/scheduled-reports/{result['id']}", request_id=request_id)
@@ -1128,10 +1134,16 @@ def _tenant_admin_routes(
             return success(service.get_tenant_data_export_status(tenant_id), request_id=request_id)
         if export_sub is None and method == "POST":
             step_up.require_step_up(event, ctx)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "full_data_export")
             result = service.request_tenant_data_export(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
             return accepted(result, request_id=request_id)
         if export_sub == "link" and method == "POST":
             step_up.require_step_up(event, ctx)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "full_data_export")
             result = service.create_tenant_data_export_link(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
             return success(result, request_id=request_id)
 
@@ -1147,6 +1159,9 @@ def _tenant_admin_routes(
             return success(service.get_tenant_policies(tenant_id), request_id=request_id)
         if method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "automated_storage_fees")
             req = parse_validated(UpdatePolicyRequest, _parse_body(event))
             result = service.update_tenant_policy(
                 tenant_id,
@@ -1162,6 +1177,10 @@ def _tenant_admin_routes(
     if resource == "approvals" and method == "GET":
         ctx.assert_role(UserRole.TENANT_ADMIN)
         counts_only = str(_qp(event, "counts_only", "")).lower() in ("1", "true", "yes")
+        if not counts_only:
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "approvals_inbox")
         data = service.get_tenant_approvals(
             tenant_id,
             actor_id=ctx.user_id,
@@ -1183,6 +1202,9 @@ def _tenant_admin_routes(
             return success(service.get_tenant_security_settings(tenant_id), request_id=request_id)
         if method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "enforced_mfa")
             req_sec = parse_validated(UpdateTenantSecurityRequest, _parse_body(event))
             result = service.update_tenant_security_settings(
                 tenant_id,
@@ -1319,6 +1341,9 @@ def _tenant_admin_routes(
         # PUT /v1/tenant/config/paystack — connect/replace this tenant's own key
         if config_sub == "paystack" and config_action is None and method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "byo_paystack")
             body = _parse_body(event)
             req = parse_validated(PaystackConfigRequest, body)
             result = service.update_paystack_config(tenant_id, req, actor_id=ctx.user_id, ip_address=ip_address)
@@ -1341,6 +1366,10 @@ def _tenant_admin_routes(
                 return success(service.get_tenant_config(tenant_id, ctx=ctx), request_id=request_id)
             if method == "PUT":
                 body = _parse_body(event)
+                if body.get("webhook_config") is not None:
+                    from shared.tier_limits import require_tier_feature
+
+                    require_tier_feature(tenant_id, "outbound_webhooks")
                 req = parse_validated(UpdateTenantConfigRequest, body)
                 result = service.update_tenant_config(tenant_id, req, actor_id=ctx.user_id, ip_address=ip_address)
                 return success(result, request_id=request_id)
@@ -1596,6 +1625,9 @@ def _customer_routes(
     if customer_id == "merge" and action is None:
         if method == "POST":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            from shared.tier_limits import require_tier_feature
+
+            require_tier_feature(tenant_id, "customer_360_merge")
             req_merge = parse_validated(MergeCustomersRequest, _parse_body(event))
             result = service.merge_customers(
                 tenant_id,

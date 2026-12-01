@@ -48,7 +48,7 @@ def _strip_internal_and_secret_settings(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         k: v
         for k, v in raw.items()
-        if k not in _SECRET_PLATFORM_KEYS and not k.startswith("quota_override:") and k != "plan_limits"
+        if k not in _SECRET_PLATFORM_KEYS and not k.startswith("quota_override:") and k not in ("plan_limits", "plan_pricing")
     }
 
 
@@ -141,20 +141,25 @@ def get_tenant_quota(tenant_id: str) -> dict[str, Any]:
     from calendar import monthrange
     from datetime import date
 
-    from shared.tier_limits import get_effective_limits
+    from shared.db import execute_with_tenant
+    from shared.tier_limits import get_effective_limits, get_tier_features
 
     tier = repo.get_subscription_tier(tenant_id)
     limits = get_effective_limits(tier, tenant_id)
 
     users_used = repo.count_active_users(tenant_id)
     containers_used = repo.count_containers_this_month(tenant_id)
+    warehouses_rows = execute_with_tenant(
+        tenant_id,
+        "SELECT COUNT(*) AS cnt FROM warehouse WHERE tenant_id = %s AND is_active = TRUE",
+        (tenant_id,),
+    )
+    warehouses_used = int(warehouses_rows[0]["cnt"]) if warehouses_rows else 0
 
     today = date.today()
     last_day = monthrange(today.year, today.month)[1]
     period_start = date(today.year, today.month, 1)
     period_end = date(today.year, today.month, last_day)
-
-    from shared.db import execute_with_tenant
 
     usage_rows = execute_with_tenant(
         tenant_id,
@@ -182,6 +187,8 @@ def get_tenant_quota(tenant_id: str) -> dict[str, Any]:
     storage_bytes = float(storage_rows[0]["value"]) if storage_rows else 0.0
     storage_gb = round(storage_bytes / (1024**3), 2)
 
+    messages_used = int(metrics.get("sms_sent", 0)) + int(metrics.get("whatsapp_sent", 0))
+
     return {
         "tenant_id": tenant_id,
         "period": f"{today.year:04d}-{today.month:02d}",
@@ -190,7 +197,10 @@ def get_tenant_quota(tenant_id: str) -> dict[str, Any]:
             "users": {"used": users_used, "max": limits["users"]},
             "containers_per_month": {"used": containers_used, "max": limits["containers_per_month"]},
             "storage_gb": {"used": storage_gb, "max": limits["storage_gb"]},
+            "warehouses": {"used": warehouses_used, "max": limits["warehouses"]},
+            "messages_per_month": {"used": messages_used, "max": limits["messages_per_month"]},
         },
+        "features": get_tier_features(tier),
         "api_calls": int(metrics.get("api_calls", 0)),
         "notifications": {
             "sms_sent": int(metrics.get("sms_sent", 0)),
@@ -206,47 +216,100 @@ def get_tenant_quota(tenant_id: str) -> dict[str, Any]:
 
 
 def get_plans() -> dict[str, Any]:
-    """All subscription tiers with plan-level overrides applied."""
-    from shared.tier_limits import get_all_plan_limits
+    """All subscription tiers with plan-level limits, pricing overrides, and feature entitlements."""
+    from shared.tier_limits import get_all_plan_features, get_all_plan_limits, get_all_plan_pricing
 
-    return {"plans": get_all_plan_limits()}
+    return {
+        "plans": get_all_plan_limits(),
+        "pricing": get_all_plan_pricing(),
+        "features": get_all_plan_features(),
+    }
 
 
 def update_plan(tier: str, body: dict[str, Any], actor_id: str, ip_address: str | None = None) -> dict[str, Any]:
-    """Override a tier's default limits platform-wide.
+    """Override a tier's default limits and/or pricing platform-wide.
 
-    Only the dimensions present in the body are overridden; the rest keep
-    their static defaults. Stored in platform_settings under 'plan_limits'.
+    Only the dimensions/pricing fields present in the body are overridden;
+    the rest keep their static defaults. Stored in platform_settings under
+    'plan_limits' and 'plan_pricing'.
     """
-    from shared.tier_limits import LIMIT_DIMENSIONS, PLAN_LIMITS_SETTING_KEY, TIER_LIMITS
+    from shared.exceptions import ValidationError
+    from shared.tier_limits import (
+        LIMIT_DIMENSIONS,
+        PLAN_LIMITS_SETTING_KEY,
+        PLAN_PRICING_SETTING_KEY,
+        TIER_LIMITS,
+    )
 
     if tier not in TIER_LIMITS:
         raise ResourceNotFoundError("plan", tier)
 
-    override = {k: v for k, v in body.items() if k in LIMIT_DIMENSIONS and isinstance(v, int | float) and v >= 0}
-    if not override:
+    limit_override = {
+        k: v
+        for k, v in body.items()
+        if k in LIMIT_DIMENSIONS and not isinstance(v, bool) and isinstance(v, int | float) and v >= 0
+    }
+
+    pricing_override: dict[str, Any] = {}
+    for price_key in ("monthly_price_ngn", "monthly_price_usd"):
+        if price_key in body and body[price_key] is not None:
+            val = body[price_key]
+            if isinstance(val, bool) or not isinstance(val, int | float) or val < 0:
+                raise ValidationError(
+                    f"{price_key} must be a non-negative number",
+                    field_errors={price_key: "Must be >= 0"},
+                )
+            pricing_override[price_key] = int(round(val))
+
+    for text_key, max_len in (("name", 80), ("description", 400)):
+        if text_key in body and body[text_key] is not None:
+            val = body[text_key]
+            if not isinstance(val, str) or not val.strip() or len(val.strip()) > max_len:
+                raise ValidationError(
+                    f"{text_key} must be a non-empty string (max {max_len} chars)",
+                    field_errors={text_key: f"Must be 1–{max_len} characters"},
+                )
+            pricing_override[text_key] = val.strip()
+
+    if not limit_override and not pricing_override:
         raise BusinessRuleViolationError(
-            f"No valid limit dimensions in body. Allowed: {', '.join(sorted(LIMIT_DIMENSIONS))}",
+            f"No valid limit or pricing fields in body. Allowed limits: {', '.join(sorted(LIMIT_DIMENSIONS))}",
             rule_id="INVALID_PLAN_LIMITS",
         )
 
     settings = repo.get_platform_settings()
-    plan_limits = settings.get(PLAN_LIMITS_SETTING_KEY) or {}
-    if not isinstance(plan_limits, dict):
-        plan_limits = {}
-    before = dict(plan_limits.get(tier) or {})
-    plan_limits[tier] = {**before, **override}
-    repo.upsert_platform_setting(PLAN_LIMITS_SETTING_KEY, plan_limits, actor_id)
+    before_state: dict[str, Any] = {"tier": tier}
+    after_state: dict[str, Any] = {"tier": tier}
+
+    if limit_override:
+        plan_limits = settings.get(PLAN_LIMITS_SETTING_KEY) or {}
+        if not isinstance(plan_limits, dict):
+            plan_limits = {}
+        before_limits = dict(plan_limits.get(tier) or {})
+        plan_limits[tier] = {**before_limits, **limit_override}
+        repo.upsert_platform_setting(PLAN_LIMITS_SETTING_KEY, plan_limits, actor_id)
+        before_state["limits"] = before_limits
+        after_state["limits"] = plan_limits[tier]
+
+    if pricing_override:
+        plan_pricing = settings.get(PLAN_PRICING_SETTING_KEY) or {}
+        if not isinstance(plan_pricing, dict):
+            plan_pricing = {}
+        before_pricing = dict(plan_pricing.get(tier) or {})
+        plan_pricing[tier] = {**before_pricing, **pricing_override}
+        repo.upsert_platform_setting(PLAN_PRICING_SETTING_KEY, plan_pricing, actor_id)
+        before_state["pricing"] = before_pricing
+        after_state["pricing"] = plan_pricing[tier]
 
     try:
         repo.insert_platform_audit(
             action="PLAN_LIMITS_UPDATED",
             actor_id=actor_id,
             target_tenant_id=None,
-            details={"tier": tier, "override": override},
+            details={"tier": tier, "override": limit_override, "pricing": pricing_override},
             ip_address=ip_address,
-            before_state={"tier": tier, "limits": before},
-            after_state={"tier": tier, "limits": plan_limits[tier]},
+            before_state=before_state,
+            after_state=after_state,
         )
     except Exception as exc:
         logger.warning("Platform audit insert failed: %s", exc)

@@ -513,6 +513,30 @@ def enqueue_notifications(
     for channel in channels:
         if not should_notify(tenant_id, event_type, channel):
             continue
+        if event_type == "announcement" and channel in ("whatsapp", "sms"):
+            try:
+                from services.metering.service import check_message_limit
+
+                quota_status = check_message_limit(tenant_id)
+                if quota_status.get("exceeded"):
+                    record_suppressed(
+                        tenant_id,
+                        event_type,
+                        channel,
+                        customer_id,
+                        str(recipient.get(channel) or recipient.get("phone") or ""),
+                        "monthly message quota reached",
+                    )
+                    continue
+                if quota_status.get("max", 0) > 0 and quota_status.get("used", 0) >= 0.8 * quota_status["max"]:
+                    logger.warning(
+                        "Tenant %s at >=80%% monthly message quota (%s/%s)",
+                        tenant_id,
+                        quota_status["used"],
+                        quota_status["max"],
+                    )
+            except Exception as exc:
+                logger.warning("Message quota check skipped for tenant %s: %s", tenant_id, exc)
         queue_url_env = _QUEUE_URL_ENV.get(channel, "")
         queue_url = os.environ.get(queue_url_env, "")
         if not queue_url:

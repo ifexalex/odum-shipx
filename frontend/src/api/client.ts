@@ -15,6 +15,8 @@ export interface ApiErrorShape {
   error_code: string
   // Present only on 422 BUSINESS_RULE_VIOLATION — names the specific rule.
   rule_id?: string
+  feature?: string
+  required_tier?: string
   instance?: string
   errors?: { field: string; message: string }[]
 }
@@ -27,6 +29,7 @@ export interface ApiErrorShape {
 export function plainErrorMessage(status: number, serverText: string, errorCode?: string): string {
   // A payment provider's refusal is written for the user ("Paystack rejected this key — check it's correct").
   if (status === 409 || status === 422 || status === 400 || errorCode === 'EXTERNAL_SERVICE_ERROR') return serverText
+  if (errorCode === 'FEATURE_NOT_AVAILABLE' || errorCode === 'USAGE_LIMIT_EXCEEDED') return serverText
   if (status === 403) return "You don't have permission to do this. Ask your admin if you need it."
   if (status === 404) return "We couldn't find that. It may have been removed, or the link is out of date."
   if (status === 429) return 'Too many requests just now. Wait a moment and try again.'
@@ -49,6 +52,8 @@ export class ApiError extends Error {
   // only). Lets a caller branch on the specific rule instead of matching the
   // prose message.
   readonly ruleId?: string
+  readonly feature?: string
+  readonly requiredTier?: string
   readonly instance?: string
   readonly fieldErrors?: { field: string; message: string }[]
   readonly requestId: string | null
@@ -61,6 +66,8 @@ export class ApiError extends Error {
     this.status = shape.status
     this.errorCode = shape.error_code
     this.ruleId = shape.rule_id
+    this.feature = shape.feature
+    this.requiredTier = shape.required_tier
     this.instance = shape.instance
     this.fieldErrors = shape.errors
     this.requestId = requestId

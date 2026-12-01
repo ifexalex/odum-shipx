@@ -101,7 +101,7 @@ class TestBulkLimits:
             patch("shared.db.execute_with_tenant", return_value=rows) as overrides,
         ):
             limits = tier_limits.effective_limits_for([("t1", "starter"), ("t2", "starter"), ("t3", "business")])
-        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 50)
+        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 20)
         assert plan.call_count == 1 and overrides.call_count == 1
 
 

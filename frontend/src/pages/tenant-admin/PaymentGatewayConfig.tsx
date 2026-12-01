@@ -17,6 +17,7 @@ import { Banner, Button, Card, ConfirmDialog, Field, Icon, Mono, PageSkeleton } 
 import { useTenantConfig } from '../../hooks/useConfig'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
 import { SectionHead } from '../../shell/SectionHead'
+import { FeatureGate } from '../../shell/FeatureGate'
 import styles from './PaymentGatewayConfig.module.css'
 import { toast } from '../../design/toast'
 import { PageHeader } from '../../shell/PageHeader'
@@ -233,6 +234,17 @@ export function PaymentGatewayConfig(): JSX.Element {
 
       <BankTransferSettings initial={tenantConfig.data?.bank_transfer_config ?? null} />
 
+      <FeatureGate
+        feature="byo_paystack"
+        requiredTier="enterprise"
+        title="Bring Your Own Paystack (BYO-Paystack)"
+        description="Starter and Business plans use ODUM-Managed Paystack DVAs for instant payment verification and automatic QR release notes. Upgrade to Enterprise to connect your own Paystack secret key, display your own legal merchant name on transfer receipts, and settle directly in your own Paystack dashboard."
+        benefits={[
+          'Connect your own sk_live_... secret key',
+          'Direct settlement into your corporate Paystack treasury',
+          'Your own legal merchant name on customer bank receipts',
+        ]}
+      >
       <Card padding="large" style={{ marginBottom: 'var(--space-4)' }}>
         <SectionHead
           title="Paystack (optional online checkout)"
@@ -305,6 +317,7 @@ export function PaymentGatewayConfig(): JSX.Element {
           instant card/transfer/USSD option.
         </Banner>
       )}
+      </FeatureGate>
 
       <ConfirmDialog
         open={showDisconnectConfirm}

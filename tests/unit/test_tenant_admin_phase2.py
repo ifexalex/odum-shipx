@@ -272,6 +272,7 @@ class TestTC10CustomerNotes:
         with (
             patch("services.billing.handler.get_tenant_context", return_value=admin_ctx),
             patch("services.billing.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch("services.billing.receivables.get_receivables", return_value={"buckets": [], "debtors": []}),
         ):
             r_rec = billing_handler.lambda_handler(

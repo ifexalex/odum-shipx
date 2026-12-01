@@ -106,7 +106,7 @@ export function TenantPlan(): JSX.Element {
           label="Current plan"
           value={plan.plan_name}
           icon="star"
-          sublabel={`${formatUsd(plan.monthly_price_usd)} / month (${formatNgn(plan.monthly_price_ngn)})`}
+          sublabel={`${formatNgn(plan.monthly_price_ngn)} / month (${formatUsd(plan.monthly_price_usd)})`}
         />
         <StatCard
           label="Staff seats"
@@ -161,15 +161,22 @@ export function TenantPlan(): JSX.Element {
                 </div>
                 <div>
                   <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-ink)' }}>
-                    {formatUsd(p.monthly_price_usd)}
+                    {formatNgn(p.monthly_price_ngn)}
                   </span>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}> / month</span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                    {' '}
+                    / month ({formatUsd(p.monthly_price_usd)})
+                  </span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>{p.description}</p>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                   <span>Up to {formatLimit(p.limits.users)} staff seats</span>
                   <span>Up to {formatLimit(p.limits.containers_per_month)} containers / month</span>
+                  {p.limits.warehouses !== undefined && <span>Up to {formatLimit(p.limits.warehouses)} warehouses</span>}
                   <span>{formatLimit(p.limits.storage_gb)} GB document storage</span>
+                  {p.limits.messages_per_month !== undefined && (
+                    <span>{formatLimit(p.limits.messages_per_month)} WA/SMS messages / month</span>
+                  )}
                 </div>
                 {canUpgrade && (
                   <Button variant="primary" size="sm" onClick={() => setUpgradeTier(p.tier)}>

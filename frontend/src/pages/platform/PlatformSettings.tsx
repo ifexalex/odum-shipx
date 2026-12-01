@@ -19,6 +19,8 @@ import {
   platformSettingsApi,
   type GatewayKind,
   type PlanLimits,
+  type PlanPricing,
+  type PlatformPlansResponse,
   type PlatformSettingsMap,
   type SubscriptionTier,
 } from '../../api/tenantManagement'
@@ -377,13 +379,32 @@ function LimitField({
   )
 }
 
-function PlanEditor({ tier, limits, onSaved }: { tier: SubscriptionTier; limits: PlanLimits; onSaved: (plans: Record<SubscriptionTier, PlanLimits>) => void }): JSX.Element {
+function PlanEditor({
+  tier,
+  limits,
+  pricing,
+  onSaved,
+}: {
+  tier: SubscriptionTier
+  limits: PlanLimits
+  pricing?: PlanPricing
+  onSaved: (res: PlatformPlansResponse) => void
+}): JSX.Element {
   const [users, setUsers] = useState(limits.users >= UNLIMITED_SENTINEL ? '100' : String(limits.users))
   const [usersUnlimited, setUsersUnlimited] = useState(limits.users >= UNLIMITED_SENTINEL)
   const [containers, setContainers] = useState(limits.containers_per_month >= UNLIMITED_SENTINEL ? '100' : String(limits.containers_per_month))
   const [containersUnlimited, setContainersUnlimited] = useState(limits.containers_per_month >= UNLIMITED_SENTINEL)
   const [storage, setStorage] = useState(limits.storage_gb >= UNLIMITED_SENTINEL ? '100' : String(limits.storage_gb))
   const [storageUnlimited, setStorageUnlimited] = useState(limits.storage_gb >= UNLIMITED_SENTINEL)
+  const whVal = limits.warehouses ?? 2
+  const [warehouses, setWarehouses] = useState(whVal >= UNLIMITED_SENTINEL ? '10' : String(whVal))
+  const [warehousesUnlimited, setWarehousesUnlimited] = useState(whVal >= UNLIMITED_SENTINEL)
+  const msgVal = limits.messages_per_month ?? 1500
+  const [messages, setMessages] = useState(msgVal >= UNLIMITED_SENTINEL ? '50000' : String(msgVal))
+  const [messagesUnlimited, setMessagesUnlimited] = useState(msgVal >= UNLIMITED_SENTINEL)
+  const [priceNgn, setPriceNgn] = useState(pricing ? String(pricing.monthly_price_ngn) : '')
+  const [priceUsd, setPriceUsd] = useState(pricing ? String(pricing.monthly_price_usd) : '')
+  const [description, setDescription] = useState(pricing?.description ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -391,13 +412,23 @@ function PlanEditor({ tier, limits, onSaved }: { tier: SubscriptionTier; limits:
     setSaving(true)
     setError(null)
     try {
-      const result = await platformSettingsApi.updatePlan(tier, {
+      const payload: Partial<PlanLimits & PlanPricing> = {
         users: usersUnlimited ? UNLIMITED_SENTINEL : Number(users),
         containers_per_month: containersUnlimited ? UNLIMITED_SENTINEL : Number(containers),
         storage_gb: storageUnlimited ? UNLIMITED_SENTINEL : Number(storage),
-      })
+        ...(limits.warehouses !== undefined
+          ? { warehouses: warehousesUnlimited ? UNLIMITED_SENTINEL : Number(warehouses) }
+          : {}),
+        ...(limits.messages_per_month !== undefined
+          ? { messages_per_month: messagesUnlimited ? UNLIMITED_SENTINEL : Number(messages) }
+          : {}),
+        ...(priceNgn.trim() !== '' ? { monthly_price_ngn: Number(priceNgn) } : {}),
+        ...(priceUsd.trim() !== '' ? { monthly_price_usd: Number(priceUsd) } : {}),
+        ...(description.trim() !== '' ? { description: description.trim() } : {}),
+      }
+      const result = await platformSettingsApi.updatePlan(tier, payload)
       toast.success('Plan limits saved')
-      onSaved(result.plans)
+      onSaved(result)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update plan.')
     } finally {
@@ -407,8 +438,32 @@ function PlanEditor({ tier, limits, onSaved }: { tier: SubscriptionTier; limits:
 
   return (
     <Card padding="default">
-      <SectionHead title={tier[0]!.toUpperCase() + tier.slice(1)} sub="Limits apply to every tenant on this tier unless a per-tenant override exists" />
+      <SectionHead title={tier[0]!.toUpperCase() + tier.slice(1)} sub="Limits and pricing apply to every tenant on this tier unless overridden" />
       {error && <div style={{ margin: 'var(--space-2) 0' }}><Banner variant="error" title="Save failed">{error}</Banner></div>}
+      {pricing && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-3)' }}>
+          <Field
+            label="Monthly price (NGN)"
+            name={`${tier}_price_ngn`}
+            type="number"
+            value={priceNgn}
+            onChange={(e) => setPriceNgn(e.target.value)}
+          />
+          <Field
+            label="Monthly price (USD)"
+            name={`${tier}_price_usd`}
+            type="number"
+            value={priceUsd}
+            onChange={(e) => setPriceUsd(e.target.value)}
+          />
+          <Field
+            label="Plan description"
+            name={`${tier}_description`}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-3)' }}>
         <LimitField
           label="Users"
@@ -434,6 +489,26 @@ function PlanEditor({ tier, limits, onSaved }: { tier: SubscriptionTier; limits:
           onChangeValue={setStorage}
           onToggleUnlimited={setStorageUnlimited}
         />
+        {limits.warehouses !== undefined && (
+          <LimitField
+            label="Warehouses"
+            name={`${tier}_warehouses`}
+            value={warehouses}
+            unlimited={warehousesUnlimited}
+            onChangeValue={setWarehouses}
+            onToggleUnlimited={setWarehousesUnlimited}
+          />
+        )}
+        {limits.messages_per_month !== undefined && (
+          <LimitField
+            label="Messages / month"
+            name={`${tier}_messages`}
+            value={messages}
+            unlimited={messagesUnlimited}
+            onChangeValue={setMessages}
+            onToggleUnlimited={setMessagesUnlimited}
+          />
+        )}
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--space-3)' }}>
         <Button variant="primary" size="sm" icon="check" loading={saving} onClick={() => void handleSave()}>
@@ -448,10 +523,11 @@ function PlanSettings(): JSX.Element {
   const qc = useQueryClient()
   const query = usePlatformPlans()
   const plans = query.isFetchedAfterMount ? (query.data?.plans ?? null) : null
+  const pricing = query.isFetchedAfterMount ? query.data?.pricing : undefined
   const error = query.error ? (query.error instanceof ApiError ? query.error.message : 'Could not load plans.') : null
-  // A save returns every tier's limits: show them at once (the write also invalidates the query).
-  const setPlans = (updated: Record<SubscriptionTier, PlanLimits>): void => {
-    qc.setQueryData(platformSettingsKeys.plans(), { plans: updated })
+  // A save returns every tier's limits & pricing: show them at once (the write also invalidates the query).
+  const setPlans = (updated: PlatformPlansResponse): void => {
+    qc.setQueryData(platformSettingsKeys.plans(), updated)
   }
 
   if (error) return <Banner variant="error" title="Error">{error}</Banner>
@@ -464,7 +540,7 @@ function PlanSettings(): JSX.Element {
         Usage tab). Check <strong>Unlimited</strong> on any dimension to lift its cap.
       </Banner>
       {TIERS.map((tier) => (
-        <PlanEditor key={tier} tier={tier} limits={plans[tier]!} onSaved={setPlans} />
+        <PlanEditor key={tier} tier={tier} limits={plans[tier]!} pricing={pricing?.[tier]} onSaved={setPlans} />
       ))}
     </div>
   )

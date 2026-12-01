@@ -1226,6 +1226,10 @@ def list_warehouses(tenant_id: str) -> list[dict[str, Any]]:
 
 
 def create_warehouse(tenant_id: str, req: Any, actor_id: str, actor_role: str) -> dict[str, Any]:
+    from services.metering.service import check_warehouse_limit
+
+    check_warehouse_limit(tenant_id)
+
     # A tenant's very first warehouse must become the default — otherwise
     # get_default_warehouse() keeps returning None (nothing else ever sets
     # is_default), and every release note this tenant generates silently

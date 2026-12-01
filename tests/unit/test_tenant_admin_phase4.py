@@ -126,7 +126,8 @@ class TestTC20PlanAndUpgradeRequest:
             summary = plan_and_export.get_tenant_plan(TENANT_ID)
 
         assert summary["subscription_tier"] == "starter"
-        assert summary["monthly_price_usd"] == 99
+        assert summary["monthly_price_usd"] == 52
+        assert summary["monthly_price_ngn"] == 75000
         assert len(summary["available_plans"]) == 3
 
         with (
@@ -215,6 +216,7 @@ class TestPhase4HandlerRoutes:
             patch("services.tenant_management.handler.check_idempotency", return_value=None),
             patch("services.tenant_management.handler.store_idempotency"),
             patch("services.tenant_management.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch.object(tm_handler.step_up, "require_step_up"),
             patch.object(tm_handler.service, "get_deeper_report", return_value={"kind": "sla", "metrics": [], "rows": []}),
             patch.object(tm_handler.service, "list_scheduled_reports", return_value=[]),

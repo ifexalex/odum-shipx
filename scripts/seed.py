@@ -481,7 +481,7 @@ def seed_tenant_a(cur) -> dict:
         company_name="Acme Shipping Ltd",
         email="admin@acmeshipping.com",
         phone="+2348011111111",
-        tier="starter",
+        tier="enterprise",
         tenant_id=ACME_TENANT_ID,
     )
     tid = str(tenant["id"])
@@ -830,7 +830,7 @@ def seed_tenant_demo(cur) -> dict:
         company_name="Demo Shipping Ltd",
         email="admin@demoshipping.com",
         phone="+2348099999999",
-        tier="business",
+        tier="starter",
         tenant_id=DEMO_TENANT_ID,
     )
     tid = str(tenant["id"])
