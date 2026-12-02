@@ -1,7 +1,7 @@
 import { type JSX } from 'react'
 import { containerCapacityCbm } from '../../../api/containerRules'
 import { formatPackageMix } from '../../../api/packingListRules'
-import { Avatar, Card, Kvp, Mono, Button, Pressable } from '../../../design/components'
+import { Avatar, Card, Kvp, LinesSkeleton, Mono, Button, Pressable } from '../../../design/components'
 import { SectionHead } from '../../../shell/SectionHead'
 import styles from '../ContainerDetail.module.css'
 import { formatCbm, formatDate } from '../../../lib/format'
@@ -15,12 +15,14 @@ export function OverviewTab({
   container,
   packingLists,
   events,
+  eventsLoading = false,
   onShowTab,
   onSelectCustomer,
 }: {
   container: Container
   packingLists: PackingList[]
   events: ContainerEvent[]
+  eventsLoading?: boolean
   /** The overview's "View all" links open the tracking and packing-list tabs. */
   onShowTab: (tab: 'packing-lists' | 'tracking') => void
   /** Clicking a top shipper opens Packing lists filtered to that customer. */
@@ -168,7 +170,11 @@ export function OverviewTab({
             )}
           </div>
           <div className={styles.eventList}>
-            {recentEvents.length === 0 ? (
+            {eventsLoading && recentEvents.length === 0 ? (
+              <div style={{ padding: 'var(--space-4)' }}>
+                <LinesSkeleton label="Loading recent tracking events" />
+              </div>
+            ) : recentEvents.length === 0 ? (
               <div className={styles.eventEmpty}>No tracking events yet.</div>
             ) : (
               recentEvents.map((event, index) => (

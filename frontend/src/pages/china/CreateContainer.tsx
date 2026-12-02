@@ -195,7 +195,7 @@ export function CreateContainer(): JSX.Element {
                   label="Seal number"
                   name="sealNumber"
                   optional
-                  placeholder="e.g. SHX-04891"
+                  placeholder="e.g. SL-884210"
                   helper="Added at packing time"
                   value={sealNumber}
                   onChange={(event) => setSealNumber(event.target.value)}
@@ -204,7 +204,7 @@ export function CreateContainer(): JSX.Element {
                   label="Parcel number"
                   name="parcelNumber"
                   optional
-                  placeholder="e.g. SHX-04891"
+                  placeholder="e.g. PCL-2026-041"
                   helper="Optional — added at packing time"
                   value={parcelNumber}
                   onChange={(event) => setParcelNumber(event.target.value)}

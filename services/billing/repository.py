@@ -454,6 +454,56 @@ def create_invoice(
         return existing_row, False
 
 
+def get_packing_lists_for_billing(
+    tenant_id: str,
+    customer_id: str,
+    container_id: str,
+) -> list[dict[str, Any]]:
+    """Return approved packing lists contributing to a (customer, container) invoice."""
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT pl.id,
+               pl.reference,
+               COALESCE(SUM(pli.cbm), 0) AS total_cbm,
+               COALESCE(SUM(COALESCE(pli.quantity, 1)), 0)::int AS carton_count,
+               pl.status,
+               pl.created_at,
+               COALESCE(
+                   ARRAY_AGG(pli.carton_tag ORDER BY pli.carton_tag)
+                       FILTER (WHERE pli.carton_tag IS NOT NULL),
+                   ARRAY[]::text[]
+               ) AS carton_tags
+        FROM packing_list pl
+        LEFT JOIN packing_list_item pli ON pli.packing_list_id = pl.id
+        WHERE pl.tenant_id = %s
+          AND pl.customer_id = %s
+          AND pl.container_id = %s
+          AND pl.status = 'approved'
+        GROUP BY pl.id
+        ORDER BY pl.created_at ASC
+        """,
+        (tenant_id, customer_id, container_id),
+    )
+
+
+def has_resolved_dispute(tenant_id: str, billing_id: str) -> bool:
+    """True if this billing already has a resolved/closed CBM dispute."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1
+        FROM cbm_dispute
+        WHERE tenant_id = %s
+          AND billing_id = %s
+          AND status IN ('resolved_adjusted', 'resolved_no_change', 'closed')
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return bool(rows)
+
+
 def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     """Fetch one billing row by its own id, joined the same way as list_billing_all.
 
@@ -466,7 +516,11 @@ def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
         tenant_id,
         """
         SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email
+               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
+               (
+                   SELECT COUNT(*)::int FROM payment_claim pc
+                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
+               ) AS pending_payment_claims_count
         FROM billing b
         LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
         LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
@@ -500,7 +554,11 @@ def list_billing_all(
 
     base = f"""
         SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email
+               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
+               (
+                   SELECT COUNT(*)::int FROM payment_claim pc
+                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
+               ) AS pending_payment_claims_count
         FROM billing b
         LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
         LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
@@ -750,14 +808,28 @@ def get_billing_stats(tenant_id: str) -> dict[str, Any]:
             COUNT(*) FILTER (WHERE status = 'paid')                               AS paid,
             COUNT(*) FILTER (WHERE status = 'overpaid')                           AS overpaid,
             COUNT(*) FILTER (WHERE status = 'waived')                             AS waived,
-            COUNT(*) FILTER (WHERE status = 'released_with_outstanding')          AS released_with_outstanding
+            COUNT(*) FILTER (WHERE status = 'released_with_outstanding')          AS released_with_outstanding,
+            COUNT(*) FILTER (WHERE EXISTS (
+                SELECT 1 FROM payment_claim pc
+                WHERE pc.tenant_id = billing.tenant_id AND pc.billing_id = billing.id AND pc.status = 'pending'
+            ))                                                                    AS pending_payment_claims
         FROM billing
         WHERE tenant_id = %s
         """,
         (tenant_id,),
     )
     row = rows[0] if rows else {}
-    counts = ("overdue", "total", "unpaid", "partially_paid", "paid", "overpaid", "waived", "released_with_outstanding")
+    counts = (
+        "overdue",
+        "total",
+        "unpaid",
+        "partially_paid",
+        "paid",
+        "overpaid",
+        "waived",
+        "released_with_outstanding",
+        "pending_payment_claims",
+    )
     result: dict[str, Any] = {k: int(row.get(k) or 0) for k in counts}
     result["outstanding_ngn"] = str(row.get("outstanding_ngn") or 0)
     result["paid_this_month_ngn"] = str(row.get("paid_this_month_ngn") or 0)

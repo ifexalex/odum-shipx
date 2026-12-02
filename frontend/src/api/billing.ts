@@ -117,6 +117,14 @@ export interface DisputeDetail extends CBMDispute {
   lines: DisputeMeasurementLine[]
 }
 
+export interface BillingPackingListSummary {
+  id: string
+  reference: string | null
+  total_cbm: string
+  carton_count: number
+  carton_tags?: string[]
+}
+
 export interface Billing {
   id: string
   invoice_number?: string | null
@@ -127,6 +135,7 @@ export interface Billing {
   container_id: string
   container_number: string | null
   total_cbm: string
+  total_cartons?: number
   /** Always a USD-equivalent figure, whatever currency the tenant actually
    *  priced this invoice in (cbm_rate_currency) — see cbm_breakdown for the
    *  real per-package-type detail in that currency. */
@@ -142,6 +151,7 @@ export interface Billing {
    *  before). Becomes historical record only if a CBM dispute later
    *  adjusts total_cbm (disputes are whole-invoice, never per-type). */
   cbm_breakdown?: Record<'carton' | 'bag' | 'bale', { cbm: string; rate: string; subtotal: string }> | null
+  packing_lists?: BillingPackingListSummary[]
   dollar_rate: string
   /**
    * Where `dollar_rate` came from (audit BE-11, migration 068): `live` from the market feed, or `last_known` when the
@@ -162,6 +172,8 @@ export interface Billing {
   total_paid_ngn: string
   outstanding_ngn: string
   payment_status: PaymentStatus
+  pending_payment_claims_count?: number
+  has_resolved_dispute?: boolean
   released_with_outstanding: boolean
   billed_at: string | null
   // Set once a release note is issued for this billing's container — used to
@@ -226,6 +238,8 @@ export interface BillingListParams {
   created_before?: string
   /** Only invoices owed for over 30 days: what the list's "Overdue" stat opens (FD-18). */
   overdue?: boolean
+  /** Only invoices with a pending customer bank-transfer payment claim awaiting review. */
+  has_pending_claim?: boolean
   cursor?: string
   limit?: number
   /** Column to sort by — must match shared/pagination.py's ALLOWED_SORT_FIELDS. */
@@ -289,6 +303,7 @@ export interface BillingStats {
   overpaid: number
   waived: number
   released_with_outstanding: number
+  pending_payment_claims?: number
 }
 
 export interface RecentPayment {
@@ -596,7 +611,8 @@ export interface AddMiscChargeInput {
 }
 
 export interface FileDisputeInput {
-  disputed_cbm: string
+  customer_measured_cbm?: string
+  disputed_cbm?: string
   reason: string
 }
 

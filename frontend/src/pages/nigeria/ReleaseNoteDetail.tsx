@@ -707,6 +707,60 @@ export function ReleaseNoteDetail(): JSX.Element {
             <span className={styles.mutedText}>No carton tags recorded.</span>
           )}
         </Section>
+        {note.pickup_records && note.pickup_records.length > 0 && (
+          <Section
+            title="Collection record"
+            sub={`${plural(note.pickup_records.length, 'pickup event')} recorded`}
+          >
+            {note.pickup_records.map((rec, idx) => {
+              const collector = rec.is_delegate
+                ? `${rec.delegate_name ?? rec.collected_by_name ?? 'Delegate'}${rec.delegate_phone ? ` (${rec.delegate_phone})` : ''}`
+                : `${rec.collected_by_name ?? note.customer_name ?? 'Customer'}${rec.collected_by_phone ? ` (${rec.collected_by_phone})` : ''}`
+              return (
+                <div
+                  key={rec.id}
+                  style={
+                    idx > 0
+                      ? {
+                          marginTop: 'var(--space-4)',
+                          paddingTop: 'var(--space-4)',
+                          borderTop: '1px solid var(--color-line)',
+                        }
+                      : undefined
+                  }
+                >
+                  <Kvp
+                    label="Collected by"
+                    value={`${collector}${rec.is_delegate ? ' · Delegate' : ''}`}
+                  />
+                  {rec.id_type && <Kvp label="ID verified" value={rec.id_type} />}
+                  <Kvp label="Packages collected" value={<Mono>{rec.cartons_count}</Mono>} />
+                  {rec.picked_up_at && (
+                    <Kvp label="Collected on" value={formatDate(rec.picked_up_at)} />
+                  )}
+                  {rec.attendant_name && (
+                    <Kvp label="Warehouse attendant" value={rec.attendant_name} />
+                  )}
+                  {rec.customer_service_officer_name && (
+                    <Kvp
+                      label="Customer service officer"
+                      value={rec.customer_service_officer_name}
+                    />
+                  )}
+                  {rec.accounting_officer_name && (
+                    <Kvp label="Accounting officer" value={rec.accounting_officer_name} />
+                  )}
+                  <Kvp
+                    optional
+                    label="Notes"
+                    value={rec.notes}
+                    divider={false}
+                  />
+                </div>
+              )
+            })}
+          </Section>
+        )}
       </DetailPage>
       {/* Modals */}
       {showPickup && (

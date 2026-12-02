@@ -277,7 +277,7 @@
 
 .itemRowMetrics {
   display: grid;
-  grid-template-columns: minmax(90px, 1fr) minmax(90px, 1fr) minmax(210px, 1.8fr) minmax(132px, 1.1fr) minmax(110px, 1fr);
+  grid-template-columns: minmax(72px, 1fr) minmax(72px, 1fr) minmax(175px, 1.7fr) minmax(96px, 0.9fr) minmax(96px, 1fr);
   gap: var(--space-3);
   align-items: end;
 }
@@ -534,9 +534,19 @@
 
 .reviewGrid {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 310px);
   gap: var(--space-5);
   align-items: start;
+}
+
+.reviewGrid > * {
+  min-width: 0;
+}
+
+@container sxapp (max-width: 860px) {
+  .reviewGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .reviewSidebar {

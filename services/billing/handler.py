@@ -240,6 +240,8 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
             if (_qp(event, "overdue") or "").lower() in ("true", "1"):
                 # Only invoices owed for over 30 days: what the "Overdue" stat opens (FD-18).
                 filters["overdue"] = True
+            if (_qp(event, "has_pending_claim") or "").lower() in ("true", "1"):
+                filters["has_pending_claim"] = True
             if _qp(event, "q"):
                 # Free-text search over invoice_number / customer name /
                 # container_number (ILIKE in list_billing_all). The frontend

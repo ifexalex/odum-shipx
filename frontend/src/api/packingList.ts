@@ -29,7 +29,9 @@ export interface PackingListItem {
   height_cm: string | null
   received_date: string | null
   loading_date?: string | null
+  declared_value_cny?: string | null
   declared_value_usd: string | null
+  declared_value_currency?: 'CNY' | 'USD' | null
   // Bulk-package fields from a forwarder manifest import (migration 040).
   // One row can be "16 bags", so quantity is not always 1.
   quantity?: number | null
@@ -129,7 +131,9 @@ export interface PackingListItemInput {
   height_cm?: number
   received_date?: string
   loading_date?: string
+  declared_value_cny?: number
   declared_value_usd?: number
+  declared_value_currency?: 'CNY' | 'USD'
   package_unit?: PackageUnit
   /**
    * How many identical packages this line stands for. The SERVER expands it

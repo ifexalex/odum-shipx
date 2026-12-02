@@ -2631,3 +2631,137 @@ class TestSingleTagMultiQuantityPartialPickup:
         assert res2["release_note_status"] == "picked_up"
         assert res2["remaining_cartons"] == 0
         mock_status.assert_called_once_with(TENANT_ID, "note-001", "picked_up")
+
+
+class TestAutoIssueReleaseNoteAndPickupRecords:
+    """Coverage for auto-issuance on full payment at_warehouse and persisted pickup records."""
+
+    def test_auto_issue_creates_tag_based_release_note_when_paid_at_warehouse(self):
+        from services.payment_release import service
+
+        billing = _billing(
+            status="paid",
+            container_status="at_warehouse",
+            total_cartons=2,
+            customer_id="cust-001",
+            container_id="con-001",
+        )
+        with (
+            patch.object(service.repo, "get_billing_by_id", return_value=billing),
+            patch.object(service.repo, "get_active_release_note_total_cartons", return_value=0),
+            patch.object(service.repo, "get_approved_carton_tags_for_billing", return_value=["TAG-1", "TAG-2"]),
+            patch.object(service.repo, "get_active_release_note_carton_tags", return_value=[]),
+            patch.object(
+                service,
+                "generate_release_note",
+                return_value={"id": "rn-auto-1", "release_note_number": "ACME-RN-AUTO-1"},
+            ) as mock_gen,
+        ):
+            res = service._try_auto_issue_release_note(TENANT_ID, "billing-001", "u1", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+
+        assert res == {"id": "rn-auto-1", "release_note_number": "ACME-RN-AUTO-1"}
+        req = mock_gen.call_args.kwargs["req"]
+        assert req.carton_tags == ["TAG-1", "TAG-2"]
+        assert req.packages_released is None
+
+    def test_auto_issue_falls_back_to_count_mode_when_tags_do_not_match_remaining(self):
+        from services.payment_release import service
+
+        billing = _billing(
+            status="overpaid",
+            container_status="at_warehouse",
+            total_cartons=5,
+            customer_id="cust-001",
+            container_id="con-001",
+        )
+        with (
+            patch.object(service.repo, "get_billing_by_id", return_value=billing),
+            patch.object(service.repo, "get_active_release_note_total_cartons", return_value=1),
+            patch.object(service.repo, "get_approved_carton_tags_for_billing", return_value=["TAG-1"]),
+            patch.object(service.repo, "get_active_release_note_carton_tags", return_value=[]),
+            patch.object(
+                service,
+                "generate_release_note",
+                return_value={"id": "rn-auto-2", "release_note_number": "ACME-RN-AUTO-2"},
+            ) as mock_gen,
+        ):
+            res = service._try_auto_issue_release_note(TENANT_ID, "billing-001", "u1", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+
+        assert res == {"id": "rn-auto-2", "release_note_number": "ACME-RN-AUTO-2"}
+        req = mock_gen.call_args.kwargs["req"]
+        assert req.packages_released == 4
+        assert req.package_unit == "carton"
+
+    def test_auto_issue_skips_ineligible_states_and_swallows_errors(self):
+        from services.payment_release import service
+
+        ctx = _ctx(UserRole.NIGERIA_OFFICE_STAFF)
+        # Missing billing
+        with patch.object(service.repo, "get_billing_by_id", return_value=None):
+            assert service._try_auto_issue_release_note(TENANT_ID, "b1", "u1", ctx) is None
+
+        # Not paid
+        with patch.object(
+            service.repo, "get_billing_by_id", return_value=_billing(status="partially_paid", container_status="at_warehouse")
+        ):
+            assert service._try_auto_issue_release_note(TENANT_ID, "b1", "u1", ctx) is None
+
+        # Container not at_warehouse
+        with patch.object(service.repo, "get_billing_by_id", return_value=_billing(status="paid", container_status="in_transit")):
+            assert service._try_auto_issue_release_note(TENANT_ID, "b1", "u1", ctx) is None
+
+        # Already fully released
+        with (
+            patch.object(
+                service.repo,
+                "get_billing_by_id",
+                return_value=_billing(status="paid", container_status="at_warehouse", total_cartons=2),
+            ),
+            patch.object(service.repo, "get_active_release_note_total_cartons", return_value=2),
+        ):
+            assert service._try_auto_issue_release_note(TENANT_ID, "b1", "u1", ctx) is None
+
+        # Unexpected exception swallowed
+        with patch.object(service.repo, "get_billing_by_id", side_effect=RuntimeError("boom")):
+            assert service._try_auto_issue_release_note(TENANT_ID, "b1", "u1", ctx) is None
+
+    def test_get_release_note_includes_pickup_records_and_pickup_code_configured(self):
+        from datetime import date
+
+        from services.payment_release import service
+
+        pickup_rows = [
+            {
+                "id": "pu-100",
+                "collected_by_name": "Ngozi Adeyemi",
+                "collected_by_phone": "+2348022222222",
+                "is_delegate": False,
+                "delegate_name": None,
+                "delegate_phone": None,
+                "id_type": None,
+                "cartons_count": 2,
+                "carton_tags": ["TAG-001", "TAG-002"],
+                "pickup_date": date(2026, 12, 2),
+                "created_at": "2026-12-02T10:00:00Z",
+                "attendant_name": "Tunde Bakare",
+                "customer_service_officer_name": "Ada Obi",
+                "accounting_officer_name": "Emeka Nwosu",
+                "notes": "Collected in good condition",
+            }
+        ]
+        with (
+            patch.object(service.repo, "get_release_note_by_id", return_value=_release_note(status="picked_up")),
+            patch.object(service.repo, "list_pickup_records_for_release_note", return_value=pickup_rows),
+            patch.object(service.pickup_code, "is_configured", return_value=False),
+        ):
+            res = service.get_release_note(TENANT_ID, "note-001", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+
+        assert res["pickup_code_configured"] is False
+        assert len(res["pickup_records"]) == 1
+        rec = res["pickup_records"][0]
+        assert rec["id"] == "pu-100"
+        assert rec["collected_by_name"] == "Ngozi Adeyemi"
+        assert rec["cartons_count"] == 2
+        assert rec["attendant_name"] == "Tunde Bakare"
+        assert rec["customer_service_officer_name"] == "Ada Obi"
+        assert rec["accounting_officer_name"] == "Emeka Nwosu"

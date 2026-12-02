@@ -489,7 +489,8 @@ def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     rows = execute_with_tenant(
         tenant_id,
         """
-        SELECT b.*, cont.container_number, cu.name AS customer_name, cu.email AS customer_email,
+        SELECT b.*, cont.container_number, cont.status AS container_status,
+            cu.name AS customer_name, cu.email AS customer_email,
             cu.phone AS customer_phone
         FROM billing b
         LEFT JOIN container cont
@@ -1072,6 +1073,49 @@ def get_release_note_by_id(tenant_id: str, note_id: str) -> dict[str, Any] | Non
         (tenant_id, note_id),
     )
     return rows[0] if rows else None
+
+
+def list_pickup_records_for_release_note(tenant_id: str, note_id: str) -> list[dict[str, Any]]:
+    """Return ordered pickup audit records for a release note with staff display names."""
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT pu.*,
+               att.full_name AS attendant_name,
+               cso.full_name AS customer_service_officer_name,
+               acc.full_name AS accounting_officer_name
+        FROM pickup_record pu
+        LEFT JOIN tenant_user att
+               ON att.id::text = COALESCE(pu.warehouse_attendant_id::text, pu.received_by::text)
+              AND att.tenant_id = pu.tenant_id
+        LEFT JOIN tenant_user cso
+               ON cso.id::text = pu.customer_service_officer_id::text AND cso.tenant_id = pu.tenant_id
+        LEFT JOIN tenant_user acc
+               ON acc.id::text = pu.accounting_officer_id::text AND acc.tenant_id = pu.tenant_id
+        WHERE pu.tenant_id = %s AND pu.release_note_id = %s
+        ORDER BY pu.created_at ASC
+        """,
+        (tenant_id, note_id),
+    )
+
+
+def insert_container_event(
+    tenant_id: str,
+    container_id: str,
+    from_status: str,
+    to_status: str,
+    actor_id: str,
+    notes: str | None = None,
+) -> None:
+    """Append a container_event row when pickup auto-transitions the container."""
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO container_event (tenant_id, container_id, from_status, to_status, actor_id, notes)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (tenant_id, container_id, from_status, to_status, actor_id, notes),
+    )
 
 
 def create_split_release_note(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:

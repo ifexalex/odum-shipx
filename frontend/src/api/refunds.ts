@@ -61,6 +61,14 @@ export interface BankDetails {
   account_name: string | null
 }
 
+export interface RefundDebtSummary {
+  carryover_total_ngn: string
+  carryover_count: number
+  unpaid_billing_total_ngn: string
+  total_debt_ngn: string
+  has_debt: boolean
+}
+
 export interface Refund {
   id: string
   status: RefundStatus
@@ -77,15 +85,25 @@ export interface Refund {
   customer_name?: string | null
   invoice_number?: string | null
   claim_reference?: string | null
+  missing_item_id?: string | null
+  missing_item_reference?: string | null
+  seized_item_id?: string | null
+  seized_item_reference?: string | null
   reason: string | null
   rejection_reason: string | null
   approval_level: ApprovalLevel | null
   debt_check_passed: boolean | null
   debt_check_notes: string | null
   created_at: string
+  approved_at?: string | null
+  processed_at?: string | null
+  payout_reference?: string | null
+  payout_notes?: string | null
   bank_details?: BankDetails | null
   /** Present on detail responses only (absent on list items / route state). Null if threshold config is unavailable. */
   threshold?: RefundThreshold | null
+  /** Live customer debt summary (carryovers + unpaid invoices) for Accounts review. */
+  debt_summary?: RefundDebtSummary | null
 }
 
 // ---------------------------------------------------------------------------
@@ -125,6 +143,12 @@ export interface AccountsReviewInput {
 export interface ApproveRefundInput {
   amount_approved_ngn: string
   approval_level: string
+  customer_choice?: CustomerChoice
+}
+
+export interface ProcessRefundInput {
+  payout_reference: string
+  notes?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +174,9 @@ export const refundsApi = {
 
   approve: (id: string, body: ApproveRefundInput) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/approve`, body }),
+
+  process: (id: string, body: ProcessRefundInput) =>
+    apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/process`, body }),
 
   reject: (id: string, reason: string) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/reject`, body: { reason } }),

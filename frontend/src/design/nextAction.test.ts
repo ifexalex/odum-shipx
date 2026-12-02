@@ -10,6 +10,7 @@ describe('the next step of a record (FD-23)', () => {
     ['container', 'arrived', 'Advance to Customs clearance'],
     ['container', 'customs_clearance', 'Advance to Cleared'],
     ['container', 'cleared', 'Advance to At warehouse'],
+    ['container', 'at_warehouse', 'Mark fully released'],
     ['packingList', 'draft', 'Submit for approval'],
     ['packingList', 'pending_approval', 'Approve'],
     ['packingList', 'rejected', 'Revise and resubmit'],
@@ -27,19 +28,20 @@ describe('the next step of a record (FD-23)', () => {
     ['claim', 'pending_resolution', 'Resolve claim'],
     ['refund', 'pending_review', 'Complete review'],
     ['refund', 'pending_approval', 'Approve refund'],
+    ['refund', 'approved', 'Record payout'],
   ] as const)('%s %s → %s', (kind, status, label) => {
     expect(nextActionLabel(kind, status)).toBe(label)
   })
 
   it.each([
-    ['container', ['at_warehouse', 'fully_released', 'cancelled']],
+    ['container', ['fully_released', 'cancelled']],
     ['packingList', ['approved']],
     ['manifest', ['verified', 'resolved']],
     ['invoice', ['waived', 'cancelled', 'released_with_outstanding']],
     ['releaseNote', ['picked_up', 'expired', 'cancelled']],
     ['dispute', ['resolved_adjusted', 'resolved_no_change', 'closed']],
     ['claim', ['resolved', 'closed']],
-    ['refund', ['approved', 'rejected', 'processed', 'applied_as_credit']],
+    ['refund', ['rejected', 'processed', 'applied_as_credit']],
   ] as const)('a finished %s has no next step', (kind, statuses) => {
     for (const status of statuses) expect(nextActionLabel(kind as RecordKind, status), status).toBeNull()
   })

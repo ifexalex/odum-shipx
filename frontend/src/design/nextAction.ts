@@ -36,17 +36,25 @@ const NEXT: Record<Exclude<RecordKind, 'container'>, Readonly<Record<string, str
     inspection_complete: 'Resolve claim',
     pending_resolution: 'Resolve claim',
   },
-  refund: { pending_review: 'Complete review', pending_approval: 'Approve refund' },
+  refund: {
+    pending_review: 'Complete review',
+    pending_approval: 'Approve refund',
+    approved: 'Record payout',
+  },
 }
 
-const CONTAINER: Partial<Record<ContainerStatus, string>> = { loading: 'Seal container', sealed: 'Mark in transit' }
+const CONTAINER: Partial<Record<ContainerStatus, string>> = {
+  loading: 'Seal container',
+  sealed: 'Mark in transit',
+  at_warehouse: 'Mark fully released',
+}
 
 /** The next step of a record in `status`, or null when it has none (it is finished, or waits on someone else). */
 export function nextActionLabel(kind: RecordKind, status: string): string | null {
   if (kind === 'container') {
     const own = CONTAINER[status as ContainerStatus]
     if (own) return own
-    const next = status === 'at_warehouse' ? null : nextContainerStatus(status as ContainerStatus)
+    const next = nextContainerStatus(status as ContainerStatus)
     return next ? `Advance to ${statusLabel('container', next)}` : null
   }
   return NEXT[kind][status] ?? null

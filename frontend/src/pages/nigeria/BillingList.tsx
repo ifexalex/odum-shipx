@@ -6,7 +6,7 @@ import { canGenerateInvoices } from '../../api/billingRules'
 import { billingKeys } from '../../api/keys'
 import { formatNgnCompact, formatDate, formatNgn } from '../../lib/format'
 import { STALE_5_MIN } from '../../lib/queryClient'
-import { Banner, Button, Chip, DateRangeFilter, ExportButton, Icon, ListFooter, Mono, StatCard, StatusBadge, Table, UserCell, Pressable, SearchField, EmptyState, ErrorState } from '../../design/components'
+import { Badge, Banner, Button, Chip, DateRangeFilter, ExportButton, Icon, ListFooter, Mono, StatCard, StatusBadge, Table, UserCell, Pressable, SearchField, EmptyState, ErrorState } from '../../design/components'
 import { useSession } from '../../auth/useSession'
 import { useBillingList } from '../../hooks/useBilling'
 import { useDateRangeFilter } from '../../hooks/useDateRangeFilter'
@@ -56,6 +56,14 @@ type OpenModalTarget = 'payment' | 'release'
 // was the outlier that did not.
 /** The row's next step, or nothing: opening the row itself is how you view a record (FD-13). */
 function rowAction(b: Billing, openBilling: (b: Billing, modal?: OpenModalTarget) => void): JSX.Element | null {
+  if ((b.pending_payment_claims_count ?? 0) > 0) {
+    return (
+      <Button variant="primary" size="sm" icon="check" mutates={false}
+        onClick={(e) => { e.stopPropagation(); openBilling(b) }}>
+        Review claim
+      </Button>
+    )
+  }
   if (b.payment_status === 'unpaid' || b.payment_status === 'partially_paid') {
     return (
       <Button variant="secondary" size="sm" icon="coin" mutates={false}
@@ -96,6 +104,7 @@ export function BillingList(): JSX.Element {
   // rationale as ContainerList's date filter.
   const billedRange = useDateRangeFilter()
   const [overdueOnly, setOverdueOnly] = useState(false)
+  const [pendingClaimsOnly, setPendingClaimsOnly] = useState(false)
 
   const isAdmin = session?.role === 'tenant_admin'
   const canGenerate = session ? canGenerateInvoices(session.role) : false
@@ -111,6 +120,7 @@ export function BillingList(): JSX.Element {
     ...(billedRange.createdAfter ? { created_after: billedRange.createdAfter } : {}),
     ...(billedRange.createdBefore ? { created_before: billedRange.createdBefore } : {}),
     ...(overdueOnly ? { overdue: true } : {}),
+    ...(pendingClaimsOnly ? { has_pending_claim: true } : {}),
     ...(sortField ? { sort: sortField, direction: sortDirection } : {}),
   }
   const exportList = useListExport((format: 'xlsx' | 'csv') => billingApi.exportList(listParams, format))
@@ -140,6 +150,7 @@ export function BillingList(): JSX.Element {
     setActiveStatuses(null)
     setSearch('')
     setOverdueOnly(false)
+    setPendingClaimsOnly(false)
     billedRange.clear()
   }
 
@@ -147,17 +158,29 @@ export function BillingList(): JSX.Element {
   const sameStatuses = (statuses: PaymentStatus[]): boolean => activeStatuses?.join() === statuses.join()
   function selectStatuses(statuses: PaymentStatus[]): void {
     setOverdueOnly(false)
+    setPendingClaimsOnly(false)
     setActiveStatuses(sameStatuses(statuses) ? null : statuses)
   }
   function clearStatus(): void {
     setOverdueOnly(false)
+    setPendingClaimsOnly(false)
     setActiveStatuses(null)
   }
   function selectOverdue(): void {
     setActiveStatuses(null)
+    setPendingClaimsOnly(false)
     setOverdueOnly((on) => !on)
   }
-  const activeFilters = (activeStatuses ? 1 : 0) + (overdueOnly ? 1 : 0) + (billedRange.isActive ? 1 : 0)
+  function selectPendingClaims(): void {
+    setActiveStatuses(null)
+    setOverdueOnly(false)
+    setPendingClaimsOnly((on) => !on)
+  }
+  const activeFilters =
+    (activeStatuses ? 1 : 0) +
+    (overdueOnly ? 1 : 0) +
+    (pendingClaimsOnly ? 1 : 0) +
+    (billedRange.isActive ? 1 : 0)
 
   return (
     <ListPage
@@ -241,8 +264,14 @@ export function BillingList(): JSX.Element {
           label="Filter invoices"
           status={
             <>
-              <Chip active={activeStatuses === null && !overdueOnly} onClick={clearStatus}>
+              <Chip active={activeStatuses === null && !overdueOnly && !pendingClaimsOnly} onClick={clearStatus}>
                 All{stats && <span className={styles.chipCount}>{stats.total}</span>}
+              </Chip>
+              <Chip active={pendingClaimsOnly} onClick={selectPendingClaims}>
+                Pending claims
+                {stats && (
+                  <span className={styles.chipCount}>{stats.pending_payment_claims ?? 0}</span>
+                )}
               </Chip>
               {STATUS_FILTERS.map(({ key, label }) => (
                 <Chip key={key} active={sameStatuses([key])} onClick={() => selectStatuses([key])}>
@@ -352,7 +381,14 @@ export function BillingList(): JSX.Element {
             >
               {fmtNgn(b.outstanding_ngn)}
             </Mono>,
-            <StatusBadge key="status" kind="invoice" status={b.payment_status} />,
+            <div key="status" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <StatusBadge kind="invoice" status={b.payment_status} />
+              {(b.pending_payment_claims_count ?? 0) > 0 && (
+                <Badge variant="warning" size="sm">
+                  Pending claim
+                </Badge>
+              )}
+            </div>,
             <span key="billed" className={styles.metaText}>
               {b.billed_at ? formatDate(b.billed_at, 'short') : '—'}
             </span>,

@@ -39,6 +39,7 @@ const MyBilling = lazyNamed(customerArea, 'MyBilling')
 const MyBillingDetail = lazyNamed(customerArea, 'MyBillingDetail')
 const MyShipments = lazyNamed(customerArea, 'MyShipments')
 const MyReleaseNote = lazyNamed(customerArea, 'MyReleaseNote')
+const MyReleaseNotes = lazyNamed(customerArea, 'MyReleaseNotes')
 const MyShipmentDetail = lazyNamed(customerArea, 'MyShipmentDetail')
 const PaymentFailed = lazyNamed(customerArea, 'PaymentFailed')
 const PaymentSuccess = lazyNamed(customerArea, 'PaymentSuccess')
@@ -205,6 +206,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/my-shipments/:code': <MyShipmentDetail />,
   '/my-billing': <MyBilling />,
   '/my-billing/:id': <MyBillingDetail />,
+  '/my-release-notes': <MyReleaseNotes />,
   '/my-release-notes/:id': <MyReleaseNote />,
   '/my-billing/:id/payment-success': <PaymentSuccess />,
   '/payment-failed': <PaymentFailed />,

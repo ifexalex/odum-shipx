@@ -108,7 +108,13 @@ export function RefundList(): JSX.Element {
           onOpen: () => navigate(`/refunds/${r.id}`, { state: { refund: r } }),
           cells: [
             <span key="customer">{r.customer_name ?? '—'}</span>,
-            <Mono key="ref">{r.invoice_number ?? r.claim_reference ?? '—'}</Mono>,
+            <Mono key="ref">
+              {r.invoice_number ??
+                r.claim_reference ??
+                r.missing_item_reference ??
+                r.seized_item_reference ??
+                '—'}
+            </Mono>,
             <span key="type">{refundTypeLabel(r.refund_type)}</span>,
             <Mono key="req">{formatNgn(r.amount_requested_ngn)}</Mono>,
             <Mono key="approved">

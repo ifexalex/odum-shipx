@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { claimsApi, presignedUploadApi, type FileDamageClaimInput } from '../../api/claims'
 import { packingListApi, type PackingList } from '../../api/packingList'
@@ -36,12 +36,15 @@ const ARRIVED_STATUSES: ReadonlySet<string> = new Set(['arrived', 'customs_clear
 
 export function MyClaimsNew(): JSX.Element {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const idempotencyKey = useRef(crypto.randomUUID())
 
   const [step, setStep] = useState<Step>('details')
   const [shipments, setShipments] = useState<PackingList[] | null>(null)
   const [shipmentsError, setShipmentsError] = useState<string | null>(null)
-  const [selectedShipmentId, setSelectedShipmentId] = useState('')
+  const [selectedShipmentId, setSelectedShipmentId] = useState(
+    () => searchParams.get('shipment_id') ?? '',
+  )
   const [description, setDescription] = useState('')
   const [cartonsRaw, setCartonsRaw] = useState('')
   const [shipmentCartons, setShipmentCartons] = useState<{ tag: string; description: string }[]>([])
@@ -268,7 +271,7 @@ export function MyClaimsNew(): JSX.Element {
       {step === 'evidence' && claimId && (
         <div className={styles.formCard}>
           <Banner variant="info">
-            Attach photos or videos of the damage to support your claim. You can attach up to 10 files.
+            Attach photos or PDF documents of the damage to support your claim (JPEG, PNG or PDF). You can attach up to 10 files.
           </Banner>
           <EvidenceUploader
             getPresignedUrl={(f) => presignedUploadApi.getUrl(claimId, f.name, f.type, f.size)}

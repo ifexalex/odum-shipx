@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../auth/useSession'
 import { PoweredByShipx, TenantBrand } from '../design/components'
 import { useBranding, useTenantApprovalCount } from '../hooks/useConfig'
+import { useQuota } from '../hooks/useQuota'
 import { useOnboardingPendingCount } from '../hooks/useOnboardingRequests'
 import { useOpenApprovalCount } from '../hooks/usePlatformSecurity'
 import { activeNavPath, navConfig, visualRoleFor, type NavLinkGroup } from './navConfig'
@@ -44,7 +45,11 @@ export function AppSidebar(): JSX.Element | null {
   const navigate = useNavigate()
 
   const isPlatformShell = session?.role === 'platform_admin'
-  const isTenantAdmin = session?.role === 'tenant_admin'
+  const isTenantAdmin = session?.role === 'tenant_admin' && !session.readOnly
+  const { quota, hasFeature } = useQuota()
+  // Only poll the Business-tier Approvals inbox counter once quota confirms the
+  // tenant has `approvals_inbox` (Starter tenants never fire wasted/403 polls).
+  const approvalsEnabled = isTenantAdmin && Boolean(quota) && hasFeature('approvals_inbox')
   // Live pending-lead badge on the platform "Onboarding Requests" entry. The
   // hook short-circuits to a no-op query for every non-platform role, so the
   // call is unconditional (Rules of Hooks) but only fetches for platform admins.
@@ -52,7 +57,7 @@ export function AppSidebar(): JSX.Element | null {
   // Open two-person approvals (platform audit Phase 1): same gating as the lead badge.
   const openApprovals = useOpenApprovalCount(isPlatformShell)
   // Open tenant admin approvals inbox count (Tenant Admin Phase 1, TC-02).
-  const pendingTenantApprovals = useTenantApprovalCount(isTenantAdmin)
+  const pendingTenantApprovals = useTenantApprovalCount(approvalsEnabled)
   // Reuses StaffLayout's cached tenant branding query (zero extra requests).
   const { branding } = useBranding(!!session && !isPlatformShell)
 
