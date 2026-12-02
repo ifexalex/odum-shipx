@@ -57,6 +57,11 @@ def billing_filter(tenant_id: str, filters: dict[str, Any]) -> tuple[str, dict[s
         params["created_before"] = filters["created_before"]
     if filters.get("overdue"):
         conditions.append(f"({overdue_condition('b')})")
+    if filters.get("has_pending_claim"):
+        conditions.append(
+            "EXISTS (SELECT 1 FROM payment_claim pc "
+            "WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending')"
+        )
     if filters.get("q"):
         conditions.append("(b.invoice_number ILIKE %(q)s OR cu.name ILIKE %(q)s OR c.container_number ILIKE %(q)s)")
         params["q"] = f"%{filters['q']}%"

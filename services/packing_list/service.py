@@ -271,9 +271,20 @@ def _build_item_rows(
         # Store one row with one carton_tag for the entire line item regardless of
         # quantity (quantity = N). Line-level CBM and weights are multiplied by
         # quantity so every downstream SUM(pli.cbm) / SUM(weight) stays exact,
-        # while declared_value_usd stays per unit.
+        # while declared unit values stay per unit.
         quantity = max(1, int(getattr(item, "quantity", 1) or 1))
         line_cbm = unit_cbm * quantity
+        declared_cny = getattr(item, "declared_value_cny", None)
+        declared_usd = getattr(item, "declared_value_usd", None)
+        explicit_currency = getattr(item, "declared_value_currency", None)
+        if explicit_currency:
+            declared_currency = explicit_currency
+        elif declared_cny is not None:
+            declared_currency = "CNY"
+        elif declared_usd is not None:
+            declared_currency = "USD"
+        else:
+            declared_currency = "CNY"
 
         rows.append(
             {
@@ -292,7 +303,9 @@ def _build_item_rows(
                 "received_date": item_date,
                 "loading_date": item_load_date,
                 # Stored per unit (multiply by quantity for line total value).
-                "declared_value_usd": (float(item.declared_value_usd) if item.declared_value_usd is not None else None),
+                "declared_value_cny": (float(declared_cny) if declared_cny is not None else None),
+                "declared_value_usd": (float(declared_usd) if declared_usd is not None else None),
+                "declared_value_currency": declared_currency,
                 "quantity": quantity,
                 "package_unit": (package_unit or "carton"),
                 "bale_type": _bale_type_for(package_unit, unit_cbm),

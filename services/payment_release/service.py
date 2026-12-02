@@ -96,6 +96,73 @@ def _is_customer_only(ctx: Any, *staff_roles: UserRole) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _try_auto_issue_release_note(
+    tenant_id: str,
+    billing_id: str,
+    actor_id: str,
+    ctx: Any,
+    request_id: str = "",
+    ip_address: str | None = None,
+) -> dict[str, Any] | None:
+    """Auto-issue a full Release Note when an invoice becomes paid/overpaid while at_warehouse.
+
+    Best-effort: never rolls back or fails the confirmed payment if auto-issuance
+    cannot run (e.g. cartons already released or missing warehouse configuration).
+    """
+    try:
+        billing = repo.get_billing_by_id(tenant_id, billing_id)
+        if not billing:
+            return None
+        if str(billing.get("status") or "") not in {"paid", "overpaid"}:
+            return None
+        if str(billing.get("container_status") or "") != "at_warehouse":
+            return None
+
+        total_cartons = int(billing.get("total_cartons") or 0)
+        already_released = repo.get_active_release_note_total_cartons(tenant_id, billing_id)
+        remaining = total_cartons - already_released
+        if remaining <= 0:
+            return None
+
+        approved_tags = repo.get_approved_carton_tags_for_billing(
+            tenant_id, str(billing["customer_id"]), str(billing["container_id"])
+        )
+        released_tags = set(repo.get_active_release_note_carton_tags(tenant_id, billing_id))
+        unreleased_tags = [t for t in approved_tags if t not in released_tags]
+
+        from .models import GenerateReleaseNoteRequest
+
+        if unreleased_tags and len(unreleased_tags) == remaining:
+            rn_req = GenerateReleaseNoteRequest(billing_id=billing_id, carton_tags=unreleased_tags)
+        else:
+            rn_req = GenerateReleaseNoteRequest(
+                billing_id=billing_id,
+                packages_released=remaining,
+                package_unit="carton",
+                carton_tags=unreleased_tags,
+            )
+
+        note = generate_release_note(
+            tenant_id=tenant_id,
+            req=rn_req,
+            actor_id=actor_id,
+            ctx=ctx,
+            request_id=request_id,
+            ip_address=ip_address,
+        )
+        return {
+            "id": note["id"],
+            "release_note_number": note.get("release_note_number"),
+        }
+    except Exception:
+        logger.warning(
+            "Auto-issuance of release note skipped for billing %s",
+            billing_id,
+            exc_info=True,
+        )
+        return None
+
+
 def confirm_payment(
     tenant_id: str,
     billing_id: str,
@@ -191,6 +258,11 @@ def confirm_payment(
 
     confirmed_at = payment.get("created_at") or datetime.now(UTC)
     outstanding = Decimal(str(updated_billing["balance_ngn"]))
+    auto_release_note = None
+    if not _defer_side_effects and new_status in {"paid", "overpaid"}:
+        auto_release_note = _try_auto_issue_release_note(
+            tenant_id, billing_id, actor_id, ctx, request_id=request_id, ip_address=ip_address
+        )
 
     return {
         "payment_id": str(payment["id"]),
@@ -199,6 +271,7 @@ def confirm_payment(
         "new_payment_status": new_status,
         "outstanding_ngn": outstanding,
         "release_note_available": new_status in {"paid", "overpaid"},
+        "auto_release_note": auto_release_note,
         "confirmed_at": confirmed_at,
         "receipt_number": payment.get("receipt_number"),
     }
@@ -480,6 +553,12 @@ def confirm_payment_claim(
         request_id,
         template_data={"amount_ngn": str(claim["amount_ngn"])},
     )
+    if payment_result.get("new_payment_status") in {"paid", "overpaid"}:
+        auto_rn = _try_auto_issue_release_note(
+            tenant_id, billing_id_str, actor_id, ctx, request_id=request_id, ip_address=ip_address
+        )
+        if auto_rn:
+            payment_result = {**payment_result, "auto_release_note": auto_rn}
     return {**dict(updated), **payment_result}
 
 
@@ -1510,7 +1589,29 @@ def get_release_note(tenant_id: str, note_id: str, ctx: Any) -> dict[str, Any]:
             raise ResourceNotFoundError("release_note", note_id)
 
     total_cartons_for_customer = int(note.get("billing_total_cartons") or 0)
-    return _fmt_release_note(note, note, total_cartons_for_customer)
+    formatted = _fmt_release_note(note, note, total_cartons_for_customer)
+    pickup_rows = repo.list_pickup_records_for_release_note(tenant_id, note_id)
+    formatted["pickup_records"] = [
+        {
+            "id": str(p["id"]),
+            "collected_by_name": p.get("collected_by_name"),
+            "collected_by_phone": p.get("collected_by_phone"),
+            "is_delegate": bool(p.get("is_delegate", False)),
+            "delegate_name": p.get("delegate_name"),
+            "delegate_phone": p.get("delegate_phone"),
+            "id_type": p.get("id_type"),
+            "cartons_count": int(p.get("cartons_count") or 0),
+            "carton_tags": list(p.get("carton_tags") or []),
+            "pickup_date": str(p["pickup_date"]) if p.get("pickup_date") else None,
+            "picked_up_at": str(p["created_at"]) if p.get("created_at") else None,
+            "attendant_name": p.get("attendant_name"),
+            "customer_service_officer_name": p.get("customer_service_officer_name"),
+            "accounting_officer_name": p.get("accounting_officer_name"),
+            "notes": p.get("notes"),
+        }
+        for p in pickup_rows
+    ]
+    return formatted
 
 
 # ---------------------------------------------------------------------------
@@ -1978,6 +2079,17 @@ def record_pickup(
             all_done = container_total > 0 and container_released >= container_total
         if all_done:
             repo.update_container_status(tenant_id, str(note["container_id"]), "fully_released")
+            try:
+                repo.insert_container_event(
+                    tenant_id,
+                    str(note["container_id"]),
+                    "at_warehouse",
+                    "fully_released",
+                    actor_id,
+                    "All customer cargo collected at warehouse",
+                )
+            except Exception:
+                logger.warning("Could not write container_event for auto-release of %s", note["container_id"], exc_info=True)
 
     remaining = max(0, note_total - total_picked)
 
@@ -2115,6 +2227,7 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
         "pickup_code_required": bool(note.get("pickup_code_hash")) and status == "active",
         "pickup_code_locked": bool(note.get("pickup_code_hash"))
         and int(note.get("pickup_code_failed_attempts") or 0) >= pickup_code.MAX_FAILED_ATTEMPTS,
+        "pickup_code_configured": pickup_code.is_configured(),
     }
 
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -84,6 +84,14 @@ class AddMiscChargeRequest(BaseModel):
 class FileCBMDisputeRequest(BaseModel):
     reason: str = Field(min_length=1)
     customer_measured_cbm: Decimal | None = Field(default=None, gt=Decimal("0"))
+    # Backward-compatible alias sent by older callers / customer dispute forms.
+    disputed_cbm: Decimal | None = Field(default=None, gt=Decimal("0"))
+
+    @model_validator(mode="after")
+    def _coalesce_measured_cbm(self) -> "FileCBMDisputeRequest":
+        if self.customer_measured_cbm is None and self.disputed_cbm is not None:
+            self.customer_measured_cbm = self.disputed_cbm
+        return self
 
 
 class ResolveCBMDisputeRequest(BaseModel):

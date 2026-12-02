@@ -86,8 +86,30 @@ export interface ReleaseNote {
   pickup_code_required?: boolean
   /** Too many wrong codes: no pickup until staff send a new code. */
   pickup_code_locked?: boolean
+  /** False when the server environment has no PICKUP_CODE_PEPPER configured. */
+  pickup_code_configured?: boolean
   /** ID of the note this was reissued from (or the parent split note). Detail responses only. */
   parent_release_note_id?: string | null
+  /** Recorded warehouse collection events for this note (detail responses only). */
+  pickup_records?: ReleaseNotePickupRecord[]
+}
+
+export interface ReleaseNotePickupRecord {
+  id: string
+  collected_by_name: string | null
+  collected_by_phone: string | null
+  is_delegate: boolean
+  delegate_name: string | null
+  delegate_phone: string | null
+  id_type: string | null
+  cartons_count: number
+  carton_tags: string[]
+  pickup_date: string | null
+  picked_up_at: string | null
+  attendant_name: string | null
+  customer_service_officer_name: string | null
+  accounting_officer_name: string | null
+  notes: string | null
 }
 
 export interface PickupResult {

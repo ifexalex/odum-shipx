@@ -12,6 +12,7 @@ import { toast } from '../../design/toast'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
+import { RecordSeizedItemModal } from './RecordSeizedItemModal'
 
 const STATUS_FILTERS: SeizedItemStatus[] = [
   'seized', 'recovery_in_progress', 'recovered', 'permanently_lost',
@@ -106,6 +107,7 @@ export function SeizedItemList(): JSX.Element {
 
   const [statusFilter, setStatusFilter] = useState<SeizedItemStatus | null>(null)
   const [search, setSearch] = useState('')
+  const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<SeizedItem | null>(null)
   const { items, isLoading: loading, error, hasMore, loadMore, isFetchingMore, refetch, totalCount } = useSeizedItemList(
     statusFilter ? { status: statusFilter } : {},
@@ -135,6 +137,13 @@ export function SeizedItemList(): JSX.Element {
           <PageHeader
             title="Seized items"
             meta={'Cargo detained by customs or security authorities.'}
+            primary={
+              canUpdateItem(r) && (
+                <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+                  Record seized item
+                </Button>
+              )
+            }
           />
         }
         notices={
@@ -223,6 +232,15 @@ export function SeizedItemList(): JSX.Element {
           }
         />
       </ListPage>
+      {creating && (
+        <RecordSeizedItemModal
+          onCancel={() => setCreating(false)}
+          onSuccess={() => {
+            setCreating(false)
+            refetch()
+          }}
+        />
+      )}
       {editing && (
         <UpdateModal item={editing} onCancel={() => setEditing(null)} onSuccess={handleUpdated} />
       )}

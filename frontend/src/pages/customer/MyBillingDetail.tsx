@@ -28,25 +28,41 @@ import { runDocument } from '../../lib/documents'
 // money-misdirection risk, not just an ambiguity. Now reads the tenant's own
 // configured account (tenant-admin's PaymentGatewayConfig.tsx).
 function BankTransferDetails({ config }: { config: BankTransferConfig | null }): JSX.Element {
+  const [copied, setCopied] = useState(false)
   if (!config) {
     return (
       <Banner variant="warning" title="Bank details not available yet">
-        Your shipping company hasn't set up bank transfer details yet. Contact them directly, or use
-        "Pay online" if available.
+        Your shipping company hasn&apos;t set up bank transfer details yet. Contact them directly, or use
+        &quot;Pay online&quot; if available.
       </Banner>
     )
+  }
+  function handleCopyAccount(): void {
+    if (!config?.account_number) return
+    void navigator.clipboard?.writeText(config.account_number).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
   }
   return (
     <div className={styles.bankDetails}>
       <strong>Bank:</strong> {config.bank_name}<br />
       <strong>Account name:</strong> {config.account_name}<br />
-      <strong>Account number:</strong> {config.account_number}<br />
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+        <span>
+          <strong>Account number:</strong> <Mono>{config.account_number}</Mono>
+        </span>
+        <Button variant="ghost" size="sm" onClick={handleCopyAccount}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </span>
+      <br />
       {config.sort_code && <><strong>Sort code:</strong> {config.sort_code}<br /></>}
       <br />
       <em>
-        {config.instructions ?? 'Use your billing reference as the payment description.'} Once you've
-        sent the transfer, use the button below to tell us and attach your receipt — staff can't confirm
-        a payment they don't know about.
+        {(config.instructions ?? 'Use your billing reference as the payment description').replace(/\.?$/, '.')} Once you&apos;ve
+        sent the transfer, use the button below to tell us and attach your receipt — staff can&apos;t confirm
+        a payment they don&apos;t know about.
       </em>
     </div>
   )
@@ -76,23 +92,36 @@ function PaymentClaimPanel({
   const idempotencyKey = useRef(crypto.randomUUID())
   const [showForm, setShowForm] = useState(false)
   const [amount, setAmount] = useState(String(outstandingNgn))
+  const [transferRef, setTransferRef] = useState('')
   const [note, setNote] = useState('')
   const [evidence, setEvidence] = useState<UploadedEvidence | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const parsedAmount = Number(amount)
+  const amountError =
+    amount.trim() === '' || !Number.isFinite(parsedAmount) || parsedAmount <= 0
+      ? 'Enter a transfer amount greater than ₦0.'
+      : undefined
+
   async function handleSubmit(): Promise<void> {
-    if (!evidence || Number(amount) <= 0) return
+    if (!evidence || amountError) return
     setSubmitting(true)
     setError(null)
     try {
+      const combinedNote = [
+        transferRef.trim() ? `Ref: ${transferRef.trim()}` : '',
+        note.trim(),
+      ]
+        .filter(Boolean)
+        .join(' · ')
       const claim = await paymentClaimApi.submit(
         billingId,
         {
-          amount_ngn: Number(amount),
+          amount_ngn: parsedAmount,
           evidence_file_key: evidence.file_key,
           evidence_file_name: evidence.filename,
-          customer_note: note.trim() || undefined,
+          customer_note: combinedNote || undefined,
         },
         idempotencyKey.current,
       )
@@ -100,6 +129,7 @@ function PaymentClaimPanel({
       onSubmitted(claim)
       setShowForm(false)
       setEvidence(null)
+      setTransferRef('')
       setNote('')
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not submit your payment claim.')
@@ -112,7 +142,7 @@ function PaymentClaimPanel({
     <div>
       {!showForm ? (
         <Button variant="secondary" onClick={() => setShowForm(true)}>
-          I've made this payment
+          I&apos;ve made this payment
         </Button>
       ) : (
         <div className={styles.claimForm}>
@@ -122,8 +152,17 @@ function PaymentClaimPanel({
             name="claim_amount"
             type="number"
             required
+            error={amountError}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
+          />
+          <Field
+            label="Transfer reference"
+            name="claim_transfer_ref"
+            optional
+            placeholder="e.g. NIP/GTB/20261202/001234"
+            value={transferRef}
+            onChange={(e) => setTransferRef(e.target.value)}
           />
           <div>
             <label className={styles.selectLabel}>
@@ -189,7 +228,7 @@ function CbmDisputeModal({ billing, onCancel, onSuccess }: { billing: Billing; o
     setSubmitting(true)
     setError(null)
     try {
-      await disputeApi.file(billing.id, { disputed_cbm: measuredCbm, reason })
+      await disputeApi.file(billing.id, { customer_measured_cbm: measuredCbm, reason })
       toast.success('CBM dispute filed', 'We will look into it and reply on this invoice.')
       onSuccess()
     } catch (err) {
@@ -401,8 +440,11 @@ export function MyBillingDetail(): JSX.Element {
             moreLabel="More invoice actions"
             actions={
               billing._active_disputes.length === 0 &&
+              !billing.has_resolved_dispute &&
               !disputeFiled &&
-              billing.payment_status !== 'cancelled' && (
+              !isPaid &&
+              billing.payment_status !== 'cancelled' &&
+              billing.payment_status !== 'waived' && (
                 <Button variant="secondary" onClick={() => setShowDispute(true)}>
                   Dispute CBM
                 </Button>

@@ -1,7 +1,7 @@
 import { useMemo, useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
 import { missingItemsApi, type MissingItem, type MissingItemStatus, type UpdateMissingItemInput } from '../../api/claims'
-import { canCompensateMissingItem, canUpdateMissingItem, missingItemStatusesFor } from '../../api/claimsRules'
+import { canCompensateMissingItem, canUpdateItem, canUpdateMissingItem, missingItemStatusesFor } from '../../api/claimsRules'
 import { useMissingItemList } from '../../hooks/useItems'
 import { useSession } from '../../auth/useSession'
 import type { UserRole } from '../../auth/types'
@@ -13,6 +13,8 @@ import { toast } from '../../design/toast'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
+import { RecordLink } from '../../shell/RecordLink'
+import { RecordMissingItemModal } from './RecordMissingItemModal'
 
 const STATUS_FILTERS: MissingItemStatus[] = [
   'reported', 'investigating', 'found_and_shipping', 'confirmed_lost', 'resolved',
@@ -115,6 +117,7 @@ export function MissingItemList(): JSX.Element {
 
   const [statusFilter, setStatusFilter] = useState<MissingItemStatus | null>(null)
   const [search, setSearch] = useState('')
+  const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<MissingItem | null>(null)
   const { items, isLoading: loading, error, hasMore, loadMore, isFetchingMore, refetch, totalCount } = useMissingItemList(
     statusFilter ? { status: statusFilter } : {},
@@ -144,7 +147,14 @@ export function MissingItemList(): JSX.Element {
             meta={
               role === 'china_office_staff'
                 ? 'Cargo reported missing in Nigeria. Record the supply and loading check.'
-                : 'Cargo reported missing during manifest inspection.'
+                : 'Cargo reported missing during manifest inspection or warehouse handover.'
+            }
+            primary={
+              canUpdateItem(role) && (
+                <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+                  Report missing item
+                </Button>
+              )
             }
           />
         }
@@ -204,6 +214,7 @@ export function MissingItemList(): JSX.Element {
             { title: 'Description' },
             { title: 'Carton tags', type: 'reference' },
             { title: 'Status', type: 'status' },
+            { title: 'Refund', type: 'reference' },
             { title: 'Reported', type: 'date' },
             { title: '', type: 'action', width: '80px' },
           ]}
@@ -214,6 +225,13 @@ export function MissingItemList(): JSX.Element {
               <span key="desc">{item.description}</span>,
               <Mono key="tags">{item.carton_tags.join(', ') || '—'}</Mono>,
               <StatusBadge key="status" kind="missingItem" status={item.status} />,
+              item.refund_request_id ? (
+                <RecordLink key="refund" to={`/refunds/${item.refund_request_id}`}>
+                  View refund
+                </RecordLink>
+              ) : (
+                <span key="refund" style={{ color: 'var(--color-ink-4)' }}>—</span>
+              ),
               <span key="date">{formatDate(item.created_at)}</span>,
               canUpdateMissingItem(role, item.status) ? (
                 <Button key="edit" variant="ghost" size="sm" onClick={() => setEditing(item)}>
@@ -232,6 +250,15 @@ export function MissingItemList(): JSX.Element {
           }
         />
       </ListPage>
+      {creating && (
+        <RecordMissingItemModal
+          onCancel={() => setCreating(false)}
+          onSuccess={() => {
+            setCreating(false)
+            refetch()
+          }}
+        />
+      )}
       {editing && (
         <UpdateModal
           item={editing}

@@ -23,7 +23,7 @@ export function canSplitNote(note: ReleaseNote, role: UserRole): boolean {
 
 /** Staff who issue release notes can send the customer a new pickup code for an active one. */
 export function canSendPickupCode(note: ReleaseNote, role: UserRole): boolean {
-  return _CREATE_ROLES.includes(role) && note.status === 'active'
+  return _CREATE_ROLES.includes(role) && note.status === 'active' && note.pickup_code_configured !== false
 }
 
 /** "SMS and email" from the channel names the API reports a code was sent on. */

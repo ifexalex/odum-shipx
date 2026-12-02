@@ -79,17 +79,21 @@ export function MyShipmentDetail(): JSX.Element {
 
   // Billing is non-fatal — the page renders without it, so this query's error
   // is deliberately not surfaced.
-  const { data: billingPage } = useQuery({
-    queryKey: billingKeys.lookup({}),
-    queryFn: () => billingApi.list(),
+  const { data: billingPage, isError: billingError } = useQuery({
+    queryKey: billingKeys.lookup({ limit: 100 }),
+    queryFn: () => billingApi.list({ limit: 100 }),
     staleTime: STALE_30S,
   })
-  const billing: Billing[] | null = billingPage?.data ?? null
+  const billing: Billing[] | null = billingPage?.data ?? (billingError ? [] : null)
 
-  // The billing record for this shipment's container (customer-scoped list).
+  // The active (non-cancelled) billing record for this shipment's container.
   const shipmentBilling = useMemo(() => {
     if (!pl || !billing) return null
-    return billing.find((b) => b.container_id === pl.container_id) ?? null
+    return (
+      billing.find(
+        (b) => b.container_id === pl.container_id && b.payment_status !== 'cancelled',
+      ) ?? null
+    )
   }, [pl, billing])
 
   // A pending "I've made this payment" claim means the outstanding amount
@@ -305,7 +309,7 @@ export function MyShipmentDetail(): JSX.Element {
           variant="secondary"
           size="sm"
           icon="plus"
-          onClick={() => navigate('/my-claims/new')}
+          onClick={() => navigate(`/my-claims/new?shipment_id=${encodeURIComponent(pl.id)}`)}
         >
           File a claim
         </Button>

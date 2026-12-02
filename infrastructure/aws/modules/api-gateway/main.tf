@@ -147,12 +147,13 @@ locals {
     "POST /v1/release-notes/{id}/reissue"                 = "payment_release"
     "POST /v1/release-notes/{id}/pickup-code"             = "payment_release"
 
-    # --- Refunds (6 routes) -------------------------------------------------
+    # --- Refunds (7 routes) -------------------------------------------------
     "POST /v1/refunds"               = "refunds"
     "GET /v1/refunds"                = "refunds"
     "GET /v1/refunds/{id}"           = "refunds"
     "PATCH /v1/refunds/{id}/review"  = "refunds"
     "PATCH /v1/refunds/{id}/approve" = "refunds"
+    "PATCH /v1/refunds/{id}/process" = "refunds"
     "PATCH /v1/refunds/{id}/reject"  = "refunds"
 
     # --- Uploads (1 route) --------------------------------------------------
