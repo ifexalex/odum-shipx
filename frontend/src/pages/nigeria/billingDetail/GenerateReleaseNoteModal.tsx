@@ -201,7 +201,7 @@ export function GenerateReleaseNoteModal({
               </div>
             )}
             <Field
-              label={availableTags.length > 0 ? 'Additional carton tags' : 'Carton tags to release'}
+              label="Carton tags to release"
               name="carton_tags"
               required={selectedTags.length === 0}
               optional={selectedTags.length > 0}
@@ -218,7 +218,7 @@ export function GenerateReleaseNoteModal({
                   margin: 0,
                 }}
               >
-                {plural(cartonTags.length, 'tag')} selected
+                {plural(cartonTags.length, 'tag')} ready
               </p>
             )}
           </>

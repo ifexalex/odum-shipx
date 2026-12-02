@@ -76,9 +76,6 @@ _FRONTEND_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 # origin (shared/origin_guard.py). The dev frontend is one, so default to it rather than make
 # everyone edit .env.local; an explicit ALLOWED_ORIGINS still wins.
 os.environ.setdefault("ALLOWED_ORIGINS", ",".join(_FRONTEND_ORIGINS))
-# Local-dev default so release-note pickup codes work out of the box without
-# manual .env.local edits; production always fails closed on a real secret.
-os.environ.setdefault("PICKUP_CODE_PEPPER", "local-dev-pickup-code-pepper-0123456789")
 
 CORS(
     app,
