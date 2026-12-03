@@ -9,7 +9,9 @@ Resolution order for a tenant's effective limits (since platform audit Phase 4a,
      a tenant keeps its version, and its limits, until it is moved.
   2. Failing that, the tier's active plan version.
   3. Failing that, the static TIER_LIMITS default for the tier (below).
-  4. Per-tenant quota override — platform_settings key 'quota_override:{tenant_id}' (shape: {"users": 20, ...}).
+  4. The tenant's active, unexpired limit overrides (``tenant_limit_override``, platform audit Phase 4c, migration 092):
+     one row per dimension, each with a reason and an expiry. An expired override stops counting at once, before the
+     15-minute job marks it lapsed. (Until 092 this was the platform setting 'quota_override:{tenant_id}'.)
 
 The ``plan_limits`` platform setting (platform-wide per-plan overrides before Phase 4a) was folded into each tier's
 version 1 by migration 088 and is no longer read.
@@ -57,9 +59,14 @@ DEFAULT_TIER = "starter"
 # Dimensions a plan/tenant override may set — anything else is dropped.
 LIMIT_DIMENSIONS = frozenset({"users", "containers_per_month", "storage_gb", "warehouses", "messages_per_month"})
 
-PLAN_LIMITS_SETTING_KEY = "plan_limits"
+PLAN_LIMITS_SETTING_KEY = "plan_limits"  # read by nothing since Phase 4a; kept for migration history
 PLAN_PRICING_SETTING_KEY = "plan_pricing"
-QUOTA_OVERRIDE_KEY_PREFIX = "quota_override:"
+
+# Overrides in force: active and not yet expired (an expired one stops counting before the job marks it lapsed).
+_OVERRIDES_SQL = """
+    SELECT tenant_id, dimension, value FROM tenant_limit_override
+    WHERE status = 'active' AND expires_at > NOW() AND tenant_id = ANY(%s::uuid[])
+"""
 
 DEFAULT_PLAN_CATALOG: dict[str, dict[str, Any]] = {
     "starter": {
@@ -125,7 +132,7 @@ TIER_ENABLED_FEATURES: dict[str, frozenset[str]] = {
 
 
 def _read_setting(key: str) -> Any | None:
-    """Read a single platform_settings value (PLATFORM scope); None on any failure."""
+    """Read a single platform_settings value (PLATFORM scope); None on any failure. Used for ``plan_pricing``."""
     try:
         from shared.db import execute_with_tenant
         from shared.tenant_context import PLATFORM_TENANT_ID
@@ -139,6 +146,19 @@ def _read_setting(key: str) -> Any | None:
     except Exception as exc:
         logger.warning("tier_limits: could not read platform setting %s: %s", key, exc)
         return None
+
+
+def _overrides(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each tenant's overrides in force, ``{tenant_id: {dimension: value}}``; empty for a tenant with none."""
+    if not tenant_ids:
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for row in _query(_OVERRIDES_SQL, (tenant_ids,)) or []:
+        dimension = str(row["dimension"])
+        # NUMERIC arrives as Decimal: seats and containers are whole numbers, storage may be fractional GB.
+        number: int | float = float(row["value"]) if dimension == "storage_gb" else int(row["value"])
+        result.setdefault(str(row["tenant_id"]), {})[dimension] = number
+    return result
 
 
 def _sanitize(override: Any) -> dict[str, Any]:
@@ -267,8 +287,7 @@ def get_effective_limits(tier: str, tenant_id: str | None = None) -> dict[str, A
         active = _active_version_limits()
         limits = dict(active.get(tier, active[DEFAULT_TIER]))
     if tenant_id:
-        tenant_override = _read_setting(f"{QUOTA_OVERRIDE_KEY_PREFIX}{tenant_id}")
-        limits.update(_sanitize(tenant_override))
+        limits.update(_sanitize(_overrides([tenant_id]).get(tenant_id)))
     return limits
 
 
@@ -284,11 +303,9 @@ def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, 
         tenants: ``(tenant_id, tier)`` pairs.
     """
     active = _active_version_limits()
-    subscribed = _subscribed_limits([tenant_id for tenant_id, _ in tenants])
-    tenant_overrides: dict[str, Any] = {}
-    rows = _query("SELECT key, value FROM platform_settings WHERE key LIKE %s", (f"{QUOTA_OVERRIDE_KEY_PREFIX}%",))
-    for row in rows or []:
-        tenant_overrides[str(row["key"])[len(QUOTA_OVERRIDE_KEY_PREFIX) :]] = row["value"]
+    ids = [tenant_id for tenant_id, _ in tenants]
+    subscribed = _subscribed_limits(ids)
+    tenant_overrides = _overrides(ids)
 
     result: dict[str, dict[str, Any]] = {}
     for tenant_id, tier in tenants:

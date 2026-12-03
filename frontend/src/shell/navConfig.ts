@@ -78,7 +78,8 @@ const BILLING_CLAIMS_GROUP: NavLinkGroup = {
 
 /**
  * The platform console's 8 areas, in sidebar order (platform audit target design, Phase 1c). An area with no page built
- * yet is left out rather than shown empty. Operations came in Phase 3a, Support in Phase 3c, Revenue and the Plans page in Phase 4a.
+ * yet is left out rather than shown empty. Operations came in Phase 3a, Support in Phase 3c, Revenue and the Plans page in Phase 4a,
+ * limit overrides and feature flags in Phase 4c.
  * Plans and limits has its own area; its page is still the Plans tab of Platform settings until Phase 4.
  */
 export const PLATFORM_AREAS: NavLinkGroup[] = [
@@ -91,7 +92,14 @@ export const PLATFORM_AREAS: NavLinkGroup[] = [
     ],
   },
   { group: 'Revenue', items: [{ icon: 'coin', label: 'Revenue', path: '/platform/revenue' }] },
-  { group: 'Plans', items: [{ icon: 'pie', label: 'Plans', path: '/platform/plans' }] },
+  {
+    group: 'Plans',
+    items: [
+      { icon: 'pie', label: 'Plans', path: '/platform/plans' },
+      { icon: 'edit', label: 'Limit overrides', path: '/platform/plans/overrides' },
+      { icon: 'star', label: 'Feature flags', path: '/platform/plans/flags' },
+    ],
+  },
   {
     group: 'Operations',
     items: [

@@ -249,7 +249,7 @@ export const platformTenantKeys = {
   detail: (id: string) => [...platformTenantKeys.all, 'detail', id] as const,
   // GET /v1/platform/tenants/{id}/usage — a child of platformTenantKeys.all,
   // which the /v1/platform/tenants/ invalidation rule already covers (and
-  // quota-override lives under that same path).
+  // the overrides register, …/overrides, lives under that same path).
   usage: (id: string) => [...platformTenantKeys.all, 'usage', id] as const,
   users: (id: string) => [...platformTenantKeys.all, 'users', id] as const,
   config: (id: string) => [...platformTenantKeys.all, 'config', id] as const,
@@ -313,6 +313,20 @@ export const platformRevenueKeys = {
   summary: () => [...platformRevenueKeys.all, 'summary'] as const,
   catalog: () => [...platformRevenueKeys.all, 'catalog'] as const,
   subscription: (tenantId: string) => [...platformRevenueKeys.all, 'subscription', tenantId] as const,
+}
+
+// ─── Overrides register and feature flags (platform audit Phase 4c) ───────────
+export const platformControlKeys = {
+  all: ['platform-controls'] as const,
+  register: (expiringDays: number | null) => [...platformControlKeys.all, 'register', expiringDays] as const,
+  tenantOverrides: (tenantId: string) => [...platformControlKeys.all, 'tenant-overrides', tenantId] as const,
+  flags: () => [...platformControlKeys.all, 'flags'] as const,
+  tenantFlags: (tenantId: string) => [...platformControlKeys.all, 'tenant-flags', tenantId] as const,
+}
+
+/** The feature flags on for the signed-in user's tenant (Phase 4c). */
+export const tenantFeatureKeys = {
+  all: ['tenant-features'] as const,
 }
 
 // ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────

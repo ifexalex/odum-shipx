@@ -9,10 +9,7 @@ import { useCanPlatform } from '../../hooks/usePlatformSecurity'
 import { STALE_30S } from '../../lib/queryClient'
 import { useSession } from '../../auth/useSession'
 import { Badge, Banner, Button, Card, ConfirmDialog, Field, Kvp, Modal, Mono, Select, StatusBadge, Table, LinesSkeleton, PageSkeleton, EmptyState } from '../../design/components'
-import {
-  platformApi as platformExtras,
-  type PlanLimits,
-} from '../../api/tenantManagement'
+import { platformApi as platformExtras } from '../../api/tenantManagement'
 import {
   useOffboardingExport,
   usePlatformTenantAudit,
@@ -32,7 +29,9 @@ import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { toast } from '../../design/toast'
 import { DetailPage } from '../../shell/DetailPage'
 import { ImpersonateModal } from './tenant360/ImpersonateModal'
+import { LimitOverridesCard } from './tenant360/LimitOverridesCard'
 import { SubscriptionTab } from './tenant360/SubscriptionTab'
+import { TenantFlagsCard } from './tenant360/TenantFlagsCard'
 
 const TENANT_360_TABS = [
   { key: 'overview', label: 'Overview' },
@@ -249,77 +248,14 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
   )
 }
 
-function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
-  const qc = useQueryClient()
+function UsageTab({ tenantId, offboarded }: { tenantId: string; offboarded: boolean }): JSX.Element {
   const { data: usage = null, error: loadError } = useQuery({
     queryKey: platformTenantKeys.usage(tenantId),
     queryFn: () => platformExtras.tenantUsage(tenantId),
     enabled: !!tenantId,
     staleTime: STALE_30S,
   })
-  const [override, setOverride] = useState<{
-    users: string
-    containers: string
-    storage: string
-    warehouses: string
-    messages: string
-  }>({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
-  const [saving, setSaving] = useState(false)
-  const [confirmReset, setConfirmReset] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
-
-  const error =
-    actionError ??
-    (loadError
-      ? loadError instanceof ApiError
-        ? loadError.message
-        : 'Could not load usage.'
-      : null)
-
-  const hasOverrideInput =
-    override.users.trim() !== '' ||
-    override.containers.trim() !== '' ||
-    override.storage.trim() !== '' ||
-    override.warehouses.trim() !== '' ||
-    override.messages.trim() !== ''
-
-  async function handleOverride(): Promise<void> {
-    if (!hasOverrideInput) return
-    setSaving(true)
-    setActionError(null)
-    try {
-      const body: Partial<PlanLimits> = {}
-      if (override.users.trim()) body.users = Number(override.users)
-      if (override.containers.trim()) body.containers_per_month = Number(override.containers)
-      if (override.storage.trim()) body.storage_gb = Number(override.storage)
-      if (override.warehouses.trim()) body.warehouses = Number(override.warehouses)
-      if (override.messages.trim()) body.messages_per_month = Number(override.messages)
-      await platformExtras.setQuotaOverride(tenantId, body)
-      await qc.invalidateQueries({ queryKey: platformTenantKeys.usage(tenantId) })
-      toast.success('Plan override applied', 'The bars above show the new limits.')
-      setOverride({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not set override.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function handleResetOverride(): Promise<void> {
-    setSaving(true)
-    setActionError(null)
-    try {
-      await platformExtras.setQuotaOverride(tenantId, {})
-      await qc.invalidateQueries({ queryKey: platformTenantKeys.usage(tenantId) })
-      setConfirmReset(false)
-      setOverride({ users: '', containers: '', storage: '', warehouses: '', messages: '' })
-      toast.success('Overrides cleared', 'This tenant now uses its plan tier defaults.')
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not reset overrides.')
-    } finally {
-      setSaving(false)
-    }
-  }
+  const error = loadError ? (loadError instanceof ApiError ? loadError.message : 'Could not load usage.') : null
 
   if (error && !usage) return <Banner variant="error" title="Error">{error}</Banner>
   if (!usage) return <PageSkeleton kind="detail" label="Loading usage" />
@@ -350,38 +286,9 @@ function UsageTab({ tenantId }: { tenantId: string }): JSX.Element {
         </div>
       </Card>
 
-      <Card padding="large">
-        <SectionHead title="Quota override" sub="Wins over tier defaults and plan overrides. Enter only the limits you want to override." />
-        {error && <div style={{ margin: 'var(--space-2) 0' }}><Banner variant="error" title="Error">{error}</Banner></div>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
-          <Field label="Users" name="ovr_users" type="number" optional value={override.users} onChange={(e) => setOverride((p) => ({ ...p, users: e.target.value }))} />
-          <Field label="Containers / month" name="ovr_containers" type="number" optional value={override.containers} onChange={(e) => setOverride((p) => ({ ...p, containers: e.target.value }))} />
-          <Field label="Storage (GB)" name="ovr_storage" type="number" optional value={override.storage} onChange={(e) => setOverride((p) => ({ ...p, storage: e.target.value }))} />
-          <Field label="Warehouses" name="ovr_warehouses" type="number" optional value={override.warehouses} onChange={(e) => setOverride((p) => ({ ...p, warehouses: e.target.value }))} />
-          <Field label="Messages / month" name="ovr_messages" type="number" optional value={override.messages} onChange={(e) => setOverride((p) => ({ ...p, messages: e.target.value }))} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
-          <Button variant="danger-ghost" size="sm" disabled={saving} onClick={() => setConfirmReset(true)}>
-            Reset to plan defaults
-          </Button>
-          <Button variant="primary" size="sm" icon="check" loading={saving} disabled={!hasOverrideInput} onClick={() => void handleOverride()}>
-            Apply override
-          </Button>
-        </div>
-      </Card>
-
-      <ConfirmDialog
-        open={confirmReset}
-        title="Reset quota overrides?"
-        confirmLabel="Reset to plan defaults"
-        undo="You can set a new per-tenant override at any time."
-        busy={saving}
-        error={actionError}
-        onConfirm={() => void handleResetOverride()}
-        onCancel={() => setConfirmReset(false)}
-      >
-        Clears all custom quota limits for this tenant so it reverts to its {usage.subscription_tier} tier limits.
-      </ConfirmDialog>
+      {/* The overrides register and this tenant's feature flags (platform audit Phase 4c, C-15, C-16). */}
+      <LimitOverridesCard tenantId={tenantId} offboarded={offboarded} />
+      <TenantFlagsCard tenantId={tenantId} />
     </div>
   )
 }
@@ -815,7 +722,7 @@ export function PlatformTenantDetail(): JSX.Element {
       />
 
       {tab === 'users' && <UsersTab tenant={tenant} />}
-      {tab === 'usage' && <UsageTab tenantId={tenant.id} />}
+      {tab === 'usage' && <UsageTab tenantId={tenant.id} offboarded={tenant.status === 'offboarded'} />}
       {tab === 'subscription' && <SubscriptionTab tenant={tenant} />}
       {tab === 'config' && <ConfigTab tenantId={tenant.id} />}
       {tab === 'support' && <SupportTab tenantId={tenant.id} />}

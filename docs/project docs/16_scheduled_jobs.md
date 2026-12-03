@@ -204,3 +204,9 @@ Result: `{trial_reminders, trials_expired, trial_failures, invoice_reminders, su
 
 - [x] Reminders go once each; a trial expires on its date and suspends; an overdue invoice reaches a proposal, and paying withdraws it (`tests/db/test_trials_dunning.py`)
 
+### Lapsed limit overrides, in `platform_approvals` (platform audit Phase 4c, 2026-12-01)
+
+After the announcement emails, the 15-minute job runs `limit_overrides.lapse_due`: every override still `active` past its `expires_at` becomes `lapsed` (`ended_at`, `end_reason = 'Expired'`), each audited `QUOTA_OVERRIDE_LAPSED` with no actor. It records the lapse only: limits stopped counting the override at `expires_at` (`shared/tier_limits`). The result adds `overrides_lapsed` (and `override_lapse_failures` when the step fails, which also counts as a scheduled-job failure).
+
+- [x] An expired override stops counting before the sweep, and the sweep marks and audits it (`tests/db/test_overrides_flags.py`)
+

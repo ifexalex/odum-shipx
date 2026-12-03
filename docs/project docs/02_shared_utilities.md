@@ -313,7 +313,7 @@ def log_audit(
 
 ## shared/tier_limits.py (updated 2026-07-09)
 
-`TIER_LIMITS` static defaults plus **runtime override resolution**: `get_effective_limits(tier, tenant_id=None)` merges ~~static defaults → platform_settings `plan_limits` (per-tier, platform-wide)~~ (since Phase 4a) the tenant's subscribed plan version's limits, else the tier's active version, else the static default → platform_settings `quota_override:{tenant_id}` (per-tenant). `get_all_plan_limits()` returns each tier's active version limits; `effective_limits_for` reads versions, subscriptions and overrides in three queries. DB reads are lazy imports and **fail open** to the static defaults — quota enforcement is a soft commercial limit, so an infra failure must not block tenant operations (auth checks, by contrast, fail closed). Only `users`, `containers_per_month`, `storage_gb` may be overridden (`LIMIT_DIMENSIONS` allowlist).
+`TIER_LIMITS` static defaults plus **runtime override resolution**: `get_effective_limits(tier, tenant_id=None)` merges ~~static defaults → platform_settings `plan_limits` (per-tier, platform-wide)~~ (since Phase 4a) the tenant's subscribed plan version's limits, else the tier's active version, else the static default → ~~platform_settings `quota_override:{tenant_id}` (per-tenant)~~ (since Phase 4c, migration 092) the tenant's limit overrides in force (`tenant_limit_override`, active and unexpired; an expired one stops counting before the job marks it lapsed). `get_all_plan_limits()` returns each tier's active version limits; `effective_limits_for` reads versions, subscriptions and overrides in three queries. DB reads are lazy imports and **fail open** to the static defaults — quota enforcement is a soft commercial limit, so an infra failure must not block tenant operations (auth checks, by contrast, fail closed). Only `users`, `containers_per_month`, `storage_gb` may be overridden (`LIMIT_DIMENSIONS` allowlist).
 
 ## shared/notifications.py — channel selection (updated 2026-09-06)
 
@@ -973,3 +973,10 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/tenant_admins.email_tenant_admins(tenant, subject, body, *, scope, include_primary_contact=False)`**: emails a platform notice to every active admin of a tenant (each copy addressed by name, deduplicated by address), optionally to its primary contact too; never raises; returns how many were sent. Used by suspension notices (moved from a private helper in `suspensions.py`), trial reminders and overdue-invoice reminders.
 - **`shared/job_catalog.JOBS`** gains `subscription_billing` (hourly).
 - **`shared/platform_audit.PlatformAuditAction`** gains `SUBSCRIPTION_INVOICE_REMINDER_SENT`, `NON_PAYMENT_SUSPENSION_PROPOSED`, `TRIAL_REMINDER_SENT`, `TRIAL_EXPIRED`, `TRIAL_CONVERTED`, `TRIAL_EXTENDED`.
+
+## `shared/` changes — platform admin audit Phase 4c (2026-12-01)
+
+- **New `shared/feature_flags.py`**: `resolve(default, plan_value, tenant_value)` (tenant, then plan, then default, with the source), `evaluate(tenant_id)` (every flag for one tenant in one query, cached `CACHE_SECONDS` = 30 per process; a failed read returns `{}`, every flag off), `is_enabled(key, tenant_id)`, `enabled_keys(tenant_id)`, `evict(tenant_id=None)`.
+- **`shared/tier_limits.py`**: the per-tenant override step reads `tenant_limit_override` (active and unexpired, one row per dimension; `_overrides(tenant_ids)` in one query for any number of tenants) instead of the `quota_override:{tenant_id}` setting; `QUOTA_OVERRIDE_KEY_PREFIX` and `_read_setting` are gone.
+- **`shared/platform_audit.PlatformAuditAction`** gains `QUOTA_OVERRIDE_LAPSED`, `FEATURE_FLAG_CREATED`, `FEATURE_FLAG_UPDATED`, `FEATURE_FLAG_DELETED`, `FEATURE_FLAG_TENANT_SET`, `FEATURE_FLAG_TENANT_CLEARED`.
+- **`shared/tenant_data.NOT_TENANT_DATA`** lists `tenant_limit_override`, `feature_flag`, `feature_flag_tenant`.

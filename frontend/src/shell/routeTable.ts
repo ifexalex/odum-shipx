@@ -86,6 +86,8 @@ export const routeTable: RouteDef[] = [
   // Revenue and plans (platform audit Phase 4a)
   { path: '/platform/revenue', allow: ['platform_admin'], title: 'Revenue', layout: 'staff' },
   { path: '/platform/plans', allow: ['platform_admin'], title: 'Plans', layout: 'staff' },
+  { path: '/platform/plans/overrides', allow: ['platform_admin'], title: 'Limit overrides', layout: 'staff' },
+  { path: '/platform/plans/flags', allow: ['platform_admin'], title: 'Feature flags', layout: 'staff' },
   { path: '/platform/admins', allow: ['platform_admin'], title: 'Platform admins', layout: 'staff' },
 
   // Tenant admin

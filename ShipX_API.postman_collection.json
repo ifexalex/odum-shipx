@@ -3333,6 +3333,483 @@
               "raw": "{\n  \"reason\": \"Promised twice, still unpaid\"\n}"
             }
           }
+        },
+        {
+          "name": "Overrides Register",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/overrides?expiring_days=14",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "overrides"
+              ],
+              "query": [
+                {
+                  "key": "expiring_days",
+                  "value": "14"
+                }
+              ]
+            },
+            "description": "Phase 4c. Every limit override in force across tenants, soonest to end first; expiring_days narrows it. Needs read."
+          }
+        },
+        {
+          "name": "Tenant Limit Overrides",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/overrides",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "overrides"
+              ]
+            },
+            "description": "Phase 4c. In force first, then history, with effective_limits. Needs read."
+          }
+        },
+        {
+          "name": "Add Limit Override",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/overrides",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "overrides"
+              ]
+            },
+            "description": "Phase 4c. Replaces one in force for the same limit. Ends 1 hour to 365 days ahead. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dimension\": \"users\",\n  \"value\": 30,\n  \"reason\": \"Peak season\",\n  \"expires_at\": \"2026-12-31T23:59:00Z\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Remove Limit Override",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/overrides/{{override_id}}/remove",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "overrides",
+                "{{override_id}}",
+                "remove"
+              ]
+            },
+            "description": "Phase 4c. Ends an override in force now. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Season over\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Tenant Feature Flags",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/features",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "features"
+              ]
+            },
+            "description": "Phase 4c. Every flag for the tenant with its source (tenant, plan, default). Needs read."
+          }
+        },
+        {
+          "name": "Set Tenant Feature Flag",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/features/{{flag_key}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "features",
+                "{{flag_key}}"
+              ]
+            },
+            "description": "Phase 4c. This tenant's own value. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"reason\": \"Pilot tenant\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Clear Tenant Feature Flag",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/features/{{flag_key}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "features",
+                "{{flag_key}}"
+              ]
+            },
+            "description": "Phase 4c. The tenant follows its plan and the default again. Needs plans."
+          }
+        },
+        {
+          "name": "List Feature Flags",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/feature-flags",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "feature-flags"
+              ]
+            },
+            "description": "Phase 4c. Needs read."
+          }
+        },
+        {
+          "name": "Create Feature Flag",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/feature-flags",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "feature-flags"
+              ]
+            },
+            "description": "Phase 4c. 409 on a duplicate key. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"key\": \"bulk_release\",\n  \"description\": \"Release many notes at once.\",\n  \"default_enabled\": false,\n  \"plan_values\": {\n    \"enterprise\": true\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Feature Flag",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/feature-flags/{{flag_key}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "feature-flags",
+                "{{flag_key}}"
+              ]
+            },
+            "description": "Phase 4c. Only what is sent changes; plan_values replaces the map. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"default_enabled\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete Feature Flag",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/feature-flags/{{flag_key}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "feature-flags",
+                "{{flag_key}}"
+              ]
+            },
+            "description": "Phase 4c. Deletes every tenant value too. 204. Needs plans."
+          }
+        },
+        {
+          "name": "My Feature Flags (tenant)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/features",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "features"
+              ]
+            },
+            "description": "Phase 4c. The keys of the flags on for the caller's tenant: {\"enabled\": [...]}. Any tenant user."
+          }
         }
       ]
     },

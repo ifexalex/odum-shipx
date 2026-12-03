@@ -1657,14 +1657,6 @@ export const platformApi = {
       path: `/v1/platform/tenants/${id}/offboarding-export/link`,
       body: {},
     }),
-
-  /** Per-tenant quota override; empty body clears the override. */
-  setQuotaOverride: (id: string, body: Partial<PlanLimits>) =>
-    apiRequest<{ tenant_id: string; override: Partial<PlanLimits>; effective_limits: PlanLimits }>({
-      method: 'POST',
-      path: `/v1/platform/tenants/${id}/quota-override`,
-      body,
-    }),
 }
 
 /** `none`: nothing is queued for the tenant's current offboarding. */

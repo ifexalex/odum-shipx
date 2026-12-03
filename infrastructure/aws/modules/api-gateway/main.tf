@@ -264,6 +264,7 @@ locals {
     "PATCH /v1/tenant/me"                                     = "tenant_management" # self-service profile/locale
     "GET /v1/tenants/me/quota"                                = "tenant_management"
     "GET /v1/tenants/me/plan"                                 = "tenant_management"
+    "GET /v1/tenants/me/features"                             = "tenant_management"
     "POST /v1/tenants/me/plan/upgrade-request"                = "tenant_management"
     "GET /v1/tenant/reports/{kind}"                           = "tenant_management"
     "GET /v1/tenant/scheduled-reports"                        = "tenant_management"
@@ -311,15 +312,14 @@ locals {
     "DELETE /v1/customers/{id}/notes/{note-id}"               = "tenant_management"
 
     # --- Platform admin: plans, gateways, per-tenant ops, impersonation -----
-    "GET /v1/platform/plans"                        = "tenant_management"
-    "PUT /v1/platform/plans/{tier}"                 = "tenant_management"
-    "GET /v1/platform/settings/gateways"            = "tenant_management"
-    "PUT /v1/platform/settings/{gateway}"           = "tenant_management" # sms-gateway | whatsapp-gateway | email-gateway
-    "POST /v1/platform/settings/{gateway}/test"     = "tenant_management"
-    "GET /v1/platform/tenants/{id}/config"          = "tenant_management"
-    "GET /v1/platform/tenants/{id}/users"           = "tenant_management"
-    "POST /v1/platform/tenants/{id}/quota-override" = "tenant_management"
-    "POST /v1/platform/tenants/{id}/impersonate"    = "tenant_management"
+    "GET /v1/platform/plans"                     = "tenant_management"
+    "PUT /v1/platform/plans/{tier}"              = "tenant_management"
+    "GET /v1/platform/settings/gateways"         = "tenant_management"
+    "PUT /v1/platform/settings/{gateway}"        = "tenant_management" # sms-gateway | whatsapp-gateway | email-gateway
+    "POST /v1/platform/settings/{gateway}/test"  = "tenant_management"
+    "GET /v1/platform/tenants/{id}/config"       = "tenant_management"
+    "GET /v1/platform/tenants/{id}/users"        = "tenant_management"
+    "POST /v1/platform/tenants/{id}/impersonate" = "tenant_management"
     # Offboarding data export (audit BE-10): status, queue, five-minute download link
     "GET /v1/platform/tenants/{id}/offboarding-export"       = "tenant_management"
     "POST /v1/platform/tenants/{id}/offboarding-export"      = "tenant_management"
@@ -380,6 +380,19 @@ locals {
     "POST /v1/platform/tenants/{id}/subscription/convert"       = "tenant_management"
     "POST /v1/platform/tenants/{id}/subscription/extend-trial"  = "tenant_management"
     "POST /v1/platform/tenants/{id}/dunning/propose-suspension" = "tenant_management"
+    # Overrides register and feature flags (platform audit Phase 4c, C-15, C-16)
+    "GET /v1/platform/overrides"                                    = "tenant_management"
+    "GET /v1/platform/tenants/{id}/overrides"                       = "tenant_management"
+    "POST /v1/platform/tenants/{id}/overrides"                      = "tenant_management"
+    "POST /v1/platform/tenants/{id}/overrides/{override-id}/remove" = "tenant_management"
+    "GET /v1/platform/tenants/{id}/features"                        = "tenant_management"
+    "PUT /v1/platform/tenants/{id}/features/{key}"                  = "tenant_management"
+    "DELETE /v1/platform/tenants/{id}/features/{key}"               = "tenant_management"
+    "GET /v1/platform/feature-flags"                                = "tenant_management"
+    "POST /v1/platform/feature-flags"                               = "tenant_management"
+    "GET /v1/platform/feature-flags/{key}"                          = "tenant_management"
+    "PATCH /v1/platform/feature-flags/{key}"                        = "tenant_management"
+    "DELETE /v1/platform/feature-flags/{key}"                       = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

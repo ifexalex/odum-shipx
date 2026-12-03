@@ -10,7 +10,7 @@ function so the handler, other services and tests keep calling ``service.<name>`
 * ``customers``: customer records, GDPR erasure and export, self-registration, invites.
 * ``tenant_config``: configuration keys, webhook, Paystack, notification templates, report.
 * ``rates``: dollar-rate markup, CBM rates, charge types, container capacities.
-* ``platform``: platform settings, plans, quota overrides, notification gateways.
+* ``platform``: platform settings, plans, notification gateways. (Limit overrides: ``limit_overrides``, Phase 4c.)
 
 Patch a collaborator (``log_audit``, ``get_identity_provider``, ...) on the module that calls it, not here: a name
 re-exported here is a separate binding.
@@ -72,7 +72,6 @@ from .platform import (
     get_plans,
     get_platform_settings,
     get_tenant_quota,
-    set_quota_override,
     update_gateway_settings,
     update_plan,
     update_platform_settings,
@@ -259,7 +258,6 @@ __all__ = [
     "retry_webhook_delivery",
     "rotate_webhook_secret",
     "self_register_customer",
-    "set_quota_override",
     "set_self_registration_enabled",
     "sign_out_user_everywhere",
     "suspend_tenant",

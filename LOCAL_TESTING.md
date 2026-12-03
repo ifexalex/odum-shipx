@@ -1363,3 +1363,9 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 - A trial: Platform → Tenants → Onboard tenant, tick "Start with a free trial" (the length comes from Settings → General → default trial days). To see reminders and expiry without waiting, shorten it in psql (`UPDATE tenant_subscription SET trial_ends_at = NOW() + INTERVAL '20 hours' WHERE tenant_id = '<id>' RETURNING tenant_id;`) and run the job: `python -m services.scheduled.run --job subscription_billing`.
 - Dunning: record an invoice on a tenant's Subscription tab with a due date in the past (issue date earlier still), then run the same job. The first run sends the latest reminder due; to reach the proposal, set `dunning_last_at` 8 days back on that invoice and run it again. The proposal appears under Approvals as requested by "ShipX (automatic)".
 - Emails go only to `NOTIFICATION_ALLOWLIST` addresses (`shared/platform_mail`). Use your own address as the tenant admin: never a real customer's contact.
+
+## Overrides and feature flags in local dev (platform audit Phase 4c, 2026-12-01)
+
+- **Migration 092** (`make migrate`) moves any `quota_override:*` settings into the overrides register with a 90-day end.
+- Overrides: a tenant's Usage & limits tab → Add override. To see a lapse, set `expires_at` in the past (`UPDATE tenant_limit_override SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = '<id>' RETURNING id;`) and run `python -m services.scheduled.run --job platform_approvals`.
+- Flags: Plans → Feature flags → New flag, then check what a tenant user sees with `GET /v1/tenants/me/features` (local headers `X-Tenant-ID: <tenant id>`, `X-Role: tenant_admin`). The backend caches each tenant's flags for 30 seconds per process.

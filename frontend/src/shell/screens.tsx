@@ -76,6 +76,8 @@ const SupportSessions = lazyNamed(platformArea, 'SupportSessions')
 const SupportLookup = lazyNamed(platformArea, 'SupportLookup')
 const PlatformRevenue = lazyNamed(platformArea, 'PlatformRevenue')
 const PlatformPlans = lazyNamed(platformArea, 'PlatformPlans')
+const PlatformOverrides = lazyNamed(platformArea, 'PlatformOverrides')
+const PlatformFeatureFlags = lazyNamed(platformArea, 'PlatformFeatureFlags')
 const Dashboard = lazyNamed(tenantAdminArea, 'Dashboard')
 const StaffUserList = lazyNamed(tenantAdminArea, 'StaffUserList')
 const StaffUserDetail = lazyNamed(tenantAdminArea, 'StaffUserDetail')
@@ -190,6 +192,8 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/platform/support/lookup': <SupportLookup />,
   '/platform/revenue': <PlatformRevenue />,
   '/platform/plans': <PlatformPlans />,
+  '/platform/plans/overrides': <PlatformOverrides />,
+  '/platform/plans/flags': <PlatformFeatureFlags />,
   '/platform/settings': <PlatformSettings />,
   '/platform/settings/notifications': <PlatformSettings />,
   '/platform/settings/plans': <PlatformSettings />,

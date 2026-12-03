@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from shared import rate_limit
+from shared import feature_flags, rate_limit
 from shared.auth import get_tenant_context
 from shared.client_ip import client_ip
 from shared.exceptions import BusinessRuleViolationError, LogisticsBaseError, ResourceNotFoundError, ValidationError
@@ -45,8 +45,10 @@ from . import (
     approvals,
     branding_logo,
     dunning,
+    flags,
     gateway_test,
     impersonation,
+    limit_overrides,
     lookup,
     maintenance_windows,
     operations,
@@ -65,10 +67,12 @@ from . import (
 from .models import (
     AcceptCustomerInviteRequest,
     ActivateAccountRequest,
+    AddLimitOverrideRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
     ConvertTrialRequest,
     CreateCustomerNoteRequest,
+    CreateFeatureFlagRequest,
     CreateOnboardingRequest,
     CreatePlatformAnnouncementRequest,
     CreateScheduledReportRequest,
@@ -90,15 +94,18 @@ from .models import (
     MetricSeriesQuery,
     OffboardTenantRequest,
     OnboardingRequestStatusUpdate,
+    OverrideRegisterQuery,
     PaystackConfigRequest,
     PlanUpgradeRequest,
     PlanVersionRequest,
     PlatformLookupQuery,
     ProposeSuspensionRequest,
     RecordSubscriptionInvoiceRequest,
+    RemoveLimitOverrideRequest,
     ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
+    SetTenantFeatureFlagRequest,
     StartImpersonationRequest,
     StepUpRequest,
     SuspendTenantRequest,
@@ -108,6 +115,7 @@ from .models import (
     UpdateCbmRateRequest,
     UpdateCustomerCreditRequest,
     UpdateDollarRateMarkupRequest,
+    UpdateFeatureFlagRequest,
     UpdatePlatformAdminRequest,
     UpdatePolicyRequest,
     UpdateScheduledReportRequest,
@@ -276,6 +284,13 @@ def _dispatch(
                     raise ResourceNotFoundError("tenant", "me")
                 result = service.get_tenant_quota(ctx.tenant_id)
                 return success(result, request_id=request_id)
+
+            # GET /v1/tenants/me/features — the feature flags on for the caller's tenant (platform audit Phase 4c, C-16).
+            # Any tenant user, customers included: the app hides what is off. Keys only, never the reasons.
+            if len(parts) == 4 and parts[2] == "me" and parts[3] == "features" and method == "GET":
+                if ctx.tenant_id == PLATFORM_TENANT_ID:
+                    raise ResourceNotFoundError("tenant", "me")
+                return success({"enabled": feature_flags.enabled_keys(ctx.tenant_id)}, request_id=request_id)
 
             # GET /v1/tenants/me/plan & POST /v1/tenants/me/plan/upgrade-request (Phase 4, TC-20)
             if len(parts) >= 4 and parts[2] == "me" and parts[3] == "plan":
@@ -664,6 +679,17 @@ def _platform_routes(
             )
             return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
 
+    # GET /v1/platform/overrides?expiring_days= — the overrides register across tenants (Phase 4c, C-15)
+    if resource == "overrides" and method == "GET" and len(parts) == 3:
+        register_query = parse_validated(
+            OverrideRegisterQuery, {k: v for k, v in {"expiring_days": _qp(event, "expiring_days")}.items() if v}
+        )
+        return success(limit_overrides.register(expiring_days=register_query.expiring_days), request_id=request_id)
+
+    # /v1/platform/feature-flags[/{key}] — the flag catalogue (Phase 4c, C-16)
+    if resource == "feature-flags":
+        return _feature_flag_routes(event, parts, method, ctx, request_id, ip_address)
+
     # GET /v1/platform/revenue — MRR, ARR, churn, subscriptions by plan, open invoices (Phase 4a, C-13)
     if resource == "revenue" and method == "GET" and len(parts) == 3:
         return success(subscriptions.revenue_summary(), request_id=request_id)
@@ -908,11 +934,10 @@ def _platform_routes(
             if action == "config" and method == "GET":
                 return success(service.get_tenant_config(tenant_id), request_id=request_id)
 
-            # POST /v1/platform/tenants/{id}/quota-override — per-tenant limit override
-            if action == "quota-override" and method == "POST":
-                body = _parse_body(event)
-                result = service.set_quota_override(tenant_id, body, actor_id=ctx.user_id, ip_address=ip_address)
-                return success(result, request_id=request_id)
+            # Overrides register and a tenant's feature flags (Phase 4c, C-15, C-16). The overrides replace
+            # POST …/quota-override (a setting with no reason or expiry), removed with migration 092.
+            if action in ("overrides", "features"):
+                return _overrides_and_flags_routes(event, parts, method, ctx, tenant_id, request_id, ip_address)
 
             # POST /v1/platform/tenants/{id}/impersonate — start impersonation session
             if action == "impersonate" and method == "POST":
@@ -1061,7 +1086,7 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
     if resource == "tenants":
         if action == "impersonate":
             return PlatformPermission.SUPPORT
-        if action == "quota-override":
+        if action in ("overrides", "features"):  # the overrides register and per-tenant flags (Phase 4c)
             return PlatformPermission.PLANS
         if action in ("notes", "contacts"):  # Tenant 360 Support tab (Phase 2b)
             return PlatformPermission.SUPPORT
@@ -1075,6 +1100,8 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "admins": PlatformPermission.ADMINS,
         "plans": PlatformPermission.PLANS,
         "plan-versions": PlatformPermission.PLANS,  # Phase 4a
+        "overrides": PlatformPermission.PLANS,  # Phase 4c (the register itself is a GET: read)
+        "feature-flags": PlatformPermission.PLANS,  # Phase 4c
         "settings": PlatformPermission.SETTINGS,
         "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
         "maintenance-windows": PlatformPermission.SETTINGS,  # Phase 3b
@@ -1082,6 +1109,80 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "impersonation": PlatformPermission.SUPPORT,
         "onboarding-requests": PlatformPermission.SUPPORT,
     }.get(resource, PlatformPermission.ADMINS)
+
+
+def _overrides_and_flags_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    tenant_id: str,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """A tenant's limit overrides and feature flags (platform audit Phase 4c)."""
+    action = parts[4]
+    if action == "overrides":
+        if method == "GET" and len(parts) == 5:
+            return success(limit_overrides.list_for_tenant(tenant_id), request_id=request_id)
+        if method == "POST" and len(parts) == 5:
+            add_body = parse_validated(AddLimitOverrideRequest, _parse_body(event))
+            return created(
+                limit_overrides.add(ctx, tenant_id, add_body, ip_address=ip_address),
+                location=f"/v1/platform/tenants/{tenant_id}/overrides",
+                request_id=request_id,
+            )
+        if method == "POST" and len(parts) == 7 and parts[6] == "remove":
+            if not _is_uuid(parts[5]):
+                raise ResourceNotFoundError("override", parts[5])
+            remove_body = parse_validated(RemoveLimitOverrideRequest, _parse_body(event))
+            return success(
+                limit_overrides.remove(ctx, tenant_id, parts[5], remove_body.reason, ip_address=ip_address),
+                request_id=request_id,
+            )
+    if action == "features":
+        if method == "GET" and len(parts) == 5:
+            return success(flags.tenant_flags(tenant_id), request_id=request_id)
+        if len(parts) == 6 and method == "PUT":
+            set_body = parse_validated(SetTenantFeatureFlagRequest, _parse_body(event))
+            return success(
+                flags.set_tenant_flag(ctx, tenant_id, parts[5], set_body.enabled, set_body.reason, ip_address=ip_address),
+                request_id=request_id,
+            )
+        if len(parts) == 6 and method == "DELETE":
+            return success(flags.clear_tenant_flag(ctx, tenant_id, parts[5], ip_address=ip_address), request_id=request_id)
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _feature_flag_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """The feature flag catalogue: list, create, change, delete (platform audit Phase 4c)."""
+    key = parts[3] if len(parts) > 3 else None
+    if key is None and method == "GET":
+        return success(flags.list_flags(), request_id=request_id)
+    if key is None and method == "POST":
+        create_body = parse_validated(CreateFeatureFlagRequest, _parse_body(event))
+        return created(
+            flags.create_flag(ctx, create_body, ip_address=ip_address),
+            location=f"/v1/platform/feature-flags/{create_body.key}",
+            request_id=request_id,
+        )
+    if key is not None and len(parts) == 4:
+        if method == "GET":
+            return success(flags.get_flag(key), request_id=request_id)
+        if method == "PATCH":
+            update_body = parse_validated(UpdateFeatureFlagRequest, _parse_body(event))
+            return success(flags.update_flag(ctx, key, update_body, ip_address=ip_address), request_id=request_id)
+        if method == "DELETE":
+            flags.delete_flag(ctx, key, ip_address=ip_address)
+            return no_content(request_id=request_id)
+    raise ResourceNotFoundError("route", "/".join(parts))
 
 
 def _subscription_routes(

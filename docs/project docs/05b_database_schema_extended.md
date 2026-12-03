@@ -81,6 +81,11 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 - `platform_approval.action` gains `non_payment_suspension`; `requested_by` is now nullable (NULL = proposed by ShipX; `platform_approval_not_self_decided` still holds).
 - No RLS change: the new columns sit on tables whose policies are unchanged.
 
+**Migration 092 (platform audit Phase 4c: overrides register and feature flags)**:
+18. **`tenant_limit_override`** — `tenant_id` (cascades), `dimension` (`users|containers_per_month|storage_gb|warehouses|messages_per_month`; the five limits since #221), `value NUMERIC` (≥ 0), `reason` (1–500), `expires_at` (required), `status` (`active|lapsed|removed|replaced`; ended ones need `ended_at`), `created_by` / `ended_by` (FK `platform_user`, set null), `created_at`, `ended_at`, `end_reason`. Unique partial index `uq_tenant_limit_override_active (tenant_id, dimension) WHERE status = 'active'`; `(expires_at) WHERE status = 'active'`; `(tenant_id, created_at DESC)`. Replaces the `quota_override:{tenant_id}` platform settings (moved in with a 90-day end, then deleted).
+19. **`feature_flag`** — PK `key` (`^[a-z][a-z0-9_]{2,59}$`), `description` (1–300), `default_enabled`, `plan_values JSONB` (object, tier → bool), `created_by` / `updated_by`, timestamps.
+20. **`feature_flag_tenant`** — PK `(flag_key, tenant_id)`; `flag_key` FK `feature_flag` (cascades), `tenant_id` (cascades), `enabled`, `reason` (1–500), `set_by`, `set_at`. Index `(tenant_id)`.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)
