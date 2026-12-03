@@ -230,7 +230,7 @@ class TestTC11CustomerMerge:
         with (
             patch.object(customer_merge.repo, "get_customer_by_id", side_effect=[src, tgt, {**tgt, "email": "dup@test.com"}]),
             patch.object(
-                customer_merge, "_count_source_records", return_value={t: 1 for t in customer_merge._CUSTOMER_CHILD_TABLES}
+                customer_merge, "_count_source_records", return_value=dict.fromkeys(customer_merge._CUSTOMER_CHILD_TABLES, 1)
             ),
             patch.object(customer_merge, "tenant_transaction", _fake_tx),
             patch.object(customer_merge, "log_audit") as mock_audit,
@@ -252,6 +252,7 @@ class TestPhase3HandlerRoutes:
             patch("services.tenant_management.handler.check_idempotency", return_value=None),
             patch("services.tenant_management.handler.store_idempotency"),
             patch("services.tenant_management.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch.object(tm_handler.service, "get_tenant_security_settings", return_value={"require_mfa_admins": True}),
             patch.object(tm_handler.service, "update_tenant_security_settings", return_value={"require_mfa_admins": True}),
             patch.object(tm_handler.service, "get_user_sessions", return_value={"user_id": STAFF_ID}),

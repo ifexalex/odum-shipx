@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ""
+      keep_alive:
+        description: "For dev only: keep the ephemeral dev stack running after verification (auto-reaped after 4h by dev-reaper-azure.yml)"
+        required: false
+        type: boolean
+        default: false
 
 # Concurrency is enforced per target environment inside _deploy-azure-env.yml
 # (deploy-azure-<env>) so concurrent prod tags serialize cleanly and a dev
@@ -99,7 +104,7 @@ jobs:
           echo "commit_sha=${commit_sha}" >> "$GITHUB_OUTPUT"
           echo "should_deploy_dev=${should_deploy_dev}" >> "$GITHUB_OUTPUT"
 
-  # ── Dev — auto on every successful backend CI run on main ───────────────
+  # ── Dev — ephemeral verification on every successful backend CI run on main
   deploy-dev:
     needs: prepare
     if: >-
@@ -114,9 +119,11 @@ jobs:
     with:
       environment: dev
       commit_sha: ${{ needs.prepare.outputs.commit_sha }}
+      ephemeral: ${{ vars.EPHEMERAL_DEV != 'false' && !(github.event_name == 'workflow_dispatch' && inputs.keep_alive == true) }}
+      blue_green: false
     secrets: inherit
 
-  # ── Staging — v*.*.*-rc* tag or manual dispatch ─────────────────────────
+  # ── Staging — persistent Blue-Green on v*.*.*-rc* tag or manual dispatch ──
   deploy-staging:
     needs: prepare
     if: >-
@@ -131,9 +138,11 @@ jobs:
     with:
       environment: staging
       commit_sha: ${{ needs.prepare.outputs.commit_sha }}
+      ephemeral: false
+      blue_green: true
     secrets: inherit
 
-  # ── Prod — v*.*.* tag (no -rc) or manual dispatch ───────────────────────
+  # ── Prod — persistent Blue-Green on v*.*.* tag (no -rc) or manual dispatch ─
   deploy-prod:
     needs: prepare
     if: >-
@@ -148,6 +157,8 @@ jobs:
     with:
       environment: prod
       commit_sha: ${{ needs.prepare.outputs.commit_sha }}
+      ephemeral: false
+      blue_green: true
     secrets: inherit
 
   # ── Demo — standalone, dispatch-only ────────────────────────────────────
@@ -161,4 +172,6 @@ jobs:
     with:
       environment: demo
       commit_sha: ${{ needs.prepare.outputs.commit_sha }}
+      ephemeral: false
+      blue_green: false
     secrets: inherit

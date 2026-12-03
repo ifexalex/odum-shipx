@@ -68,7 +68,13 @@ class TestTierLimits:
             patch.object(tier_limits, "_overrides", return_value={TENANT_ID: {"containers_per_month": 40}}),
         ):
             limits = tier_limits.get_effective_limits("business", TENANT_ID)
-        assert limits == {"users": 70, "containers_per_month": 40, "storage_gb": 25.0}  # its version, not the active one
+        assert limits == {
+            "users": 70,
+            "containers_per_month": 40,
+            "storage_gb": 25.0,
+            "warehouses": 5,
+            "messages_per_month": 6000,
+        }  # its version, not the active one
 
     def test_without_a_subscription_the_tiers_active_version_applies(self):
         from shared import tier_limits

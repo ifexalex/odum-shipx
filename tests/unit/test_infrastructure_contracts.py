@@ -280,7 +280,17 @@ class TestCiCdWorkflowContracts:
             for step in checkout_steps:
                 assert step.get("with", {}).get("ref"), f"{filename} checks out without pinning `ref:`"
 
-    @pytest.mark.parametrize("filename", ["deploy.yml", "deploy-azure.yml", "terraform.yml", "terraform-azure.yml"])
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "deploy.yml",
+            "deploy-azure.yml",
+            "terraform.yml",
+            "terraform-azure.yml",
+            "dev-reaper-azure.yml",
+            "rollback-azure.yml",
+        ],
+    )
     def test_deploy_and_terraform_workflows_do_not_key_concurrency_on_github_ref(self, filename):
         wf = yaml.safe_load((WORKFLOWS_DIR / filename).read_text())
         top_group = str(wf.get("concurrency", {}).get("group", ""))
@@ -377,3 +387,116 @@ class TestFailureAlarmsMatchTheCounters:
 
         variables = (self.MONITORING["aws"] / "variables.tf").read_text()
         assert re.search(r'variable "metric_namespace" \{[^}]*default\s*=\s*"' + METRIC_NAMESPACE + '"', variables)
+
+
+AZURE_ROOT = ROOT / "infrastructure/azure"
+AZURE_CONTAINER_APP_TF = AZURE_ROOT / "modules/container_app/main.tf"
+
+
+class TestAzureInfrastructureContracts:
+    """Invariants for lean Azure sizing, Blue-Green rollouts, ephemeral dev, and Paystack DVA wiring."""
+
+    def test_every_scheduled_job_in_runner_is_provisioned_in_azure(self):
+        from services.scheduled.run import JOBS
+
+        text = AZURE_CONTAINER_APP_TF.read_text()
+        block = re.search(r"scheduled_jobs\s*=\s*\{(.*?)\n\s{2}\}", text, re.S)
+        assert block, "could not parse scheduled_jobs block in Azure container_app/main.tf"
+        declared = set(re.findall(r'^\s{4}(\w+)\s*=\s*"[^"]+"', block.group(1), re.M))
+        assert declared == set(JOBS), f"Azure scheduled_jobs drift: {declared ^ set(JOBS)}"
+
+    def test_azure_api_and_claims_use_multiple_revisions_for_blue_green(self):
+        text = AZURE_CONTAINER_APP_TF.read_text()
+        for resource_name in ("api", "claims"):
+            match = re.search(
+                rf'resource "azurerm_container_app" "{resource_name}" \{{(.*?)\n\}}',
+                text,
+                re.S,
+            )
+            assert match, f'azurerm_container_app "{resource_name}" block not found'
+            body = match.group(1)
+            assert re.search(r'revision_mode\s*=\s*"Multiple"', body), (
+                f'azurerm_container_app.{resource_name} must use revision_mode = "Multiple" for Blue-Green deploys'
+            )
+            assert "ingress[0].traffic_weight" in body, (
+                f"azurerm_container_app.{resource_name} must ignore ingress[0].traffic_weight so CI owns traffic splits"
+            )
+
+    def test_azure_servicebus_defaults_to_basic_and_lean_env_sizing(self):
+        sb_vars = (AZURE_ROOT / "modules/servicebus/variables.tf").read_text()
+        assert re.search(r'variable "sku" \{[^}]*default\s*=\s*"Basic"', sb_vars, re.S)
+
+        root_main = (AZURE_ROOT / "main.tf").read_text()
+        assert re.search(r'module "servicebus" \{[^}]*sku\s*=\s*var\.servicebus_sku', root_main, re.S)
+        assert re.search(
+            r'module "keyvault" \{[^}]*purge_protection_enabled\s*=\s*var\.keyvault_purge_protection',
+            root_main,
+            re.S,
+        )
+
+        prod_tfvars = (AZURE_ROOT / "environments/prod.tfvars").read_text()
+        assert re.search(r'postgres_sku_name\s*=\s*"B_Standard_B2s"', prod_tfvars)
+        assert re.search(r"enable_redis\s*=\s*false", prod_tfvars)
+        assert re.search(r'servicebus_sku\s*=\s*"Basic"', prod_tfvars)
+        assert re.search(r"keyvault_purge_protection\s*=\s*true", prod_tfvars)
+
+        dev_tfvars = (AZURE_ROOT / "environments/dev.tfvars").read_text()
+        assert re.search(r"keyvault_purge_protection\s*=\s*false", dev_tfvars)
+        assert re.search(r"enable_redis\s*=\s*false", dev_tfvars)
+        assert re.search(r'servicebus_sku\s*=\s*"Basic"', dev_tfvars)
+
+        staging_tfvars = (AZURE_ROOT / "environments/staging.tfvars").read_text()
+        assert re.search(r"enable_redis\s*=\s*false", staging_tfvars)
+        assert re.search(r'servicebus_sku\s*=\s*"Basic"', staging_tfvars)
+        assert re.search(r"api_min_replicas\s*=\s*0", staging_tfvars)
+
+    def test_azure_paystack_env_and_non_sensitive_secret_gate(self):
+        text = AZURE_CONTAINER_APP_TF.read_text()
+        for env_name in (
+            "ODUM_PAYSTACK_BANK_CODE",
+            "ODUM_PAYSTACK_ACCOUNT_NUMBER",
+            "ODUM_PAYSTACK_BUSINESS_NAME",
+            "ENTERPRISE_DVA_FLAT_FEE_NGN",
+            "PAYSTACK_DVA_EMAIL_DOMAIN",
+            "PAYSTACK_PLATFORM_SECRET_KEY",
+        ):
+            assert env_name in text, f"missing {env_name} in Azure container_app/main.tf"
+        assert "var.paystack_platform_enabled ? { paystack-platform-secret-key" in text
+        assert "var.paystack_platform_enabled ? { PAYSTACK_PLATFORM_SECRET_KEY" in text
+        assert "paystack_config_guard" in (AZURE_ROOT / "main.tf").read_text()
+
+    def test_azure_blue_green_ephemeral_dev_reaper_and_rollback_workflows(self):
+        deploy_env_text = (WORKFLOWS_DIR / "_deploy-azure-env.yml").read_text()
+        deploy_env = yaml.safe_load(deploy_env_text)
+        triggers = deploy_env.get("on") or deploy_env.get(True)
+        call_inputs = triggers["workflow_call"]["inputs"]
+        assert "ephemeral" in call_inputs and "blue_green" in call_inputs
+        assert "--revision-suffix" in deploy_env_text
+        assert "api_green_url" in deploy_env_text
+        assert "az containerapp revision deactivate" in deploy_env_text
+        assert "terraform destroy" in deploy_env_text
+
+        deploy_azure = yaml.safe_load((WORKFLOWS_DIR / "deploy-azure.yml").read_text())
+        dispatch_inputs = (deploy_azure.get("on") or deploy_azure.get(True))["workflow_dispatch"]["inputs"]
+        assert "keep_alive" in dispatch_inputs
+        assert deploy_azure["jobs"]["deploy-staging"]["with"]["blue_green"] is True
+        assert deploy_azure["jobs"]["deploy-prod"]["with"]["blue_green"] is True
+        assert deploy_azure["jobs"]["deploy-dev"]["with"]["blue_green"] is False
+
+        reaper_text = (WORKFLOWS_DIR / "dev-reaper-azure.yml").read_text()
+        reaper = yaml.safe_load(reaper_text)
+        reaper_triggers = reaper.get("on") or reaper.get(True)
+        assert "schedule" in reaper_triggers
+        assert reaper["jobs"]["reap-dev"]["concurrency"]["group"] == "deploy-azure-dev"
+        assert "terraform destroy" in reaper_text
+
+        rollback_text = (WORKFLOWS_DIR / "rollback-azure.yml").read_text()
+        rollback = yaml.safe_load(rollback_text)
+        assert "deploy-azure-${{ inputs.environment }}" in rollback["jobs"]["rollback"]["concurrency"]["group"]
+        assert "az containerapp revision activate" in rollback_text
+        assert "az containerapp ingress traffic set" in rollback_text
+        assert "releases/" in rollback_text
+
+        frontend_text = (WORKFLOWS_DIR / "frontend-deploy.yml").read_text()
+        assert "releases/${{ steps.meta.outputs.sha }}/index.html" in frontend_text
+        assert "skip_deploy=true" in frontend_text

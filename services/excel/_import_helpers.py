@@ -5,7 +5,7 @@ importer and the flexible manifest importer (`import_manifest.py`) share one
 implementation instead of duplicating parsing logic.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -38,7 +38,7 @@ def parse_date(value: Any, row: int) -> tuple[date | None, dict[str, Any] | None
     raw = str(value).strip()
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"):
         try:
-            return datetime.strptime(raw, fmt).date(), None
+            return datetime.strptime(raw, fmt).replace(tzinfo=UTC).date(), None
         except ValueError:
             pass
     return None, {"row": row, "field": "Received Date", "value": raw, "error": "Invalid date format (use YYYY-MM-DD)"}

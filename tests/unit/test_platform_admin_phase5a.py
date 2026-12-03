@@ -15,6 +15,8 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
+# The conftest stubs the impersonation check for every test; keep the real one, taken when this module is imported.
+from shared.auth import _check_impersonation_session as _real_session_check
 from shared.exceptions import InsufficientPermissionsError, RateLimitExceededError
 from shared.tenant_context import TenantContext, UserRole
 
@@ -24,9 +26,6 @@ TENANT_ID = "11111111-1111-1111-1111-111111111111"
 OTHER_TENANT = "22222222-2222-2222-2222-222222222222"
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 ROOT = Path(__file__).resolve().parents[2]
-
-# The conftest stubs the impersonation check for every test; keep the real one, taken when this module is imported.
-from shared.auth import _check_impersonation_session as _real_session_check  # noqa: E402
 
 
 def _platform(role: str = "owner") -> TenantContext:

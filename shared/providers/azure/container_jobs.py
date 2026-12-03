@@ -39,8 +39,8 @@ class ContainerAppJobTrigger:
         url = f"https://management.azure.com{path}?api-version={_API_VERSION}"
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"}
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310 - fixed https host
-        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 - fixed https host
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(request, timeout=10) as response:
             raw = response.read()
         return json.loads(raw) if raw else {}
 

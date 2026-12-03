@@ -3,6 +3,7 @@ import { useState, type JSX } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { type InvoiceResult } from '../../api/billing'
 import { canGenerateInvoices } from '../../api/billingRules'
+import { canUpdateItem } from '../../api/claimsRules'
 import { ApiError } from '../../api/client'
 import { canAdvanceContainerStatus, canCancelContainer, canDeleteContainer, nextContainerStatus } from '../../api/containerRules'
 import { containerKeys, packingListKeys } from '../../api/keys'
@@ -21,6 +22,7 @@ import { DocumentsTab } from './containerDetail/DocumentsTab'
 import { OverviewTab } from './containerDetail/OverviewTab'
 import { PackingListsTab, TrackingTab } from './containerDetail/Tabs'
 import { fetchAllPackingLists } from './containerDetail/packingLists'
+import { RecordSeizedItemModal } from '../nigeria/RecordSeizedItemModal'
 import { toast } from '../../design/toast'
 import { formatDate } from '../../lib/format'
 import { nextActionLabel } from '../../design/nextAction'
@@ -74,6 +76,7 @@ export function ContainerDetail(): JSX.Element {
     : null
 
   const [showAdvanceModal, setShowAdvanceModal] = useState(false)
+  const [showSeizedModal, setShowSeizedModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [showCancelModal, setShowCancelModal] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
@@ -108,6 +111,13 @@ export function ContainerDetail(): JSX.Element {
   const plCount = packingLists.length
   const canDelete = session ? canDeleteContainer(session.role, container.status, plCount) : false
   const canCancel = session ? canCancelContainer(session.role, container.status) : false
+  const canRecordSeized =
+    session &&
+    canUpdateItem(session.role) &&
+    ['arrived', 'customs_clearance', 'cleared', 'at_warehouse'].includes(container.status)
+  const advanceLabel =
+    nextActionLabel('container', container.status) ??
+    (target ? `Advance to ${target.replace(/_/g, ' ')}` : null)
 
   async function handleDelete(): Promise<void> {
     if (!id) return
@@ -165,26 +175,38 @@ export function ContainerDetail(): JSX.Element {
             ]}
             primary={
               canAdvance &&
-              target && (
+              target &&
+              advanceLabel && (
                 <Button
                   variant="primary"
                   icon="arrowright"
                   onClick={() => setShowAdvanceModal(true)}
                 >
-                  {nextActionLabel('container', container.status)}
+                  {advanceLabel}
                 </Button>
               )
             }
             actions={
-              canAddPackingList && (
-                <Button
-                  variant="secondary"
-                  icon="plus"
-                  onClick={() => navigate(`/packing-lists/new?container_id=${encodeURIComponent(container.id)}`)}
-                >
-                  Add packing list
-                </Button>
-              )
+              <>
+                {canAddPackingList && (
+                  <Button
+                    variant="secondary"
+                    icon="plus"
+                    onClick={() => navigate(`/packing-lists/new?container_id=${encodeURIComponent(container.id)}`)}
+                  >
+                    Add packing list
+                  </Button>
+                )}
+                {canRecordSeized && (
+                  <Button
+                    variant="secondary"
+                    icon="warn"
+                    onClick={() => setShowSeizedModal(true)}
+                  >
+                    Record seized item
+                  </Button>
+                )}
+              </>
             }
             more={[
               ...(canCancel
@@ -243,6 +265,7 @@ export function ContainerDetail(): JSX.Element {
               container={container}
               packingLists={packingLists}
               events={events}
+              eventsLoading={eventsQ.isLoading}
               onShowTab={(nextTab) => {
                 setPlSearchInit('')
                 setTab(nextTab)
@@ -284,9 +307,21 @@ export function ContainerDetail(): JSX.Element {
           onAdvanced={(updated) => {
             const { billing_summary: summary, ...containerOnly } = updated
             qc.setQueryData(containerKeys.detail(id ?? ''), containerOnly)
+            void qc.invalidateQueries({ queryKey: containerKeys.detail(id ?? '') })
+            void qc.invalidateQueries({ queryKey: containerKeys.events(id ?? '') })
             if (summary) setInvoiceResults(summary)
             setShowAdvanceModal(false)
           }}
+        />
+      )}
+
+      {showSeizedModal && (
+        <RecordSeizedItemModal
+          containerId={container.id}
+          containerNumber={container.container_number}
+          packingLists={packingLists}
+          onCancel={() => setShowSeizedModal(false)}
+          onSuccess={() => setShowSeizedModal(false)}
         />
       )}
 

@@ -1,5 +1,6 @@
 """Pydantic models for the Tenant Management service."""
 
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -509,6 +510,22 @@ class PaystackConfigRequest(BaseModel):
     """
 
     secret_key: str = Field(pattern=r"^sk_(test|live)_[A-Za-z0-9]{20,}$")
+
+
+class PayoutAccountRequest(BaseModel):
+    """1-step Nigerian payout bank account for ODUM-Managed Paystack DVAs (Option S1)."""
+
+    bank_code: str = Field(..., min_length=2, max_length=20)
+    bank_name: str = Field(..., min_length=2, max_length=120)
+    account_number: str = Field(..., min_length=10, max_length=10)
+
+    @field_validator("account_number")
+    @classmethod
+    def check_nuban(cls, v: str) -> str:
+        v = v.strip()
+        if not re.fullmatch(r"\d{10}", v):
+            raise ValueError("Account number must be a 10-digit Nigerian NUBAN")
+        return v
 
 
 class MarkupType(StrEnum):
@@ -1206,7 +1223,7 @@ class ProposeSuspensionRequest(BaseModel):
 # Overrides register and feature flags (platform audit Phase 4c, C-15, C-16)
 # ---------------------------------------------------------------------------
 
-LimitDimension = Literal["users", "containers_per_month", "storage_gb"]
+LimitDimension = Literal["users", "containers_per_month", "storage_gb", "warehouses", "messages_per_month"]
 _UNLIMITED = 999999
 
 

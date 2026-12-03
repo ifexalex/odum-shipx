@@ -78,7 +78,7 @@ def search_shipments(
                ){_customer_clause("cu", by_name, by_phone)})
         ORDER BY is_exact DESC, pl.created_at DESC
         LIMIT %(limit)s
-        """,  # noqa: S608 - only fixed fragments are interpolated; every value is a bound parameter
+        """,
         _params(tenant_id, text, pattern, digits, limit, customer_id),
     )
 
@@ -100,7 +100,7 @@ def search_invoices(
                OR co.container_number ILIKE %(pattern)s ESCAPE '\\'{_customer_clause("cu", by_name, by_phone)})
         ORDER BY is_exact DESC, b.created_at DESC
         LIMIT %(limit)s
-        """,  # noqa: S608 - only fixed fragments are interpolated; every value is a bound parameter
+        """,
         _params(tenant_id, text, pattern, digits, limit, customer_id),
     )
 
@@ -122,7 +122,7 @@ def search_release_notes(
                OR co.container_number ILIKE %(pattern)s ESCAPE '\\'{_customer_clause("cu", by_name, by_phone)})
         ORDER BY is_exact DESC, rn.created_at DESC
         LIMIT %(limit)s
-        """,  # noqa: S608 - only fixed fragments are interpolated; every value is a bound parameter
+        """,
         _params(tenant_id, text, pattern, digits, limit, customer_id),
     )
 
@@ -138,7 +138,7 @@ def search_customers(tenant_id: str, text: str, pattern: str, digits: str, limit
           AND ({_CUSTOMER_NAME.format(c="cu")}{" OR " + _CUSTOMER_PHONE.format(c="cu") if by_phone else ""})
         ORDER BY is_exact DESC, cu.name
         LIMIT %(limit)s
-        """,  # noqa: S608 - only fixed fragments are interpolated; every value is a bound parameter
+        """,
         _params(tenant_id, text, pattern, digits, limit, None),
     )
 

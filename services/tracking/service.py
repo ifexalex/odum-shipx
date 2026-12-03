@@ -171,6 +171,17 @@ def create_container(
     )
     if row is None:
         raise RuntimeError("create_container returned None unexpectedly")
+    try:
+        repo.insert_container_event(
+            tenant_id=tenant_id,
+            container_id=str(row["id"]),
+            from_status="created",
+            to_status=str(row.get("status") or "loading"),
+            actor_id=actor_id,
+            notes="Container created",
+        )
+    except Exception:
+        logger.warning("Could not write initial container_event for %s", row["id"], exc_info=True)
     log_audit(
         tenant_id=tenant_id,
         entity_type="container",
@@ -188,6 +199,13 @@ def get_container(tenant_id: str, container_id: str) -> dict[str, Any]:
     container = repo.get_container_by_id(tenant_id, container_id)
     if not container:
         raise ResourceNotFoundError("container", container_id)
+    if container.get("status") == "at_warehouse":
+        container = {
+            **container,
+            "unbilled_packing_list_count": repo.count_unbilled_approved_packing_lists_for_container(tenant_id, container_id),
+            "unpaid_invoice_count": repo.count_unpaid_invoices_for_container(tenant_id, container_id),
+            "unreleased_cartons_count": repo.count_unreleased_cartons_for_container(tenant_id, container_id),
+        }
     return container
 
 
@@ -410,8 +428,22 @@ def update_container_status(
         effective_extra["ship_date"] = computed_ship_date
         effective_extra["estimated_arrival_date"] = computed_eta
 
-    # at_warehouse → fully_released requires all billed cartons to have been collected
+    # at_warehouse → fully_released requires every approved packing list to be billed,
+    # all invoices to be settled, and all billed cartons to have been collected.
     if new_status == "fully_released":
+        unbilled_pls = repo.count_unbilled_approved_packing_lists_for_container(tenant_id, container_id)
+        if unbilled_pls > 0:
+            raise BusinessRuleViolationError(
+                f"Container still has {unbilled_pls} unbilled approved packing list(s) — "
+                "generate invoices before marking fully released",
+                rule_id="UNBILLED_PACKING_LISTS_REMAIN",
+            )
+        unpaid_invoices = repo.count_unpaid_invoices_for_container(tenant_id, container_id)
+        if unpaid_invoices > 0:
+            raise BusinessRuleViolationError(
+                f"Container still has {unpaid_invoices} unpaid invoice(s) — settle invoices before marking fully released",
+                rule_id="UNPAID_INVOICES_REMAIN",
+            )
         unreleased_cartons = repo.count_unreleased_cartons_for_container(tenant_id, container_id)
         if unreleased_cartons > 0:
             raise BusinessRuleViolationError(

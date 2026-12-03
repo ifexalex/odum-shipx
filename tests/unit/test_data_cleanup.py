@@ -51,7 +51,7 @@ class TestNoDeletionWithoutAnExport:
 
     def test_a_tenant_with_no_completed_export_is_not_deleted(self, caplog):
         with caplog.at_level("WARNING"):
-            result, check, delete = self._run(has_export=False)
+            result, _check, delete = self._run(has_export=False)
         delete.assert_not_called()
         assert result == {"deleted": 0, "errors": 0, "refused": 1, "security_events_purged": 0}
         assert any("Refusing to delete tenant" in r.getMessage() for r in caplog.records)

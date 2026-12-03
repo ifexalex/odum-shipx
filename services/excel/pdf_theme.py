@@ -694,8 +694,8 @@ def render_with_meta(
         initialFontName=BODY_FONT,
     )
     frame = Frame(
-        doc.leftMargin,
-        doc.bottomMargin,
+        MARGIN,
+        FOOTER_HEIGHT + 0.4 * cm,
         doc.width,
         doc.height,
         id="body",

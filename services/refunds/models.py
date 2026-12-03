@@ -79,6 +79,14 @@ class AccountsReviewRequest(BaseModel):
 class ApproveRefundRequest(BaseModel):
     amount_approved_ngn: Decimal = Field(gt=Decimal("0"))
     approval_level: str = Field(min_length=1)
+    customer_choice: CustomerChoice | None = None
+
+
+class ProcessRefundRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    payout_reference: str = Field(min_length=1, max_length=120)
+    notes: str | None = Field(default=None, max_length=500)
 
 
 # ---------------------------------------------------------------------------

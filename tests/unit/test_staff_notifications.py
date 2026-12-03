@@ -512,6 +512,7 @@ class TestSendAnnouncement:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(
                 service,
                 "send_announcement",
@@ -545,6 +546,7 @@ class TestSendAnnouncement:
         }
         with (
             patch("services.notification.handler.get_tenant_context", return_value=_ctx()),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(service, "send_announcement") as mock_send,
             patch.object(service, "request_announcement") as mock_request,
         ):
@@ -571,6 +573,7 @@ class TestSendAnnouncement:
         }
         with (
             patch("services.notification.handler.get_tenant_context", return_value=_ctx()),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(service, "send_announcement") as mock_send,
             patch.object(
                 service,
@@ -764,6 +767,7 @@ class TestAnnouncementRequestHandler:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(service, "list_pending_announcement_requests", return_value=([], None, False)) as mock_list,
         ):
             resp = handler.http_handler(self._event("GET", "/v1/notifications/announcements/pending"), None)
@@ -786,6 +790,7 @@ class TestAnnouncementRequestHandler:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(
                 service,
                 "approve_announcement_request",
@@ -804,6 +809,7 @@ class TestAnnouncementRequestHandler:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(service, "reject_announcement_request", return_value={"status": "rejected"}) as mock_reject,
         ):
             resp = handler.http_handler(
@@ -1227,6 +1233,7 @@ class TestAnnouncementCrudHandler:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(
                 service,
                 "update_announcement",
@@ -1260,6 +1267,7 @@ class TestAnnouncementCrudHandler:
         ctx = TenantContext(tenant_id=TENANT_ID, user_id=USER_ID, role=UserRole.TENANT_ADMIN)
         with (
             patch("services.notification.handler.get_tenant_context", return_value=ctx),
+            patch("shared.tier_limits.get_tenant_tier", return_value="business"),
             patch.object(service, "delete_announcement", return_value={"deleted": True}) as mock_delete,
         ):
             resp = handler.http_handler(self._event("DELETE", "/v1/notifications/announcements/group1"), None)

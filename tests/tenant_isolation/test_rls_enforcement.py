@@ -35,7 +35,7 @@ psycopg2 = pytest.importorskip("psycopg2", reason="psycopg2 is required for the 
 RLS_TABLES = ("warehouse", "container_document", "notification_template")
 
 PROBE_ROLE = "rls_probe"
-PROBE_PASSWORD = "rls_probe_pw"  # noqa: S105 — throwaway role inside the test database
+PROBE_PASSWORD = "rls_probe_pw"
 
 
 def _dsn(user: str | None = None, password: str | None = None) -> dict[str, object]:
@@ -158,7 +158,7 @@ class TestWarehouseRowLevelSecurity:
     """`warehouse` is the table the live bug was found on."""
 
     def test_a_tenant_sees_only_its_own_warehouses(self, probe_role, two_tenants) -> None:
-        a, b = two_tenants
+        a, _b = two_tenants
         rows = _as_probe(a, "SELECT tenant_id FROM warehouse")
         assert rows, "tenant A should see its own warehouse"
         assert {str(r[0]) for r in rows} == {a}, "RLS let another tenant's rows through"
@@ -215,7 +215,7 @@ class TestEveryRepairedTableIsForced:
     is still bypassed by the table owner, which is how the broken predicate went
     unnoticed through four migrations."""
 
-    @pytest.mark.parametrize("table", RLS_TABLES + ("rate_history",))
+    @pytest.mark.parametrize("table", (*RLS_TABLES, "rate_history"))
     def test_rls_is_enabled_and_forced(self, table: str) -> None:
         conn = _admin_conn()
         try:
@@ -232,7 +232,7 @@ class TestEveryRepairedTableIsForced:
         finally:
             conn.close()
 
-    @pytest.mark.parametrize("table", RLS_TABLES + ("rate_history",))
+    @pytest.mark.parametrize("table", (*RLS_TABLES, "rate_history"))
     def test_no_policy_still_references_the_wrong_setting_name(self, table: str) -> None:
         """Guards the exact bug: `app.tenant_id` instead of `app.current_tenant_id`."""
         conn = _admin_conn()

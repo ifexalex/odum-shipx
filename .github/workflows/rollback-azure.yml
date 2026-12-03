@@ -1,0 +1,255 @@
+name: Rollback Azure Environment
+
+# One-click rollback for persistent Azure environments (staging & prod):
+#   - Backend (~5-10s): reactivates the previous Container App revision for
+#     `entra-claims` and `api`, verifies /health on its isolated FQDN, shifts
+#     100% traffic atomically, moves the `blue` label, and runs the smoke suite.
+#   - Frontend (~10s): restores archived `$web/releases/<sha>/index.html` into
+#     `$web/index.html` (immutable hashed `/assets/*` stay intact) and purges
+#     Azure Front Door.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options: [staging, prod]
+        default: staging
+      component:
+        description: "Which layer to roll back"
+        required: true
+        type: choice
+        options: [both, backend, frontend]
+        default: both
+      api_revision:
+        description: "Optional exact API revision name (leave empty to auto-select previous revision for api and claims)"
+        required: false
+        type: string
+        default: ""
+      frontend_sha:
+        description: "Optional commit SHA archived under $web/releases/<sha>/index.html (leave empty for previous release)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    if: vars.DEPLOY_CLOUD == 'azure'
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-azure-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.7.5"
+
+      - name: Read Azure environment outputs from Terraform state
+        id: tf
+        working-directory: infrastructure/azure
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          terraform init -backend-config="environments/${TARGET_ENV}.backend.hcl"
+          terraform output -json > /tmp/tfout.json
+          python3 - <<'PY'
+          import json, os
+          out = json.load(open("/tmp/tfout.json"))
+          def get(key):
+              entry = out.get(key) or {}
+              val = entry.get("value")
+              return "" if val is None else str(val)
+          vals = {
+              "rg": get("resource_group"),
+              "api_app": get("api_app_name"),
+              "claims_app": get("entra_claims_app_name"),
+              "api_url": get("api_url"),
+              "storage_account": get("frontend_storage_account"),
+              "profile": get("frontend_frontdoor_profile"),
+              "endpoint": get("frontend_frontdoor_endpoint"),
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              for k, v in vals.items():
+                  f.write(f"{k}={v}\n")
+          PY
+
+      - name: Roll back backend Container Apps (claims and api)
+        if: inputs.component == 'both' || inputs.component == 'backend'
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          API_APP: ${{ steps.tf.outputs.api_app }}
+          CLAIMS_APP: ${{ steps.tf.outputs.claims_app }}
+          EXPLICIT_API_REV: ${{ inputs.api_revision }}
+        run: |
+          set -euo pipefail
+
+          rollback_app() {
+            local app="$1" explicit_rev="$2"
+            echo "=== Rolling back ${app} ==="
+
+            local current_rev
+            current_rev=$(az containerapp show -g "$RG" -n "$app" \
+              --query "properties.configuration.ingress.traffic[?weight>\`0\`].revisionName | [0]" -o tsv)
+            if [ -z "$current_rev" ] || [ "$current_rev" = "None" ]; then
+              current_rev=$(az containerapp show -g "$RG" -n "$app" \
+                --query "properties.latestReadyRevisionName" -o tsv)
+            fi
+            echo "Current live revision: ${current_rev:-<unknown>}"
+
+            local target_rev="$explicit_rev"
+            if [ -z "$target_rev" ]; then
+              target_rev=$(az containerapp revision list -g "$RG" -n "$app" --all \
+                --query "sort_by([?name!='${current_rev}'], &properties.createdTime)[-1].name" -o tsv)
+            fi
+            if [ -z "$target_rev" ] || [ "$target_rev" = "None" ]; then
+              echo "::error::No previous revision found for ${app} to roll back to."
+              exit 1
+            fi
+            echo "Target rollback revision: ${target_rev}"
+
+            # Reactivate target revision if it was deactivated to save idle spend.
+            az containerapp revision activate -g "$RG" -n "$app" --revision "$target_rev" --output none || true
+
+            local prov=""
+            for _ in $(seq 1 36); do
+              prov=$(az containerapp revision show -g "$RG" -n "$app" --revision "$target_rev" \
+                --query "properties.provisioningState" -o tsv)
+              echo "  ${target_rev} provisioningState=${prov:-<pending>}"
+              [ "$prov" = "Provisioned" ] && break
+              if [ "$prov" = "Failed" ]; then
+                echo "::error::Rollback target revision ${target_rev} is in Failed state."
+                exit 1
+              fi
+              sleep 5
+            done
+
+            local target_fqdn
+            target_fqdn=$(az containerapp revision show -g "$RG" -n "$app" --revision "$target_rev" \
+              --query "properties.fqdn" -o tsv)
+            echo "Verifying target revision health: https://${target_fqdn}/health"
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 --retry 5 --retry-delay 3 \
+              "https://${target_fqdn}/health")
+            if [ "$status" != "200" ]; then
+              echo "::error::Rollback target ${target_rev} failed /health check (HTTP ${status}) — aborting traffic shift."
+              exit 1
+            fi
+
+            # Shift 100% live traffic atomically to target_rev and update `blue` label.
+            az containerapp ingress traffic set -g "$RG" -n "$app" \
+              --revision-weight "${target_rev}=100" --output none
+            az containerapp revision label remove -g "$RG" -n "$app" --label blue --output none 2>/dev/null || true
+            az containerapp revision label remove -g "$RG" -n "$app" --label green --output none 2>/dev/null || true
+            az containerapp revision label add -g "$RG" -n "$app" \
+              --label blue --revision "$target_rev" --output none
+
+            if [ -n "$current_rev" ] && [ "$current_rev" != "None" ] && [ "$current_rev" != "$target_rev" ]; then
+              az containerapp revision deactivate -g "$RG" -n "$app" --revision "$current_rev" --output none || true
+            fi
+            echo "ok: Rolled ${app} back to ${target_rev}"
+          }
+
+          rollback_app "$CLAIMS_APP" ""
+          rollback_app "$API_APP" "$EXPLICIT_API_REV"
+
+      - name: Verify backend rollback with smoke test
+        if: inputs.component == 'both' || inputs.component == 'backend'
+        uses: ./.github/actions/smoke-test
+        with:
+          api-base-url: ${{ steps.tf.outputs.api_url }}
+          health-path: /health
+          warmup-seconds: "10"
+          sla-seconds: "2.0"
+
+      - name: Roll back frontend SPA (restore archived releases/<sha>/index.html)
+        if: inputs.component == 'both' || inputs.component == 'frontend'
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          SA: ${{ steps.tf.outputs.storage_account }}
+          PROFILE: ${{ steps.tf.outputs.profile }}
+          ENDPOINT: ${{ steps.tf.outputs.endpoint }}
+          EXPLICIT_SHA: ${{ inputs.frontend_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SA" ]; then
+            echo "::error::frontend_storage_account output is empty — frontend is not provisioned in ${{ inputs.environment }}."
+            exit 1
+          fi
+
+          KEY=$(az storage account keys list -g "$RG" -n "$SA" --query "[0].value" -o tsv)
+          echo "::add-mask::$KEY"
+
+          if [ -n "$EXPLICIT_SHA" ]; then
+            BLOB_NAME="releases/${EXPLICIT_SHA}/index.html"
+            EXISTS=$(az storage blob exists \
+              --account-name "$SA" --account-key "$KEY" \
+              --container-name '$web' --name "$BLOB_NAME" --query exists -o tsv)
+            if [ "$EXISTS" != "true" ]; then
+              echo "::error::Archived release ${BLOB_NAME} not found in \$web."
+              exit 1
+            fi
+          else
+            az storage blob list \
+              --account-name "$SA" --account-key "$KEY" \
+              --container-name '$web' --prefix 'releases/' \
+              --output json > /tmp/releases.json
+            BLOB_NAME=$(python3 - <<'PY'
+          import json, sys
+          blobs = [
+              b for b in json.load(open("/tmp/releases.json"))
+              if b["name"].endswith("/index.html")
+          ]
+          blobs.sort(key=lambda b: b["properties"]["lastModified"], reverse=True)
+          if len(blobs) < 2:
+              print("Available archived releases:", [b["name"] for b in blobs], file=sys.stderr)
+              sys.exit(1)
+          print(blobs[1]["name"])
+          PY
+            )
+          fi
+
+          echo "Restoring \$web/index.html from ${BLOB_NAME}"
+          az storage blob download \
+            --account-name "$SA" --account-key "$KEY" \
+            --container-name '$web' --name "$BLOB_NAME" \
+            --file /tmp/rollback-index.html --no-progress --output none
+
+          az storage blob upload \
+            --account-name "$SA" --account-key "$KEY" \
+            --container-name '$web' --name index.html \
+            --file /tmp/rollback-index.html \
+            --content-cache 'no-cache, no-store, must-revalidate' \
+            --overwrite --output none
+
+          az afd endpoint purge \
+            --resource-group "$RG" \
+            --profile-name "$PROFILE" \
+            --endpoint-name "$ENDPOINT" \
+            --content-paths '/' '/index.html'
+
+          echo "ok: Frontend rolled back to ${BLOB_NAME} and Front Door purged."

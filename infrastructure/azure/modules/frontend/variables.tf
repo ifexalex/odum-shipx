@@ -23,8 +23,14 @@ variable "content_security_policy" {
   type        = string
 }
 
+variable "enable_api_origin" {
+  description = "Whether to provision the Front Door /v1/* and /health API origin + route. Kept as a plan-time boolean (separate from api_origin_host) so cold-start applies from empty state succeed in one pass."
+  type        = bool
+  default     = true
+}
+
 variable "api_origin_host" {
-  description = "API Container App ingress FQDN. When set, Front Door serves /v1/* and /health from it so the API is same-origin with the SPA (first-party auth cookies, no CORS). Empty disables the API route."
+  description = "API Container App ingress FQDN. When enable_api_origin is true, Front Door serves /v1/* and /health from it so the API is same-origin with the SPA (first-party auth cookies, no CORS)."
   type        = string
   default     = ""
 }

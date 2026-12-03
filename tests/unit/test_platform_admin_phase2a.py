@@ -105,7 +105,7 @@ class TestBulkLimits:
 
         with patch("shared.db.execute_with_tenant", side_effect=read) as reads:
             limits = tier_limits.effective_limits_for([("t1", "starter"), ("t2", "starter"), ("t3", "business")])
-        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 50)
+        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 20)
         assert reads.call_count == 3
 
 

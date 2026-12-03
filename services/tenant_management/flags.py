@@ -91,7 +91,7 @@ def create_flag(ctx: TenantContext, body: Any, *, ip_address: str | None = None)
                 "by": ctx.platform_user_id,
             },
         )
-    except psycopg2.errors.UniqueViolation as exc:
+    except psycopg2.errors.UniqueViolation as exc:  # ty: ignore[missing-attribute]
         raise DuplicateResourceError("feature flag", body.key) from exc
     flag = get_flag(body.key)
     _changed(PlatformAuditAction.FEATURE_FLAG_CREATED, ctx, ip_address, flag["key"], None, _state(flag))

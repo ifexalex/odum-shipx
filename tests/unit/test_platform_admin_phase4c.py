@@ -104,7 +104,7 @@ class TestTierLimitsReadTheRegister:
 
         with patch.object(tier_limits, "_query", side_effect=query):
             limits = tier_limits.get_effective_limits("starter", TENANT_ID)
-        assert limits == {"users": 20, "containers_per_month": 5, "storage_gb": 7.5}
+        assert limits == {**tier_limits.TIER_LIMITS["starter"], "users": 20, "storage_gb": 7.5}
         assert isinstance(limits["users"], int)
 
 
@@ -397,6 +397,10 @@ class TestModels:
 
         ok = {"dimension": "storage_gb", "value": 7.5, "reason": "Archive", "expires_at": NOW}
         assert AddLimitOverrideRequest(**ok).value == 7.5
+        # The two limits the tier update (#221) added can be overridden too, as whole numbers.
+        assert AddLimitOverrideRequest(**{**ok, "dimension": "warehouses", "value": 8}).dimension == "warehouses"
+        with pytest.raises(PydanticValidationError):
+            AddLimitOverrideRequest(**{**ok, "dimension": "messages_per_month", "value": 10.5})
         for bad in (
             {**ok, "dimension": "users"},  # a fraction of a seat
             {**ok, "reason": "  "},

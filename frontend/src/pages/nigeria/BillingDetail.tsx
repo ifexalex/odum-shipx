@@ -55,6 +55,7 @@ export function BillingDetail(): JSX.Element {
   // the reload they did is what the invalidation already does.
   const invalidateBillingCaches = useCallback(() => {
     void qc.invalidateQueries({ queryKey: billingKeys.all })
+    void qc.invalidateQueries({ queryKey: releaseNoteKeys.all })
   }, [qc])
 
   // Router state from BillingList seeds the first paint so arriving from the

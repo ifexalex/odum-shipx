@@ -16,6 +16,10 @@ export function isTerminalRefundStatus(status: RefundStatus): boolean {
   return status === 'processed' || status === 'applied_as_credit' || status === 'rejected'
 }
 
+export function isApprovalPending(status: RefundStatus): boolean {
+  return status === 'pending_review' || status === 'accounts_reviewed' || status === 'pending_approval'
+}
+
 export function canReviewRefund(refund: Refund, role: UserRole): boolean {
   return _REVIEW_ROLES.includes(role) && refund.status === 'pending_review'
 }
@@ -28,8 +32,12 @@ export function canApproveRefund(refund: Refund, role: UserRole): boolean {
   return true
 }
 
+export function canProcessRefund(refund: Refund, role: UserRole): boolean {
+  return _APPROVE_ROLES.includes(role) && refund.status === 'approved'
+}
+
 export function canRejectRefund(refund: Refund, role: UserRole): boolean {
-  const rejectableStatuses: RefundStatus[] = ['pending_review', 'pending_approval']
+  const rejectableStatuses: RefundStatus[] = ['pending_review', 'pending_approval', 'approved']
   return _APPROVE_ROLES.includes(role) && rejectableStatuses.includes(refund.status)
 }
 

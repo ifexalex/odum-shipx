@@ -98,8 +98,8 @@ const RULES: Rule[] = [
   { test: /^\/v1\/uploads\/presigned-url$/, roots: [] },
 
   // ── Claims: sub-resources before the generic claims rule ────────────────
-  { test: /^\/v1\/claims\/seized-items\//, roots: [seizedItemKeys.all, claimKeys.all] },
-  { test: /^\/v1\/claims\/missing-items\//, roots: [missingItemKeys.all, claimKeys.all] },
+  { test: /^\/v1\/claims\/seized-items(\/|$)/, roots: [seizedItemKeys.all, claimKeys.all] },
+  { test: /^\/v1\/claims\/missing-items(\/|$)/, roots: [missingItemKeys.all, claimKeys.all] },
   // Resolving a claim can trigger a refund, and a claim is raised against a billing record.
   { test: /^\/v1\/claims(\/|$)/, roots: [claimKeys.all, refundKeys.all, billingKeys.all, tenantApprovalKeys.all] },
 

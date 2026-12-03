@@ -1,0 +1,125 @@
+name: Reap Ephemeral Azure Dev
+
+# TTL safety-net reaper for the ephemeral Azure `dev` stack.
+# Runs every 4 hours (and on manual dispatch) to destroy `shipx-dev-rg` if it
+# was left alive by a failed verification run or a manual `keep_alive=true`
+# dispatch, so an idle `dev` stack never leaks an ~$80/mo Azure bill.
+#
+# Shares the `deploy-azure-dev` concurrency group with `_deploy-azure-env.yml`
+# so the reaper never races with an in-progress `dev` deployment.
+
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: "Destroy dev stack if older than this many hours"
+        required: false
+        type: string
+        default: "4"
+      force:
+        description: "Destroy dev stack immediately regardless of age"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  reap-dev:
+    runs-on: ubuntu-latest
+    if: >-
+      vars.DEPLOY_CLOUD == 'azure' && (
+        github.event_name == 'workflow_dispatch' ||
+        vars.EPHEMERAL_DEV != 'false'
+      )
+    environment: dev
+    concurrency:
+      group: deploy-azure-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_entra_graph_client_secret: ${{ secrets.ENTRA_GRAPH_CLIENT_SECRET }}
+      TF_VAR_paystack_platform_secret_key: ${{ secrets.PAYSTACK_PLATFORM_SECRET_KEY }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check whether ephemeral dev stack is due for teardown
+        id: check
+        env:
+          MAX_AGE_HOURS: ${{ inputs.max_age_hours || '4' }}
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          set -euo pipefail
+          RG="shipx-dev-rg"
+          EXISTS=$(az group exists -n "$RG")
+          if [ "$EXISTS" != "true" ]; then
+            echo "Resource group ${RG} does not exist — nothing to reap."
+            echo "should_destroy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$FORCE" = "true" ]; then
+            echo "Force flag set — scheduling immediate teardown of ${RG}."
+            echo "should_destroy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CREATED_AT=$(az group show -n "$RG" --query "tags.EphemeralCreatedAt" -o tsv 2>/dev/null || true)
+          if [ -z "$CREATED_AT" ] || [ "$CREATED_AT" = "None" ]; then
+            echo "No EphemeralCreatedAt tag on ${RG} — treating as stale and scheduling teardown."
+            echo "should_destroy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          SHOULD_DESTROY=$(CREATED_AT="$CREATED_AT" MAX_AGE_HOURS="$MAX_AGE_HOURS" python3 - <<'PY'
+          import os
+          from datetime import datetime, timezone
+
+          raw = os.environ["CREATED_AT"].replace("Z", "+00:00")
+          max_hours = float(os.environ["MAX_AGE_HOURS"])
+          created = datetime.fromisoformat(raw)
+          if created.tzinfo is None:
+              created = created.replace(tzinfo=timezone.utc)
+          age_hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600.0
+          print(f"Resource group age: {age_hours:.2f}h (max_age_hours={max_hours:.2f}h)", flush=True)
+          print("true" if age_hours >= max_hours else "false")
+          PY
+          )
+          DECISION=$(echo "$SHOULD_DESTROY" | tail -n 1)
+          echo "$SHOULD_DESTROY" | head -n -1
+          echo "should_destroy=${DECISION}" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v4
+        if: steps.check.outputs.should_destroy == 'true'
+        with:
+          terraform_version: "1.7.5"
+
+      - name: Destroy expired ephemeral dev stack
+        if: steps.check.outputs.should_destroy == 'true'
+        working-directory: infrastructure/azure
+        run: |
+          set -euo pipefail
+          if [ -n "${TF_VAR_paystack_platform_secret_key:-}" ]; then
+            export TF_VAR_paystack_platform_enabled="true"
+          fi
+          terraform init -backend-config="environments/dev.backend.hcl"
+          terraform destroy -var-file="environments/dev.tfvars" -auto-approve
+          echo "Ephemeral Azure dev stack destroyed cleanly."

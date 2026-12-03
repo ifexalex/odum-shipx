@@ -13,7 +13,7 @@ Run after ``pytest --cov=services --cov=shared --cov-report=xml``::
 import argparse
 import sys
 import tomllib
-import xml.etree.ElementTree as ET  # noqa: S405 - reads our own coverage report, not untrusted input
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 

@@ -39,6 +39,10 @@ export function useQuotaNotice(): QuotaNotice | null {
     { key: 'users', label: 'Users', dim: quota.limits.users },
     { key: 'containers', label: 'Containers this month', dim: quota.limits.containers_per_month },
     { key: 'storage', label: 'Storage', dim: quota.limits.storage_gb },
+    ...(quota.limits.warehouses ? [{ key: 'warehouses', label: 'Warehouses', dim: quota.limits.warehouses }] : []),
+    ...(quota.limits.messages_per_month
+      ? [{ key: 'messages', label: 'Monthly messages', dim: quota.limits.messages_per_month }]
+      : []),
   ]
   const tier = quota.subscription_tier[0]!.toUpperCase() + quota.subscription_tier.slice(1)
   const reached = dims.find((d) => pctUsed(d.dim) >= 1)

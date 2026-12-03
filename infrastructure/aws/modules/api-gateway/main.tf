@@ -123,6 +123,7 @@ locals {
     "GET /v1/claims/seized-items/{id}"  = "claims"
 
     # --- Payments & Release notes (5 routes) --------------------------------
+    "POST /v1/payments/dva-quote"               = "payment_release"
     "POST /v1/payments/{billing-id}/initialize" = "payment_release" # customer Paystack checkout (B12)
     "POST /v1/payments/{billing-id}/confirm"    = "payment_release"
     # Manual bank-transfer payment claims — customer's "I've made this
@@ -146,12 +147,13 @@ locals {
     "POST /v1/release-notes/{id}/reissue"                 = "payment_release"
     "POST /v1/release-notes/{id}/pickup-code"             = "payment_release"
 
-    # --- Refunds (6 routes) -------------------------------------------------
+    # --- Refunds (7 routes) -------------------------------------------------
     "POST /v1/refunds"               = "refunds"
     "GET /v1/refunds"                = "refunds"
     "GET /v1/refunds/{id}"           = "refunds"
     "PATCH /v1/refunds/{id}/review"  = "refunds"
     "PATCH /v1/refunds/{id}/approve" = "refunds"
+    "PATCH /v1/refunds/{id}/process" = "refunds"
     "PATCH /v1/refunds/{id}/reject"  = "refunds"
 
     # --- Uploads (1 route) --------------------------------------------------
@@ -275,6 +277,8 @@ locals {
     "POST /v1/tenant/config/logo/upload-url"                  = "tenant_management" # FD-29 tenant logo
     "PUT /v1/tenant/config/logo"                              = "tenant_management"
     "DELETE /v1/tenant/config/logo"                           = "tenant_management"
+    "GET /v1/tenant/config/banks"                             = "tenant_management"
+    "PUT /v1/tenant/config/payout-account"                    = "tenant_management"
     "PUT /v1/tenant/config/paystack"                          = "tenant_management"
     "DELETE /v1/tenant/config/paystack"                       = "tenant_management"
     "POST /v1/tenant/config/paystack/test"                    = "tenant_management"

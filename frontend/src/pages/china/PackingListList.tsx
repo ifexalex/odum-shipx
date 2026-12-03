@@ -337,6 +337,7 @@ export function PackingListList(): JSX.Element {
         <Table
           selectable={canApprove}
           columns={[
+            { title: 'Reference', type: 'reference' },
             { title: 'Customer' },
             { title: 'Container', type: 'reference' },
             { title: 'Packages', type: 'number' },
@@ -357,6 +358,7 @@ export function PackingListList(): JSX.Element {
             selectable: pl.status === 'pending_approval' || pl.status === 'draft',
             onOpen: () => navigate(`/packing-lists/${pl.id}`),
             cells: [
+              <Mono key="ref" color="var(--color-ink)">{pl.reference ?? pl.id.slice(0, 8)}</Mono>,
               <span key="customer">{pl.customer_name ?? '—'}</span>,
               <Mono key="container">{pl.container_number ?? pl.container_id}</Mono>,
               <span key="cartons">{formatPackageMix(pl.package_mix)}</span>,

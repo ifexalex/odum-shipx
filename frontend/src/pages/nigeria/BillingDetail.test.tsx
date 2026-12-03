@@ -193,12 +193,12 @@ describe('BillingDetail', () => {
     await waitFor(() => expect(billingApi.recordPayment).toHaveBeenCalled())
   })
 
-  it('shows acknowledge + resolve buttons for nigeria on submitted dispute', async () => {
+  it('shows acknowledge + reject (not resolve) for nigeria on submitted dispute, and resolve once acknowledged', async () => {
     const billingWithDispute = { ...BILLING_STUB, _active_disputes: [DISPUTE_STUB] }
     renderPage('nigeria_office_staff', { billing: billingWithDispute })
     await waitFor(() => expect(screen.getByText('CBM dispute')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Resolve' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
   })
 

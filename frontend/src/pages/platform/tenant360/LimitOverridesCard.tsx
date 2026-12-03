@@ -21,6 +21,8 @@ const DIMENSIONS: { value: LimitDimension; label: string }[] = [
   { value: 'users', label: 'Staff seats' },
   { value: 'containers_per_month', label: 'Containers a month' },
   { value: 'storage_gb', label: 'Storage (GB)' },
+  { value: 'warehouses', label: 'Warehouses' },
+  { value: 'messages_per_month', label: 'Messages a month' },
 ]
 const UNLIMITED = 999999
 

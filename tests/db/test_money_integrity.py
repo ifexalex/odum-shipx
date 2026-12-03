@@ -25,7 +25,7 @@ from decimal import Decimal
 
 import pytest
 
-from tests.db.support import (  # noqa: E402
+from tests.db.support import (
     INVOICE_PREFIX,
     RECEIPT_PREFIX,
     TOLERANCE,
@@ -254,7 +254,7 @@ class TestPayments:
         finally:
             with admin.cursor() as cur:
                 for table in ("payment_record", "billing", "container", "customer", "tenant_counter"):
-                    cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (other_tenant,))  # noqa: S608 - fixed table list
+                    cur.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (other_tenant,))
                 cur.execute("DELETE FROM tenant WHERE id = %s", (other_tenant,))
 
     def test_a_repeated_gateway_delivery_is_ignored(self, admin, world):

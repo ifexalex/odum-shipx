@@ -12,7 +12,9 @@ import { configApi, type TenantSecuritySettings } from '../../api/tenantManageme
 import { Action, Banner, Card, Field, PageSkeleton, StatCard, ToggleSwitch } from '../../design/components'
 import { toast } from '../../design/toast'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
+import { useQuota } from '../../hooks/useQuota'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 
@@ -24,6 +26,8 @@ const DEFAULT_FORM: TenantSecuritySettings = {
 
 export function SecurityConfig(): JSX.Element {
   const qc = useQueryClient()
+  const { hasFeature } = useQuota()
+  const canUseSecurity = hasFeature('enforced_mfa')
   const [form, setForm] = useState<TenantSecuritySettings>(DEFAULT_FORM)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -32,6 +36,7 @@ export function SecurityConfig(): JSX.Element {
     queryKey: configKeys.security(),
     queryFn: () => configApi.getSecurity(),
     staleTime: STALE_30S,
+    enabled: canUseSecurity,
   })
 
   useSeedOnce(query, (data) => {
@@ -63,6 +68,30 @@ export function SecurityConfig(): JSX.Element {
     } finally {
       setSaving(false)
     }
+  }
+
+  if (!canUseSecurity) {
+    return (
+      <div>
+        <PageHeader
+          title="Security"
+          meta="Require multi-factor authentication for your team and set session lifetimes."
+        />
+        <FeatureGate
+          feature="enforced_mfa"
+          requiredTier="enterprise"
+          title="Enforced MFA & Session Governance"
+          description="Protect high-volume operations against credential sharing and unauthorized releases with mandatory MFA policies and configurable idle session timeouts."
+          benefits={[
+            'Enforce authenticator MFA for tenant admins and all staff',
+            'Track live MFA enrolment coverage across your team',
+            'Configure idle session timeouts (15 to 1,440 minutes)',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
   }
 
   if (query.isPending && !query.data) {

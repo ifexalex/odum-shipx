@@ -1,6 +1,7 @@
 """The overrides register: per-tenant plan limit overrides with a reason and an expiry (platform audit Phase 4c, C-15).
 
-An override raises (or lowers) one of a tenant's plan limits (``users``, ``containers_per_month``, ``storage_gb``) above
+An override raises (or lowers) one of a tenant's plan limits (``users``, ``containers_per_month``, ``storage_gb``,
+``warehouses``, ``messages_per_month``) above
 what its plan version gives, for a stated reason, until a stated date. Each one is a row of ``tenant_limit_override``:
 
     active ──expires──► lapsed       (the 15-minute platform_approvals job; audited QUOTA_OVERRIDE_LAPSED)
@@ -8,7 +9,7 @@ what its plan version gives, for a stated reason, until a stated date. Each one 
        └──a new one for the same limit──► replaced   (the new one is QUOTA_OVERRIDE_SET)
 
 An override stops counting the moment it expires (``shared/tier_limits`` reads only unexpired rows); the job only
-records that it lapsed. Before migration 090 overrides were a platform setting per tenant with no reason or expiry,
+records that it lapsed. Before migration 092 overrides were a platform setting per tenant with no reason or expiry,
 and they lasted for ever.
 
 Writes need ``plans``; reads ``read``.
@@ -36,6 +37,8 @@ DIMENSION_LABELS: dict[str, str] = {
     "users": "Staff seats",
     "containers_per_month": "Containers a month",
     "storage_gb": "Storage (GB)",
+    "warehouses": "Warehouses",
+    "messages_per_month": "Messages a month",
 }
 
 _SELECT_SQL = """

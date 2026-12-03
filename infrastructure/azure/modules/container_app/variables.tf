@@ -4,7 +4,12 @@ variable "name_prefix" {
 }
 
 variable "resource_group_name" {
-  description = "Resource group."
+  description = "Resource group name."
+  type        = string
+}
+
+variable "resource_group_id" {
+  description = "Resource group ARM ID (passed from the root azurerm_resource_group so cold-start plans do not query a non-existent RG)."
   type        = string
 }
 
@@ -85,7 +90,7 @@ variable "metrics_servicebus_resource_id" {
 variable "enable_redis" {
   description = "Whether Redis is provisioned. When false, the redis-password secret + REDIS_PASSWORD env are omitted and the cache degrades to DB lookups."
   type        = bool
-  default     = true
+  default     = false
 }
 
 # ─── Data + messaging values (from the Phase-2 modules) ─────────────────────
@@ -489,4 +494,53 @@ variable "require_front_door" {
   EOT
   type        = bool
   default     = false
+}
+
+# ---------------------------------------------------------------------------
+# Paystack tiered DVA monetization (Options S1 & E1)
+# Secret creation is gated on non-sensitive paystack_platform_enabled so
+# Terraform for_each keys stay non-sensitive and empty secrets are omitted.
+# ---------------------------------------------------------------------------
+
+variable "paystack_platform_enabled" {
+  description = "Non-sensitive gate controlling whether the paystack-platform-secret-key Container App secret is created."
+  type        = bool
+  default     = false
+}
+
+variable "paystack_platform_secret_key" {
+  description = "ODUM platform Paystack secret key (Starter/Business ODUM-managed DVAs)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "odum_paystack_bank_code" {
+  description = "ODUM corporate settlement bank code (Enterprise BYO reverse split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_account_number" {
+  description = "ODUM corporate settlement bank account number (Enterprise BYO reverse split)."
+  type        = string
+  default     = ""
+}
+
+variable "odum_paystack_business_name" {
+  description = "ODUM settlement business name registered on Enterprise BYO Paystack subaccounts."
+  type        = string
+  default     = "ODUM ShipX Technologies"
+}
+
+variable "enterprise_dva_flat_fee_ngn" {
+  description = "Flat NGN platform fee routed to ODUM on Enterprise BYO Paystack DVA settlements."
+  type        = string
+  default     = "2500"
+}
+
+variable "paystack_dva_email_domain" {
+  description = "Domain for deterministic tenant-scoped Paystack customer emails."
+  type        = string
+  default     = "pay.shipx.ng"
 }

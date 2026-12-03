@@ -27,7 +27,7 @@ import boto3
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.notification import handler as notification_handler  # noqa: E402
+from services.notification import handler as notification_handler
 
 # LOG_LEVEL=DEBUG in .env.local makes botocore emit every signing step, which
 # buries the one line that matters — whether the provider accepted the message.
@@ -85,7 +85,7 @@ def drain(channel: str, peek: bool) -> int:
         print(f"  [{channel}] {_summarise(body)}")
         try:
             lambda_fn({"Records": [{"body": message["Body"], "messageId": message["MessageId"]}]}, None)
-        except Exception as exc:  # noqa: BLE001 — a bad message must not stop the drain
+        except Exception as exc:
             print(f"      ✗ handler raised {type(exc).__name__}: {exc}")
             continue
         sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=message["ReceiptHandle"])

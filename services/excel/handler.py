@@ -409,6 +409,9 @@ def _dispatch(
     # GET /v1/customers/{id}/statement/pdf — customer running-balance statement PDF (Phase 2, TC-07)
     if resource == "customers" and len(parts) == 5 and parts[3] == "statement" and parts[4] == "pdf" and method == "GET":
         ctx.assert_role(*_BILLING_SINGLE_EXPORT_ROLES)
+        from shared.tier_limits import require_tier_feature
+
+        require_tier_feature(tenant_id, "pdf_statements")
         customer_user_id = _customer_user_id(ctx, *_BILLING_SINGLE_EXPORT_ROLES)
         result = service.export_customer_statement_pdf(
             tenant_id,
@@ -422,6 +425,9 @@ def _dispatch(
     # GET /v1/billing/receivables/export — formula-safe receivables ageing export (Phase 2, TC-06)
     if resource == "billing" and len(parts) == 4 and parts[2] == "receivables" and parts[3] == "export" and method == "GET":
         ctx.assert_role(*_BILLING_EXPORT_ROLES)
+        from shared.tier_limits import require_tier_feature
+
+        require_tier_feature(tenant_id, "receivables_ageing")
         fmt = _resolve_format(event)
         result = service.export_receivables_list(
             tenant_id,
