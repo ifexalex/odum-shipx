@@ -106,7 +106,7 @@ resource "azurerm_cdn_frontdoor_origin" "frontend" {
 # there is no cross-origin CORS. Created only when api_origin_host is set.
 # ---------------------------------------------------------------------------
 resource "azurerm_cdn_frontdoor_origin_group" "api" {
-  count                    = var.api_origin_host == "" ? 0 : 1
+  count                    = var.enable_api_origin ? 1 : 0
   name                     = "api-origins"
   cdn_frontdoor_profile_id = var.frontdoor_profile_id
   session_affinity_enabled = false
@@ -125,7 +125,7 @@ resource "azurerm_cdn_frontdoor_origin_group" "api" {
 }
 
 resource "azurerm_cdn_frontdoor_origin" "api" {
-  count                         = var.api_origin_host == "" ? 0 : 1
+  count                         = var.enable_api_origin ? 1 : 0
   name                          = "api-container-app"
   cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.api[0].id
   enabled                       = true
@@ -220,7 +220,7 @@ resource "azurerm_cdn_frontdoor_route" "frontend" {
 # the Container App origin while everything else serves the SPA. No cache block
 # → API responses are never cached. Same host as the SPA ⇒ first-party cookies.
 resource "azurerm_cdn_frontdoor_route" "api" {
-  count                         = var.api_origin_host == "" ? 0 : 1
+  count                         = var.enable_api_origin ? 1 : 0
   name                          = "api-route"
   cdn_frontdoor_endpoint_id     = azurerm_cdn_frontdoor_endpoint.frontend.id
   cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.api[0].id

@@ -76,7 +76,7 @@ export function ManifestList(): JSX.Element {
         header={
           <PageHeader
             title="Manifests"
-            meta={'Verify incoming container cargo against the packing list.'}
+            meta={'Verify container cargo against packing lists before sealing and upon arrival.'}
           />
         }
         notices={

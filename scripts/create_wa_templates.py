@@ -29,7 +29,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from services.notification.service import WA_TEMPLATE_MAP, WA_TEMPLATE_PARAMS  # noqa: E402
+from services.notification.service import WA_TEMPLATE_MAP, WA_TEMPLATE_PARAMS
 
 GRAPH_VERSION = "v21.0"
 

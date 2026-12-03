@@ -2,12 +2,25 @@ environment  = "prod"
 location     = "northeurope"
 api_base_url = "https://api.shipx.example"
 
-# Production sizing (override the cheap test-tier module defaults). General
-# Purpose Postgres + Standard Redis. dev/staging/demo use the Burstable/Basic
-# defaults; raise staging to match prod before a production cutover.
-postgres_sku_name   = "GP_Standard_D2s_v3"
-postgres_storage_mb = 65536
-redis_sku_name      = "Standard"
+# Launch-lean persistent production sizing (~$137/mo vs ~$226/mo):
+#   - Postgres B_Standard_B2s (2 vCPU / 4 GiB, 32 GiB SSD). Scale up to
+#     GP_Standard_D2s_v3 + Zone-Redundant HA once > 15 active tenants or MRR > NGN 5M,
+#     and bump postgres_storage_mb to 65536 when storage usage passes 70%.
+#   - enable_redis = false: classic Azure Cache for Redis is retiring; app degrades
+#     cleanly to DB lookups. Upgrade to Azure Managed Redis (Balanced B0) at scale.
+#   - servicebus_sku = "Basic": queues-only ($0 base vs $10/mo Standard).
+#   - Always-warm API + Entra claims (min_replicas = 1) with Multiple revisions for
+#     zero-downtime Blue-Green cutovers and 5-second rollbacks.
+#   - keyvault_purge_protection = true: protect production encryption keys from purge.
+postgres_sku_name         = "B_Standard_B2s"
+postgres_storage_mb       = 32768
+enable_redis              = false
+servicebus_sku            = "Basic"
+api_min_replicas          = 1
+api_max_replicas          = 4
+claims_min_replicas       = 1
+claims_max_replicas       = 2
+keyvault_purge_protection = true
 # test contacts belong here. Match is an exact, case-insensitive compare and
 # phones are stored E.164 (shared/phone.py), so use the +234 form.
 notification_allowlist = "ifexalex2@gmail.com,ifexanda@gmail.com,ifexalex@gmail.com,ifexalex@outlook.com,djangotestmail1593@gmail.com,ndnicksonm@gmail.com,+2348169760253,+447778569025,+2347066071386"

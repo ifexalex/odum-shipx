@@ -264,7 +264,7 @@ def update_contact(
                 {"contact_id": contact_id, "fields": sorted(changes), "is_primary": bool(row["is_primary"])},
                 ip_address,
             )
-    except psycopg2.errors.CheckViolation as exc:
+    except psycopg2.errors.CheckViolation as exc:  # ty: ignore[missing-attribute]
         raise ValidationError(
             "A contact needs an email address or a phone number",
             field_errors={"email": "Give an email or a phone number", "phone": "Give an email or a phone number"},

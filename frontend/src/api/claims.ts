@@ -53,6 +53,8 @@ export interface ClaimEvidenceFile {
   file_type: string
   file_size_bytes: number | null
   uploaded_at: string
+  uploaded_by_role?: string | null
+  uploaded_by_name?: string | null
   download_url: string | null
 }
 
@@ -104,6 +106,7 @@ export interface MissingItem {
   carton_tags: string[]
   description: string
   status: MissingItemStatus
+  refund_request_id?: string | null
   created_at: string
 }
 
@@ -116,6 +119,7 @@ export interface SeizedItem {
   carton_tags: string[]
   reason: string
   status: SeizedItemStatus
+  refund_request_id?: string | null
   created_at: string
 }
 
@@ -142,10 +146,24 @@ export interface ResolveClaimInput {
   notes?: string
 }
 
+export interface LogMissingItemInput {
+  manifest_id: string
+  customer_id: string
+  carton_tags: string[]
+  description: string
+}
+
 export interface UpdateMissingItemInput {
   status: MissingItemStatus
   notes?: string
   refund_amount_ngn?: string
+}
+
+export interface LogSeizedItemInput {
+  container_id: string
+  customer_id: string
+  carton_tags: string[]
+  reason: string
 }
 
 export interface UpdateSeizedItemInput {
@@ -232,6 +250,9 @@ export const missingItemsApi = {
   get: (id: string) =>
     apiRequest<MissingItem>({ method: 'GET', path: `/v1/claims/missing-items/${id}` }),
 
+  create: (body: LogMissingItemInput, idempotencyKey: string) =>
+    apiRequest<MissingItem>({ method: 'POST', path: '/v1/claims/missing-items', body, idempotencyKey }),
+
   update: (id: string, body: UpdateMissingItemInput) =>
     apiRequest<MissingItem>({ method: 'PATCH', path: `/v1/claims/missing-items/${id}`, body }),
 }
@@ -246,6 +267,9 @@ export const seizedItemsApi = {
 
   get: (id: string) =>
     apiRequest<SeizedItem>({ method: 'GET', path: `/v1/claims/seized-items/${id}` }),
+
+  create: (body: LogSeizedItemInput, idempotencyKey: string) =>
+    apiRequest<SeizedItem>({ method: 'POST', path: '/v1/claims/seized-items', body, idempotencyKey }),
 
   update: (id: string, body: UpdateSeizedItemInput) =>
     apiRequest<SeizedItem>({ method: 'PATCH', path: `/v1/claims/seized-items/${id}`, body }),

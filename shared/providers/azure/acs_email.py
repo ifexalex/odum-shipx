@@ -23,7 +23,8 @@ class AcsEmailProvider:
         if self._client is None:
             from azure.communication.email import EmailClient
 
-            self._client = EmailClient.from_connection_string(self._conn)
+            email_cls: Any = EmailClient
+            self._client = email_cls.from_connection_string(self._conn)
         return self._client
 
     def send(self, *, sender: str, to_email: str, subject: str, html_body: str, text_body: str) -> None:

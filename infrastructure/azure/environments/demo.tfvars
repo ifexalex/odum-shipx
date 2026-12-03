@@ -1,6 +1,13 @@
 environment  = "demo"
 location     = "northeurope"
 api_base_url = "https://api-demo.shipx.example"
+
+# Lean demo sizing: no retiring classic Redis, queues-only Basic Service Bus,
+# scale-to-zero API when idle, and purge protection disabled for easy rebuilds.
+enable_redis              = false
+servicebus_sku            = "Basic"
+api_min_replicas          = 0
+keyvault_purge_protection = false
 # test contacts belong here. Match is an exact, case-insensitive compare and
 # phones are stored E.164 (shared/phone.py), so use the +234 form.
 notification_allowlist = "ifexalex2@gmail.com,ifexanda@gmail.com,ifexalex@gmail.com,ifexalex@outlook.com,djangotestmail1593@gmail.com,ndnicksonm@gmail.com,+2348169760253,+447778569025,+2347066071386"

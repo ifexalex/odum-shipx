@@ -50,5 +50,5 @@ class EventGridProvider:
         )
         try:
             self._publisher().send(event)
-        except Exception as exc:  # noqa: BLE001 — normalize any SDK/transport error to the port contract
+        except Exception as exc:
             raise ExternalServiceError("EventGrid", str(exc)) from exc

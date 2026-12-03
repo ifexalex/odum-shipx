@@ -92,7 +92,7 @@ describe('RefundDetail bank details', () => {
 
   it('shows no account rows for a refund without one', async () => {
     renderPage({ ...REFUND, bank_details: null })
-    await screen.findByText('Customer preference')
+    await screen.findByText('Settlement method')
     expect(screen.queryByText('Account number')).not.toBeInTheDocument()
   })
 })

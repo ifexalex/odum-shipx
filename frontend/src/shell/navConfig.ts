@@ -215,6 +215,7 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
       items: [
         { icon: 'ship', label: 'My shipments', path: '/my-shipments' },
         { icon: 'coin', label: 'Billing', path: '/my-billing' },
+        { icon: 'qr', label: 'Release notes', path: '/my-release-notes' },
         { icon: 'alert', label: 'Claims', path: '/my-claims' },
         { icon: 'user', label: 'Account', path: '/account' },
       ],

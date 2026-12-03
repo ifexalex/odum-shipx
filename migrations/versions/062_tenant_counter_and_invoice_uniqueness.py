@@ -93,7 +93,7 @@ def upgrade() -> None:
               FROM {table}
              WHERE {column} IS NOT NULL
              GROUP BY tenant_id
-            """  # noqa: S608 - table/column come from the constant above, not input
+            """
         )
 
     op.execute(

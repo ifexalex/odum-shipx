@@ -252,7 +252,7 @@ All `extra="forbid"`.
 - `ConvertTrialRequest` (Phase 4b) — `extra="forbid"`; `note?` (≤ 500).
 - `ProposeSuspensionRequest` (Phase 4b) — `extra="forbid"`; `reason?` (≤ 500), `confirm?` (the tenant slug, sole admin; ≤ 120).
 - `TenantListQuery.billing` (Phase 4b) — `trial|past_due`.
-- `AddLimitOverrideRequest` (Phase 4c) — `extra="forbid"`; `dimension` (`users|containers_per_month|storage_gb`), `value` (0–999999; whole for seats and containers), `reason` (1–500, not blank), `expires_at` (`AwareDatetime`; the service bounds it to 1 hour–365 days ahead).
+- `AddLimitOverrideRequest` (Phase 4c) — `extra="forbid"`; `dimension` (`users|containers_per_month|storage_gb|warehouses|messages_per_month`), `value` (0–999999; whole except storage; for seats and containers), `reason` (1–500, not blank), `expires_at` (`AwareDatetime`; the service bounds it to 1 hour–365 days ahead).
 - `RemoveLimitOverrideRequest` (Phase 4c) — `reason` (1–500, not blank). `OverrideRegisterQuery` — `expiring_days?` (1–365).
 - `CreateFeatureFlagRequest` (Phase 4c) — `key` (`^[a-z][a-z0-9_]{2,59}$`), `description` (1–300, not blank), `default_enabled` (false), `plan_values` (tier → bool; unknown tiers refused).
 - `UpdateFeatureFlagRequest` (Phase 4c) — any of `description`, `default_enabled`, `plan_values`; at least one, none null.

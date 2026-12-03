@@ -10,9 +10,11 @@ import {
 } from '../../api/tenantManagement'
 import { Banner, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Mono, StatusBadge, Table, ToggleSwitch, IconButton, PageSkeleton } from '../../design/components'
 import { useTenantConfig } from '../../hooks/useConfig'
+import { useQuota } from '../../hooks/useQuota'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
 import { formatDateTime } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { SectionHead } from '../../shell/SectionHead'
 import styles from './WebhookConfig.module.css'
 import { toast } from '../../design/toast'
@@ -114,6 +116,8 @@ function maskSecret(raw: string): string {
 
 export function WebhookConfig(): JSX.Element {
   const qc = useQueryClient()
+  const { hasFeature } = useQuota()
+  const canUseWebhooks = hasFeature('outbound_webhooks')
   const [config, setConfig] = useState<WebhookConfigType>(EMPTY_CONFIG)
   const tenantConfig = useTenantConfig({ freshOnOpen: true })
   // A failed read shows the empty form, as before, not an endless "Loading…".
@@ -126,6 +130,7 @@ export function WebhookConfig(): JSX.Element {
     queryKey: configKeys.webhookDeliveries(),
     queryFn: () => configApi.listWebhookDeliveries({ limit: 30 }),
     staleTime: STALE_30S,
+    enabled: canUseWebhooks,
   })
 
   const [showRotateModal, setShowRotateModal] = useState(false)
@@ -214,6 +219,27 @@ export function WebhookConfig(): JSX.Element {
     } finally {
       setRetryingId(null)
     }
+  }
+
+  if (!canUseWebhooks) {
+    return (
+      <div>
+        <PageHeader title="Webhooks" meta="Send ShipX events to your own systems as they happen. Payloads carry IDs and statuses only — never customer personal data." />
+        <FeatureGate
+          feature="outbound_webhooks"
+          requiredTier="enterprise"
+          title="Outbound HMAC-Signed Webhooks"
+          description="Stream container milestones, invoice events, and release notes directly into QuickBooks, Zoho Books, Sage, or your custom ERP in real time."
+          benefits={[
+            'HMAC-SHA256 signed payloads with zero customer PII',
+            'Delivery history, automatic retries, and test pings',
+            'One-click signing secret rotation',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
   }
 
   if (loading) return <PageSkeleton kind="form" label="Loading the page" />

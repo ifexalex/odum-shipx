@@ -268,6 +268,16 @@ function UsageTab({ tenantId, offboarded }: { tenantId: string; offboarded: bool
         <QuotaBar label="Staff users" used={usage.limits.users.used} max={usage.limits.users.max} />
         <QuotaBar label="Containers this month" used={usage.limits.containers_per_month.used} max={usage.limits.containers_per_month.max} />
         <QuotaBar label="Storage (GB)" used={usage.limits.storage_gb.used} max={usage.limits.storage_gb.max} />
+        {usage.limits.warehouses && (
+          <QuotaBar label="Warehouses" used={usage.limits.warehouses.used} max={usage.limits.warehouses.max} />
+        )}
+        {usage.limits.messages_per_month && (
+          <QuotaBar
+            label="Messages this month (WA + SMS)"
+            used={usage.limits.messages_per_month.used}
+            max={usage.limits.messages_per_month.max}
+          />
+        )}
         <div style={{ display: 'flex', gap: 'var(--space-5)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', marginTop: 'var(--space-2)', flexWrap: 'wrap' }}>
           <span>API calls: <Mono>{usage.api_calls}</Mono></span>
           <span>SMS: <Mono>{usage.notifications.sms_sent}</Mono></span>

@@ -19,6 +19,8 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
     configApi: {
       ...original.configApi,
       getConfig: vi.fn(),
+      listNigerianBanks: vi.fn(),
+      savePayoutAccount: vi.fn(),
       updatePaystackConfig: vi.fn(),
       testPaystackConnection: vi.fn(),
       deletePaystackConfig: vi.fn(),
@@ -136,5 +138,53 @@ describe('PaymentGatewayConfig', () => {
     render(withQuery(<PaymentGatewayConfig />))
     await screen.findByText('Not connected')
     expect(configApi.getConfig).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps BYO-Paystack card unconnected when mode is odum_managed and supports disconnect on ManagedPayoutCard', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      webhook_config: null,
+      paystack_config: {
+        enabled: true,
+        mode: 'odum_managed',
+        subaccount_code: 'ACCT_demo1',
+        bank_code: '058',
+        bank_name: 'Guaranty Trust Bank',
+        account_name: 'ACME FREIGHT LTD',
+        account_number_last4: '6789',
+      },
+    })
+    vi.mocked(configApi.deletePaystackConfig).mockResolvedValue({ enabled: false })
+    render(withQuery(<PaymentGatewayConfig />))
+
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    expect(screen.getByText(/ACME FREIGHT LTD/)).toBeInTheDocument()
+    // BYO card must stay "Not connected" and never render sk_undefined
+    expect(screen.getByText('Not connected')).toBeInTheDocument()
+    expect(screen.queryByText(/sk_undefined/)).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Disconnect payout account' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+
+    await waitFor(() => expect(configApi.deletePaystackConfig).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Payout account disconnected')).toBeInTheDocument()
+  })
+
+  it('shows ODUM split status badge on Enterprise BYO-Paystack when odum_subaccount_code is active', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      webhook_config: null,
+      paystack_config: {
+        enabled: true,
+        mode: 'byo_paystack',
+        last4: '3afb',
+        environment: 'live',
+        odum_subaccount_code: 'ACCT_odum99',
+        odum_flat_fee_ngn: '1200.00',
+      },
+    })
+    render(withQuery(<PaymentGatewayConfig />))
+
+    expect(await screen.findByText('Live mode')).toBeInTheDocument()
+    expect(screen.getByText(/ODUM split active/i)).toBeInTheDocument()
+    expect(screen.getByText('ACCT_odum99')).toBeInTheDocument()
   })
 })

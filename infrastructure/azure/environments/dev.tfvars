@@ -2,20 +2,27 @@ environment  = "dev"
 location     = "northeurope"
 api_base_url = "https://api-dev.shipx.example"
 
-# dev runs on a Pay-As-You-Go subscription (upgraded from Free Trial — keeps the
-# $200 credit). Front Door + RBAC now work, so the frontend is enabled.
-#   - enable_frontend=true  → Blob static site + Front Door (the prod design)
-#   - enable_redis=false    → classic Azure Cache for Redis is retiring platform-
-#                             wide; the cache degrades to DB lookups. Switch to
-#                             Azure Managed Redis later if a real cache is needed.
-#   - grant_acr_pull=false  → pull from ACR with admin creds. Flip to true only
-#                             after granting the deploy identity User Access
-#                             Administrator (Contributor alone can't assign roles).
-# PREREQUISITE: upgrade the subscription to PAYG before the next apply, or the
-# Front Door create will 400 again ("Free Trial forbidden").
-enable_frontend = true
-enable_redis    = false
-grant_acr_pull  = false
+# Ephemeral by default: deploy-azure.yml spins up `dev` on merge to `main`
+# (after CI passes), runs migrations + read-only smoke tests, and automatically
+# runs `terraform destroy` on pass. A 4-hour TTL safety-net reaper
+# (.github/workflows/dev-reaper-azure.yml) destroys any lingering `dev` stack
+# from a failed run or manual `keep_alive=true` dispatch (~$3/mo vs ~$80/mo).
+#
+#   - enable_frontend=true           → Blob static site + Front Door (exercises full prod topology)
+#   - enable_redis=false             → classic Redis is retiring; cache degrades gracefully to DB
+#   - servicebus_sku="Basic"         → queues-only ($0 base vs $10/mo Standard)
+#   - api/claims_min_replicas=0      → scale-to-zero during short-lived runs
+#   - keyvault_purge_protection=false → allows terraform destroy to cleanly purge ephemeral vault
+#   - grant_acr_pull=false           → pull from ACR with admin creds (Contributor-only identity)
+#   - grant_operations_roles=false   → skip RBAC role definitions/assignments (Contributor-only identity)
+enable_frontend           = true
+enable_redis              = false
+servicebus_sku            = "Basic"
+api_min_replicas          = 0
+claims_min_replicas       = 0
+keyvault_purge_protection = false
+grant_acr_pull            = false
+grant_operations_roles    = false
 
 # ── Entra auth (dev = External ID / CIAM tenant "Shipx Customer") ─────────────
 # Public identifiers, not secrets. Tenant 062cb98d-8990-4947-81c4-223cb1e9b8f3,

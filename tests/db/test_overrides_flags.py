@@ -1,4 +1,4 @@
-"""The overrides register and feature flags against a real database (platform audit Phase 4c, migration 090).
+"""The overrides register and feature flags against a real database (platform audit Phase 4c, migration 092).
 
 As the application role: an override raises a tenant's limit until it expires and stops counting after; adding a second
 one for the same limit replaces the first; the sweep marks expired ones lapsed and audits them. Flags resolve tenant
@@ -25,7 +25,7 @@ def tenant(admin):
     with admin.cursor() as cur:
         cur.execute("SELECT to_regclass('public.tenant_limit_override'), to_regclass('public.feature_flag')")
         if None in cur.fetchone():
-            pytest.skip("database is not migrated to 090")
+            pytest.skip("database is not migrated to 092")
     tid = str(uuid.uuid4())
     with admin.cursor() as cur:
         cur.execute(

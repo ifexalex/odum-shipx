@@ -61,7 +61,7 @@ const EXPECTED: Record<string, (string | [string, string])[]> = {
   '/my-billing/:id/payment-success': [['Billing', '/my-billing'], ['Invoice', '/my-billing/ID1'], 'Payment received'],
   '/my-billing/:id/refund-request': [['Billing', '/my-billing'], ['Invoice', '/my-billing/ID1'], 'Request a refund'],
   '/payment-failed': [['Billing', '/my-billing'], 'Payment failed'],
-  '/my-release-notes/:id': [['My shipments', '/my-shipments'], 'Release note'],
+  '/my-release-notes/:id': [['Release notes', '/my-release-notes'], 'Release note'],
   '/my-claims/new': [['Claims', '/my-claims'], 'New claim'],
   '/my-claims/:id': [['Claims', '/my-claims'], 'Claim'],
 }

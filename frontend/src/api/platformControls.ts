@@ -8,7 +8,7 @@
 import { apiRequest } from './client'
 import type { PlanLimits, SubscriptionTier } from './tenantManagement'
 
-export type LimitDimension = 'users' | 'containers_per_month' | 'storage_gb'
+export type LimitDimension = 'users' | 'containers_per_month' | 'storage_gb' | 'warehouses' | 'messages_per_month'
 export type OverrideStatus = 'active' | 'lapsed' | 'removed' | 'replaced'
 
 export interface LimitOverride {

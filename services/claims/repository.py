@@ -474,9 +474,19 @@ def list_claim_evidence(claim_id: str, tenant_id: str | None = None) -> list[dic
         return execute_with_tenant(
             tenant_id,
             """
-            SELECT ce.id, ce.file_key, ce.file_name, ce.file_type, ce.file_size_bytes, ce.created_at
+            SELECT ce.id, ce.file_key, ce.file_name, ce.file_type, ce.file_size_bytes,
+                   ce.created_at,
+                   CASE
+                       WHEN tu.role = 'customer'
+                            OR (c.user_id IS NOT NULL AND ce.uploaded_by::text = c.user_id::text)
+                       THEN 'customer'
+                       ELSE COALESCE(tu.role, 'staff')
+                   END AS uploader_role,
+                   tu.full_name AS uploader_name
             FROM claim_evidence ce
             JOIN damage_claim dc ON dc.id = ce.damage_claim_id AND dc.tenant_id = %s
+            LEFT JOIN tenant_user tu ON tu.id::text = ce.uploaded_by::text AND tu.tenant_id = dc.tenant_id
+            LEFT JOIN customer c ON c.id = dc.customer_id AND c.tenant_id = dc.tenant_id
             WHERE ce.damage_claim_id = %s AND ce.confirmed_at IS NOT NULL
             ORDER BY ce.created_at ASC
             """,
@@ -667,7 +677,18 @@ def create_missing_item(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] 
 def get_missing_item_by_id(tenant_id: str, item_id: str) -> dict[str, Any] | None:
     rows = execute_with_tenant(
         tenant_id,
-        "SELECT * FROM missing_item WHERE tenant_id = %s AND id = %s LIMIT 1",
+        """
+        SELECT m.*,
+               c.name AS customer_name,
+               mf.container_id AS container_id,
+               ctn.container_number AS container_number
+        FROM missing_item m
+        LEFT JOIN customer c ON c.id = m.customer_id AND c.tenant_id = m.tenant_id
+        LEFT JOIN manifest mf ON mf.id = m.manifest_id AND mf.tenant_id = m.tenant_id
+        LEFT JOIN container ctn ON ctn.id = mf.container_id AND ctn.tenant_id = m.tenant_id
+        WHERE m.tenant_id = %s AND m.id = %s
+        LIMIT 1
+        """,
         (tenant_id, item_id),
     )
     return rows[0] if rows else None
@@ -760,7 +781,16 @@ def create_seized_item(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] |
 def get_seized_item_by_id(tenant_id: str, item_id: str) -> dict[str, Any] | None:
     rows = execute_with_tenant(
         tenant_id,
-        "SELECT * FROM seized_item WHERE tenant_id = %s AND id = %s LIMIT 1",
+        """
+        SELECT s.*,
+               c.name AS customer_name,
+               ctn.container_number AS container_number
+        FROM seized_item s
+        LEFT JOIN customer c ON c.id = s.customer_id AND c.tenant_id = s.tenant_id
+        LEFT JOIN container ctn ON ctn.id = s.container_id AND ctn.tenant_id = s.tenant_id
+        WHERE s.tenant_id = %s AND s.id = %s
+        LIMIT 1
+        """,
         (tenant_id, item_id),
     )
     return rows[0] if rows else None

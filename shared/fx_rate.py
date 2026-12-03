@@ -114,7 +114,7 @@ def fetch_bybit_ngn_rate() -> Decimal:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS, context=verified_ssl_context()) as resp:  # noqa: S310 — fixed https URL
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS, context=verified_ssl_context()) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]

@@ -43,6 +43,10 @@ export interface Container {
   approved_packing_list_count?: number
   // Sum of total_cbm across all packing lists on this container (DECIMAL → string).
   total_cbm_packed?: string
+  // Release readiness counts (returned on detail when status === 'at_warehouse').
+  unbilled_packing_list_count?: number
+  unpaid_invoice_count?: number
+  unreleased_cartons_count?: number
   created_by: string | null
   created_by_name?: string | null
   created_at: string

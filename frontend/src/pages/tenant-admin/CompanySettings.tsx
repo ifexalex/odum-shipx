@@ -36,8 +36,8 @@ import { toast } from '../../design/toast'
 // Form state
 // ---------------------------------------------------------------------------
 
-// The logo is not a form field: it is uploaded and saved on its own (FD-29).
-type FormState = Required<{ [K in Exclude<keyof BrandingConfig, 'logo_url'>]: string }>
+// The logo and white_label entitlement are read-only server fields, not form fields.
+type FormState = Required<{ [K in Exclude<keyof BrandingConfig, 'logo_url' | 'white_label'>]: string }>
 
 const EMPTY_FORM: FormState = {
   display_name: '',

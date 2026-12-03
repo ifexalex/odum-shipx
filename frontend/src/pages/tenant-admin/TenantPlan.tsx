@@ -29,13 +29,19 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatDate, formatMinor } from '../../lib/format'
+import { formatCount, formatDate, formatMinor, formatNgn, formatUsd } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 
 function formatLimit(n: number): string {
   return n >= 999999 ? 'Unlimited' : String(n)
+}
+
+function hasPlanFeature(features: Record<string, boolean> | string[] | undefined, key: string): boolean {
+  if (!features) return false
+  if (Array.isArray(features)) return features.includes(key)
+  return Boolean(features[key])
 }
 
 export function TenantPlan(): JSX.Element {
@@ -93,6 +99,8 @@ export function TenantPlan(): JSX.Element {
         meta={
           onTrial
             ? `${plan.plan_name} plan · Free trial until ${formatDate(plan.trial_ends_at)}`
+            : plan.monthly_price_ngn
+              ? `${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${formatUsd(plan.monthly_price_usd ?? 0)}) · Renews ${formatDate(plan.renewal_date)}`
             : `${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`
         }
       />
@@ -130,7 +138,11 @@ export function TenantPlan(): JSX.Element {
           label="Current plan"
           value={plan.plan_name}
           icon="star"
-          sublabel={`${formatMinor(plan.price_minor, plan.currency)} / month`}
+          sublabel={
+            plan.monthly_price_ngn
+              ? `${formatNgn(plan.monthly_price_ngn)} / month (${formatUsd(plan.monthly_price_usd ?? 0)})`
+              : `${formatMinor(plan.price_minor, plan.currency)} / month`
+          }
         />
         <StatCard
           label="Staff seats"
@@ -144,6 +156,22 @@ export function TenantPlan(): JSX.Element {
           icon="container"
           sublabel={`Period ${plan.period}`}
         />
+        {plan.limits.warehouses && (
+          <StatCard
+            label="Warehouses"
+            value={`${plan.limits.warehouses.used} / ${formatLimit(plan.limits.warehouses.max)}`}
+            icon="building"
+            sublabel="Active branch locations"
+          />
+        )}
+        {plan.limits.messages_per_month && (
+          <StatCard
+            label="Messages this month"
+            value={`${formatCount(plan.limits.messages_per_month.used)} / ${formatLimit(plan.limits.messages_per_month.max)}`}
+            icon="bell"
+            sublabel="WhatsApp & SMS alerts"
+          />
+        )}
         <StatCard
           label={onTrial ? 'Trial ends' : 'Next renewal'}
           value={formatDate(onTrial ? plan.trial_ends_at : plan.renewal_date)}
@@ -185,15 +213,32 @@ export function TenantPlan(): JSX.Element {
                 </div>
                 <div>
                   <span style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-ink)' }}>
-                    {formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)}
+                    {p.monthly_price_ngn
+                      ? formatNgn(p.monthly_price_ngn)
+                      : formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)}
                   </span>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}> / month</span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                    {p.monthly_price_ngn ? ` / month (${formatUsd(p.monthly_price_usd ?? 0)})` : ' / month'}
+                  </span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>{p.description}</p>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                   <span>Up to {formatLimit(p.limits.users)} staff seats</span>
                   <span>Up to {formatLimit(p.limits.containers_per_month)} containers / month</span>
+                  {p.limits.warehouses !== undefined && <span>Up to {formatLimit(p.limits.warehouses)} warehouses</span>}
                   <span>{formatLimit(p.limits.storage_gb)} GB document storage</span>
+                  {p.limits.messages_per_month !== undefined && (
+                    <span>{formatLimit(p.limits.messages_per_month)} WA/SMS messages / month</span>
+                  )}
+                  {hasPlanFeature(p.features, 'automated_storage_fees') && (
+                    <span>Automated storage fees, ageing &amp; approvals inbox</span>
+                  )}
+                  {hasPlanFeature(p.features, 'deeper_reports') && (
+                    <span>Deeper reports, custom branding &amp; PDF statements</span>
+                  )}
+                  {hasPlanFeature(p.features, 'byo_paystack') && (
+                    <span>BYO-Paystack, white-label, enforced MFA &amp; webhooks</span>
+                  )}
                 </div>
                 {canUpgrade && (
                   <Button variant="primary" size="sm" onClick={() => setUpgradeTier(p.tier)}>

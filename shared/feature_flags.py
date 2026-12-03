@@ -1,4 +1,4 @@
-"""Feature flags: is a feature on for a tenant? (platform audit Phase 4c, C-16, migration 090).
+"""Feature flags: is a feature on for a tenant? (platform audit Phase 4c, C-16, migration 092).
 
 A flag (``feature_flag``) has a global default and optional per-plan values (``plan_values``: tier → on/off); a tenant
 may have its own value (``feature_flag_tenant``). The most specific wins: the tenant's value, else its plan's, else the
@@ -7,6 +7,11 @@ default. Platform admins set all three on the Plans → Feature flags page and a
 Evaluation reads every flag for one tenant in a single query and keeps the answer for ``CACHE_SECONDS`` per process,
 so a change reaches every request within that time. A failed read **fails closed**: every flag is off. A flag gates a
 feature that is being released, so "off" is the safe answer, the same as a tenant without the feature.
+
+**Not tier entitlements.** What a plan includes (``byo_paystack`` on Enterprise, ``receivables_ageing`` on Business, …)
+is fixed packaging in ``shared/tier_limits`` (``require_tier_feature``, ``<FeatureGate>``), changed by a release. A flag
+is a switch for a feature being rolled out, set without a release. Gate a feature by entitlement when it is part of
+what a plan sells; by flag while it is being released; by both when a sold feature is released gradually.
 
 Usage::
 

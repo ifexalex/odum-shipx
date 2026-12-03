@@ -287,6 +287,8 @@ def _evidence_links(tenant_id: str, claim_id: str) -> list[dict[str, Any]]:
             )
         except Exception:
             logger.warning("Could not presign a claim evidence download (claim_id=%s)", claim_id, exc_info=True)
+        raw_role = row.get("uploader_role") or row.get("uploaded_by_role")
+        uploader_role = str(raw_role) if raw_role else None
         files.append(
             {
                 "id": str(row["id"]),
@@ -294,6 +296,8 @@ def _evidence_links(tenant_id: str, claim_id: str) -> list[dict[str, Any]]:
                 "file_type": row["file_type"],
                 "file_size_bytes": row.get("file_size_bytes"),
                 "uploaded_at": row.get("created_at"),
+                "uploaded_by_role": uploader_role,
+                "uploaded_by_name": row.get("uploader_name") or row.get("uploaded_by_name"),
                 "download_url": url,
             }
         )
@@ -380,7 +384,15 @@ def start_inspection(
         ip_address=ip_address,
     )
     _notify_customer_claim_update(tenant_id, updated, "under_inspection")
-    return _fmt_claim(updated)
+    hydrated = {
+        **updated,
+        "customer_name": updated.get("customer_name") or claim.get("customer_name"),
+        "container_number": updated.get("container_number") or claim.get("container_number"),
+    }
+    return {
+        **_fmt_claim(hydrated),
+        "evidence": _evidence_links(tenant_id, claim_id),
+    }
 
 
 def resolve_claim(
@@ -573,8 +585,14 @@ def resolve_claim(
     )
 
     _notify_customer_claim_update(tenant_id, updated, "resolved", request_id)
+    hydrated = {
+        **updated,
+        "customer_name": updated.get("customer_name") or claim.get("customer_name"),
+        "container_number": updated.get("container_number") or claim.get("container_number"),
+    }
     return {
-        **_fmt_claim(updated),
+        **_fmt_claim(hydrated),
+        "evidence": _evidence_links(tenant_id, claim_id),
         "resolution": _fmt_resolution(resolution),
         "resolution_type": resolution_type,
         "refund_request_id": refund_request_id,
@@ -718,14 +736,14 @@ def list_seized_items(
     cursor: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
     rows, next_cursor, has_more = repo.list_seized_items(tenant_id, filters, limit, cursor)
-    return [dict(r) for r in rows], next_cursor, has_more
+    return [_fmt_seized(r) for r in rows], next_cursor, has_more
 
 
 def get_seized_item(tenant_id: str, item_id: str) -> dict[str, Any]:
     item = repo.get_seized_item_by_id(tenant_id, item_id)
     if not item:
         raise ResourceNotFoundError("seized_item", item_id)
-    return dict(item)
+    return _fmt_seized(item)
 
 
 # ---------------------------------------------------------------------------
@@ -775,7 +793,8 @@ def log_missing_item(
         body=f"{len(req.carton_tags)} carton(s) reported missing. Please record the supply and loading check.",
         target_role=str(UserRole.CHINA_OFFICE_STAFF),
     )
-    return _fmt_missing(item)
+    hydrated = repo.get_missing_item_by_id(tenant_id, str(item["id"])) or item
+    return _fmt_missing(hydrated)
 
 
 # What the China office may record on a missing item: that it is being looked into, or that it has been found. Deciding
@@ -959,7 +978,8 @@ def log_seized_item(
         after_state={"customer_id": req.customer_id, "container_id": req.container_id, "recovery_status": "seized"},
         ip_address=ip_address,
     )
-    return _fmt_seized(item)
+    hydrated = repo.get_seized_item_by_id(tenant_id, str(item["id"])) or item
+    return _fmt_seized(hydrated)
 
 
 def update_seized_item(
@@ -1162,6 +1182,7 @@ def _fmt_missing(row: dict[str, Any]) -> dict[str, Any]:
         "carton_tags": list(tags),
         "description": row["description"],
         "status": row["status"],
+        "refund_request_id": str(row["refund_request_id"]) if row.get("refund_request_id") else None,
         "created_at": row["created_at"],
     }
 
@@ -1178,5 +1199,6 @@ def _fmt_seized(row: dict[str, Any]) -> dict[str, Any]:
         "carton_tags": list(tags),
         "reason": description,
         "status": row["recovery_status"],
+        "refund_request_id": str(row["refund_request_id"]) if row.get("refund_request_id") else None,
         "created_at": row["created_at"],
     }

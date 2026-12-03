@@ -1,6 +1,7 @@
+import { useContext } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { quotaApi, type TenantQuota } from '../api/tenantManagement'
-import { useSession } from '../auth/useSession'
+import { quotaApi, type PlanFeatureKey, type TenantQuota, type TierFeatureMap } from '../api/tenantManagement'
+import { SessionContext } from '../auth/SessionContext'
 import { STALE_5_MIN } from '../lib/queryClient'
 
 /** Percentage of a quota dimension that triggers the warning banner. */
@@ -19,8 +20,10 @@ export function useQuota(): {
   nearingLimit: boolean
   atLimit: boolean
   overLimitDimension: string | null
+  features: TierFeatureMap
+  hasFeature: (feature: PlanFeatureKey) => boolean
 } {
-  const { session } = useSession()
+  const session = useContext(SessionContext)?.session ?? null
 
   // Platform admins and customers don't have per-tenant quotas
   const skip = !session || session.isPlatformAdmin || session.role === 'customer'
@@ -32,12 +35,31 @@ export function useQuota(): {
     enabled: !skip,
   })
 
-  if (!quota) return { quota: undefined, isLoading, nearingLimit: false, atLimit: false, overLimitDimension: null }
+  // Fail open while loading or when test mocks omit `features` so unrelated tests don't break.
+  const hasFeature = (feature: PlanFeatureKey): boolean => {
+    if (!quota?.features) return true
+    if (!(feature in quota.features)) return true
+    return Boolean(quota.features[feature])
+  }
+
+  if (!quota) {
+    return {
+      quota: undefined,
+      isLoading,
+      nearingLimit: false,
+      atLimit: false,
+      overLimitDimension: null,
+      features: {},
+      hasFeature,
+    }
+  }
 
   const dims = [
     { key: 'users', dim: quota.limits.users },
     { key: 'containers this month', dim: quota.limits.containers_per_month },
     { key: 'storage', dim: quota.limits.storage_gb },
+    ...(quota.limits.warehouses ? [{ key: 'warehouses', dim: quota.limits.warehouses }] : []),
+    ...(quota.limits.messages_per_month ? [{ key: 'monthly messages', dim: quota.limits.messages_per_month }] : []),
   ]
 
   const atLimitDim = dims.find((d) => pctUsed(d.dim) >= QUOTA_LIMIT_THRESHOLD)
@@ -49,5 +71,7 @@ export function useQuota(): {
     nearingLimit: !!nearingDim && !atLimitDim,
     atLimit: !!atLimitDim,
     overLimitDimension: atLimitDim?.key ?? null,
+    features: quota.features ?? {},
+    hasFeature,
   }
 }

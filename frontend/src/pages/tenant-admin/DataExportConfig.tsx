@@ -12,8 +12,10 @@ import { configKeys } from '../../api/keys'
 import { configApi } from '../../api/tenantManagement'
 import { Action, Banner, Card, ErrorState, Kvp, Mono, PageSkeleton, StatusBadge } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { formatCount, formatDateTime } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 
@@ -26,6 +28,8 @@ function formatBytes(bytes: number | null): string {
 
 export function DataExportConfig(): JSX.Element {
   const qc = useQueryClient()
+  const { hasFeature } = useQuota()
+  const canUseExport = hasFeature('full_data_export')
   const [requesting, setRequesting] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -34,6 +38,7 @@ export function DataExportConfig(): JSX.Element {
     queryKey: configKeys.dataExport(),
     queryFn: () => configApi.getDataExport(),
     staleTime: STALE_30S,
+    enabled: canUseExport,
   })
 
   async function handleRequestExport(): Promise<void> {
@@ -62,6 +67,30 @@ export function DataExportConfig(): JSX.Element {
     } finally {
       setDownloading(false)
     }
+  }
+
+  if (!canUseExport) {
+    return (
+      <div>
+        <PageHeader
+          title="Data export"
+          meta="Download a complete archive of your company's records in JSONL format."
+        />
+        <FeatureGate
+          feature="full_data_export"
+          requiredTier="enterprise"
+          title="Self-Service Full Tenant Data Export"
+          description="Download a daily SHA-256 verified archive of your company's entire operational and audit history for compliance, backup, or external BI."
+          benefits={[
+            'Complete JSONL archive across shipments, invoices, claims, and audit logs',
+            'Step-up password re-authentication and 5-minute presigned download links',
+            'Automatic credential redaction and SHA-256 integrity verification',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      </div>
+    )
   }
 
   if (exportQ.isPending) {

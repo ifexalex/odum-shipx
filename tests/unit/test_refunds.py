@@ -584,7 +584,7 @@ class TestRefundApprovalIsAtomic:
         with (
             patch.object(service.repo, "get_refund_request_by_id", return_value=self._refund(refund_type="overpayment")),
             patch.object(
-                service.repo, "approve_refund_and_adjust_billing", return_value=_refund(status="processed")
+                service.repo, "approve_refund_and_adjust_billing", return_value=_refund(status="approved")
             ) as mock_approve,
             patch("services.refunds.service.publish_event"),
         ):
@@ -593,7 +593,7 @@ class TestRefundApprovalIsAtomic:
         kwargs = mock_approve.call_args.kwargs
         assert kwargs["billing_id"] == "billing-001"
         assert kwargs["reduction_ngn"] == Decimal("20000")
-        assert mock_approve.call_args.args[2] == "processed"
+        assert mock_approve.call_args.args[2] == "approved"
 
     def test_a_damage_compensation_refund_does_not_reduce_any_invoice(self):
         from services.refunds import service

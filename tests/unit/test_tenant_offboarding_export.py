@@ -198,7 +198,7 @@ class TestDownloadLink:
     )
     def test_a_key_outside_this_tenants_export_folder_is_never_signed(self, key):
         with pytest.raises(BusinessRuleViolationError):
-            _, storage, _ = self._link(_export(object_key=key))
+            _, _storage, _ = self._link(_export(object_key=key))
 
     def test_no_audit_record_means_no_link(self):
         with pytest.raises(RuntimeError):

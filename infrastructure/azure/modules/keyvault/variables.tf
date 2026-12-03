@@ -19,6 +19,12 @@ variable "extra_object_ids" {
   default     = []
 }
 
+variable "purge_protection_enabled" {
+  description = "Enable Key Vault purge protection. Leave false for ephemeral dev/staging vaults so terraform destroy cleans up cleanly; set true in prod to protect encryption keys."
+  type        = bool
+  default     = false
+}
+
 variable "common_tags" {
   description = "Tags applied to all resources."
   type        = map(string)

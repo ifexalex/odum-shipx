@@ -84,6 +84,27 @@ def check_storage_limit(tenant_id: str, additional_bytes: int) -> None:
         raise UsageLimitExceededError("storage_gb", round(current_gb, 2), limits["storage_gb"])
 
 
+def check_warehouse_limit(tenant_id: str) -> None:
+    """Raise UsageLimitExceededError if the tenant has reached its active warehouse cap."""
+    limits = _get_limits(tenant_id)
+    max_wh = int(limits.get("warehouses", 999999))
+    current = repo.count_active_warehouses(tenant_id)
+    if current >= max_wh:
+        raise UsageLimitExceededError("warehouses", current, max_wh)
+
+
+def check_message_limit(tenant_id: str) -> dict[str, Any]:
+    """Return current monthly WA+SMS usage vs. cap (soft check, fail-open on DB errors)."""
+    try:
+        limits = _get_limits(tenant_id)
+        max_msgs = int(limits.get("messages_per_month", 999999))
+        used = repo.count_messages_this_month(tenant_id)
+        return {"used": used, "max": max_msgs, "exceeded": used >= max_msgs}
+    except Exception as exc:
+        logger.warning("check_message_limit failed for tenant %s: %s", tenant_id, exc)
+        return {"used": 0, "max": 999999, "exceeded": False}
+
+
 # ---------------------------------------------------------------------------
 # SQS event processing
 # ---------------------------------------------------------------------------
@@ -201,8 +222,10 @@ def get_tenant_usage(tenant_id: str, period: str | None = None) -> dict[str, Any
 
     current_users = repo.count_active_tenant_users(tenant_id)
     current_containers = repo.count_containers_this_month(tenant_id, period_start, period_end)
+    current_warehouses = repo.count_active_warehouses(tenant_id)
     storage_bytes = repo.get_latest_storage_bytes(tenant_id)
     storage_gb = round(storage_bytes / (1024**3), 2)
+    messages_used = int(metrics.get("sms_sent", 0)) + int(metrics.get("whatsapp_sent", 0))
 
     return {
         "tenant_id": tenant_id,
@@ -212,6 +235,8 @@ def get_tenant_usage(tenant_id: str, period: str | None = None) -> dict[str, Any
             "users": {"used": current_users, "max": limits["users"]},
             "containers_per_month": {"used": current_containers, "max": limits["containers_per_month"]},
             "storage_gb": {"used": storage_gb, "max": limits["storage_gb"]},
+            "warehouses": {"used": current_warehouses, "max": limits["warehouses"]},
+            "messages_per_month": {"used": messages_used, "max": limits["messages_per_month"]},
         },
         "api_calls": int(metrics.get("api_calls", 0)),
         "notifications": {

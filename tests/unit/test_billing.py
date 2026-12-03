@@ -305,20 +305,20 @@ class TestHandlePaymentDueCbmPricing:
             captured.update(data)
             return {**data, "id": "billing-001", "invoice_number": f"{number_prefix}-0001"}, True
 
-        defaults = dict(
-            get_tenant_config_value=lambda tid, key: None,
-            get_cbm_and_carton_totals=lambda *a: {
+        defaults = {
+            "get_tenant_config_value": lambda tid, key: None,
+            "get_cbm_and_carton_totals": lambda *a: {
                 "total_cbm": sum(Decimal(str(v)) for v in cbm_by_unit.values()),
                 "total_cartons": 10,
             },
-            get_cbm_by_package_type=lambda *a: cbm_by_unit,
-            get_outstanding_carryovers=lambda *a: [],
-            get_pending_credit_refunds=lambda *a: [],
-            get_tenant_short=lambda tid: "ACM",
-            get_live_invoice=lambda *a: None,
-            create_invoice=_create_invoice,
-            get_customer_contact=lambda tid, cid: None,
-        )
+            "get_cbm_by_package_type": lambda *a: cbm_by_unit,
+            "get_outstanding_carryovers": lambda *a: [],
+            "get_pending_credit_refunds": lambda *a: [],
+            "get_tenant_short": lambda tid: "ACM",
+            "get_live_invoice": lambda *a: None,
+            "create_invoice": _create_invoice,
+            "get_customer_contact": lambda tid, cid: None,
+        }
         patchers = [patch.object(service.repo, name, side_effect=fn) for name, fn in defaults.items()]
         patchers.append(patch.object(service, "get_effective_dollar_rate", return_value={"rate": dollar_rate}))
         patchers.append(patch.object(service, "get_cbm_rate_config", return_value=cbm_config))
@@ -1197,21 +1197,21 @@ class TestHandlePaymentDueNotification:
     def _mock_repo(self, **overrides):
         from services.billing import service
 
-        defaults = dict(
-            get_tenant_config_value=lambda tid, key: (
+        defaults = {
+            "get_tenant_config_value": lambda tid, key: (
                 {"address": "12 Warehouse Rd", "city": "Lagos", "state": "Lagos"} if key == "warehouse_address" else None
             ),
-            get_cbm_and_carton_totals=lambda *a: {"total_cbm": Decimal("5.0"), "total_cartons": 10},
-            get_cbm_by_package_type=lambda *a: {"carton": Decimal("5.0")},
-            get_outstanding_carryovers=lambda *a: [],
-            get_pending_credit_refunds=lambda *a: [],
-            get_tenant_short=lambda tid: "ACM",
-            get_live_invoice=lambda *a: None,
-            create_invoice=lambda tid, data, number_prefix, carryover_ids, credit_applications: (
+            "get_cbm_and_carton_totals": lambda *a: {"total_cbm": Decimal("5.0"), "total_cartons": 10},
+            "get_cbm_by_package_type": lambda *a: {"carton": Decimal("5.0")},
+            "get_outstanding_carryovers": lambda *a: [],
+            "get_pending_credit_refunds": lambda *a: [],
+            "get_tenant_short": lambda tid: "ACM",
+            "get_live_invoice": lambda *a: None,
+            "create_invoice": lambda tid, data, number_prefix, carryover_ids, credit_applications: (
                 {**data, "id": "billing-001", "invoice_number": f"{number_prefix}-0001"},
                 True,
             ),
-            get_customer_contact=lambda tid, cid: {
+            "get_customer_contact": lambda tid, cid: {
                 "id": cid,
                 "name": "Ngozi",
                 "phone": "+2348012345678",
@@ -1219,7 +1219,7 @@ class TestHandlePaymentDueNotification:
                 "whatsapp": None,
                 "locale": "en",
             },
-        )
+        }
         defaults.update(overrides)
         patchers = [patch.object(service.repo, name, side_effect=fn) for name, fn in defaults.items()]
         # Dollar rate is no longer read off tenant_config — it's the Bybit

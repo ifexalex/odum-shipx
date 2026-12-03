@@ -13,8 +13,8 @@ import pytest
 pytest.importorskip("azure.eventgrid")
 pytest.importorskip("azure.communication.email")
 
-from shared.exceptions import ExternalServiceError  # noqa: E402
-from shared.providers.base import EmailProvider, EventProvider  # noqa: E402
+from shared.exceptions import ExternalServiceError
+from shared.providers.base import EmailProvider, EventProvider
 
 
 class TestEventGridProvider:

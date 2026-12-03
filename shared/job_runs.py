@@ -19,7 +19,7 @@ the reason.
 import functools
 import logging
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from shared.logging_config import current_request_id
 
@@ -140,7 +140,7 @@ def tracked_job(job: str) -> Callable[[_F], _F]:
             _finish(run_id, "succeeded", result, None)
             return result
 
-        return wrapper  # type: ignore[return-value]
+        return cast(_F, wrapper)
 
     return decorator
 

@@ -1,4 +1,4 @@
-"""089 — Trials and dunning (platform audit Phase 4b, C-04, C-14; decision D8).
+"""091 — Trials and dunning (platform audit Phase 4b, C-04, C-14; decision D8).
 
 1. ``tenant_subscription`` gains the trial: status ``trialing`` (until ``trial_ends_at``) and ``expired`` (a trial that
    ended without converting, or was cancelled while a trial). ``trial_reminders_sent`` counts the reminders sent (7 days
@@ -12,14 +12,14 @@
    itself proposes (an invoice 21 days overdue). A person still approves it; nothing suspends a tenant for non-payment
    without one.
 
-Revision ID: 089
-Revises: 088
+Revision ID: 091
+Revises: 090
 """
 
 from alembic import op
 
-revision = "089"
-down_revision = "088"
+revision = "091"
+down_revision = "090"
 branch_labels = None
 depends_on = None
 

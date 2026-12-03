@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("azure.servicebus")
 
-from shared.providers.base import QueueProvider  # noqa: E402
+from shared.providers.base import QueueProvider
 
 _CONN = "Endpoint=sb://local/;SharedAccessKeyName=k;SharedAccessKey=secret;UseDevelopmentEmulator=true"
 

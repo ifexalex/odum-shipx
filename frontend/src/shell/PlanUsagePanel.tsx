@@ -74,6 +74,16 @@ export function PlanUsagePanel(): JSX.Element | null {
         max={quota.limits.containers_per_month.max}
       />
       <QuotaBarRow label="Storage" used={quota.limits.storage_gb.used} max={quota.limits.storage_gb.max} unit="GB" />
+      {quota.limits.warehouses && (
+        <QuotaBarRow label="Warehouses" used={quota.limits.warehouses.used} max={quota.limits.warehouses.max} />
+      )}
+      {quota.limits.messages_per_month && (
+        <QuotaBarRow
+          label="WA / SMS messages"
+          used={quota.limits.messages_per_month.used}
+          max={quota.limits.messages_per_month.max}
+        />
+      )}
       <div className={styles.metaLine}>
         This period: {formatCount(quota.api_calls)} API calls · {formatCount(quota.notifications.sms_sent)} SMS
         · {formatCount(quota.notifications.whatsapp_sent)} WhatsApp · {formatCount(quota.notifications.emails_sent)} email

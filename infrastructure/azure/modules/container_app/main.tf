@@ -136,6 +136,13 @@ locals {
     # approved under, or Meta 404s every send.
     META_WHATSAPP_PHONE_ID      = var.meta_whatsapp_phone_id
     META_WHATSAPP_TEMPLATE_LANG = var.meta_whatsapp_template_lang
+
+    # Paystack tiered DVA monetization (Options S1 & E1 — services/payment_release/paystack.py).
+    ODUM_PAYSTACK_BANK_CODE      = var.odum_paystack_bank_code
+    ODUM_PAYSTACK_ACCOUNT_NUMBER = var.odum_paystack_account_number
+    ODUM_PAYSTACK_BUSINESS_NAME  = var.odum_paystack_business_name
+    ENTERPRISE_DVA_FLAT_FEE_NGN  = var.enterprise_dva_flat_fee_ngn
+    PAYSTACK_DVA_EMAIL_DOMAIN    = var.paystack_dva_email_domain
   }
 
   # Container App secret name (lowercase alnum + '-') → value. Optional secrets
@@ -167,6 +174,8 @@ locals {
       meta-whatsapp-access-token = var.meta_whatsapp_access_token
       whatsapp-verify-token      = var.whatsapp_verify_token
     } : {},
+    # ODUM platform Paystack key — gated on non-sensitive paystack_platform_enabled.
+    var.paystack_platform_enabled ? { paystack-platform-secret-key = var.paystack_platform_secret_key } : {},
   )
 
   # Env var name → secret name. The redis mapping is included only when Redis is
@@ -191,6 +200,7 @@ locals {
       META_WHATSAPP_ACCESS_TOKEN = "meta-whatsapp-access-token"
       WHATSAPP_VERIFY_TOKEN      = "whatsapp-verify-token"
     } : {},
+    var.paystack_platform_enabled ? { PAYSTACK_PLATFORM_SECRET_KEY = "paystack-platform-secret-key" } : {},
   ))
 
   image = var.container_image
@@ -292,7 +302,7 @@ resource "azurerm_container_app" "api" {
   name                         = "${var.name_prefix}-api"
   resource_group_name          = var.resource_group_name
   container_app_environment_id = azurerm_container_app_environment.main.id
-  revision_mode                = "Single"
+  revision_mode                = "Multiple"
   tags                         = var.common_tags
 
   identity {
@@ -354,8 +364,11 @@ resource "azurerm_container_app" "api" {
   }
 
   lifecycle {
-    # CI owns the running image tag (pushes to ACR + updates the app).
-    ignore_changes = [template[0].container[0].image]
+    # CI owns the running image tag and Blue-Green revision traffic weights.
+    ignore_changes = [
+      template[0].container[0].image,
+      ingress[0].traffic_weight,
+    ]
   }
 
   depends_on = [azurerm_role_assignment.acr_pull]
@@ -620,7 +633,7 @@ resource "azurerm_container_app" "claims" {
   name                         = "${var.name_prefix}-entra-claims"
   resource_group_name          = var.resource_group_name
   container_app_environment_id = azurerm_container_app_environment.main.id
-  revision_mode                = "Single"
+  revision_mode                = "Multiple"
   tags                         = var.common_tags
 
   identity {
@@ -683,8 +696,11 @@ resource "azurerm_container_app" "claims" {
   }
 
   lifecycle {
-    # CI owns the running image tag (pushes to ACR + `az containerapp update`).
-    ignore_changes = [template[0].container[0].image]
+    # CI owns the running image tag and Blue-Green revision traffic weights.
+    ignore_changes = [
+      template[0].container[0].image,
+      ingress[0].traffic_weight,
+    ]
   }
 
   depends_on = [azurerm_role_assignment.acr_pull]
@@ -697,13 +713,9 @@ resource "azurerm_container_app" "claims" {
 # grant_operations_roles = false the Operations page shows no Azure metrics and a re-run fails to start.
 data "azurerm_client_config" "current" {}
 
-data "azurerm_resource_group" "main" {
-  name = var.resource_group_name
-}
-
 resource "azurerm_role_assignment" "metrics_reader" {
   count                = var.grant_operations_roles ? 1 : 0
-  scope                = data.azurerm_resource_group.main.id
+  scope                = var.resource_group_id
   role_definition_name = "Monitoring Reader"
   principal_id         = var.identity_principal_id
 }
@@ -711,14 +723,14 @@ resource "azurerm_role_assignment" "metrics_reader" {
 resource "azurerm_role_definition" "job_starter" {
   count       = var.grant_operations_roles ? 1 : 0
   name        = "${var.name_prefix}-job-starter"
-  scope       = data.azurerm_resource_group.main.id
+  scope       = var.resource_group_id
   description = "Start an execution of a ShipX scheduled job (platform console re-run)."
 
   permissions {
     actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
   }
 
-  assignable_scopes = [data.azurerm_resource_group.main.id]
+  assignable_scopes = [var.resource_group_id]
 }
 
 resource "azurerm_role_assignment" "job_starter" {

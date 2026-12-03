@@ -1,6 +1,6 @@
 .region {
   position: fixed;
-  top: var(--space-4);
+  top: 64px;
   right: var(--space-4);
   z-index: var(--layer-toast);
   display: flex;

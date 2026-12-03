@@ -17,7 +17,7 @@ vi.mock('../../api/billing', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/billing')>()
   return {
     ...original,
-    billingApi: { ...original.billingApi, get: vi.fn(), initializePayment: vi.fn(), export: vi.fn(), invoicePdf: vi.fn() },
+    billingApi: { ...original.billingApi, get: vi.fn(), initializePayment: vi.fn(), getDvaQuote: vi.fn(), export: vi.fn(), invoicePdf: vi.fn() },
     disputeApi: { ...original.disputeApi, file: vi.fn() },
     paymentClaimApi: { ...original.paymentClaimApi, listForBilling: vi.fn(), submit: vi.fn() },
   }
@@ -62,7 +62,9 @@ describe('MyBillingDetail — pay online (B12)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
-    vi.mocked(configApi.getConfig).mockResolvedValue({} as never)
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      paystack_config: { enabled: true, mode: 'byo_paystack' },
+    } as never)
     // window.location.assign is not writable directly in jsdom
     Object.defineProperty(window, 'location', {
       value: { ...window.location, assign: assignSpy, origin: 'https://acme.shipx.co' },
@@ -107,6 +109,53 @@ describe('MyBillingDetail — pay online (B12)', () => {
 
     expect(await screen.findByText(/add an email address to your profile/i)).toBeInTheDocument()
     expect(assignSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('MyBillingDetail — tiered Paystack DVA vs checkout visibility (Option B)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
+  })
+
+  it('shows Instant DVA with co-branded trust caption & copy buttons and hides Pay online on odum_managed', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      branding_config: { display_name: 'Acme Freight Ltd' },
+      paystack_config: { enabled: true, mode: 'odum_managed' },
+    } as never)
+    vi.mocked(billingApi.getDvaQuote).mockResolvedValue({
+      provider_mode: 'odum_managed',
+      account_number: '9988776655',
+      account_name: 'SHIPX / ACME FREIGHT CHIDI',
+      bank_name: 'Wema Bank',
+      billing_ids: ['b1'],
+      invoice_subtotal_ngn: '50656.00',
+      verification_fee_ngn: '1013.12',
+      total_to_transfer_ngn: '51669.12',
+    })
+    renderPage()
+
+    const dvaBtn = await screen.findByRole('button', { name: /get instant transfer account/i })
+    expect(screen.queryByRole('button', { name: /pay ₦50,656 online/i })).toBeNull()
+
+    await userEvent.click(dvaBtn)
+
+    expect(await screen.findByText('9988776655')).toBeInTheDocument()
+    expect(screen.getByText(/SHIPX \/ ACME FREIGHT CHIDI/)).toBeInTheDocument()
+    expect(screen.getByText(/Verified ShipX instant-release account for/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /copy account/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /copy total/i })).toBeInTheDocument()
+  })
+
+  it('hides both DVA and Pay online when Paystack is disabled', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      paystack_config: { enabled: false },
+    } as never)
+    renderPage()
+
+    await screen.findByText('Manual bank transfer')
+    expect(screen.queryByRole('button', { name: /get instant transfer account/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /pay ₦50,656 online/i })).toBeNull()
   })
 })
 
