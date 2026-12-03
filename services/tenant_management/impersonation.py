@@ -334,6 +334,15 @@ def start_impersonation(
         },
         ip_address=ip_address,
     )
+    from shared import security_events
+
+    security_events.record(
+        "impersonation_started",
+        tenant_id=target_tenant_id,
+        actor_ref=platform_admin_id,
+        ip_address=ip_address,
+        detail={"session_id": session_id},
+    )
 
     return {
         "session_id": session_id,

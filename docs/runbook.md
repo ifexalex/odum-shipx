@@ -949,6 +949,12 @@ All fixes are covered by tests except the AWS-side behaviour (findings 2–7), w
 6. **Frontend bundle is a single 937 kB chunk (258 kB gzip)** — every page, including the marketing landing page and
    login, ships together. Route-level `React.lazy` code-splitting would cut first load materially for the
    mobile-heavy Nigerian audience. Not a bug; recorded because the responsive pass made mobile first-load matter more.
+7. **Failed sign-ins are not recorded** (platform audit Phase 5a, C-32). Sign-in happens between the browser and Cognito
+   (or Entra), so the backend never sees a wrong password; Security events lists everything else it refuses. Options, each
+   a cost decision: (a) Cognito threat protection (Plus feature tier, per-user cost) and read its auth events
+   (`AdminListUserAuthEvents`) into `security_event` on a schedule; (b) on Azure, Entra sign-in logs through Microsoft
+   Graph (`auditLogs/signIns`, needs Entra ID P1); (c) route sign-in through the backend (a bigger change to the auth
+   flow, and it would lose Cognito's hosted MFA). Until then, check the provider's own console after an incident.
 
 ### 2026-10-17 — the recipient guard could never switch off in production
 

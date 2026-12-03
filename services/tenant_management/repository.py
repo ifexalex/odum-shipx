@@ -10,6 +10,7 @@ Scope rules:
 
 import json
 import logging
+from datetime import date
 from typing import Any
 
 from shared.db import execute_transaction, execute_with_tenant, execute_write_with_tenant
@@ -1316,14 +1317,31 @@ def list_tenant_activity(
     return extract_page(rows, limit)
 
 
-def list_platform_audit_log(
-    limit: int = 50,
-    cursor: dict[str, Any] | None = None,
-    target_tenant_id: str | None = None,
-    action: str | None = None,
-) -> tuple[list[dict[str, Any]], str | None, bool]:
-    from shared.pagination import build_paginated_query, extract_page
+# The platform audit log's row: the entry, its tenant's name and its actor's directory name and role (Phase 1; PA-06
+# showed the id only). A platform job has no actor. Module constants only are spliced in; every value is a parameter.
+_PLATFORM_AUDIT_INNER = """
+    SELECT pal.*, t.company_name AS target_tenant_name, pu.id AS actor_user_id, pu.name AS actor_name,
+           pu.role AS actor_role
+    FROM platform_audit_log pal
+    LEFT JOIN tenant t ON t.id = pal.target_tenant_id
+    LEFT JOIN platform_user pu
+        ON pu.subject = pal.actor_id::text OR pal.actor_id::text = ANY(pu.previous_subjects)
+"""
 
+
+def _platform_audit_filters(
+    target_tenant_id: str | None,
+    action: str | None,
+    actor_user_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    q: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """WHERE conditions (aliases ``pal``, ``t``, ``pu``) and parameters for the platform audit log and its export.
+
+    ``date_to`` is inclusive (the whole day, UTC); ``q`` searches the action, the details, the tenant's name and the
+    request id (platform audit Phase 5a, C-31).
+    """
     conditions = ""
     extra: dict[str, Any] = {}
     if target_tenant_id:
@@ -1332,21 +1350,63 @@ def list_platform_audit_log(
     if action:
         conditions += " AND pal.action = %(action)s"
         extra["action"] = action
-    # Each row carries its tenant's name, so the console never needs the whole tenant list to label a row (PA-02),
-    # and its actor's directory name (Phase 1; PA-06 showed the id only). A platform job has no actor.
-    inner = f"""
-        SELECT pal.*, t.company_name AS target_tenant_name, pu.name AS actor_name, pu.role AS actor_role
-        FROM platform_audit_log pal
-        LEFT JOIN tenant t ON t.id = pal.target_tenant_id
-        LEFT JOIN platform_user pu
-            ON pu.subject = pal.actor_id::text OR pal.actor_id::text = ANY(pu.previous_subjects)
-        WHERE 1=1{conditions}
-    """
-    base = f"SELECT * FROM ({inner}) AS paged WHERE 1=1"
+    if actor_user_id:
+        conditions += " AND pu.id = %(actor_user_id)s"
+        extra["actor_user_id"] = actor_user_id
+    if date_from:
+        conditions += " AND pal.created_at >= %(date_from)s"
+        extra["date_from"] = date_from
+    if date_to:
+        conditions += " AND pal.created_at < %(date_to)s::date + 1"
+        extra["date_to"] = date_to
+    if q:
+        conditions += (
+            " AND (pal.action ILIKE %(q)s ESCAPE '\\' OR pal.details::text ILIKE %(q)s ESCAPE '\\'"
+            " OR t.company_name ILIKE %(q)s ESCAPE '\\' OR pal.request_id ILIKE %(q)s ESCAPE '\\')"
+        )
+        extra["q"] = _like_pattern(q)
+    return conditions, extra
+
+
+def list_platform_audit_log(
+    limit: int = 50,
+    cursor: dict[str, Any] | None = None,
+    target_tenant_id: str | None = None,
+    action: str | None = None,
+    *,
+    actor_user_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    q: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """One page of the platform audit log, newest first, filtered (see ``_platform_audit_filters``)."""
+    from shared.pagination import build_paginated_query, extract_page
+
+    conditions, extra = _platform_audit_filters(target_tenant_id, action, actor_user_id, date_from, date_to, q)
+    # Wrapped so the pagination cursor compares unambiguous outer columns.
+    base = f"SELECT * FROM ({_PLATFORM_AUDIT_INNER} WHERE 1=1{conditions}) AS paged WHERE 1=1"
     query, params = build_paginated_query(base, cursor, limit, sort_field="created_at")
     params.update(extra)
     rows = execute_with_tenant(PLATFORM_TENANT_ID, query, params)
     return extract_page(rows, limit)
+
+
+def list_platform_audit_for_export(
+    target_tenant_id: str | None,
+    action: str | None,
+    actor_user_id: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    q: str | None,
+    cap: int,
+) -> list[dict[str, Any]]:
+    """Every platform audit entry matching the filters (up to ``cap``), newest first, for the CSV export."""
+    conditions, extra = _platform_audit_filters(target_tenant_id, action, actor_user_id, date_from, date_to, q)
+    return execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        f"{_PLATFORM_AUDIT_INNER} WHERE 1=1{conditions} ORDER BY pal.created_at DESC LIMIT %(cap)s",
+        {**extra, "cap": cap},
+    )
 
 
 # ---------------------------------------------------------------------------

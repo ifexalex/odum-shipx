@@ -353,6 +353,11 @@ Implementation notes / ground-truth gaps found:
 - **Tenant app**: `useFeatureFlag(key)` (`hooks/usePlatformControls.ts`) reads `GET /v1/tenants/me/features` once a minute; off while loading and when it fails. Nothing is gated by a flag yet; it is the mechanism for releasing features.
 - **API / types:** `api/platformControls.ts` (`platformControlsApi`, `tenantFeaturesApi`; `LimitOverride`, `TenantOverrides`, `OverrideRegister`, `FeatureFlag`, `TenantFlag`); keys `platformControlKeys`, `tenantFeatureKeys`; cache rules for `/v1/platform/tenants/…` and `/v1/platform/feature-flags`. `platformApi.setQuotaOverride` removed. Status kinds `limitOverride`, `flagSource`.
 
+### Platform admin audit Phase 5a (2026-12-01): audit log and security events
+
+- **Audit log** (`PlatformAuditLog.tsx`): adds an **Actor** filter (platform admins from `usePlatformAdmins`), a **When** date range (`DateRangeFilter`), a server-side search (debounced, 2 characters or more) and **Export CSV** (`platformApi.exportAuditLog`, the filters on screen; toast says the export is recorded). The details dialog shows the request id. Types `PlatformAuditParams`.
+- **Security events** (`/platform/security-events`, `security/SecurityEvents.tsx`, Security area, icon `shield`): a stat per kind (last 24 hours, with 7 days below; each filters the list), the addresses rate limits refused most in 24 hours as chips, a date range, and the events (kind badge `securityEvent`, tenant link, who, address — click to filter — and a one-line detail). The header says failed sign-ins are not listed. `api/platformSecurityEvents.ts`, keys `platformSecurityEventKeys` (read-only).
+
 ## 7.10 Reports & Notification Log ✅
 
 Backend: `15_api_notifications.md`. Notification log (`NotificationLog`, `NotifDetailModal`) shows delivery status per channel with a retry action (`POST /v1/notifications/log/{id}/retry`, tenant_admin only) — surface provider error detail (`gateway_response`) on the detail modal for debugging delivery failures, but never the full raw payload if it could contain PII beyond what's already masked server-side.

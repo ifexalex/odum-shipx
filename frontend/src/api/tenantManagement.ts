@@ -1618,11 +1618,19 @@ export const platformApi = {
   dashboard: () =>
     apiRequest<PlatformDashboardStats>({ method: 'GET', path: '/v1/platform/dashboard' }),
 
-  /** Cross-tenant audit log with tenant/action filters (14.7). */
-  auditLog: (params: { tenant_id?: string; action?: string; cursor?: string; limit?: number } = {}) =>
+  /** Cross-tenant audit log: tenant and action filters (14.7); actor, date range and search since platform Phase 5a. */
+  auditLog: (params: PlatformAuditParams & { cursor?: string; limit?: number } = {}) =>
     apiRequestList<PlatformAuditEntry>({
       method: 'GET',
       path: '/v1/platform/audit-log',
+      query: params as Record<string, string | number | undefined>,
+    }),
+
+  /** The audit log for the same filters as CSV, at most 10,000 rows, formulas neutralised; the export is audited. */
+  exportAuditLog: (params: PlatformAuditParams = {}) =>
+    apiRequestText({
+      method: 'GET',
+      path: '/v1/platform/audit-log/export',
       query: params as Record<string, string | number | undefined>,
     }),
 
@@ -1826,6 +1834,18 @@ export const platformSettingsApi = {
   getPlans: () => apiRequest<PlatformPlansResponse>({ method: 'GET', path: '/v1/platform/plans' }),
   updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits & PlanPricing>) =>
     apiRequest<PlatformPlansResponse>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
+}
+
+/** Filters of the platform audit log and its export (platform audit Phase 5a, C-31). */
+export interface PlatformAuditParams {
+  tenant_id?: string
+  action?: string
+  /** A platform admin's directory id. */
+  actor?: string
+  date_from?: string
+  date_to?: string
+  /** Searches the action, details, tenant name and request id (2 to 100 characters). */
+  q?: string
 }
 
 export interface PlatformAuditEntry {

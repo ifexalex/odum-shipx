@@ -744,12 +744,15 @@ def list_platform_audit_log(
     cursor: dict[str, Any] | None = None,
     target_tenant_id: str | None = None,
     action: str | None = None,
+    **filters: Any,
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """One page of the platform audit log. ``filters``: ``actor_user_id``, ``date_from``, ``date_to``, ``q`` (Phase 5a)."""
     return repo.list_platform_audit_log(
         limit=limit,
         cursor=cursor,
         target_tenant_id=target_tenant_id,
         action=action,
+        **filters,
     )
 
 

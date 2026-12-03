@@ -88,8 +88,30 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             record_failure("scheduled_job_step")
             errors += 1
 
+    purged = _purge_security_events()
     logger.info("Data cleanup job done: deleted=%d errors=%d refused=%d", deleted, errors, refused)
-    return {"deleted": deleted, "errors": errors, "refused": refused}
+    return {"deleted": deleted, "errors": errors, "refused": refused, **purged}
+
+
+#: Security events are kept this long (platform audit Phase 5a, migration 093).
+SECURITY_EVENT_RETENTION_DAYS = 180
+
+
+def _purge_security_events() -> dict[str, int]:
+    """Delete security events older than ``SECURITY_EVENT_RETENTION_DAYS`` through the migration's SECURITY DEFINER
+    function (the app role may not delete them itself). A failure is logged and counted, never fatal."""
+    from shared.db import execute_with_tenant
+    from shared.tenant_context import PLATFORM_TENANT_ID
+
+    try:
+        rows = execute_with_tenant(
+            PLATFORM_TENANT_ID, "SELECT purge_security_events(%s) AS removed", (SECURITY_EVENT_RETENTION_DAYS,)
+        )
+    except Exception:
+        logger.exception("Security event purge failed")
+        record_failure("scheduled_job_step")
+        return {"security_events_purged": 0, "security_event_purge_failures": 1}
+    return {"security_events_purged": int(rows[0]["removed"] or 0) if rows else 0}
 
 
 # ---------------------------------------------------------------------------

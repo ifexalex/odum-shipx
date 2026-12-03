@@ -69,6 +69,9 @@ def _check_impersonation_session(session_id: str | None) -> None:
         logger.warning("Impersonation session check failed: %s", type(exc).__name__)
         raise ServiceUnavailableError("Could not verify the support session. Try again shortly.") from exc
     if not live:
+        from shared import security_events
+
+        security_events.record("ended_session_token", detail={"session_id": session_id})
         raise AuthenticationRequiredError()
 
 

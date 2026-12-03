@@ -329,6 +329,13 @@ export const tenantFeatureKeys = {
   all: ['tenant-features'] as const,
 }
 
+// ─── Security events (platform audit Phase 5a): read-only, refreshed by polling ─
+export const platformSecurityEventKeys = {
+  all: ['platform-security-events'] as const,
+  list: (params: Record<string, unknown>) => [...platformSecurityEventKeys.all, 'list', params] as const,
+  summary: () => [...platformSecurityEventKeys.all, 'summary'] as const,
+}
+
 // ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
 export const platformSupportKeys = {
   all: ['platform-support'] as const,

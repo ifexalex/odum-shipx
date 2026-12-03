@@ -56,6 +56,8 @@ ALLOWED_SORT_FIELDS: set[str] = {
     "health_score",
     "last_activity_at",
     "deletion_scheduled_at",
+    # Security events (platform audit Phase 5a)
+    "occurred_at",
 }
 
 

@@ -1369,3 +1369,8 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 - **Migration 092** (`make migrate`) moves any `quota_override:*` settings into the overrides register with a 90-day end.
 - Overrides: a tenant's Usage & limits tab → Add override. To see a lapse, set `expires_at` in the past (`UPDATE tenant_limit_override SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = '<id>' RETURNING id;`) and run `python -m services.scheduled.run --job platform_approvals`.
 - Flags: Plans → Feature flags → New flag, then check what a tenant user sees with `GET /v1/tenants/me/features` (local headers `X-Tenant-ID: <tenant id>`, `X-Role: tenant_admin`). The backend caches each tenant's flags for 30 seconds per process.
+
+## Security events in local dev (platform audit Phase 5a, 2026-12-01)
+
+- **Migration 093** (`make migrate`). Events are recorded unless `SECURITY_EVENTS=off` (the unit tests set it off; leave it unset locally).
+- To see one: call a platform route your platform role does not allow (e.g. `X-Platform-Role: finance` on `POST /v1/platform/tenants/{id}/overrides`), or ask for another tenant's record as a tenant user. Then open Security → Security events. The same event is written at most once a minute per process.

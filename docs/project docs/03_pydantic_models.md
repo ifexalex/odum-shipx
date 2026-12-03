@@ -257,4 +257,6 @@ All `extra="forbid"`.
 - `CreateFeatureFlagRequest` (Phase 4c) — `key` (`^[a-z][a-z0-9_]{2,59}$`), `description` (1–300, not blank), `default_enabled` (false), `plan_values` (tier → bool; unknown tiers refused).
 - `UpdateFeatureFlagRequest` (Phase 4c) — any of `description`, `default_enabled`, `plan_values`; at least one, none null.
 - `SetTenantFeatureFlagRequest` (Phase 4c) — `enabled`, `reason` (1–500, not blank).
+- `PlatformAuditQuery` (Phase 5a) — `tenant_id?` (UUID), `action?` (`^[A-Z][A-Z_]{2,59}$`), `actor?` (platform_user UUID), `date_from?`, `date_to?` (in order), `q?` (2–100). `filters()` gives the repository's keywords.
+- `SecurityEventQuery` (Phase 5a) — `kind?` (one of the six kinds), `tenant_id?`, `date_from?`, `date_to?`, `ip?` (hex digits, `:` and `.`, ≤ 64).
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

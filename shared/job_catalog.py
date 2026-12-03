@@ -41,7 +41,7 @@ JOBS: tuple[JobSpec, ...] = (
     JobSpec(
         "data_cleanup",
         "Data cleanup",
-        "Deletes the data of tenants offboarded more than 90 days ago, once their export is done.",
+        "Deletes the data of tenants offboarded over 90 days ago (once exported) and security events over 180 days old.",
         "Daily at 02:00 UTC",
         24 * 60,
         rerunnable=True,

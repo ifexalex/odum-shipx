@@ -88,6 +88,7 @@ export const routeTable: RouteDef[] = [
   { path: '/platform/plans', allow: ['platform_admin'], title: 'Plans', layout: 'staff' },
   { path: '/platform/plans/overrides', allow: ['platform_admin'], title: 'Limit overrides', layout: 'staff' },
   { path: '/platform/plans/flags', allow: ['platform_admin'], title: 'Feature flags', layout: 'staff' },
+  { path: '/platform/security-events', allow: ['platform_admin'], title: 'Security events', layout: 'staff' },
   { path: '/platform/admins', allow: ['platform_admin'], title: 'Platform admins', layout: 'staff' },
 
   // Tenant admin

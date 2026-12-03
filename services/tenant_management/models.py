@@ -1341,3 +1341,56 @@ class SetTenantFeatureFlagRequest(BaseModel):
     @classmethod
     def _reason_not_blank(cls, value: str) -> str:
         return _not_blank(value)
+
+
+# ---------------------------------------------------------------------------
+# Security area: audit log and security events (platform audit Phase 5a, C-31, C-32)
+# ---------------------------------------------------------------------------
+
+
+class PlatformAuditQuery(BaseModel):
+    """Query string of ``GET /v1/platform/audit-log`` and ``…/audit-log/export``."""
+
+    tenant_id: UUID | None = None
+    action: str | None = Field(default=None, pattern=r"^[A-Z][A-Z_]{2,59}$")
+    actor: UUID | None = None  # a platform_user id
+    date_from: date | None = None
+    date_to: date | None = None
+    q: str | None = Field(default=None, min_length=2, max_length=100)
+
+    @model_validator(mode="after")
+    def _range_in_order(self) -> "PlatformAuditQuery":
+        if self.date_from and self.date_to and self.date_to < self.date_from:
+            raise ValueError("date_to is before date_from")
+        return self
+
+    def filters(self) -> dict[str, Any]:
+        """The repository's keyword filters."""
+        return {
+            "target_tenant_id": str(self.tenant_id) if self.tenant_id else None,
+            "action": self.action,
+            "actor_user_id": str(self.actor) if self.actor else None,
+            "date_from": self.date_from,
+            "date_to": self.date_to,
+            "q": self.q.strip() if self.q else None,
+        }
+
+
+SecurityEventKind = Literal[
+    "rate_limited",
+    "step_up_failed",
+    "cross_tenant_refused",
+    "permission_refused",
+    "impersonation_started",
+    "ended_session_token",
+]
+
+
+class SecurityEventQuery(BaseModel):
+    """Query string of ``GET /v1/platform/security-events``."""
+
+    kind: SecurityEventKind | None = None
+    tenant_id: UUID | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    ip: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Fa-f:.]+$")

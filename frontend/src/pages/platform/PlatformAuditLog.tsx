@@ -3,17 +3,24 @@
  *
  * Cross-tenant audit trail: tenant lifecycle events, impersonation sessions,
  * settings changes. Filters by tenant and action; expandable JSON details.
+ *
+ * Platform audit Phase 5a (C-31): also filters by actor (a platform admin) and date range, searches the action,
+ * details, tenant name and request id on the server, shows the request id beside before and after, and exports the
+ * filtered list as CSV (formulas neutralised; the export is itself audited).
  */
-import { useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
 import { PLATFORM_AUDIT_ACTIONS } from '../../api/platformAuditActions'
-import { platformApi, type PlatformAuditEntry } from '../../api/tenantManagement'
+import { platformApi, type PlatformAuditEntry, type PlatformAuditParams } from '../../api/tenantManagement'
 import { platformAuditKeys } from '../../api/keys'
 import { useCursorPagination } from '../../hooks/useCursorPagination'
+import { useDateRangeFilter } from '../../hooks/useDateRangeFilter'
+import { usePlatformAdmins } from '../../hooks/usePlatformSecurity'
 import { usePlatformTenantList } from '../../hooks/usePlatformTenants'
 import { STALE_30S } from '../../lib/queryClient'
-import { Badge, Banner, Button, ListFooter, Modal, Mono, Table, type BadgeVariant, Select, EmptyState, LinesSkeleton } from '../../design/components'
-import { formatDateTime } from '../../lib/format'
+import { Badge, Banner, Button, DateRangeFilter, ListFooter, Modal, Mono, SearchField, Table, type BadgeVariant, Select, EmptyState, LinesSkeleton } from '../../design/components'
+import { toast } from '../../design/toast'
+import { formatDateTime, todayIso } from '../../lib/format'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
@@ -34,11 +41,47 @@ function actorLabel(entry: Pick<PlatformAuditEntry, 'actor_id' | 'actor_name'>):
 export function PlatformAuditLog(): JSX.Element {
   const [tenantFilter, setTenantFilter] = useState('')
   const [actionFilter, setActionFilter] = useState('')
+  const [actorFilter, setActorFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const range = useDateRangeFilter()
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
-  const listParams = {
+  // The server searches; wait for typing to pause, and for at least two characters.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim().length >= 2 ? search.trim() : ''), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const listParams: PlatformAuditParams = {
     ...(tenantFilter ? { tenant_id: tenantFilter } : {}),
     ...(actionFilter ? { action: actionFilter } : {}),
+    ...(actorFilter ? { actor: actorFilter } : {}),
+    ...(range.createdAfter ? { date_from: range.createdAfter } : {}),
+    ...(range.createdBefore ? { date_to: range.createdBefore } : {}),
+    ...(debouncedSearch ? { q: debouncedSearch } : {}),
+  }
+  const { data: admins } = usePlatformAdmins()
+
+  async function exportCsv(): Promise<void> {
+    setExporting(true)
+    try {
+      const csv = await platformApi.exportAuditLog(listParams)
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `shipx-platform-audit-${todayIso()}.csv`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      toast.success('Audit log exported', 'Up to 10,000 entries, for the filters on screen. The export is recorded in the log.')
+    } catch (err) {
+      toast.error('Export failed', err instanceof ApiError ? err.message : 'Try again.')
+    } finally {
+      setExporting(false)
+    }
   }
   const {
     items: entries,
@@ -49,7 +92,7 @@ export function PlatformAuditLog(): JSX.Element {
     isFetchingMore,
     error: loadError,
   } = useCursorPagination(
-    platformAuditKeys.list(listParams),
+    platformAuditKeys.list(listParams as Record<string, unknown>),
     (cursor) => platformApi.auditLog({ ...listParams, ...(cursor ? { cursor } : {}), limit: 50 }),
     { staleTime: STALE_30S },
   )
@@ -85,6 +128,11 @@ export function PlatformAuditLog(): JSX.Element {
             meta={
               'Every platform-level action — tenant lifecycle, impersonation sessions, settings changes.'
             }
+            actions={
+              <Button variant="secondary" icon="download" loading={exporting} mutates={false} onClick={() => void exportCsv()}>
+                Export CSV
+              </Button>
+            }
           />
         }
         notices={
@@ -99,11 +147,22 @@ export function PlatformAuditLog(): JSX.Element {
         filters={
           <FilterBar
             label="Filter the audit log"
-            activeCount={(tenantFilter ? 1 : 0) + (actionFilter ? 1 : 0)}
+            activeCount={(tenantFilter ? 1 : 0) + (actionFilter ? 1 : 0) + (actorFilter ? 1 : 0) + (range.isActive ? 1 : 0)}
             onClear={() => {
               setTenantFilter('')
               setActionFilter('')
+              setActorFilter('')
+              range.clear()
             }}
+            search={
+              <SearchField
+                label="Search the audit log"
+                placeholder="Search actions, details, tenants or request IDs…"
+                value={search}
+                onChange={setSearch}
+              />
+            }
+            dateRange={<DateRangeFilter label="When" range={range} />}
             status={
               <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap', alignItems: 'center' }}>
                 <Select
@@ -129,6 +188,14 @@ export function PlatformAuditLog(): JSX.Element {
                   {PLATFORM_AUDIT_ACTIONS.map((a) => (
                     <option key={a} value={a}>
                       {a.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </Select>
+                <Select label="Actor" hideLabel value={actorFilter} onChange={(e) => setActorFilter(e.target.value)}>
+                  <option value="">Every actor</option>
+                  {(admins ?? []).map((admin) => (
+                    <option key={admin.id} value={admin.id}>
+                      {admin.name}
                     </option>
                   ))}
                 </Select>
@@ -219,6 +286,7 @@ export function PlatformAuditLog(): JSX.Element {
               <span>Actor: <strong style={{ color: 'var(--color-ink)' }}>{actorLabel(activeEntry)}</strong>{activeEntry.actor_role ? ` (${activeEntry.actor_role})` : ''}</span>
               <span>When: <Mono>{formatDateTime(activeEntry.created_at)}</Mono></span>
               {activeEntry.ip_address && <span>IP: <Mono>{activeEntry.ip_address}</Mono></span>}
+              {activeEntry.request_id && <span>Request: <Mono>{activeEntry.request_id}</Mono></span>}
             </div>
             <pre
               style={{

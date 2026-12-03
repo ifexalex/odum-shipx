@@ -47,7 +47,10 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | PATCH | `/v1/platform/tenants/{id}/activate` | Lift suspension (suspended→active); ends the open suspension as `lifted` | tenant_lifecycle |
 | PATCH | `/v1/platform/tenants/{id}/reactivate` | Re-onboard offboarded tenant (offboarded→active) | platform_admin |
 | GET | `/v1/platform/dashboard` | Cross-tenant metrics | platform_admin |
-| GET | `/v1/platform/audit-log` | Platform audit log; each row carries `target_tenant_name` | platform_admin |
+| GET | `/v1/platform/audit-log` | Platform audit log; each row carries `target_tenant_name`. Since Phase 5a: `?tenant_id=&action=&actor=<platform_user id>&date_from=&date_to=` (inclusive) `&q=` (2–100 chars; searches action, details, tenant name and request id); rows carry `actor_name`, `actor_role`, `before_state`, `after_state`, `request_id` | read |
+| GET | `/v1/platform/audit-log/export` | The audit log for the same filters as CSV (up to 10,000 rows, newest first; formula cells neutralised). The export is itself audited (`PLATFORM_AUDIT_EXPORTED`) (Phase 5a) | read |
+| GET | `/v1/platform/security-events` | Security events, newest first, paginated: `?kind=&tenant_id=&date_from=&date_to=&ip=`. Each `{id, occurred_at, kind, tenant_id, tenant_name, actor_ref, actor_name, ip_address, request_id, detail}` (Phase 5a) | read |
+| GET | `/v1/platform/security-events/summary` | `{kinds: [{kind, last_24h, last_7d}], top_rate_limited_addresses: [{ip_address, events}]}` (Phase 5a) | read |
 | POST | `/v1/platform/tenants/{id}/impersonate` | Start 30-min read-only impersonation session. Since Phase 3c the body is **required**: `{reason, ticket_ref?}` (`reason` 1–500, `ticket_ref` ≤ 100); 422 without a reason (wire change) | support |
 | DELETE | `/v1/platform/impersonation/{session_id}` | End impersonation session. Since Phase 3c **any** platform admin may end anyone's (`ended_by` recorded), and the token is refused from its next request | read (every role) |
 | GET | `/v1/platform/impersonation` | Support sessions across every tenant. Query `active` (default `true`: live only; `false`: the latest `limit`, default 100, max 200). Each `{id, target_tenant_id, tenant_name, tenant_slug, admin_name, reason, ticket_ref, started_at, expires_at, ended_at, end_reason, ended_by_name, read_only, active}` (Phase 3c) | read |
@@ -369,6 +372,20 @@ Covered by `tests/unit/test_platform_admin_phase4b.py`, `tests/db/test_trials_du
 **Implementation notes / ground-truth gaps found (2026-12-01).** (1) Migration 092 moved every `quota_override:{tenant_id}` setting into the register, one row per limit, with the reason "Set before overrides needed a reason (moved from the settings by migration 092)" and an end 90 days from the migration; settings for tenants that no longer exist, and non-limit keys, were dropped. **Review them before they lapse** (runbook). (2) Platform roles that could set the old override (`plans`) are the ones that can add or remove overrides and change flags; `finance` and `support` read only.
 
 Covered by `tests/unit/test_platform_admin_phase4c.py`, `tests/db/test_overrides_flags.py` and the frontend tests `tenant360/LimitOverridesCard.test.tsx`, `tenant360/TenantFlagsCard.test.tsx`, `revenue/PlatformOverrides.test.tsx`, `revenue/PlatformFeatureFlags.test.tsx`, `hooks/usePlatformControls.test.tsx`.
+
+### Security area: audit log and security events (platform audit Phase 5a, 2026-12-01)
+
+**Why (PA-05, PA-06, PA-12, PA-20, C-31, C-32).** The audit log could filter only by tenant and action, could not be searched or exported, and there was nowhere to see what the backend refused. `services/tenant_management/platform_security_views.py`, `shared/security_events.py`; migration 093.
+
+**Audit log (C-31).** Adds the actor filter (a platform admin; matched through their current and previous identity subjects), a date range (UTC days, end inclusive), server-side search (action, details, tenant name, request id; `%` and `_` match literally) and **Export CSV** for the same filters: up to 10,000 rows with before and after as JSON, formula cells neutralised (`shared/csv_safety`). Exporting writes `PLATFORM_AUDIT_EXPORTED` with the filters and row count.
+
+**Security events (C-32).** `shared/security_events.record` writes one `security_event` row where the backend refuses something or starts a support session: `rate_limited` (from `shared/rate_limit`: the policy and a 12-character hash of what it counted, plus the client address for per-address limits; never the raw identifier, which may be an email), `step_up_failed` (platform or tenant re-authentication), `cross_tenant_refused` (`TenantContext.assert_tenant_scope`), `permission_refused` (`assert_platform_permission`), `impersonation_started`, `ended_session_token` (a support token used after its session ended). The request id, tenant and user come from the log context. Recording never raises or blocks the request; the same event is written at most once a minute per process; and nothing is written where `SECURITY_EVENTS=off` (the AWS auth Lambda, outside the VPC). Kept 180 days: the daily `data_cleanup` job calls `purge_security_events(180)`; the app role can only `SELECT` and `INSERT`.
+
+**Not covered: failed sign-ins.** Sign-in happens between the browser and Cognito (or Entra), so the backend never sees a wrong password; the plan's "failed sign-ins" need a provider-side source (runbook, open decision 7).
+
+**Implementation notes / ground-truth gaps found (2026-12-01).** (1) Migration 059's default privileges give `logistics_app` every privilege on each new table, so the `GRANT`s in later migrations never limited it: 088's commercial tables and 092's `tenant_limit_override` were deletable although documented as not. Migration 093 (and a fix to 092) revoke `DELETE`/`TRUNCATE` there and `UPDATE`/`DELETE`/`TRUNCATE` on `security_event`; foreign-key cascades still remove rows with a deleted tenant (they run as the table owner). (2) `occurred_at` joined the pagination sort allowlist.
+
+Covered by `tests/unit/test_platform_admin_phase5a.py`, `tests/db/test_security_area.py` and the frontend tests `PlatformAuditLog.test.tsx` and `security/SecurityEvents.test.tsx`.
 
 ### Platform Plans, Quota Overrides & Provider Gateways (added 2026-07-09)
 

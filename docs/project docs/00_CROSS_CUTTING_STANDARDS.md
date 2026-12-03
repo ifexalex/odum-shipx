@@ -447,6 +447,10 @@ Use CloudWatch Embedded Metrics Format for zero-cost metric emission from logs.
   passes a key ARN to `GenerateDataKey` and no key at all to `Decrypt`, so field encryption would have
   been denied in AWS. Now `kms:ResourceAliases`, which matches however the key is referenced.)
 
+### 8.3a Security events (platform audit Phase 5a)
+
+A refusal the backend makes for security reasons (rate limit, failed re-authentication, cross-tenant request, platform permission, ended support token) and every support session start is recorded with `shared/security_events.record(kind, …)`, at the point of refusal, before raising. Record ids, policy names, addresses and `fingerprint()` hashes only, never an email, phone number or name. Recording must never fail or slow the request (it never raises and deduplicates per minute). A new table that must withhold a privilege from `logistics_app` must `REVOKE` it: migration 059's default privileges grant everything.
+
 ### 8.4 Outbound requests to tenant-supplied URLs (SSRF)
 - Never `urlopen()`/`requests.get()` a URL a tenant or customer can influence. Use
   `shared/url_safety.open_public_https()` (see `02_shared_utilities.md`), and validate at the request

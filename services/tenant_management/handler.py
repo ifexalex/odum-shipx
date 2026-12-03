@@ -56,6 +56,7 @@ from . import (
     plan_catalog,
     platform,
     platform_admins,
+    platform_security_views,
     service,
     step_up,
     subscriptions,
@@ -98,11 +99,13 @@ from .models import (
     PaystackConfigRequest,
     PlanUpgradeRequest,
     PlanVersionRequest,
+    PlatformAuditQuery,
     PlatformLookupQuery,
     ProposeSuspensionRequest,
     RecordSubscriptionInvoiceRequest,
     RemoveLimitOverrideRequest,
     ScheduleMaintenanceWindowRequest,
+    SecurityEventQuery,
     SelfRegistrationUpdateRequest,
     SetLogoRequest,
     SetTenantFeatureFlagRequest,
@@ -413,6 +416,12 @@ def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
         return {}
 
 
+def _query_dict(event: dict[str, Any], model: Any) -> dict[str, Any]:
+    """The query-string values a query model declares, blanks left out (the model validates them)."""
+    params = event.get("queryStringParameters") or {}
+    return {name: params[name] for name in model.model_fields if params.get(name) not in (None, "")}
+
+
 def _qp(event: dict[str, Any], key: str, default: Any = None) -> Any:
     return (event.get("queryStringParameters") or {}).get(key, default)
 
@@ -625,16 +634,35 @@ def _platform_routes(
         data = service.get_platform_dashboard()
         return success(data, request_id=request_id)
 
-    # GET /v1/platform/audit-log
+    # GET /v1/platform/audit-log?tenant_id=&action=&actor=&date_from=&date_to=&q= (date range, actor and search since
+    # Phase 5a, C-31) and GET /v1/platform/audit-log/export (CSV, formulas neutralised, the export itself audited)
     if resource == "audit-log" and method == "GET":
-        cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
-        page, next_cursor, has_more = service.list_platform_audit_log(
-            limit=limit,
-            cursor=cursor,
-            target_tenant_id=_qp(event, "tenant_id") or None,
-            action=_qp(event, "action") or None,
-        )
-        return paginated(page, next_cursor, has_more, request_id=request_id)
+        audit_query = parse_validated(PlatformAuditQuery, _query_dict(event, PlatformAuditQuery))
+        if len(parts) == 4 and parts[3] == "export":
+            content = platform_security_views.export_audit_csv(ctx, audit_query.filters(), ip_address=ip_address)
+            return csv_file(content, f"shipx-platform-audit-{time.strftime('%Y-%m-%d')}.csv", request_id=request_id)
+        if len(parts) == 3:
+            cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
+            page, next_cursor, has_more = service.list_platform_audit_log(limit=limit, cursor=cursor, **audit_query.filters())
+            return paginated(page, next_cursor, has_more, request_id=request_id)
+
+    # GET /v1/platform/security-events[?kind=&tenant_id=&date_from=&date_to=&ip=] and …/summary (Phase 5a, C-32)
+    if resource == "security-events" and method == "GET":
+        if len(parts) == 4 and parts[3] == "summary":
+            return success(platform_security_views.summary(), request_id=request_id)
+        if len(parts) == 3:
+            events_query = parse_validated(SecurityEventQuery, _query_dict(event, SecurityEventQuery))
+            cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
+            page, next_cursor, has_more = platform_security_views.list_events(
+                limit=limit,
+                cursor=cursor,
+                kind=events_query.kind,
+                tenant_id=str(events_query.tenant_id) if events_query.tenant_id else None,
+                date_from=events_query.date_from,
+                date_to=events_query.date_to,
+                ip_address=events_query.ip,
+            )
+            return paginated(page, next_cursor, has_more, request_id=request_id)
 
     # /v1/platform/onboarding-requests[/{id}] — shipping-company onboarding leads
     if resource == "onboarding-requests":

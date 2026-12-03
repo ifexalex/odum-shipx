@@ -286,3 +286,7 @@ guard was first written against the `get()` default and silently did nothing.
 - [x] Wired on both clouds and checked by the job catalog test
 - [ ] Not yet through `terraform plan`/`apply`
 
+## Security events (platform audit Phase 5a, 2026-12-01)
+
+- The non-VPC `auth` Lambda gets `SECURITY_EVENTS = "off"`: it cannot reach Aurora, so `shared/security_events` must not try (a connection attempt would only time out). Every VPC Lambda and the Azure API container record events. A unit test checks the variable is set.
+

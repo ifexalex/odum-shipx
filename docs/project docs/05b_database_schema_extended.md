@@ -86,6 +86,10 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 19. **`feature_flag`** — PK `key` (`^[a-z][a-z0-9_]{2,59}$`), `description` (1–300), `default_enabled`, `plan_values JSONB` (object, tier → bool), `created_by` / `updated_by`, timestamps.
 20. **`feature_flag_tenant`** — PK `(flag_key, tenant_id)`; `flag_key` FK `feature_flag` (cascades), `tenant_id` (cascades), `enabled`, `reason` (1–500), `set_by`, `set_at`. Index `(tenant_id)`.
 
+**Migration 093 (platform audit Phase 5a: security events)**:
+21. **`security_event`** — `occurred_at`, `kind` (`rate_limited|step_up_failed|cross_tenant_refused|permission_refused|impersonation_started|ended_session_token`), `tenant_id` (FK, `ON DELETE SET NULL`), `actor_ref` (≤ 128: a Cognito subject or user id), `ip_address` (≤ 64), `request_id` (≤ 128), `detail JSONB` (object; ids, policy names and hashes only). Indexes `(occurred_at DESC)`, `(kind, occurred_at DESC)`, `(tenant_id, occurred_at DESC) WHERE tenant_id IS NOT NULL`. Function `purge_security_events(days)` (`SECURITY DEFINER`, at least 30 days) deletes older rows.
+- Privileges: `UPDATE`, `DELETE`, `TRUNCATE` on `security_event`, and `DELETE`, `TRUNCATE` on `plan_version`, `tenant_subscription`, `subscription_invoice`, revoked from `logistics_app` (the default privileges of migration 059 had granted them).
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)
