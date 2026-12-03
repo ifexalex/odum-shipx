@@ -5,6 +5,11 @@
  * counts a twelfth) and ARR (twelve times MRR), per currency; active subscriptions by plan version; churn over the last
  * 30 days; issued and overdue invoices; the latest invoices recorded. Invoices are raised outside ShipX and recorded on
  * each tenant's Subscription tab (decision D1).
+ *
+ * Phase 4b (C-04, C-14): Past due lists every overdue invoice with how far its chase has gone (reminders at 1, 7 and 14
+ * days, then a proposed suspension that waits on the Approvals page); Trials lists running trials by end date and those
+ * that ended unconverted in the last 30 days. Each row opens the tenant's Subscription tab, where trials are converted
+ * or extended and a suspension can be proposed.
  */
 import { type JSX } from 'react'
 import { Link } from 'react-router-dom'
@@ -12,7 +17,8 @@ import { ApiError } from '../../../api/client'
 import type { MoneyByCurrency } from '../../../api/platformRevenue'
 import { Banner, Card, EmptyState, PageSkeleton, StatCard, StatusBadge, Table } from '../../../design/components'
 import { useRevenueSummary } from '../../../hooks/usePlatformRevenue'
-import { formatCount, formatDate, formatMinor, formatNumber } from '../../../lib/format'
+import { dunningText } from '../../../lib/dunning'
+import { formatCount, formatDate, formatDateTime, formatMinor, formatNumber } from '../../../lib/format'
 import { PageHeader } from '../../../shell/PageHeader'
 import { SectionHead } from '../../../shell/SectionHead'
 import styles from '../admin.module.css'
@@ -56,7 +62,71 @@ export function PlatformRevenue(): JSX.Element {
               value={formatCount(overdue.reduce((n, o) => n + o.overdue, 0))}
               sublabel={overdue.length ? overdue.map((o) => formatMinor(o.overdue_minor, o.currency)).join(' · ') : 'none overdue'}
             />
+            <StatCard label="On trial" value={formatCount(data.trialing)} sublabel="not counted in MRR" />
           </div>
+
+          <Card padding="none">
+            <div className={styles.cardHeader}>
+              <SectionHead title="Past due" sub="Reminders go at 1, 7 and 14 days late; at 21 a suspension is proposed for approval" />
+            </div>
+            <Table
+              columns={[
+                { title: 'Tenant' },
+                { title: 'Invoice' },
+                { title: 'Amount', align: 'right' },
+                { title: 'Days late', align: 'right' },
+                { title: 'Chased' },
+              ]}
+              rows={data.past_due.map((inv) => ({
+                cells: [
+                  <Link key="t" to={`/platform/tenants/${inv.tenant_id}?tab=subscription`}>
+                    {inv.company_name}
+                  </Link>,
+                  inv.number,
+                  formatMinor(inv.amount_minor, inv.currency),
+                  formatCount(inv.days_overdue),
+                  inv.dunning_approval_id && inv.proposal_status === 'pending' ? (
+                    <Link key="c" to="/platform/approvals">
+                      {dunningText(inv)}
+                    </Link>
+                  ) : (
+                    dunningText(inv)
+                  ),
+                ],
+              }))}
+              emptyState={<EmptyState compact title="Nothing overdue" icon="check" />}
+            />
+          </Card>
+
+          <div style={{ height: 'var(--space-4)' }} />
+          <Card padding="none">
+            <div className={styles.cardHeader}>
+              <SectionHead title="Trials" sub="Running trials by end date, and trials that ended unconverted in the last 30 days" />
+            </div>
+            <Table
+              columns={[
+                { title: 'Tenant' },
+                { title: 'Plan' },
+                { title: 'Ends' },
+                { title: 'Reminders', align: 'right' },
+                { title: 'State' },
+              ]}
+              rows={data.trials.map((t) => ({
+                cells: [
+                  <Link key="t" to={`/platform/tenants/${t.tenant_id}?tab=subscription`}>
+                    {t.company_name}
+                  </Link>,
+                  t.plan_name,
+                  formatDateTime(t.trial_ends_at),
+                  t.status === 'trialing' ? `${t.reminders_sent} of 2` : '—',
+                  <StatusBadge key="s" kind="subscription" status={t.status} size="sm" />,
+                ],
+              }))}
+              emptyState={<EmptyState compact title="No trials" icon="clock" />}
+            />
+          </Card>
+
+          <div style={{ height: 'var(--space-4)' }} />
 
           <Card padding="none">
             <div className={styles.cardHeader}>

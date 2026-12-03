@@ -132,4 +132,25 @@ describe('PlatformTenantList (B2)', () => {
     await userEvent.click(within(firstRow).getAllByRole('button')[0]!)
     expect(await screen.findByText('Tenant detail')).toBeInTheDocument()
   })
+
+  it('has Trial and Past due views and shows the billing state of each tenant (platform audit Phase 4b)', async () => {
+    vi.mocked(platformApi.listTenants).mockImplementation(async (params = {}) => {
+      if (params.billing === 'past_due') return page([tenant({ id: 'tnt-late-0004', company_name: 'Late Payer', overdue_invoices: 2 })]) as never
+      if (params.billing === 'trial') {
+        return page([
+          tenant({ id: 'tnt-trial-0005', company_name: 'Trial Co', subscription_status: 'trialing', trial_ends_at: '2026-12-06T12:00:00Z' }),
+        ]) as never
+      }
+      return page(TENANTS) as never
+    })
+    renderPage()
+    await screen.findByText('Acme Logistics')
+    await userEvent.click(screen.getByRole('button', { name: /^Past due/ }))
+    expect(await screen.findByText('Late Payer')).toBeInTheDocument()
+    expect(screen.getByText('2 overdue invoices')).toBeInTheDocument()
+    expect(platformApi.listTenants).toHaveBeenLastCalledWith(expect.objectContaining({ billing: 'past_due' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Trial/ }))
+    expect(await screen.findByText('Trial Co')).toBeInTheDocument()
+    expect(screen.getByText(/^Trial ends /)).toBeInTheDocument()
+  })
 })

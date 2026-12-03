@@ -32,6 +32,10 @@ const TIMELINE_LABELS: Record<string, string> = {
   TENANT_REACTIVATED: 'Reactivated',
   QUOTA_OVERRIDE_SET: 'Plan limits overridden',
   QUOTA_OVERRIDE_CLEARED: 'Plan limit override cleared',
+  TRIAL_EXTENDED: 'Trial extended',
+  TRIAL_EXPIRED: 'Trial ended',
+  TRIAL_CONVERTED: 'Trial converted to paid',
+  NON_PAYMENT_SUSPENSION_PROPOSED: 'Suspension for non-payment proposed',
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -40,6 +44,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   security: 'Security',
   tenant_request: 'Requested by the tenant',
   other: 'Other',
+  trial_ended: 'Trial ended',
 }
 
 function timelineText(entry: TenantTimelineEntry): string {

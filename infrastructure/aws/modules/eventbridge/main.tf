@@ -28,8 +28,9 @@ locals {
     platform-approvals      = "rate(15 minutes)"  # due sole-admin offboardings, expired approvals (platform Phase 1)
     # Both existed in code (tenant admin Phases 3 and 4) with no rule, so they never ran on AWS (fixed 2026-11-29).
     # shared/job_catalog.py lists every job; tests/unit/test_job_catalog.py checks this map against it.
-    webhook-retry     = "rate(5 minutes)"   # redeliver failed tenant webhooks with backoff
-    scheduled-reports = "cron(0 7 * * ? *)" # 07:00 UTC daily: weekly and monthly report digests
+    webhook-retry        = "rate(5 minutes)"    # redeliver failed tenant webhooks with backoff
+    scheduled-reports    = "cron(0 7 * * ? *)"  # 07:00 UTC daily: weekly and monthly report digests
+    subscription-billing = "cron(50 * * * ? *)" # hourly at :50: trials and dunning (platform audit Phase 4b)
   }
 }
 

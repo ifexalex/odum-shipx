@@ -121,8 +121,8 @@ def sdb():
             patch.object(suspensions, "execute_write_with_tenant", side_effect=db.write),
             patch.object(suspensions, "execute_with_tenant", side_effect=db.read),
             patch.object(suspensions, "publish_event", mocks["publish"]),
-            patch.object(suspensions, "active_tenant_admins", mocks["admins"]),
-            patch.object(suspensions, "send_platform_email", mocks["email"]),
+            patch("shared.tenant_admins.active_tenant_admins", mocks["admins"]),
+            patch("shared.tenant_admins.send_platform_email", mocks["email"]),
             patch("shared.notifications.enqueue_notifications", mocks["notify"]),
             patch("services.tenant_management.impersonation.end_all_sessions_for_tenant"),
         ]

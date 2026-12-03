@@ -246,4 +246,10 @@ All `extra="forbid"`.
 - `PlanLimitsBody` / `PlanVersionRequest` (Phase 4a) — `extra="forbid"`; optional `name` (1–80), `description` (≤ 500), `price_minor` (0–100,000,000), `currency` (`^[A-Z]{3}$`), `billing_cycle` (`monthly|annual`), `limits` (`users`, `containers_per_month`, `storage_gb`, each ≥ 0), `features` (≤ 30, each ≤ 120, blanks dropped), `confirm` (≤ 200). `changes()` returns only what was sent.
 - `RecordSubscriptionInvoiceRequest` (Phase 4a) — `extra="forbid"`; `period_start`, `period_end`, `amount_minor` (0–10^10), `currency` (`^[A-Z]{3}$`), `issued_at?`, `due_at`, `notes?` (≤ 1000). The service checks the period and due date order.
 - `MarkInvoicePaidRequest` (Phase 4a) — `paid_at?` (default today), `payment_reference?` (≤ 120).
+- `CreateTenantRequest.trial_days` (Phase 4b) — optional, 1–365: start the subscription as a trial of that many days.
+- `SuspensionCategory.trial_ended` (Phase 4b) — applied by the `subscription_billing` job; `SuspendTenantRequest` rejects it (422), so it is never chosen by hand.
+- `ExtendTrialRequest` (Phase 4b) — `extra="forbid"`; `trial_ends_at` (timezone required), `reason` (1–500, not blank). The service bounds the date (1 hour to 365 days ahead).
+- `ConvertTrialRequest` (Phase 4b) — `extra="forbid"`; `note?` (≤ 500).
+- `ProposeSuspensionRequest` (Phase 4b) — `extra="forbid"`; `reason?` (≤ 500), `confirm?` (the tenant slug, sole admin; ≤ 120).
+- `TenantListQuery.billing` (Phase 4b) — `trial|past_due`.
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

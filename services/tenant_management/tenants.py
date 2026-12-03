@@ -287,8 +287,8 @@ def create_tenant(
     except Exception as exc:
         logger.warning("TenantOnboarded event publish failed: %s", exc)
 
-    # 5b. Its subscription on the tier's active plan version (platform audit Phase 4a).
-    subscriptions.safely("create", subscriptions.ensure_subscription, tenant_id, req.subscription_tier.value)
+    # 5b. Its subscription on the tier's active plan version (platform audit Phase 4a), as a trial when asked (Phase 4b).
+    subscriptions.safely("create", subscriptions.ensure_subscription, tenant_id, req.subscription_tier.value, req.trial_days)
 
     # 6. Platform audit
     try:
@@ -296,7 +296,7 @@ def create_tenant(
             action="TENANT_CREATED",
             actor_id=actor_id,
             target_tenant_id=tenant_id,
-            details={"company_name": req.company_name, "tier": req.subscription_tier.value},
+            details={"company_name": req.company_name, "tier": req.subscription_tier.value, "trial_days": req.trial_days},
             ip_address=ip_address,
         )
     except Exception as exc:
@@ -456,16 +456,27 @@ def list_tenants(
     *,
     health: str | None = None,
     factor: str | None = None,
+    billing: str | None = None,
     sort: str = "created_at",
     direction: str = "desc",
 ) -> tuple[list[dict[str, Any]], str | None, bool, int]:
-    """One page of the platform tenant list, filtered and sorted on the server (audit PA-02, Phase 2a).
+    """One page of the platform tenant list, filtered and sorted on the server (audit PA-02, Phase 2a; ``billing``
+    views Phase 4b).
 
     Returns:
         ``(page, next_cursor, has_more, total_count)``.
     """
     tenants, next_cursor, has_more, total = repo.list_tenants(
-        limit=limit, cursor=cursor, status=status, tier=tier, q=q, health=health, factor=factor, sort=sort, direction=direction
+        limit=limit,
+        cursor=cursor,
+        status=status,
+        tier=tier,
+        q=q,
+        health=health,
+        factor=factor,
+        billing=billing,
+        sort=sort,
+        direction=direction,
     )
     attach_users_limit(tenants)
     return tenants, next_cursor, has_more, total
@@ -503,17 +514,27 @@ _EXPORT_COLUMNS = (
     ("created_at", "Created"),
     ("deletion_scheduled_at", "Deletion date"),
     ("export_status", "Data export"),
+    ("subscription_status", "Subscription"),
+    ("trial_ends_at", "Trial ends"),
+    ("overdue_invoices", "Overdue invoices"),
 )
 
 
-def export_tenants_csv(status: str | None, tier: str | None, q: str | None, health: str | None, factor: str | None = None) -> str:
+def export_tenants_csv(
+    status: str | None,
+    tier: str | None,
+    q: str | None,
+    health: str | None,
+    factor: str | None = None,
+    billing: str | None = None,
+) -> str:
     """The tenant list's rows for its filters as CSV (up to 5,000), with spreadsheet formulas neutralised."""
     import csv
     import io
 
     from shared.csv_safety import csv_safe
 
-    rows = repo.list_tenants_for_export(status, tier, q, health, factor, _EXPORT_CAP)
+    rows = repo.list_tenants_for_export(status, tier, q, health, factor, _EXPORT_CAP, billing)
     attach_users_limit(rows)
     buffer = io.StringIO()
     writer = csv.writer(buffer)

@@ -1,13 +1,14 @@
 /**
  * 2.2 — Tenant List (audit gap B2, prototype platform-screens.jsx TenantList; platform audit PA-02, Phase 2a).
  *
- * Saved views (All, Active, At risk, Suspended, Offboarding), search, sort and a CSV export, all on the server. The
- * filters live in the URL, so the Overview's KPI and attention links (`?health=at_risk`, `?factor=limit_pressure`,
- * `?view=offboarding`) open this list already filtered. Columns: tenant, status, plan, health (score and band, the
- * factors that lowered it on hover), staff seats x/limit, containers this month, storage, last active, created. The
+ * Saved views (All, Active, At risk, Trial, Past due, Suspended, Offboarding), search, sort and a CSV export, all on the
+ * server. The filters live in the URL, so the Overview's KPI and attention links (`?health=at_risk`,
+ * `?factor=limit_pressure`, `?view=offboarding`, `?view=past_due`, `?view=trial`) open this list already filtered.
+ * Columns: tenant, status, plan (with the trial's end or the overdue invoices under it, Phase 4b), health (score and
+ * band, the factors that lowered it on hover), staff seats x/limit, containers this month, storage, last active. The
  * Offboarding view lists offboarded tenants by deletion date with the state of their data export instead.
  *
- * Deliberately absent (later phases): Trial and Past due views, MRR and renewal columns (Phase 4); bulk actions.
+ * Deliberately absent: MRR and renewal columns (the Revenue page has them per plan); bulk actions.
  */
 import { useEffect, useState, type JSX } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -55,7 +56,7 @@ function avatarColor(id: string): string {
 
 /** A saved view: a name, and the server filters and sort it stands for. */
 interface SavedView {
-  key: 'all' | 'active' | 'at_risk' | 'suspended' | 'offboarding'
+  key: 'all' | 'active' | 'at_risk' | 'trial' | 'past_due' | 'suspended' | 'offboarding'
   label: string
   params: Partial<TenantListParams>
 }
@@ -64,6 +65,8 @@ const VIEWS: SavedView[] = [
   { key: 'all', label: 'All', params: {} },
   { key: 'active', label: 'Active', params: { status: 'active' } },
   { key: 'at_risk', label: 'At risk', params: { health: 'at_risk' } },
+  { key: 'trial', label: 'Trial', params: { billing: 'trial' } },
+  { key: 'past_due', label: 'Past due', params: { billing: 'past_due' } },
   { key: 'suspended', label: 'Suspended', params: { status: 'suspended' } },
   { key: 'offboarding', label: 'Offboarding', params: { status: 'offboarded', sort: 'deletion_scheduled_at', direction: 'asc' } },
 ]
@@ -347,6 +350,28 @@ export function PlatformTenantList(): JSX.Element {
               {t.subscription_tier}
             </span>
           )
+          const billingNote =
+            t.subscription_status === 'trialing' && t.trial_ends_at
+              ? `Trial ends ${formatDate(t.trial_ends_at)}`
+              : t.overdue_invoices
+                ? `${t.overdue_invoices} overdue ${t.overdue_invoices === 1 ? 'invoice' : 'invoices'}`
+                : null
+          const plan = (
+            <span key="plan" style={{ display: 'inline-flex', flexDirection: 'column' }}>
+              {tier}
+              {billingNote && (
+                <span
+                  style={{
+                    fontSize: 'var(--text-xs)',
+                    whiteSpace: 'nowrap',
+                    color: t.overdue_invoices ? 'var(--color-error)' : 'var(--color-ink-3)',
+                  }}
+                >
+                  {billingNote}
+                </span>
+              )}
+            </span>
+          )
           const small = (key: string, text: string): JSX.Element => (
             <span key={key} style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', whiteSpace: 'nowrap' }}>
               {text}
@@ -369,7 +394,7 @@ export function PlatformTenantList(): JSX.Element {
               : [
                   <TenantCell key="tenant" tenant={t} />,
                   <StatusBadge key="status" kind="tenant" status={t.status} />,
-                  tier,
+                  plan,
                   <HealthCell key="health" tenant={t} />,
                   <span key="users" style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', whiteSpace: 'nowrap' }}>
                     <Mono color={overQuota ? 'var(--color-warning)' : undefined}>

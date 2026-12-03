@@ -330,7 +330,7 @@ def _suspension_db(tenant, suspended):
         patch.object(suspensions, "execute_write_with_tenant", side_effect=write),
         patch.object(suspensions, "execute_with_tenant", return_value=[]),
         patch.object(suspensions, "publish_event"),
-        patch.object(suspensions, "active_tenant_admins", return_value=[]),
+        patch("shared.tenant_admins.active_tenant_admins", return_value=[]),
     ):
         yield
 

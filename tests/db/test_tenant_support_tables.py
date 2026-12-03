@@ -33,7 +33,7 @@ def quiet():
     """No events, emails or notification queue writes leave the test."""
     with (
         patch("services.tenant_management.suspensions.publish_event"),
-        patch("services.tenant_management.suspensions.send_platform_email", return_value=True),
+        patch("shared.tenant_admins.send_platform_email", return_value=True),
         patch("shared.notifications.enqueue_notifications"),
         patch("services.tenant_management.impersonation.end_all_sessions_for_tenant"),
     ):

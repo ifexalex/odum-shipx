@@ -1,13 +1,17 @@
 """Tenant subscriptions, subscription invoices and revenue (platform audit Phase 4a, C-13, PA-15; decisions D1, D10).
 
-* **Subscription**: each tenant has one (``tenant_subscription``): the plan version it is on and whether it is active.
-  It follows the tenant: created with it, moved to the tier's active version when its plan changes, cancelled when it is
-  offboarded and reactivated with it. The hourly usage job adds any that are missing (tenants made by scripts).
+* **Subscription**: each tenant has one (``tenant_subscription``): the plan version it is on and its status:
+  ``trialing`` until ``trial_ends_at`` (Phase 4b; ``trials.py``), ``active`` (paid), ``expired`` (a trial that ended or
+  was cancelled without converting) or ``cancelled``. It follows the tenant: created with it (as a trial when asked),
+  moved to the tier's active version when its plan changes, cancelled when it is offboarded and reactivated with it. The
+  hourly usage job adds any that are missing (tenants made by scripts).
 * **Invoices** are raised outside ShipX and recorded here (D1): number, period, amount in the currency actually billed,
   due date; then marked paid (with the date and a reference) or voided. Overdue means issued and past its due date. The
-  tenant sees its own on its Plan page.
+  tenant sees its own on its Plan page. Overdue invoices are chased by ``dunning.py`` (Phase 4b); paying or voiding the
+  last one stops the chase.
 * **Revenue** (``revenue_summary``): MRR is the monthly-equivalent list price of every active subscription (an annual
-  price counts a twelfth), per currency; ARR is twelve times MRR. Churn over the last 30 days is the subscriptions
+  price counts a twelfth), per currency; ARR is twelve times MRR. Trials pay nothing and count in neither. Churn
+  over the last 30 days is the subscriptions
   cancelled in the window over those active at its start (active now plus cancelled in the window), with the MRR they
   took. Counts and amounts only.
 
@@ -34,17 +38,26 @@ CHURN_DAYS = 30
 # ---------------------------------------------------------------------------
 
 
-def ensure_subscription(tenant_id: str, tier: str) -> None:
-    """Give a tenant a subscription on the tier's active version if it has none (a new tenant)."""
+def ensure_subscription(tenant_id: str, tier: str, trial_days: int | None = None) -> None:
+    """Give a tenant a subscription on the tier's active version if it has none (a new tenant).
+
+    Args:
+        tenant_id: The tenant.
+        tier: Its plan.
+        trial_days: Start it as a trial ending this many days from now (Phase 4b); None for a paid subscription.
+    """
     execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
-        INSERT INTO tenant_subscription (tenant_id, plan_version_id)
-        SELECT %(tenant_id)s, id FROM plan_version WHERE tier = %(tier)s AND status = 'active'
+        INSERT INTO tenant_subscription (tenant_id, plan_version_id, status, trial_ends_at)
+        SELECT %(tenant_id)s, id,
+               CASE WHEN %(trial_days)s::int IS NULL THEN 'active' ELSE 'trialing' END,
+               CASE WHEN %(trial_days)s::int IS NULL THEN NULL ELSE NOW() + make_interval(days => %(trial_days)s::int) END
+        FROM plan_version WHERE tier = %(tier)s AND status = 'active'
         ON CONFLICT (tenant_id) DO NOTHING
         RETURNING tenant_id
         """,
-        {"tenant_id": tenant_id, "tier": tier},
+        {"tenant_id": tenant_id, "tier": tier, "trial_days": trial_days},
     )
 
 
@@ -65,13 +78,14 @@ def change_tier(tenant_id: str, tier: str) -> None:
 
 
 def cancel(tenant_id: str, reason: str) -> None:
-    """Cancel a tenant's subscription (offboarding)."""
+    """Cancel a tenant's subscription (offboarding). A trial ends as ``expired``: it never paid, so it is not churn."""
     execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
-        UPDATE tenant_subscription SET status = 'cancelled', cancelled_at = NOW(), cancel_reason = %(reason)s,
-               updated_at = NOW()
-        WHERE tenant_id = %(tenant_id)s AND status = 'active'
+        UPDATE tenant_subscription
+        SET status = CASE WHEN status = 'trialing' THEN 'expired' ELSE 'cancelled' END,
+            cancelled_at = NOW(), cancel_reason = %(reason)s, updated_at = NOW()
+        WHERE tenant_id = %(tenant_id)s AND status IN ('active', 'trialing')
         RETURNING tenant_id
         """,
         {"tenant_id": tenant_id, "reason": reason[:200]},
@@ -79,14 +93,14 @@ def cancel(tenant_id: str, reason: str) -> None:
 
 
 def reactivate(tenant_id: str, tier: str) -> None:
-    """Restart a cancelled subscription on the tier's active version (the tenant was reactivated)."""
+    """Restart a cancelled or expired subscription, paid, on the tier's active version (the tenant was reactivated)."""
     restarted = execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
         UPDATE tenant_subscription SET status = 'active', cancelled_at = NULL, cancel_reason = NULL, started_at = NOW(),
                updated_at = NOW(),
                plan_version_id = (SELECT id FROM plan_version WHERE tier = %(tier)s AND status = 'active')
-        WHERE tenant_id = %(tenant_id)s AND status = 'cancelled'
+        WHERE tenant_id = %(tenant_id)s AND status IN ('cancelled', 'expired')
         RETURNING tenant_id
         """,
         {"tenant_id": tenant_id, "tier": tier},
@@ -130,7 +144,8 @@ def safely(step: str, run: Any, *args: Any) -> None:
 # ---------------------------------------------------------------------------
 
 _SUBSCRIPTION_SQL = """
-    SELECT ts.tenant_id, ts.status, ts.started_at, ts.cancelled_at, ts.cancel_reason,
+    SELECT ts.tenant_id, ts.status, ts.started_at, ts.cancelled_at, ts.cancel_reason, ts.trial_ends_at,
+           ts.trial_reminders_sent, ts.converted_at,
            pv.id AS plan_version_id, pv.tier, pv.version, pv.name AS plan_name, pv.price_minor, pv.currency,
            pv.billing_cycle, pv.limits, pv.features, pv.status AS version_status,
            (SELECT version FROM plan_version a WHERE a.tier = pv.tier AND a.status = 'active') AS current_version
@@ -184,20 +199,22 @@ def get_subscription(tenant_id: str) -> dict[str, Any] | None:
 
 _INVOICE_COLUMNS = """
     i.id, i.tenant_id, i.number, i.period_start, i.period_end, i.amount_minor, i.currency, i.status, i.issued_at,
-    i.due_at, i.paid_at, i.payment_reference, i.notes, i.created_at
+    i.due_at, i.paid_at, i.payment_reference, i.notes, i.created_at, i.dunning_stage, i.dunning_last_at,
+    i.dunning_approval_id
 """
 
 
 def _invoice_view(row: dict[str, Any], today: date) -> dict[str, Any]:
     state = row["status"]
-    if state == "issued" and row["due_at"] < today:
-        state = "overdue"
+    overdue = state == "issued" and row["due_at"] < today
     return {
         **row,
         "id": str(row["id"]),
         "tenant_id": str(row["tenant_id"]),
         "currency": str(row["currency"]).strip(),
-        "state": state,
+        "state": "overdue" if overdue else state,
+        "days_overdue": (today - row["due_at"]).days if overdue else 0,
+        "dunning_approval_id": str(row["dunning_approval_id"]) if row.get("dunning_approval_id") else None,
     }
 
 
@@ -292,7 +309,7 @@ def mark_paid(ctx: TenantContext, tenant_id: str, invoice_id: str, body: Any, *,
         raise BusinessRuleViolationError("Only an issued invoice can be marked paid", rule_id="INVOICE_NOT_OPEN")
     invoice = _get_invoice(tenant_id, invoice_id)
     _audit(PlatformAuditAction.SUBSCRIPTION_INVOICE_PAID, ctx.user_id, invoice, ip_address)
-    return invoice
+    return {**invoice, "dunning": _settle_dunning(ctx, tenant_id, ip_address)}
 
 
 def void_invoice(ctx: TenantContext, tenant_id: str, invoice_id: str, *, ip_address: str | None = None) -> dict[str, Any]:
@@ -315,7 +332,19 @@ def void_invoice(ctx: TenantContext, tenant_id: str, invoice_id: str, *, ip_addr
         raise BusinessRuleViolationError("Only an issued invoice can be voided", rule_id="INVOICE_NOT_OPEN")
     invoice = _get_invoice(tenant_id, invoice_id)
     _audit(PlatformAuditAction.SUBSCRIPTION_INVOICE_VOIDED, ctx.user_id, invoice, ip_address)
-    return invoice
+    return {**invoice, "dunning": _settle_dunning(ctx, tenant_id, ip_address)}
+
+
+def _settle_dunning(ctx: TenantContext, tenant_id: str, ip_address: str | None) -> dict[str, Any] | None:
+    """Stop chasing a tenant whose last overdue invoice was just paid or voided (``dunning.settle``); None when that
+    failed, which never undoes the payment."""
+    from .dunning import settle
+
+    try:
+        return settle(tenant_id, actor_id=ctx.user_id, platform_user_id=ctx.platform_user_id, ip_address=ip_address)
+    except Exception as exc:
+        logger.warning("Dunning settle failed for tenant %s: %s", tenant_id, type(exc).__name__)
+        return None
 
 
 def _audit(action: PlatformAuditAction, actor_id: str | None, invoice: dict[str, Any], ip: str | None) -> None:
@@ -370,6 +399,31 @@ _RECENT_INVOICES_SQL = f"""
 """
 
 
+# Every overdue invoice of a tenant still on the platform, oldest due first, with the state of its dunning proposal.
+_PAST_DUE_SQL = f"""
+    SELECT {_INVOICE_COLUMNS}, t.company_name, t.slug, t.status AS tenant_status, pa.status AS proposal_status
+    FROM subscription_invoice i
+    JOIN tenant t ON t.id = i.tenant_id
+    LEFT JOIN platform_approval pa ON pa.id = i.dunning_approval_id
+    WHERE i.status = 'issued' AND i.due_at < %(today)s AND t.status <> 'offboarded'
+    ORDER BY i.due_at, i.number
+    LIMIT 200
+"""
+
+# Trials running now, and those that ended unconverted in the churn window, soonest ending first.
+_TRIALS_SQL = """
+    SELECT ts.tenant_id, ts.status, ts.trial_ends_at, ts.trial_reminders_sent, t.company_name, t.slug,
+           t.status AS tenant_status, pv.tier, pv.name AS plan_name
+    FROM tenant_subscription ts
+    JOIN tenant t ON t.id = ts.tenant_id
+    JOIN plan_version pv ON pv.id = ts.plan_version_id
+    WHERE (ts.status = 'trialing' OR (ts.status = 'expired' AND ts.cancelled_at >= %(since)s))
+      AND t.status <> 'offboarded'
+    ORDER BY ts.status DESC, ts.trial_ends_at
+    LIMIT 200
+"""
+
+
 def _add(totals: dict[str, int], currency: str, amount: int) -> None:
     key = currency.strip()
     totals[key] = totals.get(key, 0) + amount
@@ -383,6 +437,8 @@ def revenue_summary(now: datetime | None = None) -> dict[str, Any]:
     churned = execute_with_tenant(PLATFORM_TENANT_ID, _CHURNED_SQL, {"since": since})
     open_invoices = execute_with_tenant(PLATFORM_TENANT_ID, _OPEN_INVOICES_SQL)
     recent = execute_with_tenant(PLATFORM_TENANT_ID, _RECENT_INVOICES_SQL)
+    past_due = execute_with_tenant(PLATFORM_TENANT_ID, _PAST_DUE_SQL, {"today": moment.date()})
+    trials = execute_with_tenant(PLATFORM_TENANT_ID, _TRIALS_SQL, {"since": since})
 
     mrr: dict[str, int] = {}
     by_plan: list[dict[str, Any]] = []
@@ -437,4 +493,29 @@ def revenue_summary(now: datetime | None = None) -> dict[str, Any]:
             for r in open_invoices
         ],
         "recent_invoices": [{**_invoice_view(r, today), "company_name": r["company_name"]} for r in recent],
+        "past_due": [
+            {
+                **_invoice_view(r, today),
+                "company_name": r["company_name"],
+                "slug": r["slug"],
+                "tenant_status": r["tenant_status"],
+                "proposal_status": r.get("proposal_status"),
+            }
+            for r in past_due
+        ],
+        "trialing": sum(1 for r in trials if r["status"] == "trialing"),
+        "trials": [
+            {
+                "tenant_id": str(r["tenant_id"]),
+                "company_name": r["company_name"],
+                "slug": r["slug"],
+                "tenant_status": r["tenant_status"],
+                "tier": r["tier"],
+                "plan_name": r["plan_name"],
+                "status": r["status"],
+                "trial_ends_at": r["trial_ends_at"],
+                "reminders_sent": int(r["trial_reminders_sent"]),
+            }
+            for r in trials
+        ],
     }

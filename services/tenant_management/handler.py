@@ -44,6 +44,7 @@ from . import (
     announcements,
     approvals,
     branding_logo,
+    dunning,
     gateway_test,
     impersonation,
     lookup,
@@ -59,12 +60,14 @@ from . import (
     tenant360,
     tenant_support,
     tenants,
+    trials,
 )
 from .models import (
     AcceptCustomerInviteRequest,
     ActivateAccountRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
+    ConvertTrialRequest,
     CreateCustomerNoteRequest,
     CreateOnboardingRequest,
     CreatePlatformAnnouncementRequest,
@@ -75,6 +78,7 @@ from .models import (
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
     DeliveryQuery,
+    ExtendTrialRequest,
     GatewayTestRequest,
     ImpersonationListQuery,
     InvitePlatformAdminRequest,
@@ -90,6 +94,7 @@ from .models import (
     PlanUpgradeRequest,
     PlanVersionRequest,
     PlatformLookupQuery,
+    ProposeSuspensionRequest,
     RecordSubscriptionInvoiceRequest,
     ScheduleMaintenanceWindowRequest,
     SelfRegistrationUpdateRequest,
@@ -777,7 +782,7 @@ def _platform_routes(
                     location=f"/v1/platform/tenants/{tenant_id_new}",
                     request_id=request_id,
                 )
-            # GET /v1/platform/tenants?status=&tier=&q=&health=&factor=&sort=&direction=&cursor=&limit=
+            # GET /v1/platform/tenants?status=&tier=&q=&health=&factor=&billing=&sort=&direction=&cursor=&limit=
             # Paginated (audit PA-02); health, usage columns, sort and saved views since Phase 2a.
             if method == "GET":
                 cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
@@ -790,6 +795,7 @@ def _platform_routes(
                     q=filters.q,
                     health=filters.health,
                     factor=filters.factor,
+                    billing=filters.billing,
                     sort=filters.sort.value,
                     direction=filters.direction,
                 )
@@ -798,7 +804,9 @@ def _platform_routes(
         elif tenant_id == "export" and action is None and method == "GET":
             # GET /v1/platform/tenants/export — the list's rows for its filters as CSV (up to 5,000)
             filters = _tenant_list_query(event)
-            content = tenants.export_tenants_csv(filters.status, filters.tier, filters.q, filters.health, filters.factor)
+            content = tenants.export_tenants_csv(
+                filters.status, filters.tier, filters.q, filters.health, filters.factor, filters.billing
+            )
             return csv_file(content, f"shipx-tenants-{time.strftime('%Y-%m-%d')}.csv", request_id=request_id)
 
         else:
@@ -806,7 +814,8 @@ def _platform_routes(
                 return _tenant_360_routes(event, parts, method, ctx, request_id, ip_address)
 
             # Subscription and invoices (Phase 4a, C-13): GET …/subscription; POST …/invoices; POST …/invoices/{id}/paid|void
-            if action in ("subscription", "invoices"):
+            # Trials and dunning (Phase 4b): POST …/subscription/convert|extend-trial; POST …/dunning/propose-suspension
+            if action in ("subscription", "invoices", "dunning"):
                 return _subscription_routes(event, parts, method, ctx, tenant_id, request_id, ip_address)
 
             # PATCH /v1/platform/tenants/{id}/suspend — body {category, reason, effective_at?, notify_tenant?}
@@ -1058,8 +1067,9 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
             return PlatformPermission.SUPPORT
         if action == "users":  # tenant admin recovery: resend invite, reset password, sign out (Phase 2c)
             return PlatformPermission.SUPPORT
-        if action == "invoices":  # recording subscription invoices (Phase 4a)
+        if action in ("invoices", "subscription"):  # invoices (Phase 4a); converting or extending a trial (Phase 4b)
             return PlatformPermission.PLANS
+        # "dunning" (proposing a non-payment suspension, Phase 4b) falls through to TENANT_LIFECYCLE, like suspending.
         return PlatformPermission.TENANT_LIFECYCLE
     return {
         "admins": PlatformPermission.ADMINS,
@@ -1083,12 +1093,28 @@ def _subscription_routes(
     request_id: str,
     ip_address: str | None,
 ) -> dict[str, Any]:
-    """A tenant's subscription and the invoices the platform records for it (platform audit Phase 4a)."""
+    """A tenant's subscription, its trial, the invoices the platform records for it and their dunning (platform audit
+    Phases 4a and 4b)."""
     action = parts[4]
     if action == "subscription" and method == "GET" and len(parts) == 5:
         service.get_tenant(tenant_id)
         data = {"subscription": subscriptions.get_subscription(tenant_id), "invoices": subscriptions.list_invoices(tenant_id)}
         return success(data, request_id=request_id)
+    if action == "subscription" and method == "POST" and len(parts) == 6 and parts[5] == "convert":
+        convert_body = parse_validated(ConvertTrialRequest, _parse_body(event))
+        return success(trials.convert(ctx, tenant_id, convert_body.note, ip_address=ip_address), request_id=request_id)
+    if action == "subscription" and method == "POST" and len(parts) == 6 and parts[5] == "extend-trial":
+        extend_body = parse_validated(ExtendTrialRequest, _parse_body(event))
+        return success(
+            trials.extend(ctx, tenant_id, extend_body.trial_ends_at, extend_body.reason, ip_address=ip_address),
+            request_id=request_id,
+        )
+    if action == "dunning" and method == "POST" and len(parts) == 6 and parts[5] == "propose-suspension":
+        propose_body = parse_validated(ProposeSuspensionRequest, _parse_body(event))
+        # Leads to the tenant being taken offline: re-authenticate first, like suspending (C-29).
+        step_up.require_step_up(event, ctx)
+        outcome = dunning.propose(ctx, tenant_id, propose_body.reason, confirm=propose_body.confirm, ip_address=ip_address)
+        return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
     if action == "invoices" and method == "POST" and len(parts) == 5:
         invoice_body = parse_validated(RecordSubscriptionInvoiceRequest, _parse_body(event))
         invoice = subscriptions.record_invoice(ctx, tenant_id, invoice_body, ip_address=ip_address)

@@ -2,6 +2,9 @@
  * Approvals (platform audit Phase 1, C-30, decision D4): the two-person requests for offboarding a tenant, a new
  * provider gateway key and turning maintenance mode on.
  *
+ * Since Phase 4b ShipX proposes one request itself: suspending a tenant whose invoice is 21 days overdue. It shows as
+ * requested by "ShipX (automatic)", any approver may decide it, and it waits 7 days.
+ *
  * Open requests come first. A request can be approved or rejected by any owner or admin except the person who made
  * it; the requester (or an owner) can cancel it, including a sole admin's offboarding while it waits out its 24 hours.
  * Approving and rejecting ask for re-authentication (the API answers STEP_UP_REQUIRED and the client prompts).
@@ -29,6 +32,12 @@ const ACTION_LABEL: Record<PlatformApproval['action'], string> = {
   data_cleanup_rerun: 'Re-run data cleanup',
   admin_transfer: 'Transfer tenant admin',
   maintenance_window: 'Maintenance window',
+  non_payment_suspension: 'Suspend for non-payment',
+}
+
+/** Who asked: a person, or ShipX itself for a request it proposed (Phase 4b, non-payment). */
+function requesterName(a: PlatformApproval): string {
+  return a.requested_by ? (a.requested_by_name ?? 'A former admin') : 'ShipX (automatic)'
 }
 
 function summaryOf(a: PlatformApproval): string {
@@ -87,7 +96,7 @@ function DecisionModal({ approval, decision, onClose }: DecisionModalProps): JSX
         <div>
           <div style={{ fontWeight: 600 }}>{summaryOf(approval)}</div>
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-3)' }}>
-            Requested by {approval.requested_by_name} · {formatDateTime(approval.requested_at)}
+            Requested by {requesterName(approval)} · {formatDateTime(approval.requested_at)}
           </div>
           {approval.reason && (
             <div style={{ fontSize: 'var(--text-sm)', marginTop: 'var(--space-2)' }}>Reason: {approval.reason}</div>
@@ -178,7 +187,7 @@ export function PlatformApprovals(): JSX.Element {
                   )}
                 </div>,
                 <div key="by" style={{ fontSize: 'var(--text-xs)' }}>
-                  <div style={{ color: 'var(--color-ink-2)' }}>{a.requested_by_name}</div>
+                  <div style={{ color: 'var(--color-ink-2)' }}>{requesterName(a)}</div>
                   <div style={{ color: 'var(--color-ink-4)' }}>{formatDateTime(a.requested_at)}</div>
                 </div>,
                 <StatusBadge key="status" kind="platformApproval" status={a.status} />,

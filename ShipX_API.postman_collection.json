@@ -3204,6 +3204,135 @@
             },
             "description": "Phase 4a. An issued invoice recorded in error. Needs plans."
           }
+        },
+        {
+          "name": "Convert Trial to Paid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/subscription/convert",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "subscription",
+                "convert"
+              ]
+            },
+            "description": "Phase 4b. A running or expired trial becomes paid from today; lifts a trial_ended suspension. 422 NOT_A_TRIAL, TRIAL_TENANT_OFFBOARDED. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Signed the annual order\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Extend Trial",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/subscription/extend-trial",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "subscription",
+                "extend-trial"
+              ]
+            },
+            "description": "Phase 4b. New trial end (1 hour to 365 days ahead, with timezone) and a reason; an expired trial runs again and its trial_ended suspension is lifted. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trial_ends_at\": \"2026-12-31T23:59:00Z\",\n  \"reason\": \"Pilot running long\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Propose Non-payment Suspension",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/dunning/propose-suspension",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "dunning",
+                "propose-suspension"
+              ]
+            },
+            "description": "Phase 4b. Asks a second admin to suspend the tenant for non-payment (202 pending_approval; a sole admin adds \"confirm\": \"<slug>\" for 200 executed, scheduled 3 days ahead). 422 NOTHING_OVERDUE; 409 if one is open. Needs tenant_lifecycle and step-up (X-Step-Up-Token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Promised twice, still unpaid\"\n}"
+            }
+          }
         }
       ]
     },

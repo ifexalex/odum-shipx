@@ -162,12 +162,27 @@ def _like_pattern(text: str) -> str:
     return f"%{escaped}%"
 
 
+# The list's billing views (platform audit Phase 4b): tenants on a running trial, and tenants with an overdue invoice.
+_BILLING_CONDITIONS = {
+    "trial": " AND EXISTS (SELECT 1 FROM tenant_subscription bs WHERE bs.tenant_id = t.id AND bs.status = 'trialing')",
+    "past_due": (
+        " AND EXISTS (SELECT 1 FROM subscription_invoice bi WHERE bi.tenant_id = t.id AND bi.status = 'issued'"
+        " AND bi.due_at < CURRENT_DATE)"
+    ),
+}
+
+
 def _tenant_list_filters(
-    status: str | None, tier: str | None, q: str | None, health: str | None = None, factor: str | None = None
+    status: str | None,
+    tier: str | None,
+    q: str | None,
+    health: str | None = None,
+    factor: str | None = None,
+    billing: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """WHERE conditions (on aliases ``t`` and ``h``, the tenant's health row) and their parameters for the platform
-    tenant list and its count."""
-    conditions = ""
+    tenant list and its count. ``billing`` is ``trial`` or ``past_due`` (validated by ``TenantListQuery``)."""
+    conditions = _BILLING_CONDITIONS.get(billing or "", "")
     params: dict[str, Any] = {}
     if health:
         conditions += " AND h.band = %(health)s"
@@ -198,8 +213,12 @@ _TENANT_LIST_INNER = f"""
            h.computed_at AS health_computed_at,
            m.last_activity_at, COALESCE(m.containers_this_month, 0) AS containers_this_month,
            COALESCE(m.storage_bytes, 0) AS storage_bytes,
-           e.status AS export_status
+           e.status AS export_status,
+           sub.status AS subscription_status, sub.trial_ends_at,
+           (SELECT COUNT(*) FROM subscription_invoice oi
+             WHERE oi.tenant_id = t.id AND oi.status = 'issued' AND oi.due_at < CURRENT_DATE) AS overdue_invoices
     FROM tenant t
+    LEFT JOIN tenant_subscription sub ON sub.tenant_id = t.id
     LEFT JOIN LATERAL (
         SELECT COUNT(*) AS user_count
         FROM tenant_user tu
@@ -230,10 +249,11 @@ def list_tenants(
     *,
     health: str | None = None,
     factor: str | None = None,
+    billing: str | None = None,
     sort: str = "created_at",
     direction: str = "desc",
 ) -> tuple[list[dict[str, Any]], str | None, bool, int]:
-    """One page of tenants with each one's staff seats, health and recent usage.
+    """One page of tenants with each one's staff seats, health, recent usage and billing state.
 
     ``sort`` is a ``TenantListSort`` value (validated by the model and by the pagination allowlist).
 
@@ -242,7 +262,7 @@ def list_tenants(
     """
     from shared.pagination import build_paginated_query, extract_page
 
-    conditions, extra = _tenant_list_filters(status, tier, q, health, factor)
+    conditions, extra = _tenant_list_filters(status, tier, q, health, factor, billing)
     # user_count uses the same seat rule as the quota check (shared.seats), so "users x/limit" on the platform list
     # matches what the tenant sees on its own plan page (audit PA-03).
     inner = f"{_TENANT_LIST_INNER} WHERE 1=1{conditions}"
@@ -263,10 +283,16 @@ def list_tenants(
 
 
 def list_tenants_for_export(
-    status: str | None, tier: str | None, q: str | None, health: str | None, factor: str | None, cap: int
+    status: str | None,
+    tier: str | None,
+    q: str | None,
+    health: str | None,
+    factor: str | None,
+    cap: int,
+    billing: str | None = None,
 ) -> list[dict[str, Any]]:
     """Every tenant matching the list's filters (up to ``cap``), for the CSV export, newest first."""
-    conditions, extra = _tenant_list_filters(status, tier, q, health, factor)
+    conditions, extra = _tenant_list_filters(status, tier, q, health, factor, billing)
     return execute_with_tenant(
         PLATFORM_TENANT_ID,
         f"{_TENANT_LIST_INNER} WHERE 1=1{conditions} ORDER BY t.created_at DESC LIMIT %(cap)s",

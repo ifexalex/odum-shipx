@@ -4,13 +4,16 @@
  * Full-page onboarding: company details + initial admin + plan radio cards,
  * then a success screen. Replaces the old modal, whose flat request body
  * didn't match the backend contract (nested initial_admin) and 422'd.
+ *
+ * Platform audit Phase 4b (C-04, D8): the tenant can start on a trial. The box is ticked, with the length filled in,
+ * when Platform Settings has a default trial length; the trial ends on its date unless it is converted to paid.
  */
 import { useMemo, useState, type JSX } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { platformApi, type OnboardingRequest, type PlanLimits, type SubscriptionTier, type Tenant } from '../../api/tenantManagement'
-import { usePlatformPlans } from '../../hooks/usePlatformSettings'
-import { Banner, Button, Card, Field, Icon, Mono, PhoneField, Pressable } from '../../design/components'
+import { usePlatformGeneralSettings, usePlatformPlans } from '../../hooks/usePlatformSettings'
+import { Banner, Button, Card, CheckboxField, Field, Icon, Mono, PhoneField, Pressable } from '../../design/components'
 import { PageHeader } from '../../shell/PageHeader'
 import { UnsavedChangesGuard } from '../../shell/UnsavedChangesGuard'
 import { SectionHead } from '../../shell/SectionHead'
@@ -90,6 +93,14 @@ export function CreateTenantPage(): JSX.Element {
   const [adminName, setAdminName] = useState(lead?.contact_name ?? '')
   const [adminEmail, setAdminEmail] = useState(lead?.contact_email ?? '')
   const [tier, setTier] = useState<SubscriptionTier>('starter')
+  // Trial (Phase 4b): until the admin chooses, follow the platform's default trial length (0 or unset: no trial).
+  const defaultTrialDays = usePlatformGeneralSettings().data?.default_trial_days ?? 0
+  const [trialChoice, setTrialChoice] = useState<boolean | null>(null)
+  const [trialDaysInput, setTrialDaysInput] = useState<string | null>(null)
+  const trial = trialChoice ?? defaultTrialDays > 0
+  const trialDaysText = trialDaysInput ?? String(defaultTrialDays > 0 ? defaultTrialDays : 14)
+  const trialDays = Number(trialDaysText)
+  const trialValid = !trial || (Number.isInteger(trialDays) && trialDays >= 1 && trialDays <= 365)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<Tenant | null>(null)
@@ -99,6 +110,7 @@ export function CreateTenantPage(): JSX.Element {
     contactEmail.trim().length > 3 &&
     adminName.trim().length > 0 &&
     adminEmail.trim().length > 3 &&
+    trialValid &&
     !submitting
 
   // Typed but not yet created (FD-54): anything that differs from the form as it opened (blank, or the lead's details).
@@ -123,6 +135,7 @@ export function CreateTenantPage(): JSX.Element {
         subscription_tier: tier,
         initial_admin: { email: adminEmail, full_name: adminName },
         ...(lead ? { onboarding_request_id: lead.id } : {}),
+        ...(trial ? { trial_days: trialDays } : {}),
       })
       toast.success('Tenant created')
       setCreated(result.tenant)
@@ -143,7 +156,8 @@ export function CreateTenantPage(): JSX.Element {
           {created.company_name} is live.
         </h2>
         <p style={{ fontSize: 'var(--text-md)', color: 'var(--color-ink-3)', margin: '0 0 var(--space-6)' }}>
-          Tenant <Mono>{created.slug}</Mono> created on the <strong style={{ textTransform: 'capitalize' }}>{created.subscription_tier}</strong> plan.
+          Tenant <Mono>{created.slug}</Mono> created on the <strong style={{ textTransform: 'capitalize' }}>{created.subscription_tier}</strong> plan
+          {trial ? `, as a ${trialDays}-day trial` : ''}.
         </p>
         <Banner variant="info" title="Admin invite sent">
           {adminEmail} received a temporary password by email. They&apos;ll set their own password on first
@@ -207,6 +221,27 @@ export function CreateTenantPage(): JSX.Element {
             <PlanRadio key={p.tier} name={p.name} features={p.features} selected={tier === p.tier} onSelect={() => setTier(p.tier)} />
           ))}
         </div>
+        <div style={{ height: 16 }} />
+        <CheckboxField
+          label="Start with a free trial"
+          hint="The tenant is told 7 days and 1 day before it ends. Unless you convert it to paid from its Subscription tab, it is suspended when the trial ends; its data is kept."
+          checked={trial}
+          onChange={setTrialChoice}
+        />
+        {trial && (
+          <div style={{ maxWidth: 220, marginTop: 'var(--space-3)' }}>
+            <Field
+              label="Trial length (days)"
+              name="trial_days"
+              type="number"
+              min={1}
+              max={365}
+              value={trialDaysText}
+              onChange={(e) => setTrialDaysInput(e.target.value)}
+              error={trialValid ? undefined : 'Between 1 and 365 days'}
+            />
+          </div>
+        )}
       </Card>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-5)' }}>

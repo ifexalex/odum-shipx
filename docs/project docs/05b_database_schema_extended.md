@@ -74,6 +74,13 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 17. **`subscription_invoice`** (migration 088) — `tenant_id` (cascades), `number` (unique, `SX-YYYY-NNNNN` from `subscription_invoice_number_seq`), `period_start`/`period_end` (end ≥ start), `amount_minor BIGINT` (≥ 0), `currency CHAR(3)` (billed), `status` (`issued|paid|void`; paid needs `paid_at`), `issued_at`, `due_at` (≥ issued), `paid_at`, `payment_reference` (≤ 120), `notes` (≤ 1000), `created_by`, timestamps. Indexes `(tenant_id, issued_at DESC)`, `(due_at) WHERE status = 'issued'`.
 
+**Migration 091 (platform audit Phase 4b: trials and dunning)**:
+- `tenant_subscription.status` gains `trialing` and `expired` (`trialing|active|expired|cancelled`; `tenant_subscription_trial` CHECK: trialing needs `trial_ends_at`); new `trial_ends_at TIMESTAMPTZ`, `trial_reminders_sent SMALLINT` (0–2), `converted_at TIMESTAMPTZ`; partial index `idx_tenant_subscription_trial (trial_ends_at) WHERE status = 'trialing'`.
+- `subscription_invoice` gains `dunning_stage SMALLINT` (0–4: none, the reminders at 1, 7 and 14 days overdue, suspension proposed), `dunning_last_at`, `dunning_approval_id` (FK `platform_approval`, `ON DELETE SET NULL`).
+- `tenant_suspension.category` gains `trial_ended`.
+- `platform_approval.action` gains `non_payment_suspension`; `requested_by` is now nullable (NULL = proposed by ShipX; `platform_approval_not_self_decided` still holds).
+- No RLS change: the new columns sit on tables whose policies are unchanged.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

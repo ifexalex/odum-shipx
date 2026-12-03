@@ -158,6 +158,7 @@ jobs:
             platform-approvals
             webhook-retry
             scheduled-reports
+            subscription-billing
           )
 
           MAX_PARALLEL=6

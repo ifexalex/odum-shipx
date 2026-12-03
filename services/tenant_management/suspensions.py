@@ -21,8 +21,7 @@ from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_tra
 from shared.events import publish_event
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError, ValidationError
 from shared.platform_audit import PlatformAuditAction
-from shared.platform_mail import send_platform_email
-from shared.tenant_admins import active_tenant_admins
+from shared.tenant_admins import email_tenant_admins
 from shared.tenant_context import PLATFORM_TENANT_ID
 
 from . import repository as repo
@@ -43,6 +42,7 @@ CATEGORY_LABELS: dict[str, str] = {
     SuspensionCategory.security: "Security",
     SuspensionCategory.tenant_request: "Requested by the tenant",
     SuspensionCategory.other: "Other",
+    SuspensionCategory.trial_ended: "Trial ended",
 }
 
 _SELECT_SQL = """
@@ -470,24 +470,9 @@ def _scheduled_notice(tenant: dict[str, Any], row: dict[str, Any]) -> tuple[str,
 
 
 def _email_admins(tenant: dict[str, Any], notice: tuple[str, str]) -> int:
-    """Email the tenant's active admins, skipping the primary contact address (it has the template notice). Never
-    raises; returns how many were sent."""
+    """Email the tenant's active admins, skipping the primary contact address (it has the template notice)."""
     subject, body = notice
-    try:
-        admins = active_tenant_admins(str(tenant["id"]), scope=PLATFORM_TENANT_ID)
-    except Exception as exc:
-        logger.warning("Could not list admins of tenant %s: %s", tenant["id"], type(exc).__name__)
-        return 0
-    skip = (tenant.get("primary_contact_email") or "").strip().lower()
-    sent = 0
-    for admin in admins:
-        email = (admin.get("email") or "").strip()
-        if not email or email.lower() == skip:
-            continue
-        name = admin.get("full_name") or "there"
-        if send_platform_email(email, subject, f"Hello {name},\n\n{body}\n\nShipX"):
-            sent += 1
-    return sent
+    return email_tenant_admins(tenant, subject, body, scope=PLATFORM_TENANT_ID)
 
 
 def _format_when(value: datetime | str | None) -> str:

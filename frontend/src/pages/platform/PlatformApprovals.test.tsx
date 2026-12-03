@@ -109,4 +109,20 @@ describe('PlatformApprovals', () => {
     expect(await screen.findByText(/unless cancelled/)).toBeInTheDocument()
     expect(screen.getByText('Scheduled')).toBeInTheDocument()
   })
+
+  it('lets any approver decide a suspension ShipX proposed (Phase 4b)', async () => {
+    me.value = meAs('pu-ada', ['read', 'approve'])
+    vi.mocked(platformSecurityApi.listApprovals).mockResolvedValue([
+      approval({
+        action: 'non_payment_suspension',
+        requested_by: null,
+        requested_by_name: null,
+        payload: { summary: 'Suspend Acme Logistics for non-payment (1 overdue invoice)' },
+      }),
+    ])
+    renderPage()
+    expect(await screen.findByText('Suspend Acme Logistics for non-payment (1 overdue invoice)')).toBeInTheDocument()
+    expect(screen.getByText('ShipX (automatic)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  })
 })
