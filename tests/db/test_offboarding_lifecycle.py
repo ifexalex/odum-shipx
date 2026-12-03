@@ -185,10 +185,17 @@ def test_offboarding_exports_everything_and_cleanup_then_deletes_it_all(admin, p
         cur.execute("UPDATE tenant_offboarding_export SET requested_at = %s WHERE tenant_id = %s", (offboarded_at, tenant))
     assert tenant_export.has_completed_export(tenant, since=offboarded_at)
 
-    with patch.object(data_cleanup, "_delete_cognito_users"), patch.object(data_cleanup, "log_audit"):
+    with patch.object(data_cleanup, "_delete_cognito_users"):
         data_cleanup._delete_tenant(tenant, {"offboarded_at": offboarded_at})
 
     assert _rows(admin, "SELECT COUNT(*) FROM tenant WHERE id = %s", (tenant,))[0][0] == 0
+    # The deletion is recorded in the platform audit log by the tenant's id (platform audit Phase 5b, C-33).
+    deleted = _rows(
+        admin,
+        "SELECT COUNT(*) FROM platform_audit_log WHERE action = 'TENANT_DATA_DELETED' AND details ->> 'tenant_id' = %s",
+        (tenant,),
+    )
+    assert deleted[0][0] == 1
     for entry in TENANT_TABLES:
         sql = entry.select_sql().replace("SELECT child.*", "SELECT COUNT(*)").replace("SELECT *", "SELECT COUNT(*)")
         assert _rows(admin, sql, (tenant,))[0][0] == 0, entry.name

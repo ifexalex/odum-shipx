@@ -90,6 +90,11 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 21. **`security_event`** — `occurred_at`, `kind` (`rate_limited|step_up_failed|cross_tenant_refused|permission_refused|impersonation_started|ended_session_token`), `tenant_id` (FK, `ON DELETE SET NULL`), `actor_ref` (≤ 128: a Cognito subject or user id), `ip_address` (≤ 64), `request_id` (≤ 128), `detail JSONB` (object; ids, policy names and hashes only). Indexes `(occurred_at DESC)`, `(kind, occurred_at DESC)`, `(tenant_id, occurred_at DESC) WHERE tenant_id IS NOT NULL`. Function `purge_security_events(days)` (`SECURITY DEFINER`, at least 30 days) deletes older rows.
 - Privileges: `UPDATE`, `DELETE`, `TRUNCATE` on `security_event`, and `DELETE`, `TRUNCATE` on `plan_version`, `tenant_subscription`, `subscription_invoice`, revoked from `logistics_app` (the default privileges of migration 059 had granted them).
 
+**Migration 094 (platform audit Phase 5b: the onboarding pipeline)**:
+- `tenant_onboarding_request` gains `owner_id` (FK `platform_user`, set null; partial index), `next_step` (≤ 300), `stage_changed_at` (NOT NULL, default now; backfilled from `reviewed_at`/`created_at`, never before `created_at`), `provisioned_at`.
+22. **`onboarding_request_stage`** — `request_id` (cascades), `status` (the five lead statuses), `entered_at`, `left_at` (≥ `entered_at`); one open stage per lead (unique partial index `WHERE left_at IS NULL`); `(status, entered_at)`. Kept by the triggers `onboarding_request_stage_stamp` (BEFORE UPDATE OF status: `stage_changed_at`, `provisioned_at`) and `onboarding_request_stage_sync` (AFTER INSERT OR UPDATE OF status: close the open stage, open the new one). Backfilled: the `new` stage and the current one.
+23. **`onboarding_request_note`** — `request_id` (cascades), `author_id` (FK `platform_user`, set null), `body` (1–2000), `created_at`; `(request_id, created_at DESC)`.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

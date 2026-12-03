@@ -1369,6 +1369,56 @@ export interface OnboardingRequest {
   rejection_reason: string | null
   tenant_id: string | null
   created_at: string
+  // The pipeline (platform audit Phase 5b, C-27):
+  /** The platform admin following the lead up. */
+  owner_id?: string | null
+  owner_name?: string | null
+  next_step?: string | null
+  /** When it entered its current stage, and hours since. */
+  stage_changed_at?: string
+  hours_in_stage?: number
+  provisioned_at?: string | null
+  notes_count?: number
+  last_note_at?: string | null
+}
+
+export interface OnboardingNote {
+  id: string
+  body: string
+  created_at: string
+  author_name: string | null
+}
+
+/** One lead with the team's notes (newest first) and the stages it has been through (oldest first). `notes` stays the
+ * lead's own message from the public form. */
+export interface OnboardingRequestDetail extends OnboardingRequest {
+  team_notes: OnboardingNote[]
+  stages: Array<{ status: OnboardingRequestStatus; entered_at: string; left_at: string | null }>
+}
+
+export interface OnboardingPipeline {
+  window_days: number
+  stages: Array<{
+    status: 'new' | 'contacted' | 'approved'
+    open: number
+    unowned: number
+    median_days_in_stage: number | null
+    median_days_spent: number | null
+  }>
+  received: number
+  provisioned: number
+  rejected: number
+  /** Provisioned over decided (provisioned + rejected), for leads received in the window; null when none decided. */
+  conversion_rate: number | null
+  median_days_to_provision: number | null
+}
+
+export interface UpdateOnboardingInput {
+  status?: OnboardingRequestStatus
+  rejection_reason?: string
+  /** A platform admin's id, or null to unassign. */
+  owner_id?: string | null
+  next_step?: string | null
 }
 
 /** Server-side filters of GET /v1/platform/tenants (audit PA-02). */
@@ -1450,13 +1500,25 @@ export const platformApi = {
     }),
 
   getOnboardingRequest: (id: string) =>
-    apiRequest<OnboardingRequest>({ method: 'GET', path: `/v1/platform/onboarding-requests/${id}` }),
+    apiRequest<OnboardingRequestDetail>({ method: 'GET', path: `/v1/platform/onboarding-requests/${id}` }),
 
-  updateOnboardingRequest: (id: string, status: OnboardingRequestStatus, rejection_reason?: string) =>
-    apiRequest<OnboardingRequest>({
+  /** Status, owner and next step; only what is sent changes (owner and next step since platform Phase 5b). */
+  updateOnboardingRequest: (id: string, body: UpdateOnboardingInput) =>
+    apiRequest<OnboardingRequestDetail>({
       method: 'PATCH',
       path: `/v1/platform/onboarding-requests/${id}`,
-      body: { status, rejection_reason },
+      body,
+    }),
+
+  /** Stage counts and ages, and conversion over the last 90 days (platform Phase 5b, C-27). */
+  onboardingPipeline: () =>
+    apiRequest<OnboardingPipeline>({ method: 'GET', path: '/v1/platform/onboarding-requests/pipeline' }),
+
+  addOnboardingNote: (id: string, body: string) =>
+    apiRequest<{ request_id: string; team_notes: OnboardingNote[] }>({
+      method: 'POST',
+      path: `/v1/platform/onboarding-requests/${id}/notes`,
+      body: { body },
     }),
 
   /** Suspend now, or schedule it with a future `effective_at` (Phase 2b). Needs re-authentication. */

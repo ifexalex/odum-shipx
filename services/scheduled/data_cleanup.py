@@ -24,11 +24,11 @@ from typing import Any
 import boto3
 
 from shared import tenant_export
-from shared.audit import log_audit
 from shared.db import execute_with_tenant, execute_write_with_tenant, execute_write_with_tenant_many, tenant_transaction
 from shared.job_runs import tracked_job
 from shared.logging_config import bind_log_context, clear_log_context, setup_logging
 from shared.observability import init_tracing, record_failure
+from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.providers import get_storage_provider
 from shared.tenant_context import PLATFORM_TENANT_ID
 from shared.tenant_data import TENANT_TABLES
@@ -39,8 +39,6 @@ init_tracing()
 logger = logging.getLogger(__name__)
 
 _RETENTION_DAYS = 90
-_SYSTEM_ACTOR = "system"
-_SYSTEM_ROLE = "scheduler"
 
 # Module-level boto3 clients (object storage is accessed via get_storage_provider)
 _cognito_client = None
@@ -166,19 +164,19 @@ def _delete_tenant(tenant_id: str, tenant: dict[str, Any]) -> None:
     # 3. Cognito users
     _delete_cognito_users(tenant_id)
 
-    # 4. Log in audit_log (platform scope)
-    log_audit(
-        tenant_id=PLATFORM_TENANT_ID,
-        entity_type="tenant",
-        entity_id=tenant_id,
-        action="DELETE",
-        actor_id=_SYSTEM_ACTOR,
-        actor_role=_SYSTEM_ROLE,
-        before_state={
-            "tenant_id": tenant_id,
-            "offboarded_at": str(tenant.get("offboarded_at")),
-        },
-    )
+    # 4. Record the deletion in the platform audit log (platform audit Phase 5b, C-33: the Data requests view lists it).
+    # Until 2026-12-01 this called log_audit(tenant_id="PLATFORM", ...): audit_log.tenant_id is a UUID foreign key to
+    # tenant, so the insert always failed, and log_audit swallows failures; no deletion was ever recorded. The row
+    # keeps the tenant's id (a company's, not a person's) in its details; the tenant reference itself is gone.
+    try:
+        insert_platform_audit(
+            action=PlatformAuditAction.TENANT_DATA_DELETED,
+            actor_id=None,
+            target_tenant_id=None,
+            details={"tenant_id": tenant_id, "offboarded_at": str(tenant.get("offboarded_at"))},
+        )
+    except Exception as exc:
+        logger.warning("Platform audit insert failed for a tenant deletion: %s", type(exc).__name__)
 
 
 def _delete_s3_prefix(tenant_id: str) -> None:

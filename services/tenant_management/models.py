@@ -1394,3 +1394,55 @@ class SecurityEventQuery(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     ip: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Fa-f:.]+$")
+
+
+# ---------------------------------------------------------------------------
+# Data requests and the onboarding pipeline (platform audit Phase 5b, C-27, C-33)
+# ---------------------------------------------------------------------------
+
+
+class UpdateOnboardingRequest(BaseModel):
+    """Body of ``PATCH /v1/platform/onboarding-requests/{id}``: any of status (with a reason to reject), owner (a
+    platform admin's id, or null to unassign) and next step (null clears it). Only what is sent changes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: OnboardingRequestStatus | None = None
+    rejection_reason: str | None = Field(default=None, max_length=2000)
+    owner_id: UUID | None = None
+    next_step: str | None = Field(default=None, max_length=300)
+
+    @field_validator("next_step")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+    @model_validator(mode="after")
+    def _something(self) -> "UpdateOnboardingRequest":
+        if not self.model_fields_set - {"rejection_reason"}:
+            raise ValueError("nothing to change")
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("status cannot be null")
+        return self
+
+
+class AddOnboardingNoteRequest(BaseModel):
+    """Body of ``POST /v1/platform/onboarding-requests/{id}/notes``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        return _not_blank(value)
+
+
+class DataRequestQuery(BaseModel):
+    """Query string of ``GET /v1/platform/data-requests``."""
+
+    kind: Literal["customer_export", "customer_erasure", "tenant_export", "tenant_deletion"] | None = None
+    tenant_id: UUID | None = None
+    date_from: date | None = None
+    date_to: date | None = None

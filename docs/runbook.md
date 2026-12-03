@@ -1282,3 +1282,8 @@ AWS, in this order, so nobody is locked out:
 **Flags are not plan features.** What a plan includes (Enterprise-only BYO-Paystack, Business-only receivables ageing, …) is set in code by the tier entitlements; a flag cannot grant a plan feature to a tenant whose plan lacks it. Use a flag only to roll something out.
 **Releasing a feature gradually.** Plans → Feature flags → New flag with the key the code checks (default Off), then turn it on for one plan, or for single tenants on their Usage & limits tab (with a reason). A change reaches every server within 30 seconds. If flags cannot be read, every flag counts as off. Delete a flag only once no code checks it.
 
+### Data requests and the onboarding pipeline (platform audit Phase 5b, 2026-12-01)
+
+**"What did we do with this data?"** Security → Data requests lists customer exports and erasures, tenant data exports and tenant deletions across every tenant, by id only. Filter by kind or date. A customer's rows go when their tenant's data is deleted; the deletion row (`TENANT_DATA_DELETED`) stays. **Deletions before 2026-12-01 were never recorded** (the record's insert always failed); for those, the tenant's `TENANT_OFFBOARDED` audit row and its `deletion_scheduled_at` are the evidence.
+**Working the onboarding queue.** Give each new lead an owner and a next step from its dialog; notes there are the team's (the lead's own message stays at the top). The stat row shows where leads are waiting and for how long; "without an owner" is the list to clear first.
+

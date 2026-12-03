@@ -258,5 +258,8 @@ All `extra="forbid"`.
 - `UpdateFeatureFlagRequest` (Phase 4c) — any of `description`, `default_enabled`, `plan_values`; at least one, none null.
 - `SetTenantFeatureFlagRequest` (Phase 4c) — `enabled`, `reason` (1–500, not blank).
 - `PlatformAuditQuery` (Phase 5a) — `tenant_id?` (UUID), `action?` (`^[A-Z][A-Z_]{2,59}$`), `actor?` (platform_user UUID), `date_from?`, `date_to?` (in order), `q?` (2–100). `filters()` gives the repository's keywords.
+- `UpdateOnboardingRequest` (Phase 5b) — `extra="forbid"`; any of `status`, `rejection_reason` (≤ 2000), `owner_id` (UUID or null), `next_step` (≤ 300; blank → null); at least one besides the reason; `status` not null. Replaces `OnboardingRequestStatusUpdate` on the route (still used for the status rules).
+- `AddOnboardingNoteRequest` (Phase 5b) — `body` (1–2000, not blank).
+- `DataRequestQuery` (Phase 5b) — `kind?` (`customer_export|customer_erasure|tenant_export|tenant_deletion`), `tenant_id?`, `date_from?`, `date_to?`.
 - `SecurityEventQuery` (Phase 5a) — `kind?` (one of the six kinds), `tenant_id?`, `date_from?`, `date_to?`, `ip?` (hex digits, `:` and `.`, ≤ 64).
 - `MetricSeriesQuery` (Phase 2a) — `metric` (lowercase name; checked against the chartable columns in `overview.SERIES_METRICS`), `days` (1–365, default 90), `tenant_id` (UUID, optional).

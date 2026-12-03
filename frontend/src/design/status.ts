@@ -20,6 +20,7 @@ import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
 import type { PackingListStatus } from '../api/packingList'
 import type { FlagSource, OverrideStatus } from '../api/platformControls'
+import type { DataRequestKind, DataRequestStatus } from '../api/platformDataRequests'
 import type { SecurityEventKind } from '../api/platformSecurityEvents'
 import type { InvoiceState, SubscriptionStatus } from '../api/platformRevenue'
 import type { AnnouncementState, CheckStatus, JobRunSummary, JobState, MaintenanceWindowState } from '../api/platformOps'
@@ -281,6 +282,23 @@ const subscriptionInvoice = {
   void: { label: 'Void', variant: 'neutral' },
 } as const satisfies Record<InvoiceState, StatusEntry>
 
+/** A data request's kind and state (Phase 5b, C-33). */
+const dataRequestKind = {
+  customer_export: { label: 'Customer data export', variant: 'info' },
+  customer_erasure: { label: 'Customer erasure', variant: 'warning' },
+  tenant_export: { label: 'Tenant data export', variant: 'info' },
+  tenant_deletion: { label: 'Tenant deletion', variant: 'error' },
+} as const satisfies Record<DataRequestKind, StatusEntry>
+
+const dataRequest = {
+  completed: { label: 'Done', variant: 'success' },
+  scheduled: { label: 'Scheduled', variant: 'warning' },
+  pending: { label: 'Waiting', variant: 'neutral' },
+  running: { label: 'Running', variant: 'info' },
+  failed: { label: 'Failed', variant: 'error' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
+} as const satisfies Record<DataRequestStatus, StatusEntry>
+
 /** A security event's kind (Phase 5a, C-32). */
 const securityEvent = {
   rate_limited: { label: 'Rate limited', variant: 'warning' },
@@ -355,6 +373,8 @@ export const STATUS_REGISTRY = {
   limitOverride,
   flagSource,
   securityEvent,
+  dataRequestKind,
+  dataRequest,
 } as const
 
 export type StatusKind = keyof typeof STATUS_REGISTRY
