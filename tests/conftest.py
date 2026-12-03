@@ -314,6 +314,16 @@ def _security_events_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _platform_templates_cache_cleared():
+    """No test sees another's cached platform default templates (platform audit Phase 5c)."""
+    from shared.notifications import evict_platform_templates
+
+    evict_platform_templates()
+    yield
+    evict_platform_templates()
+
+
+@pytest.fixture(autouse=True)
 def _active_user_check_stubbed(request, monkeypatch):
     """Treat every caller as an active user, so handler-level tests need no `tenant_user` row.
 

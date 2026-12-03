@@ -475,3 +475,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/platform_audit.PlatformAuditAction`** gains `TENANT_DATA_DELETED` (written by the daily cleanup) and `ONBOARDING_REQUEST_NOTE_ADDED`.
 - **`shared/tenant_data.NOT_TENANT_DATA`** lists `onboarding_request_stage` and `onboarding_request_note`.
+
+## `shared/` changes — platform admin audit Phase 5c (2026-12-01)
+
+- **`shared/notifications._get_custom_template`**: the tenant's template, else ShipX's platform default (`platform_default_templates()`, read once a minute per process; empty, so the built-in text, when unreadable), else None. `evict_platform_templates()` after an edit. A failed tenant read is now logged at WARNING.
+- **`services/notification/service.py`** (used by the editors): `builtin_templates()`, `placeholders_in(text)`, `template_syntax_error(text)`, `COMMON_PLACEHOLDERS`.
+- **`shared/platform_audit.PlatformAuditAction`** gains `NOTIFICATION_TEMPLATE_DEFAULT_SET|RESET`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `platform_notification_template`.

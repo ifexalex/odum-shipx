@@ -7,6 +7,11 @@
  *  - > 320 chars → 3+ segments (red warning)
  *
  * This is a cost/deliverability signal, NOT validation that blocks save.
+ *
+ * Platform audit Phase 5c (C-35): every event is listed, with where its wording comes from (your own, ShipX's default,
+ * or built in) and **Reset to default** for your own. Variables are the ones each event provides, inserted as
+ * `{name}`: the button used to insert `{{name}}`, which the sender cannot render, so every such message fell back to a
+ * generic one. WhatsApp messages use templates approved by Meta, so their "body" is a template name.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,12 +21,11 @@ import { configApi, type NotificationTemplate } from '../../api/tenantManagement
 import { configKeys } from '../../api/keys'
 import { STALE_5_MIN } from '../../lib/queryClient'
 import { useQuota } from '../../hooks/useQuota'
-import { Banner, Button, Chip, EmptyState, Field, LinesSkeleton } from '../../design/components'
+import { Badge, Banner, Button, Chip, ConfirmDialog, EmptyState, Field, LinesSkeleton } from '../../design/components'
 import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 import { Tabs } from '../../shell/Tabs'
 import styles from './admin.module.css'
-import { formatTime } from '../../lib/format'
 import waStyles from './NotificationTemplates.module.css'
 import { toast } from '../../design/toast'
 
@@ -32,14 +36,11 @@ const CHANNEL_LABELS: Record<string, string> = {
   email: 'Email',
 }
 
-const COMMON_VARIABLES = [
-  'customer_name',
-  'container_number',
-  'invoice_number',
-  'amount_ngn',
-  'reference_number',
-  'tracking_url',
-] as const
+const SOURCE_LABELS: Record<string, string> = {
+  tenant: 'Your own',
+  platform: 'ShipX default',
+  built_in: 'Built in',
+}
 
 // ---------------------------------------------------------------------------
 // SMS counter
@@ -68,18 +69,45 @@ interface TemplateCardProps {
   onSaved: (updated: NotificationTemplate) => void
 }
 
+function SourceBadge({ source }: { source?: string }): JSX.Element | null {
+  if (!source) return null
+  return (
+    <Badge variant={source === 'tenant' ? 'info' : 'neutral'} size="sm" dot={false}>
+      {SOURCE_LABELS[source] ?? source}
+    </Badge>
+  )
+}
+
 function TemplateCard({ template, onSaved }: TemplateCardProps): JSX.Element {
   const [body, setBody] = useState(template.template_body)
   const [subject, setSubject] = useState(template.subject ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const isWhatsApp = template.channel === 'whatsapp'
+  const variables = template.placeholders ?? []
 
   const isSms = template.channel === 'sms'
   const dirty = body !== template.template_body || subject !== (template.subject ?? '')
 
   function insertVariable(variable: string): void {
-    const token = `{{${variable}}}`
+    const token = `{${variable}}`
     setBody((prev) => (prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? `${prev} ${token}` : `${prev}${token}`))
+  }
+
+  async function handleReset(): Promise<void> {
+    setSaving(true)
+    setError(null)
+    try {
+      const updated = await configApi.resetNotificationTemplate(template.event_type, template.channel)
+      onSaved(updated)
+      setConfirmReset(false)
+      toast.success('Back to the default wording')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reset the template.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleSave(): Promise<void> {
@@ -109,6 +137,9 @@ function TemplateCard({ template, onSaved }: TemplateCardProps): JSX.Element {
           <span style={{ marginLeft: 'var(--space-2)', fontSize: 'var(--text-xs)', fontWeight: 700, padding: 'var(--space-0-5) var(--space-2)', borderRadius: 'var(--radius-sm)', background: 'var(--color-surface-muted)', color: 'var(--color-ink-4)' }}>
             {CHANNEL_LABELS[template.channel] ?? template.channel.toUpperCase()}
           </span>
+          <span style={{ marginLeft: 'var(--space-2)' }}>
+            <SourceBadge source={template.source} />
+          </span>
         </div>
       </div>
 
@@ -124,41 +155,40 @@ function TemplateCard({ template, onSaved }: TemplateCardProps): JSX.Element {
         />
       )}
 
-      {template.channel === 'whatsapp' && body.trim() && (
-        <div style={{ marginBottom: 'var(--space-3)' }}>
-          <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-ink-3)', marginBottom: 'var(--space-2)' }}>WhatsApp preview</div>
-          <div className={waStyles.waBackdrop}>
-            <div className={waStyles.waBubble}>
-              {body}
-              <div className={waStyles.waMeta}>
-                {formatTime(new Date())} ✓✓
-              </div>
-            </div>
-          </div>
-        </div>
+      {isWhatsApp && (
+        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)', margin: '0 0 var(--space-2)' }}>
+          WhatsApp sends templates Meta has approved. Enter the name of an approved template; its wording is set in Meta.
+        </p>
       )}
 
       <Field
-        label="Message body"
+        label={isWhatsApp ? 'Meta template name' : 'Message body'}
         name={`template_body_${template.event_type}_${template.channel}`}
-        multiline
+        multiline={!isWhatsApp}
         rows={5}
         value={body}
         onChange={(e) => setBody(e.target.value)}
-        placeholder="Use {{variable}} for dynamic values e.g. {{customer_name}}, {{container_number}}"
+        placeholder={isWhatsApp ? 'approved_template_name' : 'Use {name} for a value this message provides'}
         helper={isSms ? <SmsCounter text={body} /> : undefined}
       />
 
-      <div className={waStyles.varRow}>
-        <span className={waStyles.varLabel}>Insert variable:</span>
-        {COMMON_VARIABLES.map((v) => (
-          <Chip key={v} onClick={() => insertVariable(v)}>
-            + {`{{${v}}}`}
-          </Chip>
-        ))}
-      </div>
+      {!isWhatsApp && variables.length > 0 && (
+        <div className={waStyles.varRow}>
+          <span className={waStyles.varLabel}>Insert variable:</span>
+          {variables.map((v) => (
+            <Chip key={v} onClick={() => insertVariable(v)}>
+              + {`{${v}}`}
+            </Chip>
+          ))}
+        </div>
+      )}
 
       <div className={waStyles.cardActions}>
+        {template.source === 'tenant' && !dirty && (
+          <Button variant="ghost" size="sm" disabled={saving} onClick={() => setConfirmReset(true)}>
+            Reset to default
+          </Button>
+        )}
         {dirty && (
           <Button
             variant="ghost"
@@ -183,6 +213,20 @@ function TemplateCard({ template, onSaved }: TemplateCardProps): JSX.Element {
           Save template
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirmReset}
+        title="Go back to the default wording?"
+        confirmLabel="Reset to default"
+        cancelLabel="Keep mine"
+        undo="You can write your own again at any time."
+        busy={saving}
+        error={error}
+        onConfirm={() => void handleReset()}
+        onCancel={() => setConfirmReset(false)}
+      >
+        Your customers will get {template.default_source === 'platform' ? "ShipX's default" : 'the built-in'} message for this
+        event: <em>{template.default_body}</em>
+      </ConfirmDialog>
     </div>
   )
 }
@@ -266,8 +310,8 @@ export function NotificationTemplates(): JSX.Element {
 
       {!loading && templates.length === 0 && (
         <EmptyState
-          title="No notification templates configured"
-          body="Templates will appear here once seeded by the platform admin."
+          title="No notification templates"
+          body="ShipX sends no messages you can reword yet."
         />
       )}
 

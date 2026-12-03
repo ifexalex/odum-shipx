@@ -303,7 +303,8 @@ def should_notify(tenant_id: str, event_type: str, channel: str) -> bool:
 
 
 def _get_custom_template(tenant_id: str, event_type: str, channel: str) -> dict[str, Any] | None:
-    """Return the tenant's custom notification_template row for this event+channel, or None."""
+    """The template to use instead of the built-in one: the tenant's own (``notification_template``), else ShipX's
+    platform default (``platform_notification_template``, platform audit Phase 5c), else None (the built-in)."""
     try:
         rows = execute_with_tenant(
             tenant_id=tenant_id,
@@ -314,9 +315,47 @@ def _get_custom_template(tenant_id: str, event_type: str, channel: str) -> dict[
             """,
             params=(tenant_id, event_type, channel),
         )
-        return rows[0] if rows else None
-    except Exception:
-        return None
+        if rows:
+            return rows[0]
+    except Exception as exc:
+        logger.warning("Tenant template read failed for %s/%s: %s", event_type, channel, type(exc).__name__)
+    return platform_default_templates().get((event_type, channel))
+
+
+#: Seconds a process keeps the platform's default templates before reading them again.
+PLATFORM_TEMPLATES_TTL = 60
+_platform_templates: tuple[float, dict[tuple[str, str], dict[str, Any]]] = (0.0, {})
+
+
+def platform_default_templates() -> dict[tuple[str, str], dict[str, Any]]:
+    """ShipX's default templates, ``{(event_type, channel): {template_body, subject}}``, read at most once a minute per
+    process. Empty when they cannot be read: the built-in text is then used, which is what a failed read should mean."""
+    global _platform_templates
+    import time
+
+    loaded_until, cached = _platform_templates
+    if loaded_until > time.monotonic():
+        return cached
+    try:
+        rows = execute_with_tenant(
+            tenant_id=PLATFORM_TENANT_ID,
+            query="SELECT event_type, channel, template_body, subject FROM platform_notification_template",
+            params=(),
+        )
+    except Exception as exc:
+        logger.warning("Platform default templates could not be read: %s", type(exc).__name__)
+        return {}
+    templates = {
+        (str(r["event_type"]), str(r["channel"])): {"template_body": r["template_body"], "subject": r["subject"]} for r in rows
+    }
+    _platform_templates = (time.monotonic() + PLATFORM_TEMPLATES_TTL, templates)
+    return templates
+
+
+def evict_platform_templates() -> None:
+    """Forget the cached platform defaults in this process (after an edit)."""
+    global _platform_templates
+    _platform_templates = (0.0, {})
 
 
 def _build_template_override(channel: str, row: dict[str, Any]) -> dict[str, Any]:

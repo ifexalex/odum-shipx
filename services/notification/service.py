@@ -1980,3 +1980,69 @@ def delete_announcement(tenant_id: str, group_id: str, actor_id: str, actor_role
         before_state={"deleted": True},
     )
     return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# The built-in templates, for the template editors (platform audit Phase 5c, C-35)
+# ---------------------------------------------------------------------------
+
+#: Variables every message can use.
+COMMON_PLACEHOLDERS: tuple[str, ...] = ("company_name",)
+
+
+def placeholders_in(text: str) -> list[str]:
+    """The ``{variable}`` names a template uses, in order of first use."""
+    seen: list[str] = []
+    for name in _PLACEHOLDER_RE.findall(text or ""):
+        if name not in seen:
+            seen.append(name)
+    return seen
+
+
+def template_syntax_error(text: str) -> str | None:
+    """Why ``text`` would not render (a brace that is not part of a ``{variable}``), or None when it is fine.
+
+    The renderer refuses such a template and sends a generic message instead, so editors check it on save.
+    """
+    stripped = _PLACEHOLDER_RE.sub("", text or "")
+    if "{" in stripped or "}" in stripped:
+        return "Use variables as {name}: one pair of braces around letters, digits or underscores, nothing else in braces."
+    return None
+
+
+def builtin_templates() -> list[dict[str, Any]]:
+    """Every event's built-in template per channel, English: ``{event_type, channel, body, subject, placeholders}``.
+
+    SMS and email bodies are text with ``{variable}`` placeholders (the email body is the lead paragraph; the details
+    table follows it). WhatsApp's ``body`` is the name of the Meta-approved template, and its ``placeholders`` are the
+    values passed to it in order after the company name.
+    """
+    events = sorted(set(_SMS_TEMPLATES) | set(_EMAIL_BODIES) | set(WA_TEMPLATE_MAP))
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        sms = _SMS_TEMPLATES.get(event, _DEFAULT_SMS_TEMPLATE)
+        email = _EMAIL_BODIES.get(event, _DEFAULT_EMAIL_BODY)
+        variables = [*COMMON_PLACEHOLDERS]
+        for name in [*placeholders_in(sms), *placeholders_in(email), *WA_TEMPLATE_PARAMS.get(event, ())]:
+            if name not in variables:
+                variables.append(name)
+        rows.append({"event_type": event, "channel": "sms", "body": sms, "subject": None, "placeholders": variables})
+        rows.append(
+            {
+                "event_type": event,
+                "channel": "email",
+                "body": email,
+                "subject": EMAIL_SUBJECTS.get(event, _DEFAULT_EMAIL_SUBJECT),
+                "placeholders": variables,
+            }
+        )
+        rows.append(
+            {
+                "event_type": event,
+                "channel": "whatsapp",
+                "body": WA_TEMPLATE_MAP.get(event, "generic_notification"),
+                "subject": None,
+                "placeholders": ["company_name", *WA_TEMPLATE_PARAMS.get(event, ())],
+            }
+        )
+    return rows

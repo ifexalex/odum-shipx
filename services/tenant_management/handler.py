@@ -52,6 +52,7 @@ from . import (
     limit_overrides,
     lookup,
     maintenance_windows,
+    notification_defaults,
     onboarding_pipeline,
     operations,
     overview,
@@ -104,6 +105,7 @@ from .models import (
     PlanVersionRequest,
     PlatformAuditQuery,
     PlatformLookupQuery,
+    PlatformNotificationTemplateRequest,
     ProposeSuspensionRequest,
     RecordSubscriptionInvoiceRequest,
     RemoveLimitOverrideRequest,
@@ -743,6 +745,27 @@ def _platform_routes(
             )
             return success(outcome, status_code=200 if outcome["outcome"] == "executed" else 202, request_id=request_id)
 
+    # /v1/platform/notification-templates[/{event_type}/{channel}] — ShipX's default templates (Phase 5c, C-35)
+    if resource == "notification-templates":
+        event_type = parts[3] if len(parts) > 3 else None
+        channel = parts[4] if len(parts) > 4 else None
+        if event_type is None and method == "GET":
+            return success(notification_defaults.list_platform(), request_id=request_id)
+        if event_type and channel and len(parts) == 5:
+            if method == "PUT":
+                template_body = parse_validated(PlatformNotificationTemplateRequest, _parse_body(event))
+                return success(
+                    notification_defaults.set_platform(
+                        ctx, event_type, channel, template_body.template_body, template_body.subject, ip_address=ip_address
+                    ),
+                    request_id=request_id,
+                )
+            if method == "DELETE":
+                return success(
+                    notification_defaults.reset_platform(ctx, event_type, channel, ip_address=ip_address),
+                    request_id=request_id,
+                )
+
     # GET /v1/platform/overrides?expiring_days= — the overrides register across tenants (Phase 4c, C-15)
     if resource == "overrides" and method == "GET" and len(parts) == 3:
         register_query = parse_validated(
@@ -1166,6 +1189,7 @@ def _required_platform_permission(method: str, parts: list[str]) -> PlatformPerm
         "plan-versions": PlatformPermission.PLANS,  # Phase 4a
         "overrides": PlatformPermission.PLANS,  # Phase 4c (the register itself is a GET: read)
         "feature-flags": PlatformPermission.PLANS,  # Phase 4c
+        "notification-templates": PlatformPermission.SETTINGS,  # Phase 5c: ShipX's default templates
         "settings": PlatformPermission.SETTINGS,
         "ops": PlatformPermission.SETTINGS,  # starting a job run (Phase 3a); every ops read needs READ only
         "maintenance-windows": PlatformPermission.SETTINGS,  # Phase 3b
@@ -1982,8 +2006,16 @@ def _tenant_admin_routes(
 
         if not event_type:
             if method == "GET":
-                return success(service.list_notification_templates(tenant_id), request_id=request_id)
+                # Every event and channel with the text customers get now and where it comes from (Phase 5c): before,
+                # only the rows the tenant had saved, so a new tenant saw nothing to edit.
+                return success(notification_defaults.list_for_tenant(tenant_id), request_id=request_id)
         elif event_type and channel:
+            if method == "DELETE":
+                # Back to ShipX's default (or the built-in text). Open to any plan: it only removes customisation.
+                result = notification_defaults.reset_for_tenant(
+                    tenant_id, event_type, channel, actor_id=ctx.user_id, ip_address=ip_address
+                )
+                return success(result, request_id=request_id)
             if method == "GET":
                 result = service.get_notification_template(tenant_id, event_type, channel)
                 return success(result, request_id=request_id)

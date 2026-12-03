@@ -90,6 +90,7 @@ export const routeTable: RouteDef[] = [
   { path: '/platform/plans/flags', allow: ['platform_admin'], title: 'Feature flags', layout: 'staff' },
   { path: '/platform/security-events', allow: ['platform_admin'], title: 'Security events', layout: 'staff' },
   { path: '/platform/data-requests', allow: ['platform_admin'], title: 'Data requests', layout: 'staff' },
+  { path: '/platform/settings/message-templates', allow: ['platform_admin'], title: 'Message templates', layout: 'staff' },
   { path: '/platform/admins', allow: ['platform_admin'], title: 'Platform admins', layout: 'staff' },
 
   // Tenant admin

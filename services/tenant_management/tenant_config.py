@@ -608,6 +608,12 @@ def upsert_notification_template(
     actor_id: str,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
+    from .notification_defaults import _known, list_for_tenant, validate_body
+
+    # Since platform audit Phase 5c: only an event and channel ShipX sends, and a body that renders (a brace outside a
+    # {variable} used to save fine and make every message fall back to a generic one).
+    _known(event_type, channel)
+    validate_body(channel, req.template_body, req.subject)
     existing = repo.get_notification_template(tenant_id, event_type, channel)
     row = repo.upsert_notification_template(
         tenant_id,
@@ -633,4 +639,7 @@ def upsert_notification_template(
         after_state=row,
         ip_address=ip_address,
     )
-    return row
+    return next(
+        (t for t in list_for_tenant(tenant_id) if t["event_type"] == event_type and t["channel"] == channel),
+        row,
+    )

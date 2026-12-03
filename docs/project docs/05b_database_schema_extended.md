@@ -95,6 +95,9 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 22. **`onboarding_request_stage`** — `request_id` (cascades), `status` (the five lead statuses), `entered_at`, `left_at` (≥ `entered_at`); one open stage per lead (unique partial index `WHERE left_at IS NULL`); `(status, entered_at)`. Kept by the triggers `onboarding_request_stage_stamp` (BEFORE UPDATE OF status: `stage_changed_at`, `provisioned_at`) and `onboarding_request_stage_sync` (AFTER INSERT OR UPDATE OF status: close the open stage, open the new one). Backfilled: the `new` stage and the current one.
 23. **`onboarding_request_note`** — `request_id` (cascades), `author_id` (FK `platform_user`, set null), `body` (1–2000), `created_at`; `(request_id, created_at DESC)`.
 
+**Migration 095 (platform audit Phase 5c: default notification templates)**:
+24. **`platform_notification_template`** — `event_type` (`^[a-z][a-z0-9_]{1,99}$`), `channel` (`sms|email|whatsapp`), `template_body` (1–20000; for WhatsApp a Meta template name), `subject` (≤ 500, email only), `updated_by` (FK `platform_user`, set null), timestamps; unique `(event_type, channel)`. ShipX's default wording; tenants inherit it until they write their own.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

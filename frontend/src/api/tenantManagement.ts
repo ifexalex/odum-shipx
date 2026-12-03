@@ -537,14 +537,28 @@ export interface ChargeType {
   usage_count?: number
 }
 
+/** Where a message's wording comes from (platform audit Phase 5c): the tenant's own, ShipX's default, or built in. */
+export type TemplateSource = 'tenant' | 'platform' | 'built_in'
+
+/**
+ * One event and channel as the tenant's customers get it now. Since platform audit Phase 5c the list holds every event,
+ * not only the ones the tenant saved; `default_*` is what "Reset to default" goes back to. For WhatsApp the body is the
+ * name of a Meta-approved template.
+ */
 export interface NotificationTemplate {
-  id?: string
+  id?: string | null
   tenant_id?: string
   event_type: string
   channel: 'sms' | 'whatsapp' | 'email'
   template_body: string
   subject: string | null
-  updated_at?: string
+  updated_at?: string | null
+  source?: TemplateSource
+  default_body?: string | null
+  default_subject?: string | null
+  default_source?: Exclude<TemplateSource, 'tenant'> | null
+  /** The `{variable}` names this event provides. */
+  placeholders?: string[]
 }
 
 export type WebhookEventType =
@@ -716,6 +730,10 @@ export const configApi = {
 
   listNotificationTemplates: () =>
     apiRequest<NotificationTemplate[]>({ method: 'GET', path: '/v1/tenant/notification-templates' }),
+
+  /** Drop the tenant's own wording: its customers get ShipX's default (or the built-in text) again (Phase 5c). */
+  resetNotificationTemplate: (eventType: string, channel: string) =>
+    apiRequest<NotificationTemplate>({ method: 'DELETE', path: `/v1/tenant/notification-templates/${eventType}/${channel}` }),
 
   upsertNotificationTemplate: (eventType: string, channel: string, body: { template_body: string; subject?: string }) =>
     apiRequest<NotificationTemplate>({
