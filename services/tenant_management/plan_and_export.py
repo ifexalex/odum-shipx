@@ -14,7 +14,12 @@ from shared.db import execute_with_tenant
 from shared.exceptions import BusinessRuleViolationError
 from shared.providers import get_storage_provider
 from shared.tenant_context import PLATFORM_TENANT_ID
-from shared.tier_limits import TIER_LIMITS
+from shared.tier_limits import (
+    DEFAULT_PLAN_CATALOG,
+    TIER_LIMITS,
+    get_all_plan_pricing,
+    get_tier_features,
+)
 
 from . import platform as platform_service
 from . import repository as repo
@@ -26,27 +31,6 @@ logger = logging.getLogger(__name__)
 EXPORT_LINK_SECONDS = 300  # 5-minute presigned download link (D7)
 EXPORT_COOLDOWN_HOURS = 24  # Once a day limit (D7)
 _FILENAME_UNSAFE = re.compile(r"[^a-z0-9-]+")
-
-DEFAULT_PLAN_CATALOG: dict[str, dict[str, Any]] = {
-    "starter": {
-        "name": "Starter",
-        "monthly_price_usd": 99,
-        "monthly_price_ngn": 150000,
-        "description": "For growing freight forwarders managing up to 5 containers per month.",
-    },
-    "business": {
-        "name": "Business",
-        "monthly_price_usd": 299,
-        "monthly_price_ngn": 450000,
-        "description": "For established corridors running multi-warehouse operations and high shipment volume.",
-    },
-    "enterprise": {
-        "name": "Enterprise",
-        "monthly_price_usd": 799,
-        "monthly_price_ngn": 1200000,
-        "description": "Unlimited seats, containers, storage, and dedicated onboarding support.",
-    },
-}
 
 _TIER_RANK = {"starter": 0, "business": 1, "enterprise": 2}
 
@@ -102,10 +86,12 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
     tier = str(tenant.get("subscription_tier") or "starter")
     catalog = {t["tier"]: t["active"] for t in plan_catalog.list_catalog()["tiers"] if t["active"]}
     subscription = subscriptions.get_subscription(tenant_id)
+    all_pricing = get_all_plan_pricing()
 
     available_plans: list[dict[str, Any]] = []
     for t_key in ("starter", "business", "enterprise"):
         version = catalog.get(t_key)
+        base = all_pricing.get(t_key, DEFAULT_PLAN_CATALOG[t_key])
         if version is None:
             continue
         monthly = subscriptions.monthly_minor(int(version["price_minor"]), version["billing_cycle"])
@@ -117,10 +103,10 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
                 "price_minor": int(version["price_minor"]),
                 "currency": version["currency"],
                 "billing_cycle": version["billing_cycle"],
-                "monthly_price_usd": _price_major(monthly) if version["currency"] == "USD" else None,
-                "monthly_price_ngn": None,
-                "description": version["description"] or DEFAULT_PLAN_CATALOG[t_key]["description"],
-                "features": list(version["features"] or []),
+                "monthly_price_usd": _price_major(monthly) if version["currency"] == "USD" else int(base["monthly_price_usd"]),
+                "monthly_price_ngn": int(base["monthly_price_ngn"]),
+                "description": version["description"] or str(base["description"]),
+                "features": get_tier_features(t_key),
                 "limits": {**TIER_LIMITS[t_key], **dict(version["limits"] or {})},
                 "is_current": t_key == tier,
             }
@@ -179,6 +165,7 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "subscription_status": subscription["status"] if subscription else None,
         "trial_ends_at": _iso(subscription["trial_ends_at"]) if subscription else None,
         "limits": quota["limits"],
+        "features": get_tier_features(tier),
         "period": quota["period"],
         "api_calls": quota["api_calls"],
         "notifications": quota["notifications"],

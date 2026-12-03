@@ -602,6 +602,8 @@ export interface BrandingConfig {
   china_warehouse_phone?: string
   /** Multiline boilerplate at the bottom of generated documents. */
   document_footer?: string
+  /** Server-derived entitlement: true on Enterprise plans to hide Powered by ShipX. */
+  white_label?: boolean
 }
 
 /**
@@ -615,10 +617,23 @@ export interface BrandingConfig {
  */
 export interface PaystackConfig {
   enabled: boolean
-  last4: string | null
-  environment: 'test' | 'live' | null
-  configured_by: string | null
-  configured_at: string | null
+  mode?: 'odum_managed' | 'byo_paystack'
+  last4?: string | null
+  environment?: 'test' | 'live' | null
+  subaccount_code?: string | null
+  bank_code?: string | null
+  bank_name?: string | null
+  account_name?: string | null
+  account_number_last4?: string | null
+  odum_subaccount_code?: string | null
+  odum_flat_fee_ngn?: string | null
+  configured_by?: string | null
+  configured_at?: string | null
+}
+
+export interface NigerianBank {
+  name: string
+  code: string
 }
 
 /**
@@ -786,6 +801,14 @@ export const configApi = {
 
   testWebhook: () =>
     apiRequest<WebhookTestResult>({ method: 'POST', path: '/v1/tenant/config/webhook/test', body: {} }),
+
+  /** List Nigerian banks for 1-step ODUM-Managed payout onboarding (Option S1). */
+  listNigerianBanks: () =>
+    apiRequest<NigerianBank[]>({ method: 'GET', path: '/v1/tenant/config/banks' }),
+
+  /** Connect a Nigerian payout bank account for ODUM-Managed Paystack DVAs (Option S1). */
+  savePayoutAccount: (body: { bank_code: string; bank_name: string; account_number: string }) =>
+    apiRequest<PaystackConfig>({ method: 'PUT', path: '/v1/tenant/config/payout-account', body }),
 
   /** Connect (or replace) this tenant's own Paystack secret key. Always a
    * full replace — there's nothing to partially merge, unlike webhook_config. */
@@ -1771,6 +1794,27 @@ export interface GatewayConfigs {
 
 export type GatewayKind = keyof GatewayConfigs
 
+export type PlanFeatureKey =
+  | 'automated_storage_fees'
+  | 'receivables_ageing'
+  | 'approvals_inbox'
+  | 'customer_360_merge'
+  | 'pdf_statements'
+  | 'deeper_reports'
+  | 'scheduled_reports'
+  | 'custom_branding'
+  | 'custom_notification_templates'
+  | 'bulk_announcements'
+  | 'staff_session_controls'
+  | 'unlimited_charge_types'
+  | 'byo_paystack'
+  | 'enforced_mfa'
+  | 'outbound_webhooks'
+  | 'full_data_export'
+  | 'white_label'
+
+export type TierFeatureMap = Record<string, boolean>
+
 export interface GatewayTestResult {
   channel: GatewayKind
   provider: string
@@ -1781,11 +1825,25 @@ export interface GatewayTestResult {
   error: string | null
   tested_at: string
 }
-
 export interface PlanLimits {
   users: number
   containers_per_month: number
   storage_gb: number
+  warehouses?: number
+  messages_per_month?: number
+}
+
+export interface PlanPricing {
+  name: string
+  monthly_price_ngn: number
+  monthly_price_usd: number
+  description: string
+}
+
+export interface PlatformPlansResponse {
+  plans: Record<SubscriptionTier, PlanLimits>
+  pricing?: Record<SubscriptionTier, PlanPricing>
+  features?: Record<SubscriptionTier, TierFeatureMap>
 }
 
 export interface TenantUsage {
@@ -1796,7 +1854,10 @@ export interface TenantUsage {
     users: { used: number; max: number }
     containers_per_month: { used: number; max: number }
     storage_gb: { used: number; max: number }
+    warehouses?: { used: number; max: number }
+    messages_per_month?: { used: number; max: number }
   }
+  features?: TierFeatureMap
   api_calls: number
   notifications: { sms_sent: number; whatsapp_sent: number; emails_sent: number }
 }
@@ -1832,9 +1893,9 @@ export const platformSettingsApi = {
       body: { destination },
     }),
 
-  getPlans: () => apiRequest<{ plans: Record<SubscriptionTier, PlanLimits> }>({ method: 'GET', path: '/v1/platform/plans' }),
-  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits>) =>
-    apiRequest<{ plans: Record<SubscriptionTier, PlanLimits> }>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
+  getPlans: () => apiRequest<PlatformPlansResponse>({ method: 'GET', path: '/v1/platform/plans' }),
+  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits & PlanPricing>) =>
+    apiRequest<PlatformPlansResponse>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
 }
 
 /** Filters of the platform audit log and its export (platform audit Phase 5a, C-31). */
@@ -1886,7 +1947,10 @@ export interface TenantQuota {
     users: QuotaDimension
     containers_per_month: QuotaDimension
     storage_gb: QuotaDimension
+    warehouses?: QuotaDimension
+    messages_per_month?: QuotaDimension
   }
+  features?: TierFeatureMap
   api_calls: number
   notifications: {
     sms_sent: number
@@ -1904,15 +1968,16 @@ export interface TenantPlanCatalogItem {
   currency: string
   billing_cycle: 'monthly' | 'annual'
   monthly_price_usd: number | null
-  /** No longer set (Phase 4a): list prices are USD. */
   monthly_price_ngn: number | null
   description: string
-  features: string[]
   limits: {
     users: number
     containers_per_month: number
     storage_gb: number
+    warehouses?: number
+    messages_per_month?: number
   }
+  features?: TierFeatureMap | string[]
   is_current: boolean
 }
 
@@ -1943,6 +2008,7 @@ export interface TenantPlanSummary {
   subscription_status: 'trialing' | 'active' | 'expired' | 'cancelled' | null
   trial_ends_at: string | null
   limits: TenantQuota['limits']
+  features?: TierFeatureMap
   period: string
   api_calls: number
   notifications: TenantQuota['notifications']

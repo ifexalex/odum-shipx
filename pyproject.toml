@@ -63,6 +63,8 @@ dev = [
     "ruff==0.17.6",
     "safety==3.8.1",
     "pypdf==7.1.1",
+    "ty==1.0.0",
+    "pip-audit==2.10.1",
 ]
 # Extra packages the shared Lambda layer bundles beyond `dependencies` (alembic
 # for the migrate Lambda). The layer = project runtime deps + this group; the CI
@@ -93,7 +95,7 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "S"]  # S = bandit rules
+select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "S", "C4", "DTZ", "RUF", "RET504"]  # S = bandit rules
 ignore = [
     "S101",   # assert — tests use it legitimately
     "N818",   # Exception name suffix — some intentionally don't end in Error
@@ -102,6 +104,10 @@ ignore = [
     "SIM117", # Nested with — auto-fix not always safe with unittest.mock.patch context managers
     "SIM108", # Ternary rewrite — often hurts readability in error message construction
     "S310",   # URL open — all urlopen calls target known external APIs (Africa's Talking, Meta)
+    "RUF001", # Ambiguous Unicode in strings — intentional typography (₦, →, ×, –)
+    "RUF002", # Ambiguous Unicode in docstrings — intentional typography (→, ×, –)
+    "RUF003", # Ambiguous Unicode in comments — intentional typography (→, ×, –)
+    "DTZ011", # date.today() — intentional for calendar-day billing/reporting windows
 ]
 
 [tool.ruff.lint.isort]
@@ -133,8 +139,10 @@ known-first-party = [
     "N803",  # boto3-style kwargs (QueueUrl, MessageBody) in fakes mirror the real SDK signature
     "N814",  # aliasing exception classes (BRV) in test-local imports
     "S105",  # hardcoded "password"/"token" strings are test fixtures, not real credentials
-    "S106",  # same, as keyword arguments
-    "S107",  # same, as function defaults
+    "S106",   # same, as keyword arguments
+    "S107",   # same, as function defaults
+    "RUF012", # class-level test fixture lists/dicts
+    "DTZ001", # naive datetime() fixtures in unit tests
 ]
 "scripts/**/*.py" = [
     "S603",  # subprocess in internal scripts
@@ -150,6 +158,12 @@ strict = true
 plugins = ["pydantic.mypy"]
 warn_return_any = true
 warn_unused_configs = true
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.environment]
+python-version = "3.13"
 
 [tool.bandit]
 skips = [

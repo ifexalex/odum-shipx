@@ -212,7 +212,7 @@ After the announcement emails, the 15-minute job runs `limit_overrides.lapse_due
 
 ### Security event retention, in `data_cleanup` (platform audit Phase 5a, 2026-12-01)
 
-After the tenant deletions, the daily job calls `purge_security_events(180)` (migration 091's `SECURITY DEFINER` function; the app role cannot delete security events itself). The result adds `security_events_purged`, or `security_event_purge_failures` (also a scheduled-job failure) when it fails.
+After the tenant deletions, the daily job calls `purge_security_events(180)` (migration 093's `SECURITY DEFINER` function; the app role cannot delete security events itself). The result adds `security_events_purged`, or `security_event_purge_failures` (also a scheduled-job failure) when it fails.
 
 **Each deletion is now recorded (Phase 5b, 2026-12-01).** After deleting a tenant the job writes `TENANT_DATA_DELETED` to the platform audit log (actor none, the tenant's id and offboarding time in its details); the Data requests view lists it. ~~It called `log_audit(tenant_id="PLATFORM", entity_type="tenant", action="DELETE")`~~: `audit_log.tenant_id` is a UUID foreign key to `tenant`, so that insert always failed silently and no deletion was ever recorded.
 

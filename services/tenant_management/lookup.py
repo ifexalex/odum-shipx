@@ -89,7 +89,7 @@ def find(ctx: TenantContext, raw: str, *, ip_address: str | None = None) -> dict
         insert_platform_audit(
             action=PlatformAuditAction.PLATFORM_LOOKUP,
             actor_id=ctx.user_id,
-            target_tenant_id=matches[0]["tenant_id"] if len(matches) == 1 else None,
+            target_tenant_id=str(matches[0]["tenant_id"]) if len(matches) == 1 else None,
             details={"query": _mask(q), "kind": "email" if is_email else "reference", "matches": len(matches)},
             ip_address=ip_address,
         )

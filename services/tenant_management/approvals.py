@@ -66,7 +66,7 @@ class ApprovalAction(StrEnum):
     DATA_CLEANUP_RERUN = "data_cleanup_rerun"
     ADMIN_TRANSFER = "admin_transfer"
     MAINTENANCE_WINDOW = "maintenance_window"  # migration 086
-    NON_PAYMENT_SUSPENSION = "non_payment_suspension"  # migration 089
+    NON_PAYMENT_SUSPENSION = "non_payment_suspension"  # migration 091
 
 
 @dataclass(frozen=True)

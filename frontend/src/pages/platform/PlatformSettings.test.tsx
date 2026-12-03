@@ -201,4 +201,52 @@ describe('PlatformSettings — Plans & limits', () => {
     await waitFor(() => expect(platformSettingsApi.updatePlan).toHaveBeenCalledWith('starter', { users: 5, containers_per_month: 10, storage_gb: 5 }))
     expect(screen.getByRole('button', { name: 'Save enterprise limits' })).toBeInTheDocument()
   })
+
+  it('edits live pricing, warehouses, and monthly messages when pricing is returned', async () => {
+    const fullPlans = {
+      starter: { users: 5, containers_per_month: 5, storage_gb: 5, warehouses: 2, messages_per_month: 1500 },
+      business: { users: 20, containers_per_month: 15, storage_gb: 25, warehouses: 5, messages_per_month: 6000 },
+      enterprise: { users: 100, containers_per_month: 40, storage_gb: 100, warehouses: 999999, messages_per_month: 18000 },
+    }
+    const pricing = {
+      starter: { name: 'Starter', monthly_price_ngn: 75000, monthly_price_usd: 52, description: 'Starter tier' },
+      business: { name: 'Business', monthly_price_ngn: 200000, monthly_price_usd: 138, description: 'Business tier' },
+      enterprise: { name: 'Enterprise', monthly_price_ngn: 500000, monthly_price_usd: 345, description: 'Enterprise tier' },
+    }
+    vi.mocked(platformSettingsApi.getPlans).mockResolvedValue({ plans: fullPlans, pricing })
+    vi.mocked(platformSettingsApi.updatePlan).mockResolvedValue({
+      plans: { ...fullPlans, starter: { ...fullPlans.starter, warehouses: 3, messages_per_month: 2000 } },
+      pricing: { ...pricing, starter: { ...pricing.starter, monthly_price_ngn: 90000, monthly_price_usd: 62 } },
+    })
+    renderAt('/platform/settings/plans')
+
+    const ngnInput = await screen.findByDisplayValue('75000')
+    await userEvent.clear(ngnInput)
+    await userEvent.type(ngnInput, '90000')
+    const usdInput = screen.getByDisplayValue('52')
+    await userEvent.clear(usdInput)
+    await userEvent.type(usdInput, '62')
+    const whInput = screen.getByDisplayValue('2')
+    await userEvent.clear(whInput)
+    await userEvent.type(whInput, '3')
+    const msgInput = screen.getByDisplayValue('1500')
+    await userEvent.clear(msgInput)
+    await userEvent.type(msgInput, '2000')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save starter plan' }))
+
+    await waitFor(() =>
+      expect(platformSettingsApi.updatePlan).toHaveBeenCalledWith('starter', {
+        users: 5,
+        containers_per_month: 5,
+        storage_gb: 5,
+        warehouses: 3,
+        messages_per_month: 2000,
+        monthly_price_ngn: 90000,
+        monthly_price_usd: 62,
+        description: 'Starter tier',
+      }),
+    )
+    expect(await screen.findByText('Plan updated')).toBeInTheDocument()
+  })
 })

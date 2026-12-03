@@ -1,4 +1,4 @@
-"""The onboarding pipeline and data requests against a real database (platform audit Phase 5b, migration 092).
+"""The onboarding pipeline and data requests against a real database (platform audit Phase 5b, migration 094).
 
 The stage trigger records every status change however it happens; owner, next step and notes are kept; the pipeline's
 medians and conversion run on the real tables; the data requests list joins customer exports and erasures, tenant
@@ -19,7 +19,7 @@ def lead(admin):
     with admin.cursor() as cur:
         cur.execute("SELECT to_regclass('public.onboarding_request_stage')")
         if cur.fetchone()[0] is None:
-            pytest.skip("database is not migrated to 092")
+            pytest.skip("database is not migrated to 094")
         cur.execute(
             "INSERT INTO tenant_onboarding_request (company_name, contact_name, contact_email) "
             "VALUES ('Pipeline Co', 'Lead', 'lead@example.test') RETURNING id"

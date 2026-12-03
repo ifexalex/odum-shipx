@@ -1,16 +1,17 @@
-"""Subscription tier limits — single source of truth.
+"""Subscription tier limits, default pricing, and feature entitlements — single source of truth.
 
 Imported by services/metering and services/tenant_management so both use
-identical limits without duplicating the constant or coupling service modules.
+identical limits, pricing, and feature gates without duplicating constants or
+coupling service modules.
 
 Resolution order for a tenant's effective limits (since platform audit Phase 4a, migration 088):
   1. The limits of the plan version the tenant is subscribed to (``tenant_subscription`` → ``plan_version``):
      a tenant keeps its version, and its limits, until it is moved.
   2. Failing that, the tier's active plan version.
   3. Failing that, the static TIER_LIMITS default for the tier (below).
-  4. The tenant's active, unexpired limit overrides (``tenant_limit_override``, platform audit Phase 4c, migration 090):
+  4. The tenant's active, unexpired limit overrides (``tenant_limit_override``, platform audit Phase 4c, migration 092):
      one row per dimension, each with a reason and an expiry. An expired override stops counting at once, before the
-     15-minute job marks it lapsed. (Until 090 this was the platform setting 'quota_override:{tenant_id}'.)
+     15-minute job marks it lapsed. (Until 092 this was the platform setting 'quota_override:{tenant_id}'.)
 
 The ``plan_limits`` platform setting (platform-wide per-plan overrides before Phase 4a) was folded into each tier's
 version 1 by migration 088 and is no longer read.
@@ -25,26 +26,126 @@ block tenant operations (unlike auth checks, which fail closed).
 import logging
 from typing import Any
 
+from shared.exceptions import FeatureNotAvailableError
+
 logger = logging.getLogger(__name__)
 
 TIER_LIMITS: dict[str, dict[str, Any]] = {
-    "starter": {"users": 10, "containers_per_month": 5, "storage_gb": 5.0},
-    "business": {"users": 50, "containers_per_month": 25, "storage_gb": 25.0},
-    "enterprise": {"users": 999999, "containers_per_month": 999999, "storage_gb": 999999.0},
+    "starter": {
+        "users": 5,
+        "containers_per_month": 5,
+        "storage_gb": 5.0,
+        "warehouses": 2,
+        "messages_per_month": 1500,
+    },
+    "business": {
+        "users": 20,
+        "containers_per_month": 15,
+        "storage_gb": 25.0,
+        "warehouses": 5,
+        "messages_per_month": 6000,
+    },
+    "enterprise": {
+        "users": 100,
+        "containers_per_month": 40,
+        "storage_gb": 100.0,
+        "warehouses": 999999,
+        "messages_per_month": 18000,
+    },
 }
 
 DEFAULT_TIER = "starter"
 
 # Dimensions a plan/tenant override may set — anything else is dropped.
-LIMIT_DIMENSIONS = frozenset({"users", "containers_per_month", "storage_gb"})
+LIMIT_DIMENSIONS = frozenset({"users", "containers_per_month", "storage_gb", "warehouses", "messages_per_month"})
 
 PLAN_LIMITS_SETTING_KEY = "plan_limits"  # read by nothing since Phase 4a; kept for migration history
+PLAN_PRICING_SETTING_KEY = "plan_pricing"
 
 # Overrides in force: active and not yet expired (an expired one stops counting before the job marks it lapsed).
 _OVERRIDES_SQL = """
     SELECT tenant_id, dimension, value FROM tenant_limit_override
     WHERE status = 'active' AND expires_at > NOW() AND tenant_id = ANY(%s::uuid[])
 """
+
+DEFAULT_PLAN_CATALOG: dict[str, dict[str, Any]] = {
+    "starter": {
+        "name": "Starter",
+        "monthly_price_usd": 52,
+        "monthly_price_ngn": 75000,
+        "description": "Core Operations & Instant Pickup — up to 5 staff seats, 5 containers/month, and 2 warehouses.",
+    },
+    "business": {
+        "name": "Business",
+        "monthly_price_usd": 138,
+        "monthly_price_ngn": 200000,
+        "description": (
+            "Cash-Flow Control, Governance & Brand — up to 20 seats, automated storage fees, "
+            "receivables ageing, approvals inbox, and deeper reports."
+        ),
+    },
+    "enterprise": {
+        "name": "Enterprise",
+        "monthly_price_usd": 345,
+        "monthly_price_ngn": 500000,
+        "description": (
+            "White-Label, Security & ERP Scale — 100+ seats, BYO-Paystack, enforced MFA, "
+            "outbound webhooks, and full tenant data export."
+        ),
+    },
+}
+
+BUSINESS_FEATURES: frozenset[str] = frozenset(
+    {
+        "automated_storage_fees",
+        "receivables_ageing",
+        "approvals_inbox",
+        "customer_360_merge",
+        "pdf_statements",
+        "deeper_reports",
+        "scheduled_reports",
+        "custom_branding",
+        "custom_notification_templates",
+        "bulk_announcements",
+        "staff_session_controls",
+        "unlimited_charge_types",
+    }
+)
+
+ENTERPRISE_FEATURES: frozenset[str] = frozenset(
+    {
+        "byo_paystack",
+        "enforced_mfa",
+        "outbound_webhooks",
+        "full_data_export",
+        "white_label",
+    }
+)
+
+ALL_FEATURES: frozenset[str] = BUSINESS_FEATURES | ENTERPRISE_FEATURES
+
+TIER_ENABLED_FEATURES: dict[str, frozenset[str]] = {
+    "starter": frozenset(),
+    "business": BUSINESS_FEATURES,
+    "enterprise": ALL_FEATURES,
+}
+
+
+def _read_setting(key: str) -> Any | None:
+    """Read a single platform_settings value (PLATFORM scope); None on any failure. Used for ``plan_pricing``."""
+    try:
+        from shared.db import execute_with_tenant
+        from shared.tenant_context import PLATFORM_TENANT_ID
+
+        rows = execute_with_tenant(
+            PLATFORM_TENANT_ID,
+            "SELECT value FROM platform_settings WHERE key = %s LIMIT 1",
+            (key,),
+        )
+        return rows[0]["value"] if rows else None
+    except Exception as exc:
+        logger.warning("tier_limits: could not read platform setting %s: %s", key, exc)
+        return None
 
 
 def _overrides(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -63,7 +164,75 @@ def _overrides(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
 def _sanitize(override: Any) -> dict[str, Any]:
     if not isinstance(override, dict):
         return {}
-    return {k: v for k, v in override.items() if k in LIMIT_DIMENSIONS and isinstance(v, int | float)}
+    return {k: v for k, v in override.items() if k in LIMIT_DIMENSIONS and not isinstance(v, bool) and isinstance(v, int | float)}
+
+
+def get_all_plan_pricing() -> dict[str, dict[str, Any]]:
+    """All tiers' pricing & copy, merged with platform_settings['plan_pricing'] overrides."""
+    pricing_overrides = _read_setting(PLAN_PRICING_SETTING_KEY)
+    if not isinstance(pricing_overrides, dict):
+        pricing_overrides = {}
+
+    result: dict[str, dict[str, Any]] = {}
+    for tier, base in DEFAULT_PLAN_CATALOG.items():
+        raw_ov = pricing_overrides.get(tier)
+        ov: dict[str, Any] = raw_ov if isinstance(raw_ov, dict) else {}
+        result[tier] = {
+            "name": str(ov.get("name") or base["name"]),
+            "monthly_price_usd": int(ov.get("monthly_price_usd", base["monthly_price_usd"])),
+            "monthly_price_ngn": int(ov.get("monthly_price_ngn", base["monthly_price_ngn"])),
+            "description": str(ov.get("description") or base["description"]),
+        }
+    return result
+
+
+def get_tier_features(tier: str) -> dict[str, bool]:
+    """Return {feature_key: enabled} for every gated feature on the given tier."""
+    enabled = TIER_ENABLED_FEATURES.get(tier, TIER_ENABLED_FEATURES[DEFAULT_TIER])
+    return {feature: (feature in enabled) for feature in sorted(ALL_FEATURES)}
+
+
+def get_all_plan_features() -> dict[str, dict[str, bool]]:
+    """Return feature entitlement maps for all tiers."""
+    return {tier: get_tier_features(tier) for tier in TIER_LIMITS}
+
+
+def required_tier_for_feature(feature: str) -> str:
+    """Return the minimum subscription tier that unlocks ``feature``."""
+    return "enterprise" if feature in ENTERPRISE_FEATURES else "business"
+
+
+def has_tier_feature(tier: str, feature: str) -> bool:
+    """Return True if ``tier`` includes ``feature`` (unknown features fail open)."""
+    if feature not in ALL_FEATURES:
+        return True
+    enabled = TIER_ENABLED_FEATURES.get(tier, TIER_ENABLED_FEATURES[DEFAULT_TIER])
+    return feature in enabled
+
+
+def get_tenant_tier(tenant_id: str) -> str:
+    """Read a tenant's subscription_tier (PLATFORM scope), failing open to DEFAULT_TIER."""
+    try:
+        from shared.db import execute_with_tenant
+        from shared.tenant_context import PLATFORM_TENANT_ID
+
+        rows = execute_with_tenant(
+            PLATFORM_TENANT_ID,
+            "SELECT subscription_tier FROM tenant WHERE id = %s LIMIT 1",
+            (tenant_id,),
+        )
+        if rows and rows[0].get("subscription_tier"):
+            return str(rows[0]["subscription_tier"])
+    except Exception as exc:
+        logger.warning("tier_limits: could not read tier for tenant %s: %s", tenant_id, exc)
+    return DEFAULT_TIER
+
+
+def require_tier_feature(tenant_id: str, feature: str) -> None:
+    """Raise FeatureNotAvailableError (403) when the tenant's tier does not unlock ``feature``."""
+    tier = get_tenant_tier(tenant_id)
+    if not has_tier_feature(tier, feature):
+        raise FeatureNotAvailableError(feature, required_tier_for_feature(feature), current_tier=tier)
 
 
 def _query(sql: str, params: Any) -> list[dict[str, Any]] | None:

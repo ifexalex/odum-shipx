@@ -1,4 +1,4 @@
-"""092 — The onboarding pipeline (platform audit Phase 5b, C-27, PA-21).
+"""094 — The onboarding pipeline (platform audit Phase 5b, C-27, PA-21).
 
 1. ``tenant_onboarding_request`` gains ``owner_id`` (the platform admin following the lead up), ``next_step`` (one line),
    ``stage_changed_at`` (when it entered its current stage) and ``provisioned_at``.
@@ -15,14 +15,14 @@ Both new tables are platform-only (no tenant column). ``logistics_app`` may inse
 delete them, and may not delete stage history: the schema's default privileges (migration 059) would grant both, so
 they are revoked.
 
-Revision ID: 092
-Revises: 091
+Revision ID: 094
+Revises: 093
 """
 
 from alembic import op
 
-revision = "092"
-down_revision = "091"
+revision = "094"
+down_revision = "093"
 branch_labels = None
 depends_on = None
 

@@ -178,7 +178,9 @@ class TestH9RoleScopedTenantConfig:
             admin_cfg = tenant_config.get_tenant_config("tenant-1", ctx=admin_ctx)
 
         assert set(cust_cfg.keys()) == {"branding_config", "bank_transfer_config", "default_transit_days", "paystack_config"}
-        assert cust_cfg["paystack_config"] == {"enabled": True}
+        assert cust_cfg["paystack_config"] == {"enabled": True, "mode": "byo_paystack"}
+        assert "last4" not in cust_cfg["paystack_config"]
+        assert "configured_by" not in cust_cfg["paystack_config"]
         assert "dollar_rate_markup" not in cust_cfg
         assert "webhook_config" not in cust_cfg
         assert "refund_threshold_usd" not in cust_cfg

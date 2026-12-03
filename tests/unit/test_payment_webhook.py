@@ -246,7 +246,7 @@ class TestASignedEventInAnotherCurrencyDoesNotChangeTheInvoice:
     signature failing.
     """
 
-    SECRET = "sk_test_tenant_secret"  # noqa: S105 - a made-up test key
+    SECRET = "sk_test_tenant_secret"
     BILLING_ID = "44444444-4444-4444-4444-444444444444"
 
     def _deliver(self, currency: str, amount_minor_units: int = 2500000):

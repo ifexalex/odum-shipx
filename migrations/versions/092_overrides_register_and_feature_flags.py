@@ -1,6 +1,7 @@
-"""090 — Overrides register and feature flags (platform audit Phase 4c, C-15, C-16, PA-19).
+"""092 — Overrides register and feature flags (platform audit Phase 4c, C-15, C-16, PA-19).
 
-1. ``tenant_limit_override``: one row per override of one plan limit for one tenant, with the value, a reason, an
+1. ``tenant_limit_override``: one row per override of one plan limit (seats, containers a month, storage, warehouses or
+   messages a month) for one tenant, with the value, a reason, an
    expiry (required) and who set it. ``active`` until it expires (``lapsed``, set by the 15-minute
    ``platform_approvals`` job and audited), is removed (``removed``) or is replaced by a newer one for the same
    dimension (``replaced``). At most one active row per tenant and dimension. An expired row stops counting at once:
@@ -15,14 +16,14 @@
 
 Overrides and tenant flag values are the tenant's own (``tenant_or_platform``); the flag catalogue is platform-only.
 
-Revision ID: 090
-Revises: 089
+Revision ID: 092
+Revises: 091
 """
 
 from alembic import op
 
-revision = "090"
-down_revision = "089"
+revision = "092"
+down_revision = "091"
 branch_labels = None
 depends_on = None
 
@@ -33,7 +34,8 @@ def upgrade() -> None:
         CREATE TABLE tenant_limit_override (
             id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
             tenant_id   UUID        NOT NULL REFERENCES tenant(id) ON DELETE CASCADE,
-            dimension   TEXT        NOT NULL CHECK (dimension IN ('users', 'containers_per_month', 'storage_gb')),
+            dimension   TEXT        NOT NULL CHECK (dimension IN (
+                            'users', 'containers_per_month', 'storage_gb', 'warehouses', 'messages_per_month')),
             value       NUMERIC     NOT NULL CHECK (value >= 0),
             reason      TEXT        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
             expires_at  TIMESTAMPTZ NOT NULL,
@@ -52,13 +54,13 @@ def upgrade() -> None:
 
         INSERT INTO tenant_limit_override (tenant_id, dimension, value, reason, expires_at)
         SELECT t.id, d.key, (d.value #>> '{}')::numeric,
-               'Set before overrides needed a reason (moved from the settings by migration 090)',
+               'Set before overrides needed a reason (moved from the settings by migration 092)',
                NOW() + INTERVAL '90 days'
         FROM platform_settings s
         JOIN tenant t ON t.id::text = substring(s.key FROM length('quota_override:') + 1)
         CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(s.value) = 'object' THEN s.value ELSE '{}'::jsonb END) AS d
         WHERE s.key LIKE 'quota_override:%'
-          AND d.key IN ('users', 'containers_per_month', 'storage_gb')
+          AND d.key IN ('users', 'containers_per_month', 'storage_gb', 'warehouses', 'messages_per_month')
           AND jsonb_typeof(d.value) = 'number'
           AND (d.value #>> '{}')::numeric >= 0;
         DELETE FROM platform_settings WHERE key LIKE 'quota_override:%';

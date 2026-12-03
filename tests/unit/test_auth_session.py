@@ -16,7 +16,7 @@ from services.auth import cognito_refresh, handler
 from shared.exceptions import AuthenticationRequiredError, ExternalServiceError
 from tests.browser import BROWSER_HEADERS
 
-REFRESH_TOKEN = "a-valid-looking-refresh-token-value"  # noqa: S105 — test fixture, not a real credential
+REFRESH_TOKEN = "a-valid-looking-refresh-token-value"
 
 
 def _client_error(code: str) -> ClientError:
@@ -155,7 +155,7 @@ class TestRefreshRoute:
 
         assert resp["statusCode"] == 200
         body = json.loads(resp["body"])
-        assert body["data"]["id_token"] == "fresh.id.token"  # noqa: S105 — test fixture, not a real credential
+        assert body["data"]["id_token"] == "fresh.id.token"
         assert body["data"]["expires_in"] == 3600
         mock_refresh.assert_called_once_with(REFRESH_TOKEN, pool="tenant")
 

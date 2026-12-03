@@ -1,4 +1,4 @@
-"""091 — Security events (platform audit Phase 5a, C-32, PA-12).
+"""093 — Security events (platform audit Phase 5a, C-32, PA-12).
 
 ``security_event``: one row per security-relevant refusal or session start the backend sees, for the platform
 console's Security events view:
@@ -22,14 +22,14 @@ read it. Counts, ids and addresses only: no names, emails or phone numbers.
 Also revokes ``DELETE`` on migration 088's ``plan_version``, ``tenant_subscription`` and ``subscription_invoice``,
 which the schema's default privileges had granted although nothing in the app deletes them.
 
-Revision ID: 091
-Revises: 090
+Revision ID: 093
+Revises: 092
 """
 
 from alembic import op
 
-revision = "091"
-down_revision = "090"
+revision = "093"
+down_revision = "092"
 branch_labels = None
 depends_on = None
 

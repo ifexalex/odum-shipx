@@ -34,7 +34,7 @@ def storage():
     provider = get_storage_provider()
     try:
         provider.put_object("probe/offboarding-test.txt", b"ok", content_type="text/plain")
-    except Exception as exc:  # noqa: BLE001 - any storage failure means: not available here
+    except Exception as exc:
         pytest.skip(f"object storage not reachable: {type(exc).__name__}")
     return provider
 
@@ -200,7 +200,7 @@ def test_offboarding_exports_everything_and_cleanup_then_deletes_it_all(admin, p
         sql = entry.select_sql().replace("SELECT child.*", "SELECT COUNT(*)").replace("SELECT *", "SELECT COUNT(*)")
         assert _rows(admin, sql, (tenant,))[0][0] == 0, entry.name
     assert _rows(admin, "SELECT COUNT(*) FROM impersonation_session WHERE target_tenant_id = %s", (tenant,))[0][0] == 0
-    with pytest.raises(Exception):  # noqa: B017,PT011 - the provider's own not-found error, which differs by cloud
+    with pytest.raises(Exception):  # noqa: B017 - the provider's own not-found error, which differs by cloud
         storage.get_object(export["object_key"])
 
 

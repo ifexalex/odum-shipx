@@ -1,4 +1,4 @@
-"""Security events: refusals and support sessions the backend sees (platform audit Phase 5a, C-32, migration 091).
+"""Security events: refusals and support sessions the backend sees (platform audit Phase 5a, C-32, migration 093).
 
 ``record(kind, ...)`` writes one ``security_event`` row for the platform console's Security events view. It is called
 where the refusal happens (``shared/rate_limit``, ``shared/tenant_context``, ``shared/auth``, the step-up and

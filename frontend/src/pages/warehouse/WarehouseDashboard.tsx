@@ -15,6 +15,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, type ListResponse } from '../../api/client'
 import { releaseNotesApi, type DelegateIdType, type PickupResult, type ReleaseNote, type RecordPickupInput } from '../../api/releaseNotes'
 import { releaseNoteKeys } from '../../api/keys'
+import { useReleaseNoteStats } from '../../hooks/useReleaseNotes'
 import { STALE_30S } from '../../lib/queryClient'
 import { Banner, Button, EmptyState, Field, Icon, Mono, PhoneField, StatCard, ToggleSwitch, DialogGuard, Badge, Select, LinesSkeleton } from '../../design/components'
 import styles from './WarehouseDashboard.module.css'
@@ -402,20 +403,23 @@ export function WarehouseDashboard(): JSX.Element {
     queryFn: () => releaseNotesApi.list(ACTIVE_PARAMS),
     staleTime: STALE_30S,
   })
+  const statsQ = useReleaseNoteStats()
   const pickedUpQ = useQuery({
     queryKey: releaseNoteKeys.lookup(PICKED_UP_PARAMS),
     queryFn: () => releaseNotesApi.list(PICKED_UP_PARAMS),
+    enabled: !statsQ.data,
     staleTime: STALE_30S,
   })
   const expiredQ = useQuery({
     queryKey: releaseNoteKeys.lookup(EXPIRED_PARAMS),
     queryFn: () => releaseNotesApi.list(EXPIRED_PARAMS),
+    enabled: !statsQ.data,
     staleTime: STALE_30S,
   })
 
   // The queue waits only on its own list; the counts fill in as theirs arrive.
   const loading = activeQ.isLoading
-  const firstError = activeQ.error ?? pickedUpQ.error ?? expiredQ.error
+  const firstError = activeQ.error ?? (!statsQ.data ? (pickedUpQ.error ?? expiredQ.error) : null)
   const error = firstError
     ? firstError instanceof ApiError
       ? firstError.message
@@ -442,12 +446,17 @@ export function WarehouseDashboard(): JSX.Element {
     [activeNotes, urgentOnly, trimmedQuery],
   )
   const isFiltered = urgentOnly || trimmedQuery.length > 0
-  const doneToday = pickedUpQ.data ? pickedUpQ.data.data.filter((n) => isToday(n.picked_up_at)).length : null
-  const expiredCount = expiredQ.data
-    ? expiredQ.data.meta.pagination.has_more
-      ? `${expiredQ.data.data.length}+`
-      : String(expiredQ.data.data.length)
-    : null
+  const doneToday =
+    statsQ.data?.picked_up_today ??
+    (pickedUpQ.data ? pickedUpQ.data.data.filter((n) => isToday(n.picked_up_at)).length : null)
+  const expiredCount =
+    statsQ.data != null
+      ? String(statsQ.data.expired)
+      : expiredQ.data
+        ? expiredQ.data.meta.pagination.has_more
+          ? `${expiredQ.data.data.length}+`
+          : String(expiredQ.data.data.length)
+        : null
 
   function handlePickupSuccess(result: PickupResult): void {
     setPickingNote(null)

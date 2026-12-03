@@ -1,11 +1,11 @@
-import { useState, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
 import { ApiError } from '../../../api/client'
 import { type Billing } from '../../../api/billing'
 import { releaseNotesApi, type ReleaseNote } from '../../../api/releaseNotes'
 import { sessionHasRole } from '../../../auth/permissions'
 import { useSession } from '../../../auth/useSession'
 import { useWarehouses } from '../../../hooks/useWarehouses'
-import { Action, Banner, Button, Field, DialogGuard, Select, CheckboxField, DateField } from '../../../design/components'
+import { Action, Banner, Button, Chip, Field, DialogGuard, Mono, Select, CheckboxField, DateField } from '../../../design/components'
 import styles from '../BillingDetail.module.css'
 import { toast } from '../../../design/toast'
 import { formatNgn, plural } from '../../../lib/format'
@@ -29,9 +29,21 @@ export function GenerateReleaseNoteModal({
   const canAuthoriseCredit = sessionHasRole(session, 'tenant_admin')
   const outstandingBalance = Number(billing.outstanding_ngn ?? 0)
   const hasOutstanding = outstandingBalance > 0
+  const availableTags = useMemo(() => {
+    const tags = new Set<string>()
+    for (const pl of billing.packing_lists ?? []) {
+      for (const tag of pl.carton_tags ?? []) {
+        if (tag) tags.add(tag)
+      }
+    }
+    return [...tags]
+  }, [billing.packing_lists])
   const [releaseMode, setReleaseMode] = useState<'tags' | 'count'>('tags')
+  const [selectedTags, setSelectedTags] = useState<string[]>(() => availableTags)
   const [tagsRaw, setTagsRaw] = useState('')
-  const [packagesReleased, setPackagesReleased] = useState('')
+  const [packagesReleased, setPackagesReleased] = useState(() =>
+    billing.total_cartons && billing.total_cartons > 0 ? String(billing.total_cartons) : '',
+  )
   const [packageUnit, setPackageUnit] = useState('cartons')
   const [releaseWithOutstanding, setReleaseWithOutstanding] = useState(hasOutstanding && canAuthoriseCredit)
   const [requestCreditApproval, setRequestCreditApproval] = useState(hasOutstanding && !canAuthoriseCredit)
@@ -45,11 +57,16 @@ export function GenerateReleaseNoteModal({
 
   const { data: warehouses = [] } = useWarehouses()
 
-  // Parse comma/newline/space separated tags from the textarea
-  const cartonTags = tagsRaw
+  // Merge selected tag chips + any manually entered comma/newline/space separated tags
+  const manualTags = tagsRaw
     .split(/[\n,\s]+/)
     .map((t) => t.trim())
     .filter(Boolean)
+  const cartonTags = [...new Set([...selectedTags, ...manualTags])]
+
+  function toggleTag(tag: string): void {
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
+  }
   const invoiceNumbers = invoiceNumbersRaw
     .split(/[\n,]+/)
     .map((t) => t.trim())
@@ -158,10 +175,36 @@ export function GenerateReleaseNoteModal({
 
         {releaseMode === 'tags' ? (
           <>
+            {availableTags.length > 0 && (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
+                  <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-ink-2)' }}>
+                    Customer carton tags on this invoice
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      setSelectedTags(selectedTags.length === availableTags.length ? [] : availableTags)
+                    }
+                  >
+                    {selectedTags.length === availableTags.length ? 'Clear all' : 'Select all'}
+                  </Button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                  {availableTags.map((tag) => (
+                    <Chip key={tag} active={selectedTags.includes(tag)} onClick={() => toggleTag(tag)}>
+                      <Mono>{tag}</Mono>
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+            )}
             <Field
               label="Carton tags to release"
               name="carton_tags"
-              required
+              required={selectedTags.length === 0}
+              optional={selectedTags.length > 0}
               multiline
               placeholder={'One tag per line, or comma-separated\ne.g. ACME-001-001, ACME-001-002'}
               value={tagsRaw}
@@ -175,7 +218,7 @@ export function GenerateReleaseNoteModal({
                   margin: 0,
                 }}
               >
-                {plural(cartonTags.length, 'tag')} read
+                {plural(cartonTags.length, 'tag')} ready
               </p>
             )}
           </>

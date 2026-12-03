@@ -14,11 +14,11 @@ def _construct_client_with_env(env: dict[str, str]) -> dict:
     passed to redis.Redis(...)."""
     fake_redis = MagicMock()
     cache = DistributedCache()
-    cache._client = None  # noqa: SLF001 — force a fresh build
+    cache._client = None
     base = {"REDIS_HOST": "localhost", "REDIS_PORT": "6379", "REDIS_PASSWORD": "", "REDIS_SSL": ""}
     base.update(env)
     with patch.dict(sys.modules, {"redis": fake_redis}), patch.dict("os.environ", base, clear=False):
-        cache._get_client()  # noqa: SLF001
+        cache._get_client()
     return fake_redis.Redis.call_args.kwargs
 
 
@@ -86,13 +86,13 @@ class TestRedisOutageIsFastNotSlow:
     """
 
     def test_the_client_does_not_retry_a_failed_command(self) -> None:
-        client = DistributedCache()._get_client()  # noqa: SLF001 — real redis-py; it connects lazily, so no server is needed
+        client = DistributedCache()._get_client()
         assert client.get_retry().get_retries() == 0
 
     @staticmethod
     def _cache_with(client: MagicMock) -> DistributedCache:
         cache = DistributedCache(key_prefix="t:")
-        cache._client = client  # noqa: SLF001
+        cache._client = client
         return cache
 
     def test_after_a_failure_redis_is_left_alone_for_a_while(self) -> None:
@@ -118,7 +118,7 @@ class TestRedisOutageIsFastNotSlow:
         cache = self._cache_with(client)
 
         assert cache.get("a") is None
-        cache._down_until = 0.0  # noqa: SLF001 — the cooldown has passed
+        cache._down_until = 0.0
         assert cache.get("a") == "active"
 
     def test_a_working_redis_is_never_skipped(self) -> None:
@@ -136,11 +136,11 @@ class TestRedisOutageIsFastNotSlow:
         cache = self._cache_with(client)
 
         assert cache.get("a") is None
-        cache._down_until = 0.0  # noqa: SLF001
+        cache._down_until = 0.0
         cache.set("a", "v")
-        cache._down_until = 0.0  # noqa: SLF001
+        cache._down_until = 0.0
         cache.delete("a")
-        cache._down_until = 0.0  # noqa: SLF001
+        cache._down_until = 0.0
         assert cache.incr_window("a", 60) is None
 
     def test_the_outage_is_logged_once_not_per_call(self, caplog) -> None:

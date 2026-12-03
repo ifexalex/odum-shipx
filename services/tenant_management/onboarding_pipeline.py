@@ -1,7 +1,7 @@
 """The onboarding pipeline: leads with an owner, notes, a next step and their age (platform audit Phase 5b, C-27, PA-21).
 
 A lead (``tenant_onboarding_request``) moves ``new`` → ``contacted`` → ``approved`` → ``provisioned``, or ``rejected``.
-Migration 092 gave it an owner (a platform admin), a one-line next step, notes (``onboarding_request_note``,
+Migration 094 gave it an owner (a platform admin), a one-line next step, notes (``onboarding_request_note``,
 append-only) and a stage history (``onboarding_request_stage``, kept by a trigger however the status changes).
 
 * ``list_requests``: every lead with its owner's name, note count and hours in its current stage.

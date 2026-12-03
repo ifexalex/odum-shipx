@@ -28,10 +28,10 @@ class TestConnectionSelfHeal:
         test_creates_a_new_connection_when_none_exists fail only when run
         alongside its sibling tests, never in isolation.
         """
-        db_module._connection = None  # noqa: SLF001 — test needs a clean slate
+        db_module._connection = None
 
     def teardown_method(self) -> None:
-        db_module._connection = None  # noqa: SLF001
+        db_module._connection = None
 
     def test_rolls_back_a_connection_left_in_a_failed_transaction(self) -> None:
         """A reused connection stuck INERROR is healed before being handed out,
@@ -74,7 +74,7 @@ class TestConnectionSelfHeal:
                 clear=False,
             ),
         ):
-            db_module._cached_password = None  # noqa: SLF001 — avoid leaking a cached prod password
+            db_module._cached_password = None
             mock_connect.return_value = MagicMock(closed=False)
             result = db_module.get_connection()
 
@@ -86,11 +86,11 @@ class TestSslMode:
     """sslmode selection (added for Azure Postgres, which mandates TLS)."""
 
     def setup_method(self) -> None:
-        db_module._connection = None  # noqa: SLF001
-        db_module._cached_password = None  # noqa: SLF001
+        db_module._connection = None
+        db_module._cached_password = None
 
     def teardown_method(self) -> None:
-        db_module._connection = None  # noqa: SLF001
+        db_module._connection = None
 
     def _connect_with_env(self, env: dict[str, str]) -> str:
         base = {

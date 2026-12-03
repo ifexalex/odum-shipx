@@ -300,6 +300,45 @@ def count_unapproved_packing_lists(tenant_id: str, container_id: str) -> int:
     return int(rows[0]["cnt"]) if rows else 0
 
 
+def count_unpaid_invoices_for_container(tenant_id: str, container_id: str) -> int:
+    """Count non-cancelled invoices on a container that still have unpaid/partial status."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COUNT(*) AS cnt
+        FROM billing
+        WHERE tenant_id = %s
+          AND container_id = %s
+          AND status IN ('unpaid', 'partially_paid')
+        """,
+        (tenant_id, container_id),
+    )
+    return int(rows[0]["cnt"]) if rows else 0
+
+
+def count_unbilled_approved_packing_lists_for_container(tenant_id: str, container_id: str) -> int:
+    """Count approved packing lists whose customer has no non-cancelled invoice for this container."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COUNT(*) AS cnt
+        FROM packing_list pl
+        WHERE pl.tenant_id = %s
+          AND pl.container_id = %s
+          AND pl.status = 'approved'
+          AND NOT EXISTS (
+              SELECT 1 FROM billing b
+              WHERE b.tenant_id = pl.tenant_id
+                AND b.container_id = pl.container_id
+                AND b.customer_id = pl.customer_id
+                AND b.status <> 'cancelled'
+          )
+        """,
+        (tenant_id, container_id),
+    )
+    return int(rows[0]["cnt"]) if rows else 0
+
+
 def count_unreleased_cartons_for_container(tenant_id: str, container_id: str) -> int:
     """Count cartons billed on non-cancelled invoices not yet collected via pickup_record."""
     rows = execute_with_tenant(
@@ -604,7 +643,7 @@ def get_container_events(tenant_id: str, container_id: str) -> list[dict[str, An
             tu.role  AS actor_role
         FROM container_event ce
         LEFT JOIN tenant_user tu
-            ON tu.id = ce.actor_id::uuid AND tu.tenant_id = ce.tenant_id
+            ON tu.id::text = ce.actor_id AND tu.tenant_id = ce.tenant_id
         WHERE ce.tenant_id = %s AND ce.container_id = %s
         ORDER BY ce.created_at ASC
         """,

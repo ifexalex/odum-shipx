@@ -160,13 +160,34 @@ export function MyClaimDetail(): JSX.Element {
       </Card>
 
       <Card padding="large">
-        <h2 style={{ margin: '0 0 var(--space-3)', fontSize: 'var(--text-lg)' }}>
-          Evidence you provided
-        </h2>
-        <EvidenceList files={claim.evidence ?? []} />
+        {(() => {
+          const allEvidence = claim.evidence ?? []
+          const customerFiles = allEvidence.filter(
+            (f) => !f.uploaded_by_role || f.uploaded_by_role === 'customer',
+          )
+          const staffFiles = allEvidence.filter(
+            (f) => f.uploaded_by_role && f.uploaded_by_role !== 'customer',
+          )
+          return (
+            <>
+              <h2 style={{ margin: '0 0 var(--space-3)', fontSize: 'var(--text-lg)' }}>
+                Evidence you provided
+              </h2>
+              <EvidenceList files={customerFiles} />
+              {staffFiles.length > 0 && (
+                <div style={{ marginTop: 'var(--space-5)' }}>
+                  <h3 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-md)' }}>
+                    Staff inspection files
+                  </h3>
+                  <EvidenceList files={staffFiles} />
+                </div>
+              )}
+            </>
+          )
+        })()}
         {claim.status !== 'resolved' && claim.status !== 'closed' && (
           <div className={styles.evidenceAdd}>
-            <h3 className={styles.evidenceAddTitle}>Add more photos or videos</h3>
+            <h3 className={styles.evidenceAddTitle}>Add more photos or PDF documents</h3>
             <EvidenceUploader
               getPresignedUrl={(f) => presignedUploadApi.getUrl(claim.id, f.name, f.type, f.size)}
               confirmUpload={(evidenceId) => presignedUploadApi.confirm(claim.id, evidenceId)}

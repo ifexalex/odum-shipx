@@ -6,6 +6,7 @@ Routes:
   GET   /v1/refunds/{id}                 — tenant_admin, nigeria_office_staff, customer (own)
   PATCH /v1/refunds/{id}/review          — nigeria_office_staff
   PATCH /v1/refunds/{id}/approve         — tenant_admin, nigeria_office_staff
+  PATCH /v1/refunds/{id}/process         — tenant_admin, nigeria_office_staff
   PATCH /v1/refunds/{id}/reject          — tenant_admin, nigeria_office_staff
 """
 
@@ -28,7 +29,7 @@ from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
 from . import service
-from .models import AccountsReviewRequest, ApproveRefundRequest, CreateRefundRequest
+from .models import AccountsReviewRequest, ApproveRefundRequest, CreateRefundRequest, ProcessRefundRequest
 
 # Module-level init (runs once on cold start)
 setup_logging()
@@ -46,6 +47,7 @@ _LIST_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
 _READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
 _REVIEW_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
 _APPROVE_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+_PROCESS_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
 _REJECT_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
 
 
@@ -210,6 +212,22 @@ def _dispatch(
                 body = _parse_body(event)
                 req = parse_validated(ApproveRefundRequest, body)
                 result = service.approve_refund(
+                    ctx.tenant_id,
+                    refund_id,
+                    req,
+                    actor_id=ctx.user_id,
+                    ctx=ctx,
+                    request_id=request_id,
+                    ip_address=ip_address,
+                )
+                return success(result, request_id=request_id)
+
+            # PATCH /v1/refunds/{id}/process
+            if action == "process" and method == "PATCH":
+                ctx.assert_role(*_PROCESS_ROLES)
+                body = _parse_body(event)
+                req = parse_validated(ProcessRefundRequest, body)
+                result = service.process_refund(
                     ctx.tenant_id,
                     refund_id,
                     req,

@@ -28,25 +28,41 @@ import { runDocument } from '../../lib/documents'
 // money-misdirection risk, not just an ambiguity. Now reads the tenant's own
 // configured account (tenant-admin's PaymentGatewayConfig.tsx).
 function BankTransferDetails({ config }: { config: BankTransferConfig | null }): JSX.Element {
+  const [copied, setCopied] = useState(false)
   if (!config) {
     return (
       <Banner variant="warning" title="Bank details not available yet">
-        Your shipping company hasn't set up bank transfer details yet. Contact them directly, or use
-        "Pay online" if available.
+        Your shipping company hasn&apos;t set up bank transfer details yet. Contact them directly, or use
+        &quot;Pay online&quot; if available.
       </Banner>
     )
+  }
+  function handleCopyAccount(): void {
+    if (!config?.account_number) return
+    void navigator.clipboard?.writeText(config.account_number).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
   }
   return (
     <div className={styles.bankDetails}>
       <strong>Bank:</strong> {config.bank_name}<br />
       <strong>Account name:</strong> {config.account_name}<br />
-      <strong>Account number:</strong> {config.account_number}<br />
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+        <span>
+          <strong>Account number:</strong> <Mono>{config.account_number}</Mono>
+        </span>
+        <Button variant="ghost" size="sm" onClick={handleCopyAccount}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </span>
+      <br />
       {config.sort_code && <><strong>Sort code:</strong> {config.sort_code}<br /></>}
       <br />
       <em>
-        {config.instructions ?? 'Use your billing reference as the payment description.'} Once you've
-        sent the transfer, use the button below to tell us and attach your receipt — staff can't confirm
-        a payment they don't know about.
+        {(config.instructions ?? 'Use your billing reference as the payment description').replace(/\.?$/, '.')} Once you&apos;ve
+        sent the transfer, use the button below to tell us and attach your receipt — staff can&apos;t confirm
+        a payment they don&apos;t know about.
       </em>
     </div>
   )
@@ -76,23 +92,36 @@ function PaymentClaimPanel({
   const idempotencyKey = useRef(crypto.randomUUID())
   const [showForm, setShowForm] = useState(false)
   const [amount, setAmount] = useState(String(outstandingNgn))
+  const [transferRef, setTransferRef] = useState('')
   const [note, setNote] = useState('')
   const [evidence, setEvidence] = useState<UploadedEvidence | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const parsedAmount = Number(amount)
+  const amountError =
+    amount.trim() === '' || !Number.isFinite(parsedAmount) || parsedAmount <= 0
+      ? 'Enter a transfer amount greater than ₦0.'
+      : undefined
+
   async function handleSubmit(): Promise<void> {
-    if (!evidence || Number(amount) <= 0) return
+    if (!evidence || amountError) return
     setSubmitting(true)
     setError(null)
     try {
+      const combinedNote = [
+        transferRef.trim() ? `Ref: ${transferRef.trim()}` : '',
+        note.trim(),
+      ]
+        .filter(Boolean)
+        .join(' · ')
       const claim = await paymentClaimApi.submit(
         billingId,
         {
-          amount_ngn: Number(amount),
+          amount_ngn: parsedAmount,
           evidence_file_key: evidence.file_key,
           evidence_file_name: evidence.filename,
-          customer_note: note.trim() || undefined,
+          customer_note: combinedNote || undefined,
         },
         idempotencyKey.current,
       )
@@ -100,6 +129,7 @@ function PaymentClaimPanel({
       onSubmitted(claim)
       setShowForm(false)
       setEvidence(null)
+      setTransferRef('')
       setNote('')
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not submit your payment claim.')
@@ -112,7 +142,7 @@ function PaymentClaimPanel({
     <div>
       {!showForm ? (
         <Button variant="secondary" onClick={() => setShowForm(true)}>
-          I've made this payment
+          I&apos;ve made this payment
         </Button>
       ) : (
         <div className={styles.claimForm}>
@@ -122,8 +152,17 @@ function PaymentClaimPanel({
             name="claim_amount"
             type="number"
             required
+            error={amountError}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
+          />
+          <Field
+            label="Transfer reference"
+            name="claim_transfer_ref"
+            optional
+            placeholder="e.g. NIP/GTB/20261202/001234"
+            value={transferRef}
+            onChange={(e) => setTransferRef(e.target.value)}
           />
           <div>
             <label className={styles.selectLabel}>
@@ -189,7 +228,7 @@ function CbmDisputeModal({ billing, onCancel, onSuccess }: { billing: Billing; o
     setSubmitting(true)
     setError(null)
     try {
-      await disputeApi.file(billing.id, { disputed_cbm: measuredCbm, reason })
+      await disputeApi.file(billing.id, { customer_measured_cbm: measuredCbm, reason })
       toast.success('CBM dispute filed', 'We will look into it and reply on this invoice.')
       onSuccess()
     } catch (err) {
@@ -262,9 +301,13 @@ export function MyBillingDetail(): JSX.Element {
 
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
+  const [dvaLoading, setDvaLoading] = useState(false)
+  const [dvaQuote, setDvaQuote] = useState<Awaited<ReturnType<typeof billingApi.getDvaQuote>> | null>(null)
   const [invoiceLoading, setInvoiceLoading] = useState(false)
 
-  const { bankConfig } = useBankTransferConfig()
+  const { bankConfig, paystackConfig, branding } = useBankTransferConfig()
+  const dvaEnabled = paystackConfig?.enabled === true
+  const checkoutEnabled = paystackConfig?.enabled === true && paystackConfig?.mode !== 'odum_managed'
 
   const claimsKey = [...billingKeys.detail(id ?? ''), 'payment-claims']
   const { data: claims = [] } = useQuery({
@@ -296,6 +339,29 @@ export function MyBillingDetail(): JSX.Element {
       await runDocument('your invoice', () => billingApi.invoicePdf(billing.id))
     } finally {
       setInvoiceLoading(false)
+    }
+  }
+
+  async function handleCopyText(label: string, value: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast.success(`${label} copied`)
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}`)
+    }
+  }
+
+  async function handleGetDvaQuote(): Promise<void> {
+    if (!billing) return
+    setDvaLoading(true)
+    setPayError(null)
+    try {
+      const quote = await billingApi.getDvaQuote([billing.id])
+      setDvaQuote(quote)
+    } catch (err) {
+      setPayError(err instanceof ApiError ? err.message : 'Could not generate instant transfer account.')
+    } finally {
+      setDvaLoading(false)
     }
   }
 
@@ -374,8 +440,11 @@ export function MyBillingDetail(): JSX.Element {
             moreLabel="More invoice actions"
             actions={
               billing._active_disputes.length === 0 &&
+              !billing.has_resolved_dispute &&
               !disputeFiled &&
-              billing.payment_status !== 'cancelled' && (
+              !isPaid &&
+              billing.payment_status !== 'cancelled' &&
+              billing.payment_status !== 'waived' && (
                 <Button variant="secondary" onClick={() => setShowDispute(true)}>
                   Dispute CBM
                 </Button>
@@ -464,26 +533,73 @@ export function MyBillingDetail(): JSX.Element {
                   </div>
                 )}
                 <div className={styles.paymentOptions}>
-                  {/* Pay online — Paystack hosted checkout (B12) */}
-                  <div className={styles.paymentOption}>
-                    <p className={styles.paymentOptionTitle}>Pay online</p>
-                    <p className={styles.paymentOptionDesc}>
-                      Instant card, transfer, or USSD payment via Paystack. You'll be redirected to
-                      a secure checkout page.
-                    </p>
-                    <Button
-                      variant="accent"
-                      loading={payLoading}
-                      onClick={() => void handlePayOnline()}
-                    >
-                      Pay {formatNgn(outstanding)} online
-                    </Button>
-                    <p className={styles.fieldHint}>
-                      {billing.released_with_outstanding
-                        ? 'Payments are confirmed automatically and your balance updates right away.'
-                        : 'Payments are confirmed automatically — your release note is issued once settled.'}
-                    </p>
-                  </div>
+                  {/* Instant Verified Bank Transfer (DVA) */}
+                  {dvaEnabled && (
+                    <div className={styles.paymentOption}>
+                      <p className={styles.paymentOptionTitle}>Instant verified transfer (DVA)</p>
+                      <p className={styles.paymentOptionDesc}>
+                        Transfer to your dedicated virtual account for instant verification and automatic QR release note delivery.
+                      </p>
+                      {dvaQuote ? (
+                        <div className={styles.bankDetails}>
+                          <p style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                            Verified ShipX instant-release account for{' '}
+                            <strong>{branding?.display_name?.trim() || 'your shipping company'}</strong> — transfer the exact
+                            total below so your payment confirms automatically and unlocks your QR Release Note.
+                          </p>
+                          <strong>Bank:</strong> {dvaQuote.bank_name}<br />
+                          <strong>Account number:</strong> <Mono>{dvaQuote.account_number}</Mono>{' '}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon="copy"
+                            onClick={() => void handleCopyText('Account number', dvaQuote.account_number)}
+                          >
+                            Copy account
+                          </Button><br />
+                          <strong>Account name:</strong> {dvaQuote.account_name}<br />
+                          <strong>Invoice subtotal:</strong> {formatNgn(dvaQuote.invoice_subtotal_ngn)}<br />
+                          <strong>Verification fee:</strong> {formatNgn(dvaQuote.verification_fee_ngn)}<br />
+                          <strong>Transfer exact total:</strong> <Mono>{formatNgn(dvaQuote.total_to_transfer_ngn)}</Mono>{' '}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon="copy"
+                            onClick={() => void handleCopyText('Exact total', dvaQuote.total_to_transfer_ngn)}
+                          >
+                            Copy total
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button variant="primary" loading={dvaLoading} onClick={() => void handleGetDvaQuote()}>
+                          Get instant transfer account
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Pay online — Paystack hosted checkout (Enterprise BYO-Paystack) */}
+                  {checkoutEnabled && (
+                    <div className={styles.paymentOption}>
+                      <p className={styles.paymentOptionTitle}>Pay online</p>
+                      <p className={styles.paymentOptionDesc}>
+                        Instant card, transfer, or USSD payment via Paystack. You'll be redirected to
+                        a secure checkout page.
+                      </p>
+                      <Button
+                        variant="accent"
+                        loading={payLoading}
+                        onClick={() => void handlePayOnline()}
+                      >
+                        Pay {formatNgn(outstanding)} online
+                      </Button>
+                      <p className={styles.fieldHint}>
+                        {billing.released_with_outstanding
+                          ? 'Payments are confirmed automatically and your balance updates right away.'
+                          : 'Payments are confirmed automatically — your release note is issued once settled.'}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Manual bank transfer */}
                   <div className={styles.paymentOption}>

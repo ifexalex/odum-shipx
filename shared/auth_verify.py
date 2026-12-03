@@ -110,7 +110,7 @@ def _verify_with(token: str, jwks_url: str, audience: str, issuer: str) -> dict[
         if claims.get("scp") is not None:
             return None
         return dict(claims)
-    except Exception as exc:  # noqa: BLE001 - any failure means "not a valid OIDC JWT"
+    except Exception as exc:
         logger.debug("OIDC JWT verification failed: %s", exc)
         return None
 
@@ -147,7 +147,7 @@ def verify_impersonation(token: str) -> dict[str, Any] | None:
             logger.warning("Impersonation session %s claim mismatch — rejecting token", claims["session_id"])
             return None
         return claims
-    except Exception as exc:  # noqa: BLE001 - any failure means "not a valid impersonation token"
+    except Exception as exc:
         logger.debug("Impersonation token verification failed: %s", exc)
         return None
 

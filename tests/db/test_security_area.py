@@ -1,4 +1,4 @@
-"""The audit log filters and security events against a real database (platform audit Phase 5a, migration 091).
+"""The audit log filters and security events against a real database (platform audit Phase 5a, migration 093).
 
 As the application role: a security event is written in the platform scope and read back with its tenant's name; the
 summary counts it; the purge function keeps recent events, deletes old ones and refuses a retention under 30 days;

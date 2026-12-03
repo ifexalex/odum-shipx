@@ -1,7 +1,7 @@
 """Generate packing list .xlsx (2-sheet workbook) per spec §7.1."""
 
 import contextlib
-from datetime import datetime
+from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 
@@ -90,7 +90,7 @@ def generate_packing_list_xlsx(
         ("Total Cartons", len(items)),
         ("Total Weight (kg)", round(sum(float(i.get("weight_actual_kg") or 0) for i in items), 3)),
         ("Total CBM", round(sum(float(i.get("cbm") or 0) for i in items), 6)),
-        ("Generated Date", datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")),
+        ("Generated Date", datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")),
     ]
     for row_idx, (label, value) in enumerate(summary_rows, 1):
         ws2.cell(row=row_idx, column=1, value=label).font = Font(bold=True)

@@ -41,15 +41,23 @@ interface StartInspectionModalProps {
   onCancel: () => void
   onSuccess: (updated: Claim) => void
   claimId: string
+  existingEvidenceCount: number
 }
 
 const INSPECTION_METHODS: { value: InspectionMethod; label: string }[] = [
   { value: 'delegate_visit', label: 'Delegate visit — staff inspects in person' },
-  { value: 'customer_evidence', label: 'Customer evidence — photos/video provided' },
+  { value: 'customer_evidence', label: 'Customer evidence — photos/documents provided' },
 ]
 
-function StartInspectionModal({ onCancel, onSuccess, claimId }: StartInspectionModalProps): JSX.Element {
-  const [method, setMethod] = useState<InspectionMethod>('delegate_visit')
+function StartInspectionModal({
+  onCancel,
+  onSuccess,
+  claimId,
+  existingEvidenceCount,
+}: StartInspectionModalProps): JSX.Element {
+  const [method, setMethod] = useState<InspectionMethod>(
+    existingEvidenceCount > 0 ? 'customer_evidence' : 'delegate_visit',
+  )
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [evidenceUploaded, setEvidenceUploaded] = useState(false)
@@ -68,7 +76,8 @@ function StartInspectionModal({ onCancel, onSuccess, claimId }: StartInspectionM
     }
   }
 
-  const canSubmit = method === 'delegate_visit' || evidenceUploaded
+  const hasAnyEvidence = existingEvidenceCount > 0 || evidenceUploaded
+  const canSubmit = method === 'delegate_visit' || hasAnyEvidence
 
   return (
     <div className={styles.overlay} onClick={onCancel}>
@@ -85,7 +94,16 @@ function StartInspectionModal({ onCancel, onSuccess, claimId }: StartInspectionM
         </div>
         {method === 'customer_evidence' && (
           <div className={styles.evidenceSection}>
-            <label className={styles.selectLabel}>Evidence files</label>
+            {existingEvidenceCount > 0 && (
+              <div style={{ marginBottom: 'var(--space-2)' }}>
+                <Banner variant="success">
+                  {existingEvidenceCount} evidence {existingEvidenceCount === 1 ? 'file' : 'files'} already attached — you can start inspection right away or upload additional inspection files below.
+                </Banner>
+              </div>
+            )}
+            <label className={styles.selectLabel}>
+              {existingEvidenceCount > 0 ? 'Additional inspection files (optional)' : 'Evidence files'}
+            </label>
             <EvidenceUploader
               getPresignedUrl={(f) => presignedUploadApi.getUrl(claimId, f.name, f.type, f.size)}
               confirmUpload={(evidenceId) => presignedUploadApi.confirm(claimId, evidenceId)}
@@ -371,7 +389,17 @@ export function ClaimDetail(): JSX.Element {
   // Write the updated claim into cache immediately, then refetch so detail-only
   // fields (such as a newly generated refund record) stay in sync.
   const applyUpdated = (updated: Claim): void => {
-    qc.setQueryData(claimKeys.detail(id ?? ''), updated)
+    qc.setQueryData<Claim | undefined>(claimKeys.detail(id ?? ''), (prev) =>
+      prev
+        ? {
+            ...prev,
+            ...updated,
+            customer_name: updated.customer_name ?? prev.customer_name,
+            container_number: updated.container_number ?? prev.container_number,
+            evidence: updated.evidence ?? prev.evidence,
+          }
+        : updated,
+    )
     void qc.invalidateQueries({ queryKey: claimKeys.detail(id ?? '') })
   }
 
@@ -511,6 +539,7 @@ export function ClaimDetail(): JSX.Element {
       {showInspect && (
         <StartInspectionModal
           claimId={claim.id}
+          existingEvidenceCount={evidenceFiles.length}
           onCancel={() => setShowInspect(false)}
           onSuccess={(updated) => {
             setShowInspect(false)

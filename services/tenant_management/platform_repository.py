@@ -23,7 +23,7 @@ _APPROVAL_COLUMNS = """
 
 _APPROVAL_FROM = """
     FROM platform_approval pa
-    LEFT JOIN platform_user requester ON requester.id = pa.requested_by  -- NULL: proposed by ShipX (migration 089)
+    LEFT JOIN platform_user requester ON requester.id = pa.requested_by  -- NULL: proposed by ShipX (migration 091)
     LEFT JOIN platform_user decider ON decider.id = pa.decided_by
     LEFT JOIN tenant t ON t.id = pa.target_tenant_id
 """

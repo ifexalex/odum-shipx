@@ -145,7 +145,7 @@ def get_overview(now: datetime | None = None) -> dict[str, Any]:
     failed_jobs = execute_with_tenant(PLATFORM_TENANT_ID, _FAILED_JOBS_SQL)
     kpis["failed_jobs"] = len(failed_jobs)
 
-    attention = [
+    attention: list[dict[str, Any]] = [
         {"rule": rule, "label": label, "count": counts.get(rule, 0), "link": link} for rule, label, link in _ATTENTION_RULES
     ]
     attention.append(

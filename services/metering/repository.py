@@ -95,6 +95,43 @@ def get_latest_storage_bytes(tenant_id: str) -> float:
     return float(rows[0]["value"] or 0.0) if rows else 0.0
 
 
+def count_active_warehouses(tenant_id: str) -> int:
+    """Return the number of active warehouses for the tenant."""
+    rows = execute_with_tenant(
+        tenant_id,
+        "SELECT COUNT(*) AS cnt FROM warehouse WHERE tenant_id = %s AND is_active = TRUE",
+        (tenant_id,),
+    )
+    return int(rows[0]["cnt"]) if rows else 0
+
+
+def count_messages_this_month(
+    tenant_id: str,
+    period_start: date | None = None,
+    period_end: date | None = None,
+) -> int:
+    """Return total WhatsApp + SMS messages sent in the target calendar month."""
+    if period_start is None or period_end is None:
+        today = date.today()
+        from calendar import monthrange
+
+        period_start = date(today.year, today.month, 1)
+        period_end = date(today.year, today.month, monthrange(today.year, today.month)[1])
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE(SUM(value), 0) AS cnt
+        FROM usage_record
+        WHERE tenant_id = %s
+          AND metric_type IN ('sms_sent', 'whatsapp_sent')
+          AND period_start >= %s
+          AND period_end <= %s
+        """,
+        (tenant_id, period_start, period_end),
+    )
+    return int(rows[0]["cnt"] or 0) if rows else 0
+
+
 # ---------------------------------------------------------------------------
 # Usage record UPSERT (SQS consumer)
 # ---------------------------------------------------------------------------

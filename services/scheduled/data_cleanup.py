@@ -91,7 +91,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     return {"deleted": deleted, "errors": errors, "refused": refused, **purged}
 
 
-#: Security events are kept this long (platform audit Phase 5a, migration 091).
+#: Security events are kept this long (platform audit Phase 5a, migration 093).
 SECURITY_EVENT_RETENTION_DAYS = 180
 
 

@@ -3,8 +3,15 @@ name: Deploy Azure Environment (reusable)
 # Azure analogue of _deploy-env.yml. Every deploy runs `terraform apply` FIRST
 # so infra + state are reconciled before any app rollout (this workflow is the
 # single Terraform state-owner; terraform-azure.yml is plan-only). Then: build
-# & push cached Docker image via Buildx -> run migration job -> roll all
-# Container Apps & Jobs in parallel -> run shared read-only smoke suite.
+# & push cached Docker image via Buildx -> run backward-compatible migrations ->
+# roll Container Apps (zero-downtime Blue-Green for staging/prod, direct rollout
+# for ephemeral dev/demo) -> run read-only smoke suite -> auto-destroy if
+# `ephemeral: true`.
+#
+# Database rule for Blue-Green: Blue and Green share one PostgreSQL database, so
+# every Alembic migration must follow Expand-and-Contract (add new columns/tables
+# in Release N, remove deprecated ones in Release N+1) so instant rollback to the
+# previous Blue revision never fails against missing schema.
 
 on:
   workflow_call:
@@ -16,6 +23,16 @@ on:
         description: "Verified git ref or commit SHA to check out and deploy"
         required: true
         type: string
+      ephemeral:
+        description: "Destroy the environment automatically via terraform destroy once verification passes (used for dev)"
+        required: false
+        type: boolean
+        default: false
+      blue_green:
+        description: "Deploy api and claims as isolated Green revisions at 0% traffic, smoke-test, then atomically cut over (staging/prod)"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   deploy:
@@ -35,6 +52,7 @@ jobs:
       ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VAR_entra_graph_client_secret: ${{ secrets.ENTRA_GRAPH_CLIENT_SECRET }}
+      TF_VAR_paystack_platform_secret_key: ${{ secrets.PAYSTACK_PLATFORM_SECRET_KEY }}
 
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +65,8 @@ jobs:
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "Deploying verified commit: ${SHA}"
+          echo "short_sha=${SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "Deploying verified commit: ${SHA} (env=${{ inputs.environment }}, blue_green=${{ inputs.blue_green }}, ephemeral=${{ inputs.ephemeral }})"
 
       - uses: azure/login@v3
         with:
@@ -63,10 +82,15 @@ jobs:
       - name: Terraform apply (infra + state)
         id: tf
         working-directory: infrastructure/azure
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          terraform init -backend-config="environments/${{ inputs.environment }}.backend.hcl"
-          terraform apply -var-file="environments/${{ inputs.environment }}.tfvars" -auto-approve
+          if [ -n "${TF_VAR_paystack_platform_secret_key:-}" ]; then
+            export TF_VAR_paystack_platform_enabled="true"
+          fi
+          terraform init -backend-config="environments/${TARGET_ENV}.backend.hcl"
+          terraform apply -var-file="environments/${TARGET_ENV}.tfvars" -auto-approve
           terraform output -json > /tmp/tfout.json
           python3 - <<'PY'
           import json, os
@@ -77,12 +101,27 @@ jobs:
               "acr_server": out["acr_login_server"]["value"],
               "migrate_job": out["migrate_job_name"]["value"],
               "api_url": out["api_url"]["value"],
+              "api_app": out["api_app_name"]["value"],
+              "claims_app": out["entra_claims_app_name"]["value"],
+              "claims_url": out["entra_claims_endpoint_url"]["value"],
           }
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               for k, v in vals.items():
                   f.write(f"{k}={v}\n")
           print("Infra applied — api_url=" + vals["api_url"])
           PY
+
+          # Stamp TTL metadata on ephemeral dev resource group for dev-reaper-azure.yml.
+          if [ "$TARGET_ENV" = "dev" ]; then
+            RG=$(python3 -c 'import json; print(json.load(open("/tmp/tfout.json"))["resource_group"]["value"])')
+            NOW_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            az tag update \
+              --resource-id "/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/${RG}" \
+              --operation Merge \
+              --tags "EphemeralCreatedAt=${NOW_UTC}" "EphemeralRunId=${GITHUB_RUN_ID}" \
+              --output none
+            echo "Stamped EphemeralCreatedAt=${NOW_UTC} on ${RG}"
+          fi
 
       # Build + push with Docker Buildx + GitHub Actions layer cache so unchanged
       # uv/Python dependency layers build in ~15-20s instead of ~2-3 minutes.
@@ -150,9 +189,263 @@ jobs:
             | grep -i "app role credential" \
             || echo "(credential line not retrieved — check the job execution logs directly)"
 
-      # Roll all Container Apps (api + workers + entra-claims) and non-migrate
-      # Jobs onto the new image in parallel (migrate job was already updated above).
+      # ── Path A: Zero-Downtime Blue-Green Rollout (staging & prod) ───────────
+      - name: Blue-Green — stage Green revisions at 0% live traffic
+        if: inputs.blue_green
+        id: stage_green
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          API_APP: ${{ steps.tf.outputs.api_app }}
+          CLAIMS_APP: ${{ steps.tf.outputs.claims_app }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          RUN_NUM: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          # Strictly lowercase alnum + hyphen, <= 20 chars, unique across re-runs of the same SHA.
+          REV_SUFFIX="r${SHORT_SHA}-${RUN_NUM}a${RUN_ATTEMPT}"
+
+          stage_app() {
+            local app="$1" prefix="$2"
+            echo "=== Staging Green revision for ${app} (suffix: ${REV_SUFFIX}) ==="
+
+            # Identify the revision currently serving live traffic.
+            local prev_rev
+            prev_rev=$(az containerapp show -g "$RG" -n "$app" \
+              --query "properties.configuration.ingress.traffic[?weight>\`0\`].revisionName | [0]" -o tsv)
+            if [ -z "$prev_rev" ] || [ "$prev_rev" = "None" ]; then
+              prev_rev=$(az containerapp show -g "$RG" -n "$app" \
+                --query "properties.latestReadyRevisionName" -o tsv)
+            fi
+            if [ -z "$prev_rev" ] || [ "$prev_rev" = "None" ]; then
+              prev_rev=$(az containerapp revision list -g "$RG" -n "$app" \
+                --query "[0].name" -o tsv)
+            fi
+
+            # Pin 100% live traffic explicitly to PREV_REV by revision name BEFORE creating
+            # the new revision so Terraform's initial `latest_revision=true` cannot hijack
+            # traffic onto the untested Green candidate.
+            if [ -n "$prev_rev" ] && [ "$prev_rev" != "None" ]; then
+              echo "Pinning live traffic 100% -> ${prev_rev} (blue)"
+              az containerapp ingress traffic set -g "$RG" -n "$app" \
+                --revision-weight "${prev_rev}=100" --output none
+              az containerapp revision label remove -g "$RG" -n "$app" --label blue --output none 2>/dev/null || true
+              az containerapp revision label remove -g "$RG" -n "$app" --label green --output none 2>/dev/null || true
+              az containerapp revision label add -g "$RG" -n "$app" \
+                --label blue --revision "$prev_rev" --output none
+            fi
+
+            # Deploy new Green candidate at 0% live traffic.
+            local new_rev
+            new_rev=$(az containerapp update -g "$RG" -n "$app" \
+              --image "$IMAGE" \
+              --revision-suffix "$REV_SUFFIX" \
+              --query "properties.latestRevisionName" -o tsv)
+            echo "Created Green candidate revision: ${new_rev}"
+
+            # Wait for Azure to finish provisioning the Green revision.
+            local prov=""
+            for _ in $(seq 1 36); do
+              prov=$(az containerapp revision show -g "$RG" -n "$app" --revision "$new_rev" \
+                --query "properties.provisioningState" -o tsv)
+              echo "  ${new_rev} provisioningState=${prov:-<pending>}"
+              case "$prov" in
+                Provisioned) break ;;
+                Failed)
+                  echo "::error::Green revision ${new_rev} failed to provision."
+                  exit 1
+                  ;;
+              esac
+              sleep 5
+            done
+            if [ "$prov" != "Provisioned" ]; then
+              echo "::error::Timed out waiting for Green revision ${new_rev} to provision (state: ${prov:-unknown})."
+              exit 1
+            fi
+
+            az containerapp revision label add -g "$RG" -n "$app" \
+              --label green --revision "$new_rev" --output none
+            local green_fqdn
+            green_fqdn=$(az containerapp revision show -g "$RG" -n "$app" --revision "$new_rev" \
+              --query "properties.fqdn" -o tsv)
+            if [ -z "$green_fqdn" ] || [ "$green_fqdn" = "None" ]; then
+              echo "::error::Could not resolve isolated FQDN for Green revision ${new_rev}"
+              exit 1
+            fi
+
+            echo "${prefix}_prev_rev=${prev_rev}" >> "$GITHUB_OUTPUT"
+            echo "${prefix}_green_rev=${new_rev}" >> "$GITHUB_OUTPUT"
+            echo "${prefix}_green_url=https://${green_fqdn}" >> "$GITHUB_OUTPUT"
+            echo "Staged ${app} Green at https://${green_fqdn} (0% live traffic)"
+          }
+
+          stage_app "$CLAIMS_APP" "claims"
+          stage_app "$API_APP" "api"
+
+      # Smoke-test isolated Green API revision BEFORE shifting any live traffic.
+      # Note: direct revision FQDN probes require `require_front_door = false`
+      # on the target environment (or a Front Door health-probe header).
+      - name: Blue-Green — smoke test isolated Green API revision
+        if: inputs.blue_green
+        uses: ./.github/actions/smoke-test
+        with:
+          api-base-url: ${{ steps.stage_green.outputs.api_green_url }}
+          health-path: /health
+          warmup-seconds: "15"
+          sla-seconds: "2.0"
+
+      - name: Blue-Green — smoke test isolated Green Entra claims revision
+        if: inputs.blue_green
+        env:
+          CLAIMS_GREEN_URL: ${{ steps.stage_green.outputs.claims_green_url }}
+        run: |
+          set -euo pipefail
+          echo "Probing Green claims health: ${CLAIMS_GREEN_URL}/health"
+          health_status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 --retry 5 --retry-delay 3 \
+            "${CLAIMS_GREEN_URL}/health")
+          if [ "$health_status" != "200" ]; then
+            echo "::error::Green claims /health returned ${health_status}, expected 200"
+            exit 1
+          fi
+          auth_status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 -X POST \
+            -H "Content-Type: application/json" -d '{}' "${CLAIMS_GREEN_URL}/token-claims")
+          if [ "$auth_status" != "401" ]; then
+            echo "::error::Green claims /token-claims without auth returned ${auth_status}, expected 401"
+            exit 1
+          fi
+          echo "OK: Green claims revision passed health (200) and auth guard (401)"
+
+      # If any Green verification fails, deactivate the failed Green revisions
+      # immediately so live Blue users are untouched and idle Green replicas cost $0.
+      - name: Blue-Green — abort and deactivate failed Green revisions
+        if: failure() && inputs.blue_green && steps.stage_green.outputs.api_green_rev != ''
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          API_APP: ${{ steps.tf.outputs.api_app }}
+          CLAIMS_APP: ${{ steps.tf.outputs.claims_app }}
+          API_GREEN_REV: ${{ steps.stage_green.outputs.api_green_rev }}
+          CLAIMS_GREEN_REV: ${{ steps.stage_green.outputs.claims_green_rev }}
+        run: |
+          set -euo pipefail
+          echo "::warning::Blue-Green verification failed — deactivating Green revisions; live Blue traffic was untouched."
+          for pair in "${API_APP}:${API_GREEN_REV}" "${CLAIMS_APP}:${CLAIMS_GREEN_REV}"; do
+            app="${pair%%:*}"
+            rev="${pair#*:}"
+            [ -z "$rev" ] && continue
+            az containerapp revision label remove -g "$RG" -n "$app" --label green --output none 2>/dev/null || true
+            az containerapp revision deactivate -g "$RG" -n "$app" --revision "$rev" --output none 2>/dev/null || true
+            echo "Deactivated failed Green revision ${rev} on ${app}"
+          done
+
+      - name: Blue-Green — atomic traffic cutover (green=100%, blue=0%)
+        if: inputs.blue_green
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          API_APP: ${{ steps.tf.outputs.api_app }}
+          CLAIMS_APP: ${{ steps.tf.outputs.claims_app }}
+          API_GREEN_REV: ${{ steps.stage_green.outputs.api_green_rev }}
+          CLAIMS_GREEN_REV: ${{ steps.stage_green.outputs.claims_green_rev }}
+        run: |
+          set -euo pipefail
+          cutover_app() {
+            local app="$1" new_rev="$2"
+            echo "=== Cutting over ${app} -> ${new_rev} (100% traffic) ==="
+            az containerapp ingress traffic set -g "$RG" -n "$app" \
+              --revision-weight "${new_rev}=100" --output none
+
+            # Promote new_rev to the `blue` label and clear `green`.
+            az containerapp revision label remove -g "$RG" -n "$app" --label blue --output none 2>/dev/null || true
+            az containerapp revision label remove -g "$RG" -n "$app" --label green --output none 2>/dev/null || true
+            az containerapp revision label add -g "$RG" -n "$app" \
+              --label blue --revision "$new_rev" --output none
+
+            # Deactivate older active revisions so they incur $0/mo while remaining
+            # in revision history for instant ~5-10s reactivation via rollback-azure.yml.
+            for old_rev in $(az containerapp revision list -g "$RG" -n "$app" --query "[?properties.active].name" -o tsv); do
+              if [ "$old_rev" != "$new_rev" ]; then
+                echo "  Deactivating previous revision ${old_rev} (retained for instant rollback)"
+                az containerapp revision deactivate -g "$RG" -n "$app" --revision "$old_rev" --output none || true
+              fi
+            done
+          }
+
+          cutover_app "$CLAIMS_APP" "$CLAIMS_GREEN_REV"
+          cutover_app "$API_APP" "$API_GREEN_REV"
+
+      - name: Blue-Green — post-cutover public API verification
+        if: inputs.blue_green
+        env:
+          API_URL: ${{ steps.tf.outputs.api_url }}
+        run: |
+          set -euo pipefail
+          status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 --retry 5 --retry-delay 3 "${API_URL}/health")
+          if [ "$status" != "200" ]; then
+            echo "::error::Post-cutover ${API_URL}/health returned ${status}, expected 200"
+            exit 1
+          fi
+          echo "OK: Live public API ${API_URL}/health -> 200"
+
+      - name: Blue-Green — update queue workers and scheduled jobs (parallel)
+        if: inputs.blue_green
+        env:
+          RG: ${{ steps.tf.outputs.rg }}
+          API_APP: ${{ steps.tf.outputs.api_app }}
+          CLAIMS_APP: ${{ steps.tf.outputs.claims_app }}
+          MIGRATE_JOB: ${{ steps.tf.outputs.migrate_job }}
+        run: |
+          set -euo pipefail
+          MAX_PARALLEL=5
+          pids=()
+          failed=0
+
+          wait_batch() {
+            for pid in "${pids[@]}"; do
+              if ! wait "$pid"; then
+                failed=1
+              fi
+            done
+            pids=()
+            if [ "$failed" -ne 0 ]; then
+              echo "::error::One or more worker / scheduled job updates failed"
+              exit 1
+            fi
+          }
+
+          for app in $(az containerapp list -g "$RG" --query "[].name" -o tsv); do
+            if [ "$app" = "$API_APP" ] || [ "$app" = "$CLAIMS_APP" ]; then
+              continue
+            fi
+            (
+              echo "-> Updating worker $app"
+              az containerapp update -g "$RG" -n "$app" --image "$IMAGE" --output none
+              echo "ok: Updated worker $app"
+            ) &
+            pids+=($!)
+            if [ "${#pids[@]}" -ge "$MAX_PARALLEL" ]; then
+              wait_batch
+            fi
+          done
+
+          for job in $(az containerapp job list -g "$RG" --query "[].name" -o tsv); do
+            if [ "$job" = "$MIGRATE_JOB" ]; then
+              echo "Skipping $job (already updated before migrations)"
+              continue
+            fi
+            (
+              echo "-> Updating job $job"
+              az containerapp job update -g "$RG" -n "$job" --image "$IMAGE" --output none
+              echo "ok: Updated job $job"
+            ) &
+            pids+=($!)
+            if [ "${#pids[@]}" -ge "$MAX_PARALLEL" ]; then
+              wait_batch
+            fi
+          done
+          wait_batch
+
+      # ── Path B: Direct Rollout (ephemeral dev & demo) ───────────────────────
       - name: Update apps and jobs to the new image (parallel)
+        if: "!inputs.blue_green"
         env:
           RG: ${{ steps.tf.outputs.rg }}
           MIGRATE_JOB: ${{ steps.tf.outputs.migrate_job }}
@@ -204,9 +497,9 @@ jobs:
           done
           wait_batch
 
-      # Shared read-only smoke suite: health 200, unauthenticated 401, DB
-      # reachability (404 on /v1/invites/<bogus>), and 2s response-time SLA.
+      # Shared read-only smoke suite for direct rollouts (ephemeral dev / demo).
       - name: Smoke test
+        if: "!inputs.blue_green"
         uses: ./.github/actions/smoke-test
         with:
           api-base-url: ${{ steps.tf.outputs.api_url }}
@@ -214,11 +507,32 @@ jobs:
           warmup-seconds: "15"
           sla-seconds: "2.0"
 
+      # ── Ephemeral teardown (auto-destroy dev once verification passes) ──────
+      # If verification fails, the stack stays alive for up to 4 hours for log
+      # inspection and is then automatically destroyed by dev-reaper-azure.yml.
+      - name: Ephemeral teardown (terraform destroy)
+        if: success() && inputs.ephemeral
+        working-directory: infrastructure/azure
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TF_VAR_paystack_platform_secret_key:-}" ]; then
+            export TF_VAR_paystack_platform_enabled="true"
+          fi
+          echo "Verification passed — tearing down ephemeral ${TARGET_ENV} stack to avoid idle spend."
+          terraform destroy -var-file="environments/${TARGET_ENV}.tfvars" -auto-approve
+
       - name: Deployment summary
         env:
           API_URL: ${{ steps.tf.outputs.api_url }}
           SHA: ${{ steps.meta.outputs.sha }}
+          BLUE_GREEN: ${{ inputs.blue_green }}
+          EPHEMERAL: ${{ inputs.ephemeral }}
+          API_GREEN_REV: ${{ steps.stage_green.outputs.api_green_rev }}
         run: |
           echo "Azure deploy complete (${{ inputs.environment }})"
-          echo "  Commit: $SHA"
-          echo "  API:    $API_URL"
+          echo "  Commit:     $SHA"
+          echo "  API:        $API_URL"
+          echo "  Blue-Green: $BLUE_GREEN (active revision: ${API_GREEN_REV:-n/a})"
+          echo "  Ephemeral:  $EPHEMERAL"

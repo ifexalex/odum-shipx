@@ -49,12 +49,15 @@ _STATUS_EXTRA_FIELDS = frozenset(
         "outstanding_debt_ngn",
         "debt_check_passed",
         "debt_check_notes",
+        "customer_choice",
         "amount_approved_ngn",
         "approval_level",
         "approved_by",
         "approved_at",
         "processed_by",
         "processed_at",
+        "payout_reference",
+        "payout_notes",
         "rejected_by",
         "rejection_reason",
     }
@@ -180,11 +183,17 @@ def get_refund_request_by_id(tenant_id: str, refund_id: str) -> dict[str, Any] |
         SELECT r.*,
                c.name          AS customer_name,
                b.invoice_number AS invoice_number,
-               d.reference     AS claim_reference
+               d.reference     AS claim_reference,
+               mi.id           AS missing_item_id,
+               mi.carton_tags[1] AS missing_item_tag,
+               si.id           AS seized_item_id,
+               si.carton_tags[1] AS seized_item_tag
           FROM refund_request r
           LEFT JOIN customer c ON c.id = r.customer_id AND c.tenant_id = r.tenant_id
           LEFT JOIN billing b ON b.id = r.billing_id AND b.tenant_id = r.tenant_id
           LEFT JOIN damage_claim d ON d.id = r.damage_claim_id AND d.tenant_id = r.tenant_id
+          LEFT JOIN missing_item mi ON mi.refund_request_id = r.id AND mi.tenant_id = r.tenant_id
+          LEFT JOIN seized_item si ON si.refund_request_id = r.id AND si.tenant_id = r.tenant_id
          WHERE r.tenant_id = %s AND r.id = %s
          LIMIT 1
         """,
@@ -210,11 +219,15 @@ def list_refund_requests(
         extra["customer_id"] = filters["customer_id"]
 
     base = (
-        "SELECT r.*, c.name AS customer_name, b.invoice_number AS invoice_number, d.reference AS claim_reference "
+        "SELECT r.*, c.name AS customer_name, b.invoice_number AS invoice_number, d.reference AS claim_reference, "
+        "mi.id AS missing_item_id, mi.carton_tags[1] AS missing_item_tag, "
+        "si.id AS seized_item_id, si.carton_tags[1] AS seized_item_tag "
         "FROM refund_request r "
         "LEFT JOIN customer c ON c.id = r.customer_id AND c.tenant_id = r.tenant_id "
         "LEFT JOIN billing b ON b.id = r.billing_id AND b.tenant_id = r.tenant_id "
         "LEFT JOIN damage_claim d ON d.id = r.damage_claim_id AND d.tenant_id = r.tenant_id "
+        "LEFT JOIN missing_item mi ON mi.refund_request_id = r.id AND mi.tenant_id = r.tenant_id "
+        "LEFT JOIN seized_item si ON si.refund_request_id = r.id AND si.tenant_id = r.tenant_id "
         f"WHERE {' AND '.join(conditions)}"
     )
     query, params = build_paginated_query(base, cursor, limit, sort_field="r.created_at")

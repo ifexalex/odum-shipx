@@ -91,12 +91,12 @@ class TestBuildPaginatedQuery:
 
     def test_cursor_adds_inequality(self):
         cursor = {"sort_value": "2024-01-01T00:00:00", "id": "uuid-1"}
-        query, params = build_paginated_query(self._BASE, cursor, 20)
+        _query, params = build_paginated_query(self._BASE, cursor, 20)
         assert "cursor_sort_value" in params
         assert "cursor_id" in params
 
     def test_no_cursor_no_inequality(self):
-        query, params = build_paginated_query(self._BASE, None, 20)
+        _query, params = build_paginated_query(self._BASE, None, 20)
         assert "cursor_sort_value" not in params
 
     def test_invalid_sort_field_raises_validation_error(self):
@@ -129,7 +129,7 @@ class TestExtractPage:
 
     def test_cursor_encodes_last_row(self):
         rows = self._rows(21)
-        page, cursor, has_more = extract_page(rows, 20)
+        _page, cursor, _has_more = extract_page(rows, 20)
         decoded = decode_cursor(cursor)
         assert decoded["id"] == "id-20"
 

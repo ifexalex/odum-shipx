@@ -148,7 +148,7 @@ class EntraIdentityProvider:
         for name, value in (extra_headers or {}).items():
             req.add_header(name, value)
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 - Graph host only
+            with urllib.request.urlopen(req, timeout=10) as resp:
                 raw = resp.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
@@ -260,7 +260,7 @@ class EntraIdentityProvider:
         # user is subject to Graph replication lag, so this must never fail the create.
         try:
             self.sync_user_groups(sub, tenant_id, {role})
-        except Exception as exc:  # noqa: BLE001 - group sync is non-authoritative here
+        except Exception as exc:
             logger.warning("Entra group sync failed for oid=%s tenant_id=%s: %s", sub, tenant_id, exc)
         logger.info("Entra user provisioned: tenant_id=%s role=%s oid=%s local=%s", tenant_id, role, sub, self._local_accounts)
         return sub

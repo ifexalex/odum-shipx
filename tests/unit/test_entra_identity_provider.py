@@ -17,44 +17,44 @@ _DOMAIN = "tenant.onmicrosoft.com"
 
 def _provider_with_stubbed_graph(local: bool = True):
     p = EntraIdentityProvider()
-    p._user_domain = _DOMAIN  # noqa: SLF001
-    p._local_accounts = local  # noqa: SLF001
-    p._graph = MagicMock()  # noqa: SLF001
+    p._user_domain = _DOMAIN
+    p._local_accounts = local
+    p._graph = MagicMock()
     return p
 
 
 class TestUserLifecycle:
     def test_create_local_account_posts_email_identity_and_syncs_by_oid(self):
         p = _provider_with_stubbed_graph(local=True)
-        p.sync_user_groups = MagicMock()  # noqa: SLF001
-        p._graph.side_effect = [{"id": "oid-1"}]  # noqa: SLF001
+        p.sync_user_groups = MagicMock()
+        p._graph.side_effect = [{"id": "oid-1"}]
 
         uid = p.create_user_with_password("a@gmail.com", "Ann", "t1", "tenant_admin", "P@ssw0rd!")
 
         assert uid == "oid-1"
-        method, path, body = p._graph.call_args_list[0].args[:3]  # noqa: SLF001
+        method, path, body = p._graph.call_args_list[0].args[:3]
         assert method == "POST" and path == "/users"
         assert body["creationType"] == "LocalAccount"
         assert body["identities"] == [{"signInType": "emailAddress", "issuer": _DOMAIN, "issuerAssignedId": "a@gmail.com"}]
         assert body["passwordProfile"]["forceChangePasswordNextSignIn"] is False
         assert "userPrincipalName" not in body
         # Group reconcile is keyed on the object id, not email/UPN.
-        p.sync_user_groups.assert_called_once_with("oid-1", "t1", {"tenant_admin"})  # noqa: SLF001
+        p.sync_user_groups.assert_called_once_with("oid-1", "t1", {"tenant_admin"})
 
     def test_create_user_forces_password_change(self):
         p = _provider_with_stubbed_graph(local=True)
-        p.sync_user_groups = MagicMock()  # noqa: SLF001
-        p._graph.side_effect = [{"id": "oid-2"}]  # noqa: SLF001
+        p.sync_user_groups = MagicMock()
+        p._graph.side_effect = [{"id": "oid-2"}]
         p.create_user("b@gmail.com", "Bob", "t1", "customer")
-        body = p._graph.call_args_list[0].args[2]  # noqa: SLF001
+        body = p._graph.call_args_list[0].args[2]
         assert body["passwordProfile"]["forceChangePasswordNextSignIn"] is True
 
     def test_member_account_mode_posts_upn(self):
         p = _provider_with_stubbed_graph(local=False)
-        p.sync_user_groups = MagicMock()  # noqa: SLF001
-        p._graph.side_effect = [{"id": "oid-3"}]  # noqa: SLF001
+        p.sync_user_groups = MagicMock()
+        p._graph.side_effect = [{"id": "oid-3"}]
         p.create_user_with_password("c@gmail.com", "Cy", "t1", "customer", "P@ssw0rd!")
-        body = p._graph.call_args_list[0].args[2]  # noqa: SLF001
+        body = p._graph.call_args_list[0].args[2]
         assert "creationType" not in body
         assert body["userPrincipalName"] == "c_gmail.com@tenant.onmicrosoft.com"
 
@@ -64,27 +64,27 @@ class TestUserLifecycle:
         # an existing oid would let a public signup or tenant admin hijack/delete a
         # platform_admin account. Propagate DuplicateResourceError (matching Cognito).
         p = _provider_with_stubbed_graph(local=False)
-        p.sync_user_groups = MagicMock()  # noqa: SLF001
-        p._resolve_user_id = MagicMock(return_value="existing-oid")  # noqa: SLF001
-        p._graph.side_effect = DuplicateResourceError("user", "/users")  # noqa: SLF001
+        p.sync_user_groups = MagicMock()
+        p._resolve_user_id = MagicMock(return_value="existing-oid")
+        p._graph.side_effect = DuplicateResourceError("user", "/users")
 
         with pytest.raises(DuplicateResourceError):
             p.create_user("c@gmail.com", "Cy", "t1", "tenant_admin")
 
-        p._resolve_user_id.assert_not_called()  # noqa: SLF001
-        p.sync_user_groups.assert_not_called()  # noqa: SLF001
+        p._resolve_user_id.assert_not_called()
+        p.sync_user_groups.assert_not_called()
 
     def test_local_account_requires_user_domain(self):
         p = _provider_with_stubbed_graph(local=True)
-        p._user_domain = ""  # noqa: SLF001
+        p._user_domain = ""
         with pytest.raises(ExternalServiceError):
             p.create_user_with_password("a@gmail.com", "Ann", "t1", "customer", "P@ssw0rd!")
 
     def test_set_password_patches_password_profile(self):
         p = _provider_with_stubbed_graph()
-        p._resolve_user_id = MagicMock(return_value="oid-pw")  # noqa: SLF001
+        p._resolve_user_id = MagicMock(return_value="oid-pw")
         p.set_password("a@gmail.com", "N3wPassw0rd!")
-        method, path, body = p._graph.call_args_list[0].args[:3]  # noqa: SLF001
+        method, path, body = p._graph.call_args_list[0].args[:3]
         assert method == "PATCH" and path == "/users/oid-pw"
         assert body == {"passwordProfile": {"password": "N3wPassw0rd!", "forceChangePasswordNextSignIn": False}}
 
@@ -92,24 +92,24 @@ class TestUserLifecycle:
         from shared.exceptions import ResourceNotFoundError
 
         p = _provider_with_stubbed_graph()
-        p._resolve_user_id = MagicMock(return_value="")  # noqa: SLF001
+        p._resolve_user_id = MagicMock(return_value="")
         with pytest.raises(ResourceNotFoundError):
             p.set_password("missing@gmail.com", "pw12345678")
 
     def test_disable_and_enable_resolve_then_patch(self):
         p = _provider_with_stubbed_graph()
-        p._resolve_user_id = MagicMock(return_value="oid-7")  # noqa: SLF001
+        p._resolve_user_id = MagicMock(return_value="oid-7")
         p.disable_user("a@gmail.com")
         p.enable_user("a@gmail.com")
-        assert p._graph.call_args_list[0].args[:2] == ("PATCH", "/users/oid-7")  # noqa: SLF001
-        assert p._graph.call_args_list[0].args[2] == {"accountEnabled": False}  # noqa: SLF001
-        assert p._graph.call_args_list[1].args[2] == {"accountEnabled": True}  # noqa: SLF001
+        assert p._graph.call_args_list[0].args[:2] == ("PATCH", "/users/oid-7")
+        assert p._graph.call_args_list[0].args[2] == {"accountEnabled": False}
+        assert p._graph.call_args_list[1].args[2] == {"accountEnabled": True}
 
     def test_disable_missing_user_is_noop(self):
         p = _provider_with_stubbed_graph()
-        p._resolve_user_id = MagicMock(return_value="")  # noqa: SLF001
+        p._resolve_user_id = MagicMock(return_value="")
         p.disable_user("gone@gmail.com")
-        p._graph.assert_not_called()  # noqa: SLF001
+        p._graph.assert_not_called()
 
 
 class TestResolveUserId:
@@ -117,41 +117,41 @@ class TestResolveUserId:
         p = _provider_with_stubbed_graph()
         # Direct GET /users/{email} 404s (email isn't the UPN), then the
         # identities $filter finds the account.
-        p._graph = MagicMock(  # noqa: SLF001
+        p._graph = MagicMock(
             side_effect=[
                 ExternalServiceError("Entra", "404: not found"),
                 {"value": [{"id": "oid-9"}]},
             ]
         )
-        uid = p._resolve_user_id("a@gmail.com")  # noqa: SLF001
+        uid = p._resolve_user_id("a@gmail.com")
         assert uid == "oid-9"
         # The identities filter is a REGULAR query on Entra External ID (CIAM):
         # no advanced-query ConsistencyLevel header (which Graph rejects there),
         # and no $count.
-        filter_call = p._graph.call_args_list[1]  # noqa: SLF001
+        filter_call = p._graph.call_args_list[1]
         assert "identities/any" in filter_call.args[1]
         assert "$count" not in filter_call.args[1]
         assert "extra_headers" not in filter_call.kwargs
 
     def test_direct_hit_returns_without_filter(self):
         p = _provider_with_stubbed_graph()
-        p._graph = MagicMock(return_value={"id": "oid-upn"})  # noqa: SLF001
-        assert p._resolve_user_id("c_gmail.com@tenant.onmicrosoft.com") == "oid-upn"  # noqa: SLF001
-        p._graph.assert_called_once()  # noqa: SLF001
+        p._graph = MagicMock(return_value={"id": "oid-upn"})
+        assert p._resolve_user_id("c_gmail.com@tenant.onmicrosoft.com") == "oid-upn"
+        p._graph.assert_called_once()
 
 
 class TestGroupSync:
     def test_sync_adds_missing_and_removes_extra_scoped_to_tenant(self):
         p = _provider_with_stubbed_graph()
-        p.list_groups_for_user = MagicMock(return_value={"t1:customer", "t2:tenant_admin"})  # noqa: SLF001
-        p.create_group_if_not_exists = MagicMock()  # noqa: SLF001
-        p.add_user_to_group = MagicMock()  # noqa: SLF001
-        p.remove_user_from_group = MagicMock()  # noqa: SLF001
+        p.list_groups_for_user = MagicMock(return_value={"t1:customer", "t2:tenant_admin"})
+        p.create_group_if_not_exists = MagicMock()
+        p.add_user_to_group = MagicMock()
+        p.remove_user_from_group = MagicMock()
 
         p.sync_user_groups("oid-1", "t1", {"tenant_admin"})
 
-        p.add_user_to_group.assert_called_once_with("oid-1", "t1:tenant_admin")  # noqa: SLF001
-        p.remove_user_from_group.assert_called_once_with("oid-1", "t1:customer")  # noqa: SLF001
+        p.add_user_to_group.assert_called_once_with("oid-1", "t1:tenant_admin")
+        p.remove_user_from_group.assert_called_once_with("oid-1", "t1:customer")
 
 
 class TestReplicationLagTolerance:
@@ -161,46 +161,46 @@ class TestReplicationLagTolerance:
 
     def _provider(self):
         p = _provider_with_stubbed_graph()
-        p._group_id = MagicMock(return_value="g1")  # noqa: SLF001
-        p._resolve_user_id = MagicMock(return_value="u1")  # noqa: SLF001
+        p._group_id = MagicMock(return_value="g1")
+        p._resolve_user_id = MagicMock(return_value="u1")
         return p
 
     def test_add_user_to_group_retries_until_replicated(self):
         p = self._provider()
-        p._graph = MagicMock(side_effect=[ExternalServiceError("Entra", "404: not found"), None])  # noqa: SLF001
+        p._graph = MagicMock(side_effect=[ExternalServiceError("Entra", "404: not found"), None])
         with patch("time.sleep"):
             p.add_user_to_group("a@gmail.com", "t1:tenant_admin")
-        assert p._graph.call_count == 2  # noqa: SLF001
+        assert p._graph.call_count == 2
 
     def test_add_user_to_group_is_idempotent_for_existing_member(self):
         p = self._provider()
-        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "400: references already exist"))  # noqa: SLF001
+        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "400: references already exist"))
         with patch("time.sleep"):
             p.add_user_to_group("a@gmail.com", "t1:tenant_admin")  # must not raise
-        assert p._graph.call_count == 1  # treated as success, not retried  # noqa: SLF001
+        assert p._graph.call_count == 1  # treated as success, not retried
 
     def test_add_user_to_group_gives_up_without_raising(self):
         p = self._provider()
-        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "404: not found"))  # noqa: SLF001
+        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "404: not found"))
         with patch("time.sleep"):
             p.add_user_to_group("a@gmail.com", "t1:tenant_admin")  # soft failure
-        assert p._graph.call_count == 4  # noqa: SLF001
+        assert p._graph.call_count == 4
 
     def test_add_user_to_group_propagates_non_404(self):
         p = self._provider()
-        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "403: forbidden"))  # noqa: SLF001
+        p._graph = MagicMock(side_effect=ExternalServiceError("Entra", "403: forbidden"))
         with pytest.raises(ExternalServiceError):
             p.add_user_to_group("a@gmail.com", "t1:tenant_admin")
 
     def test_create_group_tolerates_concurrent_duplicate(self):
         p = _provider_with_stubbed_graph()
-        p._group_id = MagicMock(return_value=None)  # noqa: SLF001
-        p._graph = MagicMock(side_effect=DuplicateResourceError("group", "/groups"))  # noqa: SLF001
+        p._group_id = MagicMock(return_value=None)
+        p._graph = MagicMock(side_effect=DuplicateResourceError("group", "/groups"))
         p.create_group_if_not_exists("t1:tenant_admin")  # must not raise
 
     def test_user_creation_survives_group_sync_failure(self):
         p = _provider_with_stubbed_graph(local=True)
-        p._graph.side_effect = [{"id": "oid-new"}]  # noqa: SLF001
+        p._graph.side_effect = [{"id": "oid-new"}]
         p.sync_user_groups = MagicMock(side_effect=ExternalServiceError("Entra", "404: lag"))
         # The user id is still returned — provisioning must not fail on group sync.
         assert p.create_user("a@gmail.com", "Ann", "t1", "tenant_admin") == "oid-new"
@@ -214,7 +214,7 @@ class TestCredentialSelection:
         monkeypatch.setenv("ENTRA_GRAPH_CLIENT_ID", "graph-app-id")
         monkeypatch.setenv("ENTRA_GRAPH_CLIENT_SECRET", "shh")
         with patch("azure.identity.ClientSecretCredential") as csc, patch("azure.identity.DefaultAzureCredential") as dac:
-            EntraIdentityProvider()._get_credential()  # noqa: SLF001
+            EntraIdentityProvider()._get_credential()
         csc.assert_called_once_with("062cb98d-tenant", "graph-app-id", "shh")
         dac.assert_not_called()
 
@@ -222,7 +222,7 @@ class TestCredentialSelection:
         for var in ("ENTRA_GRAPH_TENANT_ID", "ENTRA_GRAPH_CLIENT_ID", "ENTRA_GRAPH_CLIENT_SECRET"):
             monkeypatch.delenv(var, raising=False)
         with patch("azure.identity.ClientSecretCredential") as csc, patch("azure.identity.DefaultAzureCredential") as dac:
-            EntraIdentityProvider()._get_credential()  # noqa: SLF001
+            EntraIdentityProvider()._get_credential()
         dac.assert_called_once_with()
         csc.assert_not_called()
 
@@ -230,11 +230,11 @@ class TestCredentialSelection:
 class TestErrorMapping:
     def _run_graph(self, http_error_code: int, body: bytes = b'{"error":"e"}'):
         p = EntraIdentityProvider()
-        p._credential = MagicMock()  # noqa: SLF001
-        p._credential.get_token.return_value = MagicMock(token="tok")  # noqa: SLF001
+        p._credential = MagicMock()
+        p._credential.get_token.return_value = MagicMock(token="tok")
         err = urllib.error.HTTPError(url="https://graph", code=http_error_code, msg="x", hdrs=None, fp=io.BytesIO(body))
         with patch("urllib.request.urlopen", side_effect=err):
-            return p._graph("POST", "/users", {"x": 1})  # noqa: SLF001
+            return p._graph("POST", "/users", {"x": 1})
 
     def test_409_maps_to_duplicate(self):
         with pytest.raises(DuplicateResourceError):

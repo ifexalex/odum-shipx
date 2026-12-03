@@ -5,12 +5,14 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
 
   # Python backend — CLAUDE.md requires exact pins + CVE gating; Dependabot
-  # proposes the bumps, CI (safety + tests) gates them.
+  # proposes the bumps, CI (pip-audit + tests) gates them.
   #
   # "uv", not "pip": the pip ecosystem reads pyproject.toml but has no concept
   # of uv.lock, so every bump it opened left the lockfile stale — #98, #91,
@@ -20,6 +22,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
@@ -29,6 +33,8 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(frontend)"

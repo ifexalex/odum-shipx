@@ -56,7 +56,8 @@ describe('canFileClaim', () => {
 
 describe('canUpdateItem', () => {
   it('allows nigeria', () => expect(canUpdateItem('nigeria_office_staff')).toBe(true))
-  it('blocks tenant_admin', () => expect(canUpdateItem('tenant_admin')).toBe(false))
+  it('allows tenant_admin', () => expect(canUpdateItem('tenant_admin')).toBe(true))
+  it('blocks china', () => expect(canUpdateItem('china_office_staff')).toBe(false))
 })
 
 describe('isTerminalClaimStatus', () => {
