@@ -127,7 +127,13 @@ export const PLATFORM_AREAS: NavLinkGroup[] = [
       { icon: 'file', label: 'Data requests', path: '/platform/data-requests' },
     ],
   },
-  { group: 'Settings', items: [{ icon: 'settings', label: 'Settings', path: '/platform/settings' }] },
+  {
+    group: 'Settings',
+    items: [
+      { icon: 'settings', label: 'Settings', path: '/platform/settings' },
+      { icon: 'bell', label: 'Message templates', path: '/platform/settings/message-templates' },
+    ],
+  },
 ]
 
 export const navConfig: Record<UserRole, NavLinkGroup[]> = {

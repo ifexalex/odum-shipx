@@ -1446,3 +1446,23 @@ class DataRequestQuery(BaseModel):
     tenant_id: UUID | None = None
     date_from: date | None = None
     date_to: date | None = None
+
+
+# ---------------------------------------------------------------------------
+# Default notification templates (platform audit Phase 5c, C-35)
+# ---------------------------------------------------------------------------
+
+
+class PlatformNotificationTemplateRequest(BaseModel):
+    """Body of ``PUT /v1/platform/notification-templates/{event_type}/{channel}``: ShipX's default text (or, for
+    WhatsApp, a Meta template name). The service checks it renders."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template_body: str = Field(min_length=1, max_length=20000)
+    subject: str | None = Field(default=None, max_length=500)
+
+    @field_validator("template_body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        return _not_blank(value)

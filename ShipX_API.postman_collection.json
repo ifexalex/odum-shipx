@@ -4147,6 +4147,160 @@
           }
         },
         {
+          "name": "Platform Message Templates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/notification-templates",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "notification-templates"
+              ]
+            },
+            "description": "Phase 5c. Every event and channel: built-in, ShipX default, variables."
+          }
+        },
+        {
+          "name": "Set Platform Message Template",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/notification-templates/payment_due/sms",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "notification-templates",
+                "payment_due",
+                "sms"
+              ]
+            },
+            "description": "Phase 5c. Variables are {name}; WhatsApp is a Meta template name. Needs settings.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"template_body\": \"{company_name}: container {container_number} has arrived. Please pay {currency} {amount}.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reset Platform Message Template",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/notification-templates/payment_due/sms",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "notification-templates",
+                "payment_due",
+                "sms"
+              ]
+            },
+            "description": "Phase 5c. Back to the built-in text. Needs settings."
+          }
+        },
+        {
+          "name": "Reset Tenant Notification Template (tenant)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/notification-templates/payment_due/sms",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "notification-templates",
+                "payment_due",
+                "sms"
+              ]
+            },
+            "description": "Phase 5c. Deletes the tenant's own wording; its customers get the default again."
+          }
+        },
+        {
           "name": "My Feature Flags (tenant)",
           "request": {
             "method": "GET",

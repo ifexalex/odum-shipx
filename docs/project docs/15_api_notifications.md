@@ -305,22 +305,30 @@ The publishing service checks `tenant.notification_preferences` before enqueuein
 
 ## Notification Template Management API
 
-Tenant admins can override the hardcoded templates per event type and channel.
+Tenant admins can override the hardcoded templates per event type and channel. **Since platform audit Phase 5c (C-35,
+FR-TN-016, migration 095)** there are three levels, resolved at send time by `shared/notifications._get_custom_template`:
+the tenant's own template (`notification_template`), else ShipX's platform default (`platform_notification_template`,
+read once a minute per process), else the built-in text (`services/notification/service.py`;
+`builtin_templates()` lists it per event and channel with its variables).
 
 ### Endpoints
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/v1/tenant/notification-templates` | List all custom templates for the tenant |
+| GET | `/v1/tenant/notification-templates` | ~~List all custom templates for the tenant~~ Since Phase 5c: **every** event and channel as the tenant's customers get it now: `template_body`, `subject`, `source` (`tenant`, `platform`, `built_in`), `default_body`/`default_subject`/`default_source` (what Reset goes back to), `placeholders` (the event's variables), `id`/`updated_at` for the tenant's own. Before, only saved rows came back, so a new tenant saw nothing to edit |
 | GET | `/v1/tenant/notification-templates/{event_type}/{channel}` | Get a specific template |
-| PUT | `/v1/tenant/notification-templates/{event_type}/{channel}` | Create or update a template |
+| PUT | `/v1/tenant/notification-templates/{event_type}/{channel}` | Create or update a template. Since Phase 5c: 404 for an event or channel ShipX does not send, 422 for a body that would not render; returns the list item |
+| DELETE | `/v1/tenant/notification-templates/{event_type}/{channel}` | Delete the tenant's own wording; its customers get the default again. Any plan (Phase 5c) |
+| GET | `/v1/platform/notification-templates` | Every event and channel: `built_in`, `platform` (ShipX's default or null), `placeholders` (Phase 5c; `read`) |
+| PUT | `/v1/platform/notification-templates/{event_type}/{channel}` | Body `{template_body, subject?}`: set ShipX's default (validated like the tenant's). Audited `NOTIFICATION_TEMPLATE_DEFAULT_SET` (Phase 5c; `settings`) |
+| DELETE | `/v1/platform/notification-templates/{event_type}/{channel}` | Back to the built-in text; 404 if no default is set. Audited `NOTIFICATION_TEMPLATE_DEFAULT_RESET` (Phase 5c; `settings`) |
 
 **Roles**: `tenant_admin` only.
 
 **Request body** (PUT):
 ```json
 {
-  "template_body": "{{company_name}}: Your container {{container_number}} has arrived!",
+  "template_body": "{company_name}: Your container {container_number} has arrived!",
   "subject": "Your goods have arrived"
 }
 ```
@@ -824,3 +832,16 @@ Sent by `services/payment_release/service.py::_issue_pickup_code` through `enque
 ## `payment_due` is not sent for a ₦0 invoice (2026-11-19)
 
 When credit covers an invoice in full, no `payment_due` SMS/WhatsApp/email is enqueued (it read "NGN 0.00 due"); the customer gets the in-app bell only. See `11_api_billing.md`.
+
+
+## Default templates and the variable syntax (platform audit Phase 5c, 2026-12-01)
+
+- **Variables are `{name}`**, one pair of braces around letters, digits and underscores. A body with any other brace is
+  refused by the renderer, which then sends a generic message instead. Both editors now check this on save (422). The
+  tenant editor's variable buttons inserted `{{name}}`, and this doc's own example showed it, so **every tenant template
+  that used the buttons was falling back to the generic message**; the buttons now insert `{name}`, and they offer the
+  variables each event actually sends (`placeholders`) instead of a fixed list most events never filled.
+- **WhatsApp** sends Meta-approved templates: the "body" at every level is a template name (lower case, digits,
+  underscores), and the editors say so; the old WhatsApp preview showed that name as if it were the message and is gone.
+- A Starter tenant (no `custom_notification_templates`, #221) cannot save its own wording, so its customers always get
+  ShipX's defaults or the built-in text.

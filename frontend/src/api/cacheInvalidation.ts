@@ -68,6 +68,7 @@ import {
   platformRevenueKeys,
   platformSettingsKeys,
   platformSupportKeys,
+  platformTemplateKeys,
   platformTenantKeys,
   refundKeys,
   releaseNoteKeys,
@@ -211,6 +212,8 @@ const RULES: Rule[] = [
     test: /^\/v1\/platform\/(settings|plans|plan-versions)(\/|$)/,
     roots: [platformSettingsKeys.all, platformTenantKeys.all, platformAuditKeys.all, platformApprovalKeys.all, platformRevenueKeys.all],
   },
+  // A default template changes what every tenant without its own wording sends, and what their editors show (Phase 5c).
+  { test: /^\/v1\/platform\/notification-templates(\/|$)/, roots: [platformTemplateKeys.all, platformAuditKeys.all, configKeys.all] },
   // A flag change alters what every tenant on a plan, or one tenant, sees (Phase 4c).
   { test: /^\/v1\/platform\/feature-flags(\/|$)/, roots: [platformControlKeys.all, platformAuditKeys.all] },
   // A decided approval runs its action: any of the tenant, settings, operations and audit views may now be out of date.

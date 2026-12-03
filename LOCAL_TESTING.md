@@ -1374,3 +1374,8 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 
 - **Migration 093** (`make migrate`). Events are recorded unless `SECURITY_EVENTS=off` (the unit tests set it off; leave it unset locally).
 - To see one: call a platform route your platform role does not allow (e.g. `X-Platform-Role: finance` on `POST /v1/platform/tenants/{id}/overrides`), or ask for another tenant's record as a tenant user. Then open Security → Security events. The same event is written at most once a minute per process.
+
+## Default message templates in local dev (platform audit Phase 5c, 2026-12-01)
+
+- **Migration 095** (`make migrate`).
+- Platform → Settings → Message templates sets ShipX's defaults; a tenant admin on a Business or Enterprise plan sees every message under Notification templates with its source. Sends read the platform defaults once a minute per process, so allow a minute (or restart the local server) before a test send.

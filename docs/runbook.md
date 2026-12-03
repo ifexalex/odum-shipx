@@ -1287,3 +1287,8 @@ AWS, in this order, so nobody is locked out:
 **"What did we do with this data?"** Security → Data requests lists customer exports and erasures, tenant data exports and tenant deletions across every tenant, by id only. Filter by kind or date. A customer's rows go when their tenant's data is deleted; the deletion row (`TENANT_DATA_DELETED`) stays. **Deletions before 2026-12-01 were never recorded** (the record's insert always failed); for those, the tenant's `TENANT_OFFBOARDED` audit row and its `deletion_scheduled_at` are the evidence.
 **Working the onboarding queue.** Give each new lead an owner and a next step from its dialog; notes there are the team's (the lead's own message stays at the top). The stat row shows where leads are waiting and for how long; "without an owner" is the list to clear first.
 
+### Default message templates (platform audit Phase 5c, 2026-12-01)
+
+**Changing what tenants' customers receive.** Settings → Message templates → a channel → Edit. The change reaches every tenant that has not written its own wording for that message within a minute; Reset to built-in undoes it. Variables are `{name}` (the chips show the ones each message provides). WhatsApp entries are names of templates Meta has approved; a new name must be approved in Meta first or the message fails.
+**A tenant says its customers get a generic message.** Its template had a brace outside a `{variable}` (the old editor's buttons inserted `{{variable}}`). Open its Notification templates, fix or Reset to default; saves are now checked.
+

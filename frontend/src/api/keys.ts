@@ -342,6 +342,12 @@ export const platformDataRequestKeys = {
   list: (params: Record<string, unknown>) => [...platformDataRequestKeys.all, 'list', params] as const,
 }
 
+// ─── ShipX's default notification templates (platform audit Phase 5c) ─────────
+export const platformTemplateKeys = {
+  all: ['platform-templates'] as const,
+  list: () => [...platformTemplateKeys.all, 'list'] as const,
+}
+
 // ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
 export const platformSupportKeys = {
   all: ['platform-support'] as const,

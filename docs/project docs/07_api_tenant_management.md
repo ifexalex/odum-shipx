@@ -402,6 +402,16 @@ Covered by `tests/unit/test_platform_admin_phase5a.py`, `tests/db/test_security_
 
 Covered by `tests/unit/test_platform_admin_phase5b.py`, `tests/db/test_pipeline_and_data_requests.py`, `tests/db/test_offboarding_lifecycle.py` (the deletion row) and the frontend tests `OnboardingRequests.test.tsx` and `security/DataRequests.test.tsx`.
 
+### Default notification templates (platform audit Phase 5c, 2026-12-01)
+
+**Why (PA-19, C-35, FR-TN-016).** There was no platform-level wording: each tenant either saved its own or got text hard-coded in the notification service, and a tenant's template list held only what it had saved, so a new tenant had nothing to edit. `services/tenant_management/notification_defaults.py`; migration 095. Full description, routes and the variable syntax in `15_api_notifications.md` ("Notification Template Management API").
+
+**What changed.** `platform_notification_template` holds ShipX's default per event and channel; sending resolves tenant → platform default → built-in. Platform admins (`settings`) edit the defaults on Settings → Message templates; the tenant list now returns every event with its `source`; `DELETE` resets a tenant's own; both editors refuse a body that would not render.
+
+**Implementation notes / ground-truth gaps found (2026-12-01).** (1) The tenant editor inserted `{{variable}}`, which the renderer refuses, so templates built with its buttons were sent as a generic message; it now inserts `{variable}` and offers the event's own variables. (2) Wire change: `GET /v1/tenant/notification-templates` returns every event, with `source`, `default_*` and `placeholders`; `PUT` returns that item.
+
+Covered by `tests/unit/test_platform_admin_phase5c.py`, `tests/db/test_notification_defaults.py` and the frontend tests `PlatformNotificationTemplates.test.tsx` and `tenant-admin/NotificationTemplates.test.tsx` (new).
+
 ### Platform Plans, Quota Overrides & Provider Gateways (added 2026-07-09)
 
 | Method | Path | Purpose | Roles |
@@ -1067,6 +1077,7 @@ Tenant admins can customise per-event-type message copy:
 | GET | `/v1/tenant/notification-templates` | `tenant_admin` |
 | GET | `/v1/tenant/notification-templates/{event_type}/{channel}` | `tenant_admin` |
 | PUT | `/v1/tenant/notification-templates/{event_type}/{channel}` | `tenant_admin` |
+| DELETE | `/v1/tenant/notification-templates/{event_type}/{channel}` | `tenant_admin` (Phase 5c: back to the default) |
 
 `channel`: `sms`, `whatsapp`, `email`. Stored in `notification_template` table (migration 024, RLS-enabled). Embedded into SQS messages at enqueue time by `shared.notifications.enqueue_notifications`.
 

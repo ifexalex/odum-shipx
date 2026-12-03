@@ -405,3 +405,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 ## The onboarding pipeline (migration 094, 2026-12-01)
 
 `onboarding_request_stage` and `onboarding_request_note` have no tenant column: `platform_only`, `FORCE`d. `logistics_app`: `SELECT, INSERT, UPDATE` on stages (the trigger closes the open one) with `DELETE`/`TRUNCATE` revoked; `SELECT, INSERT` on notes with `UPDATE`/`DELETE`/`TRUNCATE` revoked (append-only). Both go with their lead by cascade.
+
+## Default notification templates (migration 095, 2026-12-01)
+
+`platform_notification_template` has no tenant column: `platform_only`, `FORCE`d; read in the `PLATFORM` scope by the sender (`shared/notifications`) and the editors. `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (deleting a row resets a default to the built-in text), `TRUNCATE` revoked.
