@@ -712,13 +712,9 @@ resource "azurerm_container_app" "claims" {
 # grant_operations_roles = false the Operations page shows no Azure metrics and a re-run fails to start.
 data "azurerm_client_config" "current" {}
 
-data "azurerm_resource_group" "main" {
-  name = var.resource_group_name
-}
-
 resource "azurerm_role_assignment" "metrics_reader" {
   count                = var.grant_operations_roles ? 1 : 0
-  scope                = data.azurerm_resource_group.main.id
+  scope                = var.resource_group_id
   role_definition_name = "Monitoring Reader"
   principal_id         = var.identity_principal_id
 }
@@ -726,14 +722,14 @@ resource "azurerm_role_assignment" "metrics_reader" {
 resource "azurerm_role_definition" "job_starter" {
   count       = var.grant_operations_roles ? 1 : 0
   name        = "${var.name_prefix}-job-starter"
-  scope       = data.azurerm_resource_group.main.id
+  scope       = var.resource_group_id
   description = "Start an execution of a ShipX scheduled job (platform console re-run)."
 
   permissions {
     actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
   }
 
-  assignable_scopes = [data.azurerm_resource_group.main.id]
+  assignable_scopes = [var.resource_group_id]
 }
 
 resource "azurerm_role_assignment" "job_starter" {

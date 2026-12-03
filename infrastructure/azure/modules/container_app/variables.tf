@@ -4,7 +4,12 @@ variable "name_prefix" {
 }
 
 variable "resource_group_name" {
-  description = "Resource group."
+  description = "Resource group name."
+  type        = string
+}
+
+variable "resource_group_id" {
+  description = "Resource group ARM ID (passed from the root azurerm_resource_group so cold-start plans do not query a non-existent RG)."
   type        = string
 }
 
