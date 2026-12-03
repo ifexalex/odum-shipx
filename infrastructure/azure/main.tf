@@ -238,6 +238,7 @@ module "container_app" {
 
   name_prefix         = local.name_prefix
   resource_group_name = azurerm_resource_group.main.name
+  resource_group_id   = azurerm_resource_group.main.id
   location            = var.location
   common_tags         = local.common_tags
 
