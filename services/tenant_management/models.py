@@ -1116,14 +1116,16 @@ class PlanLimitsBody(BaseModel):
 
 
 class PlanVersionRequest(BaseModel):
-    """Body of ``POST /v1/platform/plan-versions/{tier}``: what the new version changes. A change to the price,
-    currency or cycle needs a second admin (decision D4); ``confirm`` (the tier) is read only from a sole admin."""
+    """Body of ``POST /v1/platform/plan-versions/{tier}``: what the new version changes. A change to the USD or naira
+    price, currency or cycle needs a second admin (decision D4); ``confirm`` (the tier) is read only from a sole admin.
+    ``price_ngn_minor`` is the naira list price in kobo, for the same cycle (migration 096)."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=500)
     price_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    price_ngn_minor: int | None = Field(default=None, ge=0, le=100_000_000_000)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     billing_cycle: Literal["monthly", "annual"] | None = None
     limits: PlanLimitsBody | None = None

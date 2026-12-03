@@ -2972,10 +2972,51 @@
                 "business"
               ]
             },
-            "description": "Phase 4a. A price/currency/cycle change is the plan_price_change two-person action (202; sole admin sends confirm = the tier for 200) and existing tenants keep their version; other changes are made now (200) and carry the current version's tenants. Needs plans and X-Step-Up-Token.",
+            "description": "Phase 4a; migration 096 adds price_ngn_minor (naira price in kobo, same cycle). A change to either price, the currency or the cycle is the plan_price_change two-person action (202; sole admin sends confirm = the tier for 200) and existing tenants keep their version; other changes are made now (200) and carry the current version's tenants. Needs plans and X-Step-Up-Token.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"price_minor\": 34900,\n  \"features\": [\n    \"Scheduled reports\",\n    \"Multiple warehouses\"\n  ],\n  \"confirm\": \"business\"\n}"
+              "raw": "{\n  \"price_minor\": 5200,\n  \"price_ngn_minor\": 7500000,\n  \"features\": [\n    \"Scheduled reports\",\n    \"Multiple warehouses\"\n  ],\n  \"confirm\": \"business\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Plan Limits (Settings → Plans)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/plans/starter",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "plans",
+                "starter"
+              ]
+            },
+            "description": "Limits (users, containers_per_month, storage_gb, warehouses, messages_per_month), name and description as one new plan version made now; tenants on the current version move with it. Since migration 096 any price field (monthly_price_ngn, monthly_price_usd, price_minor, price_ngn_minor, currency, billing_cycle) is 422 PLAN_PRICE_NEEDS_APPROVAL: use New Plan Version. Nothing changed is 422 PLAN_VERSION_UNCHANGED. Returns {plans, pricing, features}. Needs plans.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"users\": 6,\n  \"messages_per_month\": 2000,\n  \"description\": \"Core Operations & Instant Pickup for small teams.\"\n}"
             }
           }
         },

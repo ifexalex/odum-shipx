@@ -100,7 +100,7 @@ export function TenantPlan(): JSX.Element {
           onTrial
             ? `${plan.plan_name} plan · Free trial until ${formatDate(plan.trial_ends_at)}`
             : plan.monthly_price_ngn
-              ? `${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${formatUsd(plan.monthly_price_usd ?? 0)}) · Renews ${formatDate(plan.renewal_date)}`
+              ? `${plan.plan_name} plan · ${formatNgn(plan.monthly_price_ngn)}/mo (${plan.monthly_price_usd != null ? formatUsd(plan.monthly_price_usd) : formatMinor(plan.price_minor, plan.currency)}) · Renews ${formatDate(plan.renewal_date)}`
             : `${plan.plan_name} plan · ${formatMinor(plan.price_minor, plan.currency)}/mo · Renews ${formatDate(plan.renewal_date)}`
         }
       />
@@ -140,7 +140,7 @@ export function TenantPlan(): JSX.Element {
           icon="star"
           sublabel={
             plan.monthly_price_ngn
-              ? `${formatNgn(plan.monthly_price_ngn)} / month (${formatUsd(plan.monthly_price_usd ?? 0)})`
+              ? `${formatNgn(plan.monthly_price_ngn)} / month (${plan.monthly_price_usd != null ? formatUsd(plan.monthly_price_usd) : formatMinor(plan.price_minor, plan.currency)})`
               : `${formatMinor(plan.price_minor, plan.currency)} / month`
           }
         />
@@ -218,7 +218,7 @@ export function TenantPlan(): JSX.Element {
                       : formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)}
                   </span>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
-                    {p.monthly_price_ngn ? ` / month (${formatUsd(p.monthly_price_usd ?? 0)})` : ' / month'}
+                    {p.monthly_price_ngn ? ` / month (${p.monthly_price_usd != null ? formatUsd(p.monthly_price_usd) : formatMinor(p.billing_cycle === 'annual' ? Math.round(p.price_minor / 12) : p.price_minor, p.currency)})` : ' / month'}
                   </span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>{p.description}</p>

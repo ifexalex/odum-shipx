@@ -65,42 +65,24 @@ class TestWarehouseAndMessageQuotas:
         assert status == {"used": 1500, "max": 1500, "exceeded": True}
 
 
-class TestPlatformLivePricingOverride:
-    def test_update_plan_saves_both_limits_and_pricing(self) -> None:
-        stored: dict[str, object] = {}
+class TestPlatformPlanEditor:
+    def test_update_plan_saves_limits_as_a_plan_version(self) -> None:
+        """Settings → Plans saves limits through the plan versions; prices are refused there (tests/unit/test_plan_price_source.py)."""
         active_limits = {t: dict(v) for t, v in tier_limits.TIER_LIMITS.items()}
 
-        def _fake_upsert(key: str, val: object, _actor: str) -> None:
-            stored[key] = val
-
-        def _fake_update_limits(
-            tier: str,
-            body: dict[str, object],
-            *,
-            actor_id: str,
-            platform_user_id: str | None = None,
-            ip_address: str | None = None,
-        ) -> None:
-            active_limits[tier].update(body)
+        def _fake_update_details(tier: str, *, limits: dict[str, object], **_kwargs: object) -> None:
+            active_limits[tier].update(limits)
 
         with (
-            patch("services.tenant_management.plan_catalog.update_limits", side_effect=_fake_update_limits) as mock_lim,
+            patch("services.tenant_management.plan_catalog.update_details", side_effect=_fake_update_details) as mock_update,
             patch("shared.tier_limits._active_version_limits", side_effect=lambda: active_limits),
-            patch.object(platform_service.repo, "get_platform_settings", return_value={}),
-            patch.object(platform_service.repo, "upsert_platform_setting", side_effect=_fake_upsert),
-            patch.object(platform_service.repo, "insert_platform_audit"),
-            patch("shared.tier_limits._read_setting", side_effect=lambda k: stored.get(k)),
+            patch("shared.tier_limits._query", return_value=None),
         ):
-            res = platform_service.update_plan(
-                "starter",
-                {"users": 6, "monthly_price_ngn": 90000, "monthly_price_usd": 62},
-                actor_id="pa-1",
-            )
+            res = platform_service.update_plan("starter", {"users": 6}, actor_id="pa-1")
 
-        mock_lim.assert_called_once()
+        mock_update.assert_called_once()
         assert res["plans"]["starter"]["users"] == 6
-        assert res["pricing"]["starter"]["monthly_price_ngn"] == 90000
-        assert res["pricing"]["starter"]["monthly_price_usd"] == 62
+        assert res["pricing"]["starter"]["monthly_price_ngn"] == 75000
 
 
 class TestRemainingBackendFeatureGates:

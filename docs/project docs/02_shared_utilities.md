@@ -999,3 +999,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/notifications._get_custom_template`**: the tenant's template, else ShipX's platform default (`platform_default_templates()`, read once a minute per process; empty, so the built-in text, when unreadable), else None. `evict_platform_templates()` after an edit. A failed tenant read is now logged at WARNING.
 - **`services/notification/service.py`** (used by the editors): `builtin_templates()`, `placeholders_in(text)`, `template_syntax_error(text)`, `COMMON_PLACEHOLDERS`.
 - **`shared/platform_audit.PlatformAuditAction`** gains `NOTIFICATION_TEMPLATE_DEFAULT_SET|RESET`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `platform_notification_template`.
+
+## `shared/` changes — plan prices from one source (migration 096, 2026-12-03)
+
+- **`shared/tier_limits.get_all_plan_pricing()`**: each tier's `{name, version, monthly_price_usd, monthly_price_ngn, description}` from its active plan version (an annual price counts a twelfth; `monthly_price_ngn` is `None` without a naira price). Falls back to `DEFAULT_PLAN_CATALOG` only when the read fails. The `plan_pricing` setting is no longer read (`PLAN_PRICING_SETTING_KEY` kept for migration history) and `_read_setting` is gone again (it had been restored only for that setting).

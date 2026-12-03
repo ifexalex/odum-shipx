@@ -146,7 +146,8 @@ def safely(step: str, run: Any, *args: Any) -> None:
 _SUBSCRIPTION_SQL = """
     SELECT ts.tenant_id, ts.status, ts.started_at, ts.cancelled_at, ts.cancel_reason, ts.trial_ends_at,
            ts.trial_reminders_sent, ts.converted_at,
-           pv.id AS plan_version_id, pv.tier, pv.version, pv.name AS plan_name, pv.price_minor, pv.currency,
+           pv.id AS plan_version_id, pv.tier, pv.version, pv.name AS plan_name, pv.price_minor, pv.price_ngn_minor,
+           pv.currency,
            pv.billing_cycle, pv.limits, pv.features, pv.status AS version_status,
            (SELECT version FROM plan_version a WHERE a.tier = pv.tier AND a.status = 'active') AS current_version
     FROM tenant_subscription ts JOIN plan_version pv ON pv.id = ts.plan_version_id

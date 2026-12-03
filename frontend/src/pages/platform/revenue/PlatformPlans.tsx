@@ -1,8 +1,10 @@
 /**
  * Plans → Plans (platform audit Phase 4a, C-12, PA-19; decisions D4 and D10): the plan catalogue.
  *
- * Each tier shows its current version (price in USD, cycle, limits, features, subscribers) and its earlier versions.
- * "Edit plan" makes a new version: a change to the price, currency or cycle waits for a second admin and leaves
+ * Each tier shows its current version (price in USD with the naira price beside it, cycle, limits, features,
+ * subscribers) and its earlier versions. The plan versions are the one source of plan prices (migration 096): the tenant
+ * plan page and Settings → Plans read them. "Edit plan" makes a new version: a change to either price, the currency or
+ * the cycle waits for a second admin and leaves
  * existing tenants on their version until they are moved; any other change is made at once and carries the current
  * version's tenants with it. "Move tenants" puts every tenant on an older version of a tier onto the current one.
  */
@@ -27,10 +29,17 @@ function limitText(value: number | undefined, unit = ''): string {
   return value >= UNLIMITED ? 'Unlimited' : `${formatCount(value)}${unit}`
 }
 
+/** "$52.00 · ₦75,000": the USD list price with the naira price beside it when the version has one. */
+function priceText(v: PlanVersion): string {
+  const usd = formatMinor(v.price_minor, v.currency)
+  return v.price_ngn_minor == null ? usd : `${usd} · ${formatMinor(v.price_ngn_minor, 'NGN')}`
+}
+
 function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: () => void }): JSX.Element {
   const [name, setName] = useState(version.name)
   const [description, setDescription] = useState(version.description)
   const [price, setPrice] = useState((version.price_minor / 100).toFixed(2))
+  const [priceNgn, setPriceNgn] = useState(version.price_ngn_minor == null ? '' : String(Math.round(version.price_ngn_minor / 100)))
   const [cycle, setCycle] = useState<BillingCycle>(version.billing_cycle)
   const [users, setUsers] = useState(String(version.limits.users ?? ''))
   const [containers, setContainers] = useState(String(version.limits.containers_per_month ?? ''))
@@ -41,8 +50,12 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
   const [error, setError] = useState<string | null>(null)
 
   const priceMinor = Math.round(Number(price) * 100)
-  const priceChanges = priceMinor !== version.price_minor || cycle !== version.billing_cycle
-  const ready = Boolean(name.trim()) && Number.isFinite(priceMinor) && priceMinor >= 0 && (!priceChanges || confirm.trim() === version.tier)
+  // Blank keeps the version's naira price (it cannot be cleared here).
+  const priceNgnMinor = priceNgn.trim() === '' ? version.price_ngn_minor : Math.round(Number(priceNgn) * 100)
+  const priceChanges = priceMinor !== version.price_minor || priceNgnMinor !== version.price_ngn_minor || cycle !== version.billing_cycle
+  const validNgn = priceNgnMinor == null || (Number.isFinite(priceNgnMinor) && priceNgnMinor >= 0)
+  const ready =
+    Boolean(name.trim()) && Number.isFinite(priceMinor) && priceMinor >= 0 && validNgn && (!priceChanges || confirm.trim() === version.tier)
 
   async function save(): Promise<void> {
     setSaving(true)
@@ -52,6 +65,7 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
         name: name.trim(),
         description: description.trim(),
         price_minor: priceMinor,
+        ...(priceNgnMinor != null ? { price_ngn_minor: priceNgnMinor } : {}),
         billing_cycle: cycle,
         limits: {
           ...(users ? { users: Number(users) } : {}),
@@ -107,6 +121,14 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
       <Field label="Description" multiline rows={2} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-3)' }}>
         <Field label={`Price (${version.currency})`} type="number" prefix="$" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <Field
+          label="Naira price (NGN)"
+          type="number"
+          prefix="₦"
+          value={priceNgn}
+          onChange={(e) => setPriceNgn(e.target.value)}
+          helper="Shown to tenants beside the dollar price, for the same cycle."
+        />
         <Select
           label="Billing cycle"
           value={cycle}
@@ -163,7 +185,10 @@ export function PlatformPlans(): JSX.Element {
 
   return (
     <div>
-      <PageHeader title="Plans" meta="Each plan's current version, and the versions tenants are still on. List prices are in US dollars." />
+      <PageHeader
+        title="Plans"
+        meta="Each plan's current version, and the versions tenants are still on. List prices are in US dollars, with the naira price beside them."
+      />
       {error && (
         <Banner variant="error" title="Couldn't load">
           {error}
@@ -177,7 +202,7 @@ export function PlatformPlans(): JSX.Element {
               <div className={styles.cardHeader}>
                 <SectionHead
                   title={active ? `${active.name} · version ${active.version}` : tier}
-                  sub={active ? `${formatMinor(active.price_minor, active.currency)} / ${active.billing_cycle === 'annual' ? 'year' : 'month'} · ${formatCount(active.subscribers)} tenants` : 'No current version'}
+                  sub={active ? `${priceText(active)} / ${active.billing_cycle === 'annual' ? 'year' : 'month'} · ${formatCount(active.subscribers)} tenants` : 'No current version'}
                   action={
                     canEdit && active ? (
                       <span style={{ display: 'inline-flex', gap: 'var(--space-2)' }}>
@@ -211,7 +236,7 @@ export function PlatformPlans(): JSX.Element {
                       {v.version}
                       <StatusBadge kind="planVersion" status={v.status} size="sm" />
                     </span>,
-                    `${formatMinor(v.price_minor, v.currency)} / ${v.billing_cycle === 'annual' ? 'yr' : 'mo'}`,
+                    `${priceText(v)} / ${v.billing_cycle === 'annual' ? 'yr' : 'mo'}`,
                     limitText(v.limits.users),
                     limitText(v.limits.containers_per_month),
                     limitText(v.limits.storage_gb, ' GB'),
