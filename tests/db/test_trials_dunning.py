@@ -1,4 +1,4 @@
-"""Trials and dunning against a real database (platform audit Phase 4b, migration 089).
+"""Trials and dunning against a real database (platform audit Phase 4b, migration 091).
 
 As the application role: a trial starts on the subscription, its reminders go once each, it expires on its date and
 suspends the tenant, and converting lifts that suspension. An overdue invoice reaches the final reminder, then (a week
@@ -27,12 +27,12 @@ def tenant(admin):
     with admin.cursor() as cur:
         cur.execute("SELECT to_regclass('public.tenant_subscription'), to_regclass('public.plan_version')")
         if None in cur.fetchone():
-            pytest.skip("database is not migrated to 089")
+            pytest.skip("database is not migrated to 091")
         cur.execute(
             "SELECT 1 FROM information_schema.columns WHERE table_name = 'tenant_subscription' AND column_name = 'trial_ends_at'"
         )
         if cur.fetchone() is None:
-            pytest.skip("database is not migrated to 089 (trial_ends_at missing)")
+            pytest.skip("database is not migrated to 091 (trial_ends_at missing)")
     tid = str(uuid.uuid4())
     with admin.cursor() as cur:
         cur.execute(
