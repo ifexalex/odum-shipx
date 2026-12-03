@@ -105,27 +105,26 @@ class TestPlatformRoutes:
         assert resp["statusCode"] == 403
 
     def test_list_as_platform_admin(self):
+        """The list carries owner, notes and age since platform audit Phase 5b (onboarding_pipeline)."""
         with (
             patch.object(handler, "get_tenant_context", return_value=_ctx(UserRole.PLATFORM_ADMIN)),
-            patch_tenant_management("list_onboarding_requests", return_value=[{"id": "req-1"}]) as svc,
+            patch.object(handler.onboarding_pipeline, "list_requests", return_value=[{"id": "req-1"}]) as svc,
         ):
             resp = handler.lambda_handler(_event("GET", "/v1/platform/onboarding-requests"), None)
         assert resp["statusCode"] == 200
         svc.assert_called_once_with(status=None)
 
     def test_patch_status_as_platform_admin(self):
+        lead = "33333333-3333-3333-3333-333333333333"
         with (
             patch.object(handler, "get_tenant_context", return_value=_ctx(UserRole.PLATFORM_ADMIN)),
-            patch_tenant_management(
-                "update_onboarding_request_status",
-                return_value={"id": "req-1", "status": "contacted"},
-            ) as svc,
+            patch.object(handler.onboarding_pipeline, "update", return_value={"id": lead, "status": "contacted"}) as svc,
         ):
             resp = handler.lambda_handler(
-                _event("PATCH", "/v1/platform/onboarding-requests/req-1", {"status": "contacted"}), None
+                _event("PATCH", f"/v1/platform/onboarding-requests/{lead}", {"status": "contacted"}), None
             )
         assert resp["statusCode"] == 200
-        svc.assert_called_once()
+        assert svc.call_args.args[2].status == "contacted"
 
 
 # ── create_tenant links + closes the lead when provisioned from one ──────────

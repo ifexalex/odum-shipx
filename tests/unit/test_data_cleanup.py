@@ -94,7 +94,7 @@ class TestDeletingATenant:
             patch.object(data_cleanup, "tenant_transaction", transaction),
             patch.object(data_cleanup, "execute_write_with_tenant", side_effect=write),
             patch.object(data_cleanup, "_delete_cognito_users", side_effect=lambda t: calls.append("cognito")),
-            patch.object(data_cleanup, "log_audit"),
+            patch.object(data_cleanup, "insert_platform_audit"),
         ):
             data_cleanup._delete_tenant(TENANT, {"offboarded_at": OFFBOARDED_AT})
         return calls

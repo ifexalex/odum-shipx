@@ -44,6 +44,7 @@ from . import (
     announcements,
     approvals,
     branding_logo,
+    data_requests,
     dunning,
     flags,
     gateway_test,
@@ -51,6 +52,7 @@ from . import (
     limit_overrides,
     lookup,
     maintenance_windows,
+    onboarding_pipeline,
     operations,
     overview,
     plan_catalog,
@@ -69,6 +71,7 @@ from .models import (
     AcceptCustomerInviteRequest,
     ActivateAccountRequest,
     AddLimitOverrideRequest,
+    AddOnboardingNoteRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
     ConvertTrialRequest,
@@ -82,6 +85,7 @@ from .models import (
     CreateTenantRequest,
     CreateTenantUserRequest,
     CustomerRegistrationRequest,
+    DataRequestQuery,
     DeliveryQuery,
     ExtendTrialRequest,
     GatewayTestRequest,
@@ -94,7 +98,6 @@ from .models import (
     MergeCustomersRequest,
     MetricSeriesQuery,
     OffboardTenantRequest,
-    OnboardingRequestStatusUpdate,
     OverrideRegisterQuery,
     PaystackConfigRequest,
     PlanUpgradeRequest,
@@ -119,6 +122,7 @@ from .models import (
     UpdateCustomerCreditRequest,
     UpdateDollarRateMarkupRequest,
     UpdateFeatureFlagRequest,
+    UpdateOnboardingRequest,
     UpdatePlatformAdminRequest,
     UpdatePolicyRequest,
     UpdateScheduledReportRequest,
@@ -665,16 +669,48 @@ def _platform_routes(
             return paginated(page, next_cursor, has_more, request_id=request_id)
 
     # /v1/platform/onboarding-requests[/{id}] — shipping-company onboarding leads
+    # Owner, next step, notes, age in stage and the pipeline's numbers since Phase 5b (C-27).
     if resource == "onboarding-requests":
         req_id = parts[3] if len(parts) > 3 else None
+        sub = parts[4] if len(parts) > 4 else None
         if method == "GET" and req_id is None:
-            return success(service.list_onboarding_requests(status=_qp(event, "status") or None), request_id=request_id)
-        if method == "GET" and req_id:
-            return success(service.get_onboarding_request(req_id), request_id=request_id)
-        if method == "PATCH" and req_id:
-            status_req = parse_validated(OnboardingRequestStatusUpdate, _parse_body(event))
-            result = service.update_onboarding_request_status(req_id, status_req, actor_id=ctx.user_id, ip_address=ip_address)
-            return success(result, request_id=request_id)
+            status_filter = _qp(event, "status") or None
+            if status_filter and status_filter not in ("new", "contacted", "approved", "rejected", "provisioned"):
+                raise ValidationError("Unknown status", field_errors={"status": "Unknown status"})
+            return success(onboarding_pipeline.list_requests(status=status_filter), request_id=request_id)
+        if method == "GET" and req_id == "pipeline" and sub is None:
+            return success(onboarding_pipeline.pipeline(), request_id=request_id)
+        if req_id and not _is_uuid(req_id):
+            raise ResourceNotFoundError("onboarding_request", req_id)
+        if method == "GET" and req_id and sub is None:
+            return success(onboarding_pipeline.get_request(req_id), request_id=request_id)
+        if method == "PATCH" and req_id and sub is None:
+            update_body = parse_validated(UpdateOnboardingRequest, _parse_body(event))
+            return success(onboarding_pipeline.update(ctx, req_id, update_body, ip_address=ip_address), request_id=request_id)
+        if req_id and sub == "notes" and len(parts) == 5:
+            if method == "GET":
+                return success(onboarding_pipeline.list_notes(req_id), request_id=request_id)
+            if method == "POST":
+                note_body = parse_validated(AddOnboardingNoteRequest, _parse_body(event))
+                return created(
+                    onboarding_pipeline.add_note(ctx, req_id, note_body.body, ip_address=ip_address),
+                    location=f"/v1/platform/onboarding-requests/{req_id}/notes",
+                    request_id=request_id,
+                )
+
+    # GET /v1/platform/data-requests?kind=&tenant_id=&date_from=&date_to= — GDPR exports and erasures, tenant exports and
+    # deletions across tenants, in one list (Phase 5b, C-33)
+    if resource == "data-requests" and method == "GET" and len(parts) == 3:
+        data_query = parse_validated(DataRequestQuery, _query_dict(event, DataRequestQuery))
+        return success(
+            data_requests.list_requests(
+                kind=data_query.kind,
+                tenant_id=str(data_query.tenant_id) if data_query.tenant_id else None,
+                date_from=data_query.date_from,
+                date_to=data_query.date_to,
+            ),
+            request_id=request_id,
+        )
 
     # GET /v1/platform/plans · PUT /v1/platform/plans/{tier}
     if resource == "plans":

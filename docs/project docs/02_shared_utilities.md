@@ -988,3 +988,8 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/logging_config`** gains `current_tenant_id()` and `current_user_id()` beside `current_request_id()`.
 - **`shared/pagination.ALLOWED_SORT_FIELDS`** gains `occurred_at`.
 - **`shared/platform_audit.PlatformAuditAction`** gains `PLATFORM_AUDIT_EXPORTED`; **`shared/tenant_data.NOT_TENANT_DATA`** lists `security_event`.
+
+## `shared/` changes — platform admin audit Phase 5b (2026-12-01)
+
+- **`shared/platform_audit.PlatformAuditAction`** gains `TENANT_DATA_DELETED` (written by the daily cleanup) and `ONBOARDING_REQUEST_NOTE_ADDED`.
+- **`shared/tenant_data.NOT_TENANT_DATA`** lists `onboarding_request_stage` and `onboarding_request_note`.

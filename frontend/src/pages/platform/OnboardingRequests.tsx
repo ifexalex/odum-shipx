@@ -7,27 +7,148 @@
  * mark a lead contacted, reject it (with a reason), or **Provision**, which
  * hands the lead to CreateTenantPage pre-filled; creating the tenant there links
  * it back and flips the lead to `provisioned`.
+ *
+ * Platform audit Phase 5b (C-27): a pipeline. The stat row shows open leads per stage with how long they have sat there
+ * (median days, and how many have no owner; each one filters the list) and, for the last 90 days, the conversion rate
+ * and median days to provision. Each lead shows its owner and its age in its stage. Opening one lets an admin set the
+ * owner and the next step, add a note (the team's notes are kept apart from the lead's own message) and see the stages
+ * it has been through.
  */
 import { useMemo, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  platformApi,
   type OnboardingRequest,
+  type OnboardingRequestDetail,
   type OnboardingRequestStatus,
 } from '../../api/tenantManagement'
 import {
+  useOnboardingPipeline,
+  useOnboardingRequest,
   useOnboardingRequests,
   useUpdateOnboardingRequest,
 } from '../../hooks/useOnboardingRequests'
-import { Banner, Button, Chip, Field, Kvp, Modal, SearchField, StatusBadge, Table, EmptyState } from '../../design/components'
+import { usePlatformAdmins } from '../../hooks/usePlatformSecurity'
+import { ApiError } from '../../api/client'
+import { Banner, Button, Chip, Field, Kvp, LinesSkeleton, Modal, SearchField, Select, StatCard, StatusBadge, Table, EmptyState } from '../../design/components'
+import { toast } from '../../design/toast'
 import { formatDate, formatDateTime } from '../../lib/format'
 import { statusLabel, statusesOf } from '../../design/status'
 import { FilterBar } from '../../shell/FilterBar'
-import { ListPage } from '../../shell/ListPage'
+import { ListPage, StatRow } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
 
 // Leads still worth acting on — a terminal lead (rejected/provisioned) shows no
 // row actions.
 const OPEN_STATUSES: OnboardingRequestStatus[] = ['new', 'contacted', 'approved']
+
+/** "3 h", "4 d": how long a lead has sat in its stage. */
+function ageText(hours: number | undefined): string {
+  if (hours === undefined) return '—'
+  return hours < 48 ? `${Math.round(hours)} h` : `${Math.round(hours / 24)} d`
+}
+
+/** Owner, next step, the team's notes and the stage history of one lead (platform audit Phase 5b). */
+function LeadPipelinePanel({ id }: { id: string }): JSX.Element {
+  const detail = useOnboardingRequest(id)
+  if (!detail.data) return <LinesSkeleton label="Loading the pipeline details" />
+  // Keyed on the saved next step, so the field starts from it again after a save or a reload.
+  return <LeadPipelineForm key={`${id}:${detail.data.next_step ?? ''}`} lead={detail.data} onNoteAdded={() => void detail.refetch()} />
+}
+
+function LeadPipelineForm({ lead, onNoteAdded }: { lead: OnboardingRequestDetail; onNoteAdded: () => void }): JSX.Element {
+  const id = lead.id
+  const { data: admins } = usePlatformAdmins()
+  const update = useUpdateOnboardingRequest()
+  const [nextStep, setNextStep] = useState(lead.next_step ?? '')
+  const [note, setNote] = useState('')
+  const [adding, setAdding] = useState(false)
+
+  function save(body: { owner_id?: string | null; next_step?: string | null }, done: string): void {
+    update.mutate(
+      { id, ...body },
+      {
+        onSuccess: () => toast.success(done),
+        onError: (err) => toast.error('Not saved', err.message),
+      },
+    )
+  }
+
+  async function addNote(): Promise<void> {
+    setAdding(true)
+    try {
+      await platformApi.addOnboardingNote(id, note.trim())
+      setNote('')
+      toast.success('Note added')
+      onNoteAdded()
+    } catch (err) {
+      toast.error('Note not added', err instanceof ApiError ? err.message : 'Try again.')
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', borderTop: '1px solid var(--color-line-soft)', paddingTop: 'var(--space-3)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-3)', alignItems: 'end' }}>
+        <Select
+          label="Owner"
+          value={lead.owner_id ?? ''}
+          onChange={(e) => save({ owner_id: e.target.value || null }, e.target.value ? 'Owner set' : 'Owner removed')}
+        >
+          <option value="">No owner</option>
+          {(admins ?? [])
+            .filter((a) => a.status === 'active')
+            .map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+        </Select>
+        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'end' }}>
+          <Field label="Next step" maxLength={300} value={nextStep} onChange={(e) => setNextStep(e.target.value)} />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={nextStep.trim() === (lead.next_step ?? '')}
+            onClick={() => save({ next_step: nextStep.trim() || null }, 'Next step saved')}
+          >
+            Save
+          </Button>
+        </div>
+      </div>
+      <div>
+        <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-4)', marginBottom: 'var(--space-1)' }}>
+          Stages
+        </div>
+        <ol style={{ margin: 0, paddingLeft: 'var(--space-5)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+          {lead.stages.map((stage) => (
+            <li key={`${stage.status}-${stage.entered_at}`}>
+              {statusLabel('onboardingRequest', stage.status)} from {formatDateTime(stage.entered_at)}
+              {stage.left_at ? ` to ${formatDateTime(stage.left_at)}` : ' (now)'}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div>
+        <Field label="Add a note" multiline rows={2} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} />
+        <Button variant="secondary" size="sm" loading={adding} disabled={!note.trim()} onClick={() => void addNote()}>
+          Add note
+        </Button>
+        <ul style={{ listStyle: 'none', margin: 'var(--space-3) 0 0', padding: 0, display: 'grid', gap: 'var(--space-2)' }}>
+          {lead.team_notes.map((n) => (
+            <li key={n.id} style={{ fontSize: 'var(--text-sm)' }}>
+              <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-4)' }}>
+                {n.author_name ?? 'A former admin'} · {formatDateTime(n.created_at)}
+              </span>
+              <span style={{ whiteSpace: 'pre-wrap' }}>{n.body}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
 
 export function OnboardingRequests(): JSX.Element {
   const navigate = useNavigate()
@@ -35,6 +156,7 @@ export function OnboardingRequests(): JSX.Element {
   const [query, setQuery] = useState('')
   const [viewing, setViewing] = useState<OnboardingRequest | null>(null)
   const { data, isLoading: loading, error } = useOnboardingRequests()
+  const { data: pipeline } = useOnboardingPipeline()
   const updateRequest = useUpdateOnboardingRequest()
 
   const requests = useMemo(() => data ?? [], [data])
@@ -84,7 +206,7 @@ export function OnboardingRequests(): JSX.Element {
   function confirmReject(): void {
     if (!rejecting) return
     updateRequest.mutate(
-      { id: rejecting.id, status: 'rejected', rejectionReason: rejectReason.trim() || undefined },
+      { id: rejecting.id, status: 'rejected', ...(rejectReason.trim() ? { rejection_reason: rejectReason.trim() } : {}) },
       {
         onSuccess: () => {
           setRejecting(null)
@@ -115,6 +237,34 @@ export function OnboardingRequests(): JSX.Element {
               </Banner>
             )}
           </>
+        }
+        stats={
+          pipeline ? (
+            <StatRow>
+              {pipeline.stages.map((stage) => (
+                <StatCard
+                  key={stage.status}
+                  label={statusLabel('onboardingRequest', stage.status)}
+                  value={String(stage.open)}
+                  sublabel={[
+                    stage.median_days_in_stage !== null ? `median ${stage.median_days_in_stage} d here` : null,
+                    stage.unowned ? `${stage.unowned} without an owner` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'none waiting'}
+                  selected={statusFilter === stage.status}
+                  onSelect={() => setStatusFilter(statusFilter === stage.status ? null : stage.status)}
+                />
+              ))}
+              <StatCard
+                label={`Conversion, ${pipeline.window_days} days`}
+                value={pipeline.conversion_rate === null ? '—' : `${pipeline.conversion_rate}%`}
+                sublabel={`${pipeline.provisioned} provisioned · ${pipeline.rejected} rejected · ${pipeline.received} received${
+                  pipeline.median_days_to_provision !== null ? ` · median ${pipeline.median_days_to_provision} d to provision` : ''
+                }`}
+              />
+            </StatRow>
+          ) : undefined
         }
         filters={
           <FilterBar
@@ -155,6 +305,8 @@ export function OnboardingRequests(): JSX.Element {
             { title: 'Route' },
             { title: 'Volume (CBM)', type: 'number' },
             { title: 'Status', type: 'status' },
+            { title: 'Owner' },
+            { title: 'In stage' },
             { title: 'Received', type: 'date' },
             { title: '', type: 'action', width: '280px' },
           ]}
@@ -199,6 +351,13 @@ export function OnboardingRequests(): JSX.Element {
                 {r.monthly_volume ?? '—'}
               </span>,
               <StatusBadge key="status" kind="onboardingRequest" status={r.status} />,
+              <span key="owner" style={{ fontSize: 'var(--text-xs)', color: r.owner_name ? 'var(--color-ink-2)' : 'var(--color-ink-4)' }}>
+                {r.owner_name ?? 'No owner'}
+                {r.next_step && <span style={{ display: 'block', color: 'var(--color-ink-4)' }}>{r.next_step}</span>}
+              </span>,
+              <span key="age" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
+                {OPEN_STATUSES.includes(r.status) ? ageText(r.hours_in_stage) : '—'}
+              </span>,
               <span key="date" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
                 {formatDate(r.created_at)}
               </span>,
@@ -329,6 +488,7 @@ export function OnboardingRequests(): JSX.Element {
             {viewing.status === 'rejected' && viewing.rejection_reason && (
               <Banner variant="error" title="Rejection reason">{viewing.rejection_reason}</Banner>
             )}
+            <LeadPipelinePanel id={viewing.id} />
           </div>
         )}
       </Modal>

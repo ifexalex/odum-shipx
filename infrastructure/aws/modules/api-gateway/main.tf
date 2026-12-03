@@ -393,6 +393,11 @@ locals {
     "GET /v1/platform/audit-log/export"        = "tenant_management"
     "GET /v1/platform/security-events"         = "tenant_management"
     "GET /v1/platform/security-events/summary" = "tenant_management"
+    # Data requests and the onboarding pipeline (platform audit Phase 5b, C-27, C-33)
+    "GET /v1/platform/data-requests"                   = "tenant_management"
+    "GET /v1/platform/onboarding-requests/pipeline"    = "tenant_management"
+    "GET /v1/platform/onboarding-requests/{id}/notes"  = "tenant_management"
+    "POST /v1/platform/onboarding-requests/{id}/notes" = "tenant_management"
     # Platform admin directory, step-up re-authentication and two-person approvals (platform audit Phase 1)
     "GET /v1/platform/me"                         = "tenant_management"
     "POST /v1/platform/auth/step-up"              = "tenant_management"

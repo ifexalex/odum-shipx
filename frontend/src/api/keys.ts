@@ -336,6 +336,12 @@ export const platformSecurityEventKeys = {
   summary: () => [...platformSecurityEventKeys.all, 'summary'] as const,
 }
 
+// ─── Data requests across tenants (platform audit Phase 5b): read-only ────────
+export const platformDataRequestKeys = {
+  all: ['platform-data-requests'] as const,
+  list: (params: Record<string, unknown>) => [...platformDataRequestKeys.all, 'list', params] as const,
+}
+
 // ─── Platform Support: sessions across tenants (Phase 3c) ──────────────────────
 export const platformSupportKeys = {
   all: ['platform-support'] as const,
@@ -369,6 +375,7 @@ export const onboardingRequestKeys = {
   all: ['onboarding-requests'] as const,
   list: (status?: string) => [...onboardingRequestKeys.all, 'list', status ?? 'all'] as const,
   detail: (id: string) => [...onboardingRequestKeys.all, 'detail', id] as const,
+  pipeline: () => [...onboardingRequestKeys.all, 'pipeline'] as const,
 }
 
 // ─── Global search (read-only, short-lived; no mutation affects it) ──────────

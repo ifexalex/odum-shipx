@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { onboardingRequestKeys } from '../api/keys'
 import {
   platformApi,
-  type OnboardingRequest,
+  type OnboardingRequestDetail,
   type OnboardingRequestStatus,
+  type UpdateOnboardingInput,
 } from '../api/tenantManagement'
 import { STALE_5_MIN } from '../lib/queryClient'
 
@@ -36,20 +37,36 @@ export function useOnboardingPendingCount(enabled: boolean): number {
   return data.filter((r) => PENDING_STATUSES.includes(r.status)).length
 }
 
-interface UpdateOnboardingVars {
+interface UpdateOnboardingVars extends UpdateOnboardingInput {
   id: string
-  status: OnboardingRequestStatus
-  rejectionReason?: string
 }
 
-/** Mark-contacted / reject a lead; invalidates every cached lead list. */
+/** Change a lead's status, owner or next step; invalidates every cached lead list. */
 export function useUpdateOnboardingRequest() {
   const queryClient = useQueryClient()
-  return useMutation<OnboardingRequest, Error, UpdateOnboardingVars>({
-    mutationFn: ({ id, status, rejectionReason }) =>
-      platformApi.updateOnboardingRequest(id, status, rejectionReason),
+  return useMutation<OnboardingRequestDetail, Error, UpdateOnboardingVars>({
+    mutationFn: ({ id, ...body }) => platformApi.updateOnboardingRequest(id, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: onboardingRequestKeys.all })
     },
+  })
+}
+
+/** One lead with its notes and stage history (platform audit Phase 5b). */
+export function useOnboardingRequest(id: string | null) {
+  return useQuery({
+    queryKey: onboardingRequestKeys.detail(id ?? ''),
+    queryFn: () => platformApi.getOnboardingRequest(id ?? ''),
+    enabled: Boolean(id),
+    staleTime: 30_000,
+  })
+}
+
+/** The pipeline's numbers (platform audit Phase 5b, C-27). */
+export function useOnboardingPipeline() {
+  return useQuery({
+    queryKey: onboardingRequestKeys.pipeline(),
+    queryFn: () => platformApi.onboardingPipeline(),
+    staleTime: 60_000,
   })
 }

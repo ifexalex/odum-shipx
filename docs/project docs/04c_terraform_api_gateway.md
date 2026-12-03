@@ -229,6 +229,7 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 - Routes added 2026-12-01 (platform audit Phase 4b): `POST /v1/platform/tenants/{id}/subscription/convert`, `POST …/subscription/extend-trial`, `POST …/tenants/{id}/dunning/propose-suspension` → `tenant_management`.
 - Routes added 2026-12-01 (platform audit Phase 4c): `GET /v1/platform/overrides`; `GET|POST /v1/platform/tenants/{id}/overrides`, `POST …/overrides/{override-id}/remove`; `GET /v1/platform/tenants/{id}/features`, `PUT|DELETE …/features/{key}`; `GET|POST /v1/platform/feature-flags`, `GET|PATCH|DELETE …/feature-flags/{key}`; `GET /v1/tenants/me/features` → `tenant_management`. Removed: `POST /v1/platform/tenants/{id}/quota-override`.
 - Routes added 2026-12-01 (platform audit Phase 5a): `GET /v1/platform/audit-log/export`, `GET /v1/platform/security-events`, `GET /v1/platform/security-events/summary` → `tenant_management`.
+- Routes added 2026-12-01 (platform audit Phase 5b): `GET /v1/platform/data-requests`, `GET /v1/platform/onboarding-requests/pipeline`, `GET|POST /v1/platform/onboarding-requests/{id}/notes` → `tenant_management`.
 
 **Tenant logo routes (FD-29, 2026-11-21):** `POST /v1/tenant/config/logo/upload-url`, `PUT /v1/tenant/config/logo` and `DELETE /v1/tenant/config/logo` → `tenant_management` (added to `infrastructure/aws/modules/api-gateway/main.tf`). JWT-authorised like the other tenant-admin routes; the handler asserts `tenant_admin`.
 

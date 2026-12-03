@@ -401,3 +401,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 ## Security events (migration 091, 2026-12-01)
 
 `security_event`: `platform_only`, `FORCE`d; written only in the `PLATFORM` scope by `shared/security_events`. `logistics_app` may `SELECT` and `INSERT`; `UPDATE`, `DELETE` and `TRUNCATE` are revoked, so the app cannot rewrite or erase its own security log. Old rows go only through `purge_security_events(days)`, a `SECURITY DEFINER` function that refuses fewer than 30 days (the daily cleanup keeps 180). **Default privileges:** migration 059's `ALTER DEFAULT PRIVILEGES` give `logistics_app` every privilege on each new table, so a migration that means to withhold one must `REVOKE` it; a `GRANT` of fewer privileges does nothing. 091 applies this to `security_event` and to 088's three commercial tables, and 090 to `tenant_limit_override`.
+
+## The onboarding pipeline (migration 092, 2026-12-01)
+
+`onboarding_request_stage` and `onboarding_request_note` have no tenant column: `platform_only`, `FORCE`d. `logistics_app`: `SELECT, INSERT, UPDATE` on stages (the trigger closes the open one) with `DELETE`/`TRUNCATE` revoked; `SELECT, INSERT` on notes with `UPDATE`/`DELETE`/`TRUNCATE` revoked (append-only). Both go with their lead by cascade.

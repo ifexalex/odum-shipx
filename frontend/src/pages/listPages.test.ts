@@ -27,6 +27,7 @@ const LIST_PAGES = [
   './platform/PlatformAuditLog.tsx',
   './platform/PlatformTenantList.tsx',
   './platform/revenue/PlatformOverrides.tsx',
+  './platform/security/DataRequests.tsx',
   './platform/security/SecurityEvents.tsx',
   './tenant-admin/ActivityLog.tsx',
   './tenant-admin/AdminCustomerList.tsx',

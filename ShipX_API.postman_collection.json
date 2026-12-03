@@ -3947,6 +3947,206 @@
           }
         },
         {
+          "name": "Data Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/data-requests?kind=customer_erasure",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "data-requests"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "customer_erasure"
+                }
+              ]
+            },
+            "description": "Phase 5b. Customer exports and erasures, tenant exports and deletions across tenants; kind, tenant_id, date_from, date_to."
+          }
+        },
+        {
+          "name": "Onboarding Pipeline",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/onboarding-requests/pipeline",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "onboarding-requests",
+                "pipeline"
+              ]
+            },
+            "description": "Phase 5b. Open per stage, medians, 90-day conversion."
+          }
+        },
+        {
+          "name": "Onboarding Request Notes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/onboarding-requests/{{onboarding_request_id}}/notes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "onboarding-requests",
+                "{{onboarding_request_id}}",
+                "notes"
+              ]
+            },
+            "description": "Phase 5b. The team's notes, newest first."
+          }
+        },
+        {
+          "name": "Add Onboarding Request Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/onboarding-requests/{{onboarding_request_id}}/notes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "onboarding-requests",
+                "{{onboarding_request_id}}",
+                "notes"
+              ]
+            },
+            "description": "Phase 5b. Append-only. Needs support.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Called; sending pricing\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Assign Onboarding Request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/onboarding-requests/{{onboarding_request_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "onboarding-requests",
+                "{{onboarding_request_id}}"
+              ]
+            },
+            "description": "Phase 5b. Any of status, rejection_reason, owner_id (or null), next_step (or null). Needs support.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"owner_id\": \"{{platform_user_id}}\",\n  \"next_step\": \"Send pricing by Friday\"\n}"
+            }
+          }
+        },
+        {
           "name": "My Feature Flags (tenant)",
           "request": {
             "method": "GET",
