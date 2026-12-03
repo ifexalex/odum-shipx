@@ -38,9 +38,13 @@ export function Step1({ form }: { form: PackingListForm }): JSX.Element {
     deliveryDateError,
     loadingDateError,
     canProceedFrom1,
+    customerLookup,
     containerLookup,
     warehouseQuery,
   } = form
+  const customersLoading = customerLookup.isLoading && customers.length === 0
+  const containersLoading = containerLookup.isLoading && containers.length === 0
+  const warehousesLoading = warehouseQuery.isLoading && warehouses.length === 0
   const canCreateContainer = useCanOpen('/containers/new')
   const canAddWarehouse = useCanOpen(WAREHOUSES_PATH)
   // A missing prerequisite is named at the top of the step with the way to fix it (FD-25), not left as a disabled
@@ -98,15 +102,21 @@ export function Step1({ form }: { form: PackingListForm }): JSX.Element {
             }))}
             value={customerId}
             onChange={setCustomerId}
-            disabled={customers.length === 0 || isEdit}
-            placeholder={customers.length === 0 ? 'No customers yet' : 'Search or select a customer…'}
+            disabled={customersLoading || customers.length === 0 || isEdit}
+            placeholder={
+              customersLoading
+                ? 'Fetching customers…'
+                : customers.length === 0
+                  ? 'No customers yet'
+                  : 'Search or select a customer…'
+            }
             searchPlaceholder="Search by name or phone…"
             emptyText="No customer matches"
           />
           {isEdit ? (
             <span className={styles.fieldHelper}>Fixed for this draft</span>
           ) : (
-            customers.length === 0 && (
+            !customersLoading && customers.length === 0 && (
               <span className={styles.fieldHelper}>Ask the Nigeria office or your admin to add the customer first.</span>
             )
           )}
@@ -127,8 +137,14 @@ export function Step1({ form }: { form: PackingListForm }): JSX.Element {
             }))}
             value={containerId}
             onChange={setContainerId}
-            disabled={containers.length === 0 || isEdit}
-            placeholder={containers.length === 0 ? 'No container is loading' : 'Search or select a container…'}
+            disabled={containersLoading || containers.length === 0 || isEdit}
+            placeholder={
+              containersLoading
+                ? 'Fetching containers…'
+                : containers.length === 0
+                  ? 'No container is loading'
+                  : 'Search or select a container…'
+            }
             searchPlaceholder="Search by container number…"
             emptyText="No container matches"
           />
@@ -159,24 +175,28 @@ export function Step1({ form }: { form: PackingListForm }): JSX.Element {
             }))}
             value={arrivalWarehouseId}
             onChange={setArrivalWarehouseId}
-            disabled={warehouses.length === 0}
+            disabled={warehousesLoading || warehouses.length === 0}
             placeholder={
-              warehouseError
-                ? 'Warehouses unavailable'
-                : warehouses.length === 0
-                  ? 'No warehouses yet'
-                  : 'Search or select a warehouse…'
+              warehousesLoading
+                ? 'Fetching warehouses…'
+                : warehouseError
+                  ? 'Warehouses unavailable'
+                  : warehouses.length === 0
+                    ? 'No warehouses yet'
+                    : 'Search or select a warehouse…'
             }
             searchPlaceholder="Search by name or city…"
             emptyText="No warehouse matches"
           />
           <span className={styles.fieldHelper}>
-            {warehouseError
-              ? `${warehouseError} The list could not be loaded, so this is left unset — ` +
-                'your default warehouse is still applied automatically when you save.'
-              : warehouses.length === 0
-                ? 'None set up yet.'
-                : 'Defaults to your default warehouse — change it per shipment if needed.'}
+            {warehousesLoading
+              ? 'Fetching available arrival warehouses…'
+              : warehouseError
+                ? `${warehouseError} The list could not be loaded, so this is left unset — ` +
+                  'your default warehouse is still applied automatically when you save.'
+                : warehouses.length === 0
+                  ? 'None set up yet.'
+                  : 'Defaults to your default warehouse — change it per shipment if needed.'}
           </span>
         </div>
       </div>

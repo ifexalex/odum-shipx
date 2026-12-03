@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { disputeApi, type DisputeDetail as DisputeDetailData, type ResolveCBMDisputeInput } from '../../api/billing'
-import { isTerminalDisputeStatus } from '../../api/billingRules'
+import { canAcknowledgeDispute, canResolveDispute, isTerminalDisputeStatus } from '../../api/billingRules'
 import { ApiError } from '../../api/client'
 import { disputeKeys } from '../../api/keys'
+import { useSession } from '../../auth/useSession'
 import { Banner, Button, Card, Field, Mono, Table, StatusBadge, PageSkeleton, EmptyState } from '../../design/components'
 import { STALE_30S } from '../../lib/queryClient'
 import { SectionHead } from '../../shell/SectionHead'
@@ -18,6 +19,61 @@ import { nextActionLabel } from '../../design/nextAction'
 
 /** Where the header's "Resolve dispute" takes the reader (FD-23). */
 const RESOLVE_ID = 'resolve-dispute'
+
+function AcknowledgePanel({
+  dispute,
+  canAcknowledge,
+  onAcknowledged,
+}: {
+  dispute: DisputeDetailData
+  canAcknowledge: boolean
+  onAcknowledged: () => void
+}): JSX.Element {
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function acknowledge(): Promise<void> {
+    setSubmitting(true)
+    setError(null)
+    try {
+      await disputeApi.acknowledge(dispute.id)
+      toast.success('Dispute acknowledged')
+      onAcknowledged()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not acknowledge the dispute. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div id={RESOLVE_ID} tabIndex={-1} className={styles.resolveAnchor}>
+      <Card padding="large">
+        <SectionHead
+          title="Acknowledge dispute"
+          sub="Confirm receipt of the customer's measurement before resolving or adjusting the invoice."
+        />
+        <div style={{ height: 12 }} />
+        {error && (
+          <div style={{ marginBottom: 'var(--space-3)' }}>
+            <Banner variant="error" title="Could not acknowledge">{error}</Banner>
+          </div>
+        )}
+        {canAcknowledge ? (
+          <div className={styles.actions}>
+            <Button variant="primary" icon="check" loading={submitting} onClick={() => void acknowledge()}>
+              Acknowledge dispute
+            </Button>
+          </div>
+        ) : (
+          <Banner variant="info" title="Awaiting acknowledgement">
+            Nigeria office staff or a tenant admin must acknowledge this dispute before it can be resolved.
+          </Banner>
+        )}
+      </Card>
+    </div>
+  )
+}
 
 function ResolvePanel({ dispute, onResolved }: { dispute: DisputeDetailData; onResolved: () => void }): JSX.Element {
   const [outcome, setOutcome] = useState<'resolved_adjusted' | 'resolved_no_change'>('resolved_no_change')
@@ -117,7 +173,9 @@ function ResolvePanel({ dispute, onResolved }: { dispute: DisputeDetailData; onR
  */
 export function DisputeDetail(): JSX.Element {
   const { id } = useParams<{ id: string }>()
+  const { session } = useSession()
   const qc = useQueryClient()
+  const [acknowledging, setAcknowledging] = useState(false)
 
   const { data: dispute, isLoading, error } = useQuery({
     queryKey: disputeKeys.detail(id ?? ''),
@@ -142,8 +200,12 @@ export function DisputeDetail(): JSX.Element {
   }
 
   const terminal = isTerminalDisputeStatus(dispute.status)
+  const role = session?.role
+  const canAck = role ? canAcknowledgeDispute(dispute, role) : false
+  const canResolve = role ? canResolveDispute(dispute, role) : !terminal && dispute.status !== 'submitted'
   const totalLineCbm = dispute.lines.reduce((sum, line) => sum + Number(line.cbm), 0)
-  const billedNum = dispute.billed_cbm != null ? Number(dispute.billed_cbm) : null
+  const billedCbmValue = dispute.billed_cbm ?? dispute.original_cbm
+  const billedNum = billedCbmValue != null ? Number(billedCbmValue) : null
   const claimedNum = dispute.customer_measured_cbm != null ? Number(dispute.customer_measured_cbm) : null
   const varianceCbm =
     billedNum != null && claimedNum != null && Number.isFinite(billedNum) && Number.isFinite(claimedNum)
@@ -153,6 +215,20 @@ export function DisputeDetail(): JSX.Element {
     varianceCbm != null && billedNum && billedNum > 0
       ? (varianceCbm / billedNum) * 100
       : null
+
+  async function handleQuickAcknowledge(): Promise<void> {
+    if (!dispute) return
+    setAcknowledging(true)
+    try {
+      await disputeApi.acknowledge(dispute.id)
+      toast.success('Dispute acknowledged')
+      void qc.invalidateQueries({ queryKey: disputeKeys.detail(dispute.id) })
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not acknowledge the dispute.')
+    } finally {
+      setAcknowledging(false)
+    }
+  }
 
   return (
     <DetailPage
@@ -167,9 +243,18 @@ export function DisputeDetail(): JSX.Element {
             dispute.invoice_number,
             `Filed ${formatDate(dispute.submitted_at)}`,
           ]}
-          // The next step (FD-23): jumps straight to the resolve panel in the aside.
+          // The next step (FD-23): acknowledge if submitted, or jump straight to the resolve panel.
           primary={
-            !terminal && (
+            terminal ? null : dispute.status === 'submitted' && canAck ? (
+              <Button
+                variant="primary"
+                icon="check"
+                loading={acknowledging}
+                onClick={() => void handleQuickAcknowledge()}
+              >
+                {nextActionLabel('dispute', 'submitted')}
+              </Button>
+            ) : canResolve ? (
               <Button
                 variant="primary"
                 icon="check"
@@ -181,7 +266,7 @@ export function DisputeDetail(): JSX.Element {
               >
                 {nextActionLabel('dispute', 'acknowledged')}
               </Button>
-            )
+            ) : null
           }
         />
       }
@@ -190,6 +275,14 @@ export function DisputeDetail(): JSX.Element {
           <Banner variant="success" title="This dispute is resolved">
             {dispute.resolution_notes ?? 'No further action is needed.'}
           </Banner>
+        ) : dispute.status === 'submitted' ? (
+          <AcknowledgePanel
+            dispute={dispute}
+            canAcknowledge={canAck}
+            onAcknowledged={() => {
+              void qc.invalidateQueries({ queryKey: disputeKeys.detail(dispute.id) })
+            }}
+          />
         ) : (
           <ResolvePanel
             dispute={dispute}
@@ -208,7 +301,7 @@ export function DisputeDetail(): JSX.Element {
         <div className={styles.compare}>
           <div className={styles.fact}>
             <span className={styles.factLabel}>Billed CBM</span>
-            <span className={styles.factValue}>{formatCbm(dispute.billed_cbm)}</span>
+            <span className={styles.factValue}>{formatCbm(billedCbmValue)}</span>
           </div>
           <div className={styles.fact}>
             <span className={styles.factLabel}>Customer measured</span>
@@ -234,10 +327,6 @@ export function DisputeDetail(): JSX.Element {
               </span>
             </div>
           )}
-          <div className={styles.fact}>
-            <span className={styles.factLabel}>Disputed CBM</span>
-            <span className={styles.factValue}>{formatCbm(dispute.original_cbm)}</span>
-          </div>
           {dispute.corrected_cbm && (
             <div className={styles.fact}>
               <span className={styles.factLabel}>Corrected CBM</span>

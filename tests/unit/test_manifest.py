@@ -254,7 +254,7 @@ class TestListManifests:
             patch.object(service.repo, "list_manifests", return_value=(rows, None, False)) as mock_list,
             patch.object(service.repo, "count_manifests", return_value=68) as mock_count,
         ):
-            result, cursor, has_more, total = service.list_manifests(TENANT_ID, {"verification_status": "pending"}, 20, None)
+            result, _cursor, has_more, total = service.list_manifests(TENANT_ID, {"verification_status": "pending"}, 20, None)
 
         mock_list.assert_called_once_with(TENANT_ID, {"verification_status": "pending"}, 20, None)
         # The total is counted with the same filters as the page (the list shows "1 of 68").

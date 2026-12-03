@@ -105,13 +105,63 @@ def extract_paystack_payment(payload: dict[str, Any]) -> dict[str, Any] | None:
     raw_tx_id = data.get("id")
     gateway_tx_id = str(raw_tx_id).strip() if raw_tx_id is not None and str(raw_tx_id).strip() else None
 
+    raw_auth = data.get("authorization")
+    auth: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
+    channel = str(data.get("channel") or auth.get("channel") or "").strip().lower()
+    receiver_account = str(auth.get("receiver_bank_account_number") or "").strip()
+    # Strictly require channel == "dedicated_nuban": standard Paystack Checkout
+    # "Pay with Transfer" also populates receiver_bank_account_number (temporary
+    # single-use NUBAN) with channel == "bank_transfer" and must stay on the
+    # checkout path.
+    is_dva = channel == "dedicated_nuban"
+
     return {
         "billing_id": billing_id,
         "amount_ngn": amount_ngn,
         "payment_method": "paystack",
         "payment_reference": reference,
         "gateway_transaction_id": gateway_tx_id,
+        "is_dva": is_dva,
+        "receiver_account_number": receiver_account or None,
+        "split_data": data.get("split"),
     }
+
+
+def verify_enterprise_split_settlement(
+    split_data: Any,
+    *,
+    expected_subaccount_code: str,
+    expected_fee_ngn: Decimal,
+) -> tuple[bool, Decimal]:
+    """Verify Paystack's ``data.split`` settled ODUM's expected flat fee (Option E1 guard).
+
+    Returns ``(is_valid, collected_fee_ngn)``. Fails closed when
+    ``expected_subaccount_code`` is missing so an unconfigured split can never
+    pass silently.
+    """
+    if not expected_subaccount_code:
+        return False, Decimal("0.00")
+    if not isinstance(split_data, dict):
+        return False, Decimal("0.00")
+
+    raw_shares = split_data.get("shares")
+    shares: dict[str, Any] = raw_shares if isinstance(raw_shares, dict) else {}
+    raw_subs = shares.get("subaccounts")
+    subaccounts: list[Any] = raw_subs if isinstance(raw_subs, list) else []
+    collected = Decimal("0.00")
+    for entry in subaccounts:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("subaccount_code") or entry.get("subaccount") or "").strip()
+        if code == expected_subaccount_code:
+            try:
+                collected = (Decimal(str(entry.get("amount") or 0)) / Decimal("100")).quantize(Decimal("0.01"))
+            except InvalidOperation:
+                collected = Decimal("0.00")
+            break
+
+    is_valid = collected >= (Decimal(str(expected_fee_ngn)) - Decimal("1.00"))
+    return is_valid, collected
 
 
 def extract_flutterwave_payment(payload: dict[str, Any]) -> dict[str, Any] | None:

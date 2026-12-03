@@ -554,6 +554,12 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
     payments = repo.get_payment_records(tenant_id, billing_id)
     applied_cos = repo.get_applied_carryovers(tenant_id, billing_id)
     active_disputes = repo.get_active_disputes(tenant_id, billing_id)
+    packing_lists = (
+        repo.get_packing_lists_for_billing(tenant_id, str(row["customer_id"]), str(row["container_id"]))
+        if row.get("customer_id") and row.get("container_id")
+        else []
+    )
+    resolved_dispute = repo.has_resolved_dispute(tenant_id, billing_id)
 
     misc_fees_ngn = sum(Decimal(str(m["amount_ngn"])) for m in misc_charges if m.get("charge_type") != "storage_fee")
     # The fee log is the record of what storage has been charged: the daily job writes
@@ -572,10 +578,21 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "container_id": str(row["container_id"]),
         "container_number": row.get("container_number"),
         "total_cbm": row["total_cbm"],
+        "total_cartons": int(row.get("total_cartons") or 0),
         "cbm_rate_usd": row["cbm_rate_usd"],
         "cbm_rate_currency": row.get("cbm_rate_currency", "USD"),
         "cbm_rate_mode": row.get("cbm_rate_mode", "flat"),
         "cbm_breakdown": row.get("cbm_breakdown"),
+        "packing_lists": [
+            {
+                "id": str(pl["id"]),
+                "reference": pl.get("reference"),
+                "total_cbm": str(pl.get("total_cbm") or "0"),
+                "carton_count": int(pl.get("carton_count") or 0),
+                "carton_tags": list(pl.get("carton_tags") or []),
+            }
+            for pl in packing_lists
+        ],
         "dollar_rate": row["exchange_rate_ngn"],
         "subtotal_usd": row["subtotal_usd"],
         "subtotal_ngn": row["subtotal_ngn"],
@@ -589,6 +606,8 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "total_paid_ngn": row["amount_paid_ngn"],
         "outstanding_ngn": row["balance_ngn"],
         "payment_status": row["status"],
+        "pending_payment_claims_count": int(row.get("pending_payment_claims_count") or 0),
+        "has_resolved_dispute": bool(resolved_dispute),
         "released_with_outstanding": row.get("released_with_outstanding", False),
         "billed_at": row.get("billed_at"),
         "payments": [
@@ -1488,7 +1507,7 @@ def file_cbm_dispute(
         if not customer or str(customer["id"]) != str(billing["customer_id"]):
             raise InsufficientPermissionsError("Customers may only dispute their own billing records")
 
-    if billing.get("status") in {"cancelled", "waived"}:
+    if billing.get("status") in {"cancelled", "waived", "paid", "overpaid"}:
         raise BusinessRuleViolationError(
             f"Cannot file a CBM dispute against a '{billing['status']}' invoice",
             rule_id="INVALID_BILLING_STATUS",
@@ -1499,6 +1518,11 @@ def file_cbm_dispute(
         raise BusinessRuleViolationError(
             "A CBM dispute is already open for this billing record",
             rule_id="DISPUTE_ALREADY_OPEN",
+        )
+    if repo.has_resolved_dispute(tenant_id, billing_id):
+        raise BusinessRuleViolationError(
+            "A CBM dispute for this billing record has already been resolved",
+            rule_id="DISPUTE_ALREADY_RESOLVED",
         )
 
     dispute = repo.create_cbm_dispute(

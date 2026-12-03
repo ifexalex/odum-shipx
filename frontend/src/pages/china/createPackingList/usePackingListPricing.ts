@@ -49,10 +49,11 @@ export function usePackingListPricing(items: PackingListItemInput[]) {
         // Floored per package, matching the server: it applies the minimum to
         // each expanded row, not once to the line.
         cbm: acc.cbm + applyMinCbm(rawCbm(item), minCbm) * q,
+        declaredCny: acc.declaredCny + (item.declared_value_cny ?? 0) * q,
         declaredUsd: acc.declaredUsd + (item.declared_value_usd ?? 0) * q,
       }
     },
-    { cartons: 0, weightDispatch: 0, weight: 0, cbm: 0, declaredUsd: 0 },
+    { cartons: 0, weightDispatch: 0, weight: 0, cbm: 0, declaredCny: 0, declaredUsd: 0 },
   )
 
   // Live pricing: CBM × rate, in whichever currency the tenant configured —

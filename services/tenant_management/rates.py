@@ -289,6 +289,13 @@ def create_charge_type(
     actor_id: str,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
+    from shared.tier_limits import get_tenant_tier, has_tier_feature, require_tier_feature
+
+    if not has_tier_feature(get_tenant_tier(tenant_id), "unlimited_charge_types"):
+        active_count = sum(1 for row in repo.list_charge_types(tenant_id) if row.get("is_active", True))
+        if active_count >= 3:
+            require_tier_feature(tenant_id, "unlimited_charge_types")
+
     fields = _charge_type_write_fields(data, require_name=True)
     charge_type = repo.create_charge_type(tenant_id, {**fields, "created_by": actor_id})
     if charge_type is None:
@@ -454,8 +461,8 @@ def update_container_capacity(
         overrides = _default_recommended_overrides(tenant_id)
         if rec_cleared:
             overrides.pop(name, None)  # revert to the built-in recommended
-        else:
-            overrides[name] = recommended  # type: ignore[assignment]
+        elif recommended is not None:
+            overrides[name] = recommended
         repo.upsert_config(tenant_id, _CAPACITY_OVERRIDES_KEY, overrides, updated_by=actor_id)
         log_audit(
             tenant_id=tenant_id,

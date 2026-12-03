@@ -168,7 +168,7 @@ def suspend_tenant(
             if row is None:
                 raise RuntimeError("tenant_suspension insert returned no row")
             updated = existing if scheduled else _mark_tenant_suspended(tenant_id)
-    except psycopg2.errors.UniqueViolation as exc:
+    except psycopg2.errors.UniqueViolation as exc:  # ty: ignore[missing-attribute]
         raise BusinessRuleViolationError(
             "This tenant already has a suspension scheduled. Cancel it before suspending again."
         ) from exc

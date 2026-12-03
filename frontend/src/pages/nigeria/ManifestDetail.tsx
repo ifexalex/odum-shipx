@@ -446,8 +446,8 @@ export function ManifestDetail(): JSX.Element {
                 </RecordLink>
               </>
             ),
-            `${manifest.total_customers} customers`,
-            `${packageTotal} packages${packageMixLabel ? ` (${packageMixLabel})` : ''}`,
+            `${manifest.total_customers} ${manifest.total_customers === 1 ? 'customer' : 'customers'}`,
+            `${packageTotal} ${packageTotal === 1 ? 'package' : 'packages'}${packageMixLabel ? ` (${packageMixLabel})` : ''}`,
             `${formatCbm(manifest.total_cbm)} CBM`,
           ]}
           primary={
@@ -649,7 +649,7 @@ export function ManifestDetail(): JSX.Element {
       {manifest.weight_discrepancies && manifest.weight_discrepancies.length > 0 && (
         <Section
           title="Weight discrepancies"
-          sub="Cartons where actual weight differs from dispatch weight by more than 5% or 0.1kg"
+          sub="Cartons where actual weight differs from dispatch weight by more than 5% and 0.1 kg"
           flush
         >
           <Table

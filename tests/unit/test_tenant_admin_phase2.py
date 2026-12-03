@@ -272,6 +272,7 @@ class TestTC10CustomerNotes:
         with (
             patch("services.billing.handler.get_tenant_context", return_value=admin_ctx),
             patch("services.billing.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch("services.billing.receivables.get_receivables", return_value={"buckets": [], "debtors": []}),
         ):
             r_rec = billing_handler.lambda_handler(
@@ -282,6 +283,7 @@ class TestTC10CustomerNotes:
         with (
             patch("services.excel.handler.get_tenant_context", return_value=admin_ctx),
             patch("services.excel.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch("services.excel.service.export_customer_statement_pdf", return_value={"download_url": "https://x"}),
             patch("services.excel.service.export_receivables_list", return_value={"download_url": "https://y"}),
         ):
@@ -299,6 +301,7 @@ class TestTC10CustomerNotes:
             patch("services.tenant_management.handler.check_idempotency", return_value=None),
             patch("services.tenant_management.handler.store_idempotency"),
             patch("services.tenant_management.handler.record_usage"),
+            patch("shared.tier_limits.get_tenant_tier", return_value="enterprise"),
             patch("services.tenant_management.service.get_admin_dashboard", return_value={"kpis": {}}),
             patch("services.tenant_management.service.get_customer_statement", return_value={"entries": []}),
             patch("services.tenant_management.service.list_customer_notes", return_value=[]),

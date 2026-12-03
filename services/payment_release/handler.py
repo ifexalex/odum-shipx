@@ -260,6 +260,14 @@ def _payment_routes(
     if len(parts) > 2 and parts[2] == "claims":
         return _payment_claim_routes(event, parts, method, ctx, request_id, ip_address)
 
+    if len(parts) == 3 and parts[2] == "dva-quote" and method == "POST":
+        ctx.assert_role(UserRole.CUSTOMER)
+        from .models import DvaQuoteRequest
+
+        req_dva = parse_validated(DvaQuoteRequest, _parse_body(event))
+        dva_result = service.create_dva_quote(ctx.tenant_id, req_dva.billing_ids, ctx=ctx, request_id=request_id)
+        return success(dva_result, request_id=request_id)
+
     billing_id = parts[2] if len(parts) > 2 else None
     action = parts[3] if len(parts) > 3 else None
 
@@ -680,6 +688,72 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
             if not extracted:
                 # Non-payment event type or non-successful status — acknowledge and skip.
                 return {"statusCode": 200, "body": ""}
+
+            if extracted.get("is_dva") and extracted.get("receiver_account_number"):
+                from . import paystack as paystack_client
+
+                dva_row = repo.find_dva_by_account_number(str(extracted["receiver_account_number"]))
+                if dva_row:
+                    tenant_id = str(dva_row["tenant_id"])
+                    mode = str(dva_row["provider_mode"])
+                    if mode == "odum_managed":
+                        secret_key = paystack_client.get_platform_paystack_secret()
+                    else:
+                        secret_key = repo.get_tenant_paystack_secret(tenant_id)
+
+                    if not secret_key or not wh.verify_paystack_signature(raw_body, paystack_sig, secret_key):
+                        logger.warning("Invalid Paystack DVA HMAC signature for tenant=%s — rejecting", tenant_id)
+                        return {"statusCode": 200, "body": ""}
+
+                    tenant_ps_cfg = repo.get_tenant_paystack_config(tenant_id)
+                    try:
+                        service.process_dva_webhook_payment(
+                            dva_row,
+                            extracted,
+                            tenant_paystack_cfg=tenant_ps_cfg,
+                            request_id=request_id,
+                        )
+                    except BusinessRuleViolationError as exc:
+                        logger.error(
+                            "Verified DVA webhook rejected by business rule for tenant=%s gateway_tx=%s: %s",
+                            tenant_id,
+                            extracted.get("gateway_transaction_id"),
+                            exc.message,
+                        )
+                        try:
+                            raw_bids = dva_row.get("pending_billing_ids") or []
+                            entity_id = str(raw_bids[0]) if isinstance(raw_bids, list) and raw_bids else tenant_id
+                            for role in ("nigeria_office_staff", "tenant_admin"):
+                                notify_staff(
+                                    tenant_id=tenant_id,
+                                    event_type="webhook_payment_unapplied",
+                                    entity_type="billing",
+                                    entity_id=entity_id,
+                                    title="DVA payment received for non-payable invoice",
+                                    body=(
+                                        f"DVA transfer of NGN {extracted['amount_ngn']} (ref {extracted['payment_reference']}) "
+                                        f"could not be applied: {exc.message}"
+                                    ),
+                                    target_role=role,
+                                )
+                        except Exception:
+                            logger.exception("Failed to notify staff of unapplied DVA webhook payment")
+                    return {"statusCode": 200, "body": ""}
+
+                # Unknown NUBAN: if reference matches an existing billing_id, fall through
+                # to the standard checkout path instead of silently dropping the payment.
+                fallback_bid = extracted.get("billing_id", "")
+                if not (fallback_bid and wh.get_billing_tenant(fallback_bid)):
+                    logger.warning(
+                        "Paystack DVA webhook for unknown account_number=%s — rejecting",
+                        extracted.get("receiver_account_number"),
+                    )
+                    return {"statusCode": 200, "body": ""}
+                logger.warning(
+                    "Paystack DVA account_number=%s not found; falling back to checkout billing_id=%s",
+                    extracted.get("receiver_account_number"),
+                    fallback_bid,
+                )
 
             billing_id = extracted.get("billing_id", "")
             tenant_id = wh.get_billing_tenant(billing_id)

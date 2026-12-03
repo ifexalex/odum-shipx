@@ -344,11 +344,12 @@ export function ItemsTable({ form }: { form: PackingListForm }): JSX.Element {
                     min={0}
                     placeholder="0"
                     inputMode="decimal"
-                    value={item.declared_value_usd ?? ''}
+                    value={item.declared_value_cny ?? ''}
                     onKeyDown={blockInvalidNumberKeys}
                     onChange={(event) =>
                       updateItem(index, {
-                        declared_value_usd: sanitizeNumber(event.target.value),
+                        declared_value_cny: sanitizeNumber(event.target.value),
+                        declared_value_currency: 'CNY',
                       })
                     }
                   />
@@ -423,8 +424,8 @@ export function ItemsTable({ form }: { form: PackingListForm }): JSX.Element {
                       item.weight_actual_kg != null
                         ? `${formatKg(item.weight_actual_kg * qty)} kg`
                         : null,
-                      item.declared_value_usd != null
-                        ? `¥${(item.declared_value_usd * qty).toFixed(0)} total (¥${item.declared_value_usd}/unit)`
+                      item.declared_value_cny != null
+                        ? `¥${(item.declared_value_cny * qty).toFixed(0)} total (¥${item.declared_value_cny}/unit)`
                         : null,
                       'one tag for all packages',
                     ]
@@ -468,7 +469,7 @@ export function ItemsTable({ form }: { form: PackingListForm }): JSX.Element {
           </span>
           <span>
             <span className={styles.itemTotalKey}>Goods value</span>{' '}
-            <Mono>¥{totals.declaredUsd.toFixed(0)}</Mono>
+            <Mono>¥{totals.declaredCny.toFixed(0)}</Mono>
           </span>
         </div>
       </div>

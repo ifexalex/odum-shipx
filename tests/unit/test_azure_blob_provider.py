@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("azure.storage.blob")
 
-from shared.providers.base import StorageProvider, UploadTicket  # noqa: E402
+from shared.providers.base import StorageProvider, UploadTicket
 
 _DUMMY_CONN = "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=a2V5;BlobEndpoint=https://acct.blob.core.windows.net/;"
 
@@ -52,7 +52,7 @@ class _FakeContainerClient:
     def get_blob_client(self, key):
         return _FakeBlobClient(self._store, key)
 
-    def upload_blob(self, name, data, overwrite, content_settings):  # noqa: ARG002
+    def upload_blob(self, name, data, overwrite, content_settings):
         self._store[name] = data
 
     def download_blob(self, key):
@@ -61,7 +61,7 @@ class _FakeContainerClient:
     def list_blobs(self, name_starts_with):
         return [SimpleNamespace(name=k) for k in list(self._store) if k.startswith(name_starts_with)]
 
-    def delete_blob(self, name, delete_snapshots):  # noqa: ARG002
+    def delete_blob(self, name, delete_snapshots):
         self._store.pop(name, None)
 
 
@@ -130,7 +130,7 @@ class TestBlobStorageProvider:
     def test_delete_object_of_a_missing_blob_is_not_an_error(self, blob_provider, monkeypatch):
         from azure.core.exceptions import ResourceNotFoundError
 
-        def missing(name, delete_snapshots):  # noqa: ARG001
+        def missing(name, delete_snapshots):
             raise ResourceNotFoundError("gone")
 
         client = blob_provider._container_client()

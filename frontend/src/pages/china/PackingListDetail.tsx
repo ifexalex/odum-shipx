@@ -177,8 +177,14 @@ export function PackingListDetail(): JSX.Element {
           length_cm: item.length_cm != null ? Number(item.length_cm) : undefined,
           width_cm: item.width_cm != null ? Number(item.width_cm) : undefined,
           height_cm: item.height_cm != null ? Number(item.height_cm) : undefined,
+          declared_value_cny:
+            item.declared_value_cny != null ? Number(item.declared_value_cny) : undefined,
           declared_value_usd:
-            item.declared_value_usd != null ? Number(item.declared_value_usd) : undefined,
+            item.declared_value_cny == null && item.declared_value_usd != null
+              ? Number(item.declared_value_usd)
+              : undefined,
+          declared_value_currency:
+            item.declared_value_cny != null ? 'CNY' : (item.declared_value_currency ?? 'CNY'),
           package_unit: (item.package_unit as PackageUnit | null) ?? 'carton',
           quantity: qty,
           identical_confirmed: qty > 1,
@@ -310,7 +316,9 @@ export function PackingListDetail(): JSX.Element {
             ),
             shipDate && `Shipped ${formatDate(shipDate)}`,
             etaDate && `ETA ${formatDate(etaDate)}`,
-            `Submitted ${formatDate(pl.created_at)}`,
+            pl.status === 'draft'
+              ? `Draft created ${formatDate(pl.created_at)}`
+              : `Submitted ${formatDate(pl.created_at)}`,
           ]}
           primary={
             editing ? null : canAct ? (
@@ -542,13 +550,14 @@ export function PackingListDetail(): JSX.Element {
                       </Mono>,
                       <CellInput
                         label={`Unit price (CNY), item ${index + 1}`}
-                        key="usd"
+                        key="cny"
                         className={styles.cellInputNumber}
                         type="number"
-                        value={item.declared_value_usd ?? ''}
+                        value={item.declared_value_cny ?? ''}
                         onChange={(e) =>
                           updateEditItem(index, {
-                            declared_value_usd: Number(e.target.value) || undefined,
+                            declared_value_cny: Number(e.target.value) || undefined,
+                            declared_value_currency: 'CNY',
                           })
                         }
                       />,
@@ -580,12 +589,16 @@ export function PackingListDetail(): JSX.Element {
                     <Mono key="cbm" color="var(--color-success)">
                       {formatCbm(item.cbm)}
                     </Mono>,
-                    <Mono key="usd">
-                      {item.declared_value_usd != null
+                    <Mono key="cny">
+                      {item.declared_value_cny != null
                         ? Number(item.quantity ?? 1) > 1
-                          ? `¥${item.declared_value_usd}/unit (¥${(Number(item.declared_value_usd) * Number(item.quantity ?? 1)).toFixed(0)})`
-                          : `¥${item.declared_value_usd}`
-                        : '—'}
+                          ? `¥${item.declared_value_cny}/unit (¥${(Number(item.declared_value_cny) * Number(item.quantity ?? 1)).toFixed(0)})`
+                          : `¥${item.declared_value_cny}`
+                        : item.declared_value_usd != null
+                          ? Number(item.quantity ?? 1) > 1
+                            ? `$${item.declared_value_usd}/unit ($${(Number(item.declared_value_usd) * Number(item.quantity ?? 1)).toFixed(0)})`
+                            : `$${item.declared_value_usd}`
+                          : '—'}
                     </Mono>,
                     ...(showDeliveredColumn
                       ? [

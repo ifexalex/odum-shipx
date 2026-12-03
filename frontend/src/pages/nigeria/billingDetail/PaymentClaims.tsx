@@ -3,7 +3,7 @@ import { useState, type JSX } from 'react'
 import { paymentClaimApi, type PaymentClaim } from '../../../api/billing'
 import { ApiError } from '../../../api/client'
 import { billingKeys } from '../../../api/keys'
-import { Banner, Button, ConfirmDialog, Field, Modal, Mono, Table, StatusBadge } from '../../../design/components'
+import { Banner, Button, Field, Modal, Mono, Table, StatusBadge } from '../../../design/components'
 import { formatDate, formatNgn } from '../../../lib/format'
 import { Section } from '../../../shell/Section'
 import { toast } from '../../../design/toast'
@@ -43,8 +43,17 @@ export function PaymentClaimsSection({
     setReviewingClaimId(claimId)
     setClaimActionError(null)
     try {
-      await paymentClaimApi.confirm(claimId)
-      toast.success('Payment confirmed')
+      const res = (await paymentClaimApi.confirm(claimId)) as {
+        auto_release_note?: { id: string; release_note_number?: string | null } | null
+      }
+      if (res?.auto_release_note?.release_note_number) {
+        toast.success(
+          'Payment confirmed',
+          `Release note ${res.auto_release_note.release_note_number} issued automatically.`,
+        )
+      } else {
+        toast.success('Payment confirmed')
+      }
       setConfirmingClaim(null)
       await refetchClaims()
       onChanged()
@@ -168,26 +177,47 @@ export function PaymentClaimsSection({
         />
       </Section>
 
-      <ConfirmDialog
+      <Modal
         open={Boolean(confirmingClaim)}
-        title="Confirm bank transfer payment?"
-        confirmLabel="Confirm payment"
-        undo="This records a real payment against the invoice and reduces the customer's outstanding balance."
-        busy={Boolean(confirmingClaim && reviewingClaimId === confirmingClaim.id)}
-        onConfirm={async () => {
-          if (confirmingClaim) await handleConfirmClaim(confirmingClaim.id)
-        }}
-        onCancel={() => setConfirmingClaim(null)}
+        onClose={() => setConfirmingClaim(null)}
+        title="Confirm bank transfer payment"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmingClaim(null)}
+              disabled={Boolean(confirmingClaim && reviewingClaimId === confirmingClaim.id)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              icon="check"
+              loading={Boolean(confirmingClaim && reviewingClaimId === confirmingClaim.id)}
+              onClick={() => confirmingClaim && void handleConfirmClaim(confirmingClaim.id)}
+            >
+              Confirm payment
+            </Button>
+          </>
+        }
       >
         {confirmingClaim && (
-          <>
-            Record <strong>{formatNgn(confirmingClaim.amount_ngn)}</strong> from receipt{' '}
-            <Mono>{confirmingClaim.evidence_file_name}</Mono>
-            {confirmingClaim.customer_note ? ` (Note: “${confirmingClaim.customer_note}”)` : ''}. Make sure
-            funds have settled in your bank account before confirming.
-          </>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)' }}>
+              Record <strong>{formatNgn(confirmingClaim.amount_ngn)}</strong> from receipt{' '}
+              <Mono>{confirmingClaim.evidence_file_name}</Mono>
+              {confirmingClaim.customer_note ? ` (Note: “${confirmingClaim.customer_note}”)` : ''}. Make sure
+              funds have settled in your bank account before confirming.
+            </p>
+            <Banner variant="info">
+              This records a confirmed payment against the invoice and reduces the customer&apos;s
+              outstanding balance. If the container is at the warehouse and paid in full, a release
+              note will be issued automatically.
+            </Banner>
+          </div>
         )}
-      </ConfirmDialog>
+      </Modal>
 
       <Modal
         open={Boolean(rejectingClaim)}

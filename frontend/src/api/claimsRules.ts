@@ -4,7 +4,7 @@ import type { Claim, MissingItemStatus } from './claims'
 const _INSPECT_ROLES: UserRole[] = ['nigeria_office_staff']
 const _RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 const _FILE_CLAIM_ROLES: UserRole[] = ['nigeria_office_staff', 'customer']
-const _ITEM_WRITE_ROLES: UserRole[] = ['nigeria_office_staff']
+const _ITEM_WRITE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 
 export function canStartInspection(claim: Claim, role: UserRole): boolean {
   return _INSPECT_ROLES.includes(role) && claim.status === 'filed'

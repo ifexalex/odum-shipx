@@ -40,6 +40,7 @@ export function collapseBatches(items: PackingListItemInput[]): PackingListItemI
       other.height_cm === item.height_cm &&
       other.weight_dispatch_kg === item.weight_dispatch_kg &&
       other.weight_actual_kg === item.weight_actual_kg &&
+      other.declared_value_cny === item.declared_value_cny &&
       other.declared_value_usd === item.declared_value_usd &&
       other.received_date === item.received_date
 

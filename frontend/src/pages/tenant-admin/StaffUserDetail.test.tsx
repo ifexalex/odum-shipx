@@ -243,7 +243,7 @@ describe('StaffUserDetail — activation controls', () => {
 
     await userEvent.click(await screen.findByText('Reactivate user'))
 
-    expect(await screen.findByText(/Too many requests just now/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Usage limit exceeded for users: 10\/10/i)).toBeInTheDocument()
     expect(screen.getByText('Reactivate user')).toBeInTheDocument()
   })
 })

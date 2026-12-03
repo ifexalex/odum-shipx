@@ -61,7 +61,7 @@ def _build_combined_workbook() -> BytesIO:
 class TestHeaderMetadataScan:
     def test_scans_partial_no_and_dates(self):
         buf = _build_combined_workbook()
-        metadata, rows, errors, total_rows = parse_manifest_xlsx(buf)
+        metadata, _rows, _errors, _total_rows = parse_manifest_xlsx(buf)
 
         assert metadata["container_number"] == "STL377"
         assert metadata["ship_date"] == "2026-01-15"

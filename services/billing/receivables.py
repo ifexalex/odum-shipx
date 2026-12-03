@@ -148,6 +148,7 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
                 "over_limit": False,
             }
             debtors_map[cid] = entry
+            entry = debtors_map[cid]
 
         entry["total_owed_ngn"] += balance
         entry["invoice_count"] += 1

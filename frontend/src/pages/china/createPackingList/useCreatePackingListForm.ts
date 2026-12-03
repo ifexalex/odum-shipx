@@ -170,8 +170,13 @@ export function useCreatePackingListForm() {
                   width_cm: it.width_cm != null ? Number(it.width_cm) : undefined,
                   height_cm: it.height_cm != null ? Number(it.height_cm) : undefined,
                   // Stored per unit on the server — keep per unit in the form.
-                  declared_value_usd:
-                    it.declared_value_usd != null ? Number(it.declared_value_usd) : undefined,
+                  declared_value_cny:
+                    it.declared_value_cny != null
+                      ? Number(it.declared_value_cny)
+                      : it.declared_value_currency === 'CNY' && it.declared_value_usd != null
+                        ? Number(it.declared_value_usd)
+                        : undefined,
+                  declared_value_currency: it.declared_value_currency ?? 'CNY',
                   package_unit: (it.package_unit as PackageUnit) ?? 'carton',
                   received_date: it.received_date ?? undefined,
                   loading_date: it.loading_date ?? undefined,

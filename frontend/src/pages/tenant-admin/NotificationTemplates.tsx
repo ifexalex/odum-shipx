@@ -15,7 +15,9 @@ import { ApiError } from '../../api/client'
 import { configApi, type NotificationTemplate } from '../../api/tenantManagement'
 import { configKeys } from '../../api/keys'
 import { STALE_5_MIN } from '../../lib/queryClient'
+import { useQuota } from '../../hooks/useQuota'
 import { Banner, Button, Chip, EmptyState, Field, LinesSkeleton } from '../../design/components'
+import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
 import { Tabs } from '../../shell/Tabs'
 import styles from './admin.module.css'
@@ -191,12 +193,15 @@ function TemplateCard({ template, onSaved }: TemplateCardProps): JSX.Element {
 
 export function NotificationTemplates(): JSX.Element {
   const qc = useQueryClient()
+  const { hasFeature } = useQuota()
+  const canCustomiseTemplates = hasFeature('custom_notification_templates')
   const [selectedChannel, setSelectedChannel] = useState<string>('sms')
 
   const { data: templates = [], isLoading: loading, error: loadError } = useQuery({
     queryKey: configKeys.notifications(),
     queryFn: () => configApi.listNotificationTemplates(),
     staleTime: STALE_5_MIN,
+    enabled: canCustomiseTemplates,
   })
 
   const error = loadError
@@ -240,6 +245,22 @@ export function NotificationTemplates(): JSX.Element {
         meta="Customise SMS, WhatsApp, and Email messages sent to customers."
       />
 
+      {!canCustomiseTemplates ? (
+        <FeatureGate
+          feature="custom_notification_templates"
+          requiredTier="business"
+          title="Custom Notification Templates"
+          description="Tailor every SMS, WhatsApp, and email alert with your own wording, tone, and dynamic shipment variables."
+          benefits={[
+            'Edit SMS, WhatsApp, and email copy per lifecycle event',
+            'Live WhatsApp preview and SMS segment cost counter',
+            'Insert dynamic variables like invoice number and tracking link',
+          ]}
+        >
+          {null}
+        </FeatureGate>
+      ) : (
+        <>
       {error && <div className={styles.banner}><Banner variant="error">{error}</Banner></div>}
       {loading && <LinesSkeleton label="Loading templates" />}
 
@@ -271,6 +292,8 @@ export function NotificationTemplates(): JSX.Element {
               onSaved={handleSaved}
             />
           ))}
+        </>
+      )}
         </>
       )}
     </div>

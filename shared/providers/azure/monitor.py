@@ -100,8 +100,8 @@ class AzureMonitorMetricsReader:
         if metric_filter:
             params["$filter"] = metric_filter
         url = f"https://management.azure.com{resource_id}/providers/Microsoft.Insights/metrics?{urllib.parse.urlencode(params)}"
-        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token()}"})  # noqa: S310 - fixed https host
-        with urllib.request.urlopen(request, timeout=8) as response:  # noqa: S310 - fixed https host
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token()}"})
+        with urllib.request.urlopen(request, timeout=8) as response:
             body = json.loads(response.read())
         for series in (body.get("value") or [{}])[0].get("timeseries") or []:
             for point in series.get("data") or []:

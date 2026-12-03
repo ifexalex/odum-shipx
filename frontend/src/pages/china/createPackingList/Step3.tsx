@@ -233,8 +233,8 @@ export function Step3({ form }: { form: PackingListForm }): JSX.Element {
                         styles.previewMono,
                       ].join(' ')}
                     >
-                      {item.declared_value_usd != null
-                        ? `¥${(item.declared_value_usd * qty).toFixed(0)}`
+                      {item.declared_value_cny != null
+                        ? `¥${(item.declared_value_cny * qty).toFixed(0)}`
                         : '—'}
                     </span>
                   </div>
@@ -250,7 +250,7 @@ export function Step3({ form }: { form: PackingListForm }): JSX.Element {
                 <span>·</span>
                 <span className={styles.previewCbm}>{formatCbm(totals.cbm)} CBM</span>
                 <span>·</span>
-                <span>¥{totals.declaredUsd.toFixed(0)}</span>
+                <span>¥{totals.declaredCny.toFixed(0)}</span>
               </div>
             </div>
           </div>
@@ -272,7 +272,7 @@ export function Step3({ form }: { form: PackingListForm }): JSX.Element {
           />
           <Kvp
             label="Goods value"
-            value={<Mono>¥{totals.declaredUsd.toFixed(0)} CNY</Mono>}
+            value={<Mono>¥{totals.declaredCny.toFixed(0)} CNY</Mono>}
             divider={shippingUsd != null || shippingNgn != null}
           />
           {shippingUsd != null && (

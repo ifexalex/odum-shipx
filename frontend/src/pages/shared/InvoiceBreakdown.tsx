@@ -31,8 +31,29 @@ export function InvoiceBreakdown({ billing }: { billing: Billing }): JSX.Element
   const perPackage = billing.cbm_rate_mode === 'per_package_type' && billing.cbm_breakdown
   const rateMoney = billing.cbm_rate_currency === 'NGN' ? formatNgn : formatUsd
   const outstanding = Number(billing.outstanding_ngn)
+  const packingLists = billing.packing_lists ?? []
   return (
     <div className={styles.breakdown}>
+      {packingLists.length > 0 && (
+        <>
+          <Row
+            label={
+              packingLists.length === 1
+                ? 'Included packing list'
+                : `Included packing lists (${packingLists.length})`
+            }
+            value={`${formatCbm(billing.total_cbm)} CBM total`}
+          />
+          {packingLists.map((pl) => (
+            <Row
+              key={pl.id}
+              indent
+              label={pl.reference ?? pl.id.slice(0, 8)}
+              value={`${pl.carton_count} ${pl.carton_count === 1 ? 'carton' : 'cartons'} · ${formatCbm(pl.total_cbm)} CBM`}
+            />
+          ))}
+        </>
+      )}
       <Row
         label="Shipping: CBM × rate"
         value={`${formatCbm(billing.total_cbm)} CBM × ${formatUsd(billing.cbm_rate_usd)} = ${formatUsd(billing.subtotal_usd)}`}

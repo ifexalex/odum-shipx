@@ -82,11 +82,13 @@ describe('canApplyCarryover', () => {
 describe('canAcknowledgeDispute', () => {
   it('allows nigeria on submitted dispute', () => expect(canAcknowledgeDispute(makeDispute({ status: 'submitted' }), 'nigeria_office_staff')).toBe(true))
   it('blocks nigeria on acknowledged dispute', () => expect(canAcknowledgeDispute(makeDispute({ status: 'acknowledged' }), 'nigeria_office_staff')).toBe(false))
-  it('blocks tenant_admin', () => expect(canAcknowledgeDispute(makeDispute({ status: 'submitted' }), 'tenant_admin')).toBe(false))
+  it('allows tenant_admin on submitted dispute', () => expect(canAcknowledgeDispute(makeDispute({ status: 'submitted' }), 'tenant_admin')).toBe(true))
+  it('blocks china_office_staff on submitted dispute', () => expect(canAcknowledgeDispute(makeDispute({ status: 'submitted' }), 'china_office_staff')).toBe(false))
 })
 
 describe('canResolveDispute', () => {
-  it('allows nigeria on submitted', () => expect(canResolveDispute(makeDispute({ status: 'submitted' }), 'nigeria_office_staff')).toBe(true))
+  it('blocks nigeria on submitted until acknowledged', () => expect(canResolveDispute(makeDispute({ status: 'submitted' }), 'nigeria_office_staff')).toBe(false))
+  it('allows nigeria on acknowledged', () => expect(canResolveDispute(makeDispute({ status: 'acknowledged' }), 'nigeria_office_staff')).toBe(true))
   it('allows china on escalated_china', () => expect(canResolveDispute(makeDispute({ status: 'escalated_china' }), 'china_office_staff')).toBe(true))
   it('allows tenant_admin on investigating', () => expect(canResolveDispute(makeDispute({ status: 'investigating' }), 'tenant_admin')).toBe(true))
   it('blocks on resolved_no_change (terminal)', () => expect(canResolveDispute(makeDispute({ status: 'resolved_no_change' }), 'nigeria_office_staff')).toBe(false))

@@ -62,5 +62,5 @@ class TestIsInviteValid:
     def test_naive_expires_at_is_treated_as_utc(self):
         # Postgres can hand back a naive datetime depending on driver config;
         # is_invite_valid must not crash comparing naive vs aware.
-        invite = self._invite(expires_at=datetime.now() + timedelta(hours=1))
+        invite = self._invite(expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1))
         assert is_invite_valid(invite) is True

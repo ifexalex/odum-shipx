@@ -13,6 +13,7 @@ import { establishServerSession, revokeServerSession, silentRefresh } from './se
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { useRegisterSessionActions } from './sessionBridge'
 import { clearActiveTokens, setActiveLocalAuth, setActiveTokens } from './tokenStore'
+import { queryClient } from '../lib/queryClient'
 import type { Session, UserRole } from './types'
 
 // Same 80%-of-lifetime refresh margin SessionProvider uses.
@@ -52,8 +53,8 @@ const ROLE_NAMES: Record<DevIdentityKey, string> = {
   china_office_staff: 'Li Wei',
   nigeria_office_staff: 'Emeka Eze',
   warehouse_attendant: 'Tunde Bello',
-  customer: 'Chioma Eze',
-  nigeria_warehouse: 'Ngozi Adeyemi (Nigeria + Warehouse)',
+  customer: 'Ngozi Adeyemi',
+  nigeria_warehouse: 'Amaka Nwachukwu (Nigeria + Warehouse)',
 }
 
 // Every role each dev identity holds — primary role is always roles[0].
@@ -174,6 +175,9 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
     // clicking "Log out" once.
     setLoggedOut(false)
     clearExplicitDevLogout()
+    // Drop cached queries from the previous dev identity so the new role
+    // immediately fetches fresh data instead of showing stale KPIs / lists.
+    queryClient.clear()
   }
 
   useEffect(() => {

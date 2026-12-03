@@ -72,7 +72,7 @@ def _count_source_records(tenant_id: str, source_id: str) -> dict[str, int]:
     for tbl in _CUSTOMER_CHILD_TABLES:
         rows = execute_with_tenant(
             tenant_id,
-            f"SELECT COUNT(*) AS cnt FROM {tbl} WHERE tenant_id = %s AND customer_id = %s",  # noqa: S608 - fixed table allowlist
+            f"SELECT COUNT(*) AS cnt FROM {tbl} WHERE tenant_id = %s AND customer_id = %s",
             (tenant_id, source_id),
         )
         counts[tbl] = int((rows[0] if rows else {}).get("cnt") or 0)
@@ -146,7 +146,7 @@ def merge_customers(
         # 1. Reassign all child tables
         for tbl in _CUSTOMER_CHILD_TABLES:
             cur.execute(
-                f"UPDATE {tbl} SET customer_id = %(target)s WHERE tenant_id = %(tid)s AND customer_id = %(source)s RETURNING 1",  # noqa: S608 - fixed allowlist
+                f"UPDATE {tbl} SET customer_id = %(target)s WHERE tenant_id = %(tid)s AND customer_id = %(source)s RETURNING 1",
                 {"tid": tenant_id, "source": source_customer_id, "target": target_customer_id},
             )
             moved_counts[tbl] = len(cur.fetchall())
@@ -169,7 +169,7 @@ def merge_customers(
 
         if target_sets:
             cur.execute(
-                f"UPDATE customer SET {', '.join(target_sets)}, updated_at = NOW() "  # noqa: S608 - fixed field names
+                f"UPDATE customer SET {', '.join(target_sets)}, updated_at = NOW() "
                 "WHERE tenant_id = %(tid)s AND id = %(target)s RETURNING *",
                 target_params,
             )

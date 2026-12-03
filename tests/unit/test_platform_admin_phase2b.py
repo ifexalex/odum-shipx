@@ -203,7 +203,7 @@ class TestSuspend:
     def test_now_suspends_the_tenant_and_records_an_active_suspension(self, sdb):
         from services.tenant_management import suspensions
 
-        db, mocks = sdb()
+        _db, mocks = sdb()
         result = suspensions.suspend_tenant(TENANT_ID, INTERNAL_REASON, "sub", category="abuse", platform_user_id=AUTHOR, now=NOW)
         assert result["tenant"]["status"] == "suspended"
         assert result["suspension"]["status"] == "active"
@@ -287,7 +287,7 @@ class TestCancelAndLift:
     def test_cancel_closes_the_scheduled_row_and_tells_the_admins(self, sdb):
         from services.tenant_management import suspensions
 
-        db, mocks = sdb()
+        _db, mocks = sdb()
         scheduled = _suspension(status="cancelled", effective_at=NOW + timedelta(days=3))
         with patch.object(suspensions, "execute_write_with_tenant", return_value=scheduled) as write:
             result = suspensions.cancel_scheduled_suspension(TENANT_ID, "sub", platform_user_id=AUTHOR, now=NOW)

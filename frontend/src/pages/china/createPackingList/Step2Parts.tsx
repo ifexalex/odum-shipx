@@ -105,7 +105,7 @@ export function PricingEstimate({ form }: { form: PackingListForm }): JSX.Elemen
         <div className={[styles.priceTile, styles.priceTileHighlight].join(' ')}>
           <div className={styles.priceLabel}>Shipping (NGN)</div>
           <div className={styles.priceValue}>
-            {shippingNgn != null ? formatNgn(Math.round(shippingNgn)) : '—'}
+            {shippingNgn != null ? formatNgn(shippingNgn) : '—'}
           </div>
           <div className={styles.priceSub}>
             {cbmCurrency === 'ngn'

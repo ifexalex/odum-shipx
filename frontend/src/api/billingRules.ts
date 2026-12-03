@@ -4,7 +4,7 @@ import type { Billing, CBMDispute, UnbilledCustomer } from './billing'
 const _PAYMENT_RECORD_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 const _CANCEL_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 const _CARRYOVER_APPLY_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _ACKNOWLEDGE_ROLES: UserRole[] = ['nigeria_office_staff']
+const _ACKNOWLEDGE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 const _DISPUTE_RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'china_office_staff', 'tenant_admin']
 const _GENERATE_INVOICE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 
@@ -40,12 +40,13 @@ export function canAcknowledgeDispute(dispute: CBMDispute, role: UserRole): bool
 }
 
 export function canResolveDispute(dispute: CBMDispute, role: UserRole): boolean {
-  const resolvableStatuses = ['submitted', 'acknowledged', 'investigating', 'escalated_china']
+  const resolvableStatuses = ['acknowledged', 'investigating', 'escalated_china']
   return _DISPUTE_RESOLVE_ROLES.includes(role) && resolvableStatuses.includes(dispute.status)
 }
 
 export function canRejectDispute(dispute: CBMDispute, role: UserRole): boolean {
-  return canResolveDispute(dispute, role)
+  const rejectableStatuses = ['submitted', 'acknowledged', 'investigating', 'escalated_china']
+  return _DISPUTE_RESOLVE_ROLES.includes(role) && rejectableStatuses.includes(dispute.status)
 }
 
 export function isTerminalDisputeStatus(status: CBMDispute['status']): boolean {

@@ -182,6 +182,9 @@
   font-family: var(--font-body);
   font-size: var(--text-sm);
   color: var(--color-ink);
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
 }
 :global([data-theme='dark']) .cell {
   background: var(--color-page);

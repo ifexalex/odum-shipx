@@ -235,9 +235,17 @@ def create_tenant(
         logger.warning("Activation link issuance failed for admin of tenant %s: %s", tenant_id, exc)
 
     # 4. Upsert default configs
+    from shared.tier_limits import has_tier_feature
+
     today = datetime.now(UTC).isoformat()
     default_markup = {**DEFAULT_CONFIGS["dollar_rate_markup"], "updated_at": today}
-    configs_to_insert = {**DEFAULT_CONFIGS, "dollar_rate_markup": default_markup}
+    auto_policies_enabled = has_tier_feature(req.subscription_tier.value, "automated_storage_fees")
+    configs_to_insert = {
+        **DEFAULT_CONFIGS,
+        "dollar_rate_markup": default_markup,
+        "storage_fee": {**DEFAULT_CONFIGS["storage_fee"], "enabled": auto_policies_enabled},
+        "dispute_escalation": {**DEFAULT_CONFIGS["dispute_escalation"], "enabled": auto_policies_enabled},
+    }
     for key, value in configs_to_insert.items():
         repo.upsert_config(tenant_id, key, value, updated_by=str(admin_user["id"]))
 

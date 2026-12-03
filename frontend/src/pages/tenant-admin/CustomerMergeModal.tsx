@@ -12,7 +12,9 @@ import { customerKeys } from '../../api/keys'
 import { customersApi, type Customer, type CustomerMergeResult } from '../../api/tenantManagement'
 import { Action, Banner, Button, Kvp, Modal, SearchField, Select } from '../../design/components'
 import { toast } from '../../design/toast'
+import { useQuota } from '../../hooks/useQuota'
 import { STALE_30S } from '../../lib/queryClient'
+import { FeatureGate } from '../../shell/FeatureGate'
 
 interface CustomerMergeModalProps {
   sourceCustomer: Customer
@@ -33,6 +35,8 @@ export function CustomerMergeModal({
   onCancel,
   onMerged,
 }: CustomerMergeModalProps): JSX.Element {
+  const { hasFeature } = useQuota()
+  const canMerge = hasFeature('customer_360_merge')
   const [search, setSearch] = useState('')
   const [targetId, setTargetId] = useState('')
   const [preview, setPreview] = useState<CustomerMergeResult | null>(null)
@@ -44,6 +48,7 @@ export function CustomerMergeModal({
     queryKey: customerKeys.lookup({ q: search.trim() || undefined, limit: 50 }),
     queryFn: () => customersApi.list({ q: search.trim() || undefined, limit: 50 }),
     staleTime: STALE_30S,
+    enabled: canMerge,
   })
 
   const options = useMemo(() => {
@@ -99,6 +104,17 @@ export function CustomerMergeModal({
 
   return (
     <Modal open onClose={onCancel} title="Merge duplicate customer" size="md">
+      <FeatureGate
+        feature="customer_360_merge"
+        requiredTier="business"
+        title="Customer 360° & Atomic Duplicate Merge"
+        description="Safely combine duplicate customer profiles across shipments, invoices, release notes, claims, and portal logins with a dry-run preview."
+        benefits={[
+          'Atomic 15-table merge with zero orphaned invoices or cargo',
+          'Preview exact record counts and login impact before confirming',
+          'Internal staff notes on customer 360° profiles',
+        ]}
+      >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
         {error && <Banner variant="error">{error}</Banner>}
 
@@ -178,6 +194,7 @@ export function CustomerMergeModal({
           </>
         )}
       </div>
+      </FeatureGate>
     </Modal>
   )
 }

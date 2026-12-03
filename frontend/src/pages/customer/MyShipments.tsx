@@ -96,12 +96,21 @@ export function MyShipments(): JSX.Element {
     [shipments],
   )
 
-  // Billing lookup by container_id for the active card
+  // Billing lookup by container_id for the active card + how many packing lists
+  // share each container so customers aren't misled into thinking a consolidated
+  // container invoice is charged twice.
   const billingByContainer = useMemo(() => {
     const map = new Map<string, Billing>()
     for (const b of billing) map.set(b.container_id, b)
     return map
   }, [billing])
+  const plCountByContainer = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const pl of shipments) {
+      counts.set(pl.container_id, (counts.get(pl.container_id) ?? 0) + 1)
+    }
+    return counts
+  }, [shipments])
 
   const name = session?.name?.split(' ')[0] ?? 'there'
   const today = todayIso()
@@ -199,8 +208,11 @@ export function MyShipments(): JSX.Element {
           <div className={styles.activeList}>
             {activeShipments.map((shipment) => {
               const b = billingByContainer.get(shipment.container_id)
+              const containerPlCount = plCountByContainer.get(shipment.container_id) ?? 1
               const arrival = arrivalLabel(shipment.container_status, shipment.container_eta, today)
               const owed = b ? Number(b.outstanding_ngn) : 0
+              const costLabel =
+                containerPlCount > 1 ? `Container invoice (${containerPlCount} lists)` : 'Total cost'
               return (
                 // The whole card opens the shipment (FD-27): the reference is a link stretched over the card, so
                 // there is one link per card for a screen reader and no separate button.
@@ -259,7 +271,7 @@ export function MyShipments(): JSX.Element {
                     <div className={styles.footerStats}>
                       <CustStat label="Cartons" value={String(shipment.carton_count)} />
                       <CustStat label="CBM" value={formatCbm(shipment.total_cbm ?? 0)} />
-                      <CustStat label="Total cost" value={b ? fmtNgn(b.total_due_ngn) : '—'} />
+                      <CustStat label={costLabel} value={b ? fmtNgn(b.total_due_ngn) : '—'} />
                       <CustStat
                         label="Outstanding"
                         value={owed > 0 ? fmtNgn(owed) : '—'}

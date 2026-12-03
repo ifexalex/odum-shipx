@@ -33,8 +33,26 @@ _HOF_THRESHOLD_NGN = Decimal("30000")  # ~$50 USD at typical NGN/USD rates
 _COMPENSATION_REFUND_TYPES = frozenset({"damage_or_loss", "missing_item", "seized_item"})
 _OVERPAYMENT_SETTLEMENT_TYPES = frozenset({"overpayment", "cbm_correction"})
 
+
+def _with_joined_refs(source: dict[str, Any], updated: dict[str, Any]) -> dict[str, Any]:
+    """Preserve joined display fields (customer_name, invoice_number, claim_reference) across RETURNING * updates."""
+    merged = dict(updated)
+    for key in (
+        "customer_name",
+        "invoice_number",
+        "claim_reference",
+        "missing_item_id",
+        "missing_item_tag",
+        "seized_item_id",
+        "seized_item_tag",
+    ):
+        if merged.get(key) is None and source.get(key) is not None:
+            merged[key] = source[key]
+    return merged
+
+
 # States from which a rejection is allowed
-_REJECTABLE_STATES = {"pending_review", "pending_approval"}
+_REJECTABLE_STATES = {"pending_review", "pending_approval", "approved"}
 
 
 def _check_staff_usd_threshold(tenant_id: str, amount_ngn: Decimal) -> None:
@@ -258,6 +276,24 @@ def get_refund(tenant_id: str, refund_id: str, ctx: Any) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("Could not load threshold config for refund %s: %s", refund_id, exc)
         result["threshold"] = None
+
+    customer_id = refund.get("customer_id")
+    if customer_id:
+        try:
+            carryovers = repo.get_outstanding_carryovers_for_customer(tenant_id, str(customer_id))
+            unpaid_total = repo.get_unpaid_billing_totals_for_customer(tenant_id, str(customer_id))
+            carryover_total = sum((Decimal(str(c["carryover_amount_ngn"])) for c in carryovers), Decimal("0"))
+            total_debt = carryover_total + unpaid_total
+            result["debt_summary"] = {
+                "carryover_total_ngn": str(carryover_total),
+                "carryover_count": len(carryovers),
+                "unpaid_billing_total_ngn": str(unpaid_total),
+                "total_debt_ngn": str(total_debt),
+                "has_debt": total_debt > Decimal("0"),
+            }
+        except Exception as exc:
+            logger.warning("Could not load debt summary for refund %s: %s", refund_id, exc)
+            result["debt_summary"] = None
     return result
 
 
@@ -344,7 +380,7 @@ def accounts_review(
         ip_address=ip_address,
     )
 
-    return _fmt_refund(updated)
+    return _fmt_refund(_with_joined_refs(refund, updated))
 
 
 # ---------------------------------------------------------------------------
@@ -410,9 +446,15 @@ def approve_refund(
     if not is_admin:
         _check_staff_usd_threshold(tenant_id, max(amount_ngn, amount_approved))
 
-    # Determine final status based on customer_choice
-    customer_choice = refund.get("customer_choice") or ""
-    final_status = "applied_as_credit" if customer_choice == "credit_next_shipment" else "processed"
+    # Resolve settlement mode: explicit approval choice overrides default; credit moves
+    # straight to applied_as_credit (immediately usable on future invoices), whereas
+    # bank payouts move to approved so finance records the transfer reference on disbursement.
+    req_choice = getattr(req, "customer_choice", None)
+    if isinstance(req_choice, str) and req_choice in ("immediate_refund", "credit_next_shipment"):
+        customer_choice = req_choice
+    else:
+        customer_choice = refund.get("customer_choice") or "immediate_refund"
+    final_status = "applied_as_credit" if customer_choice == "credit_next_shipment" else "approved"
 
     # Only overpayment / cbm_correction refunds settle excess cash on the linked invoice
     # (for BOTH cash payouts and credits, flipping `overpaid` -> `paid` without touching `total_ngn`).
@@ -422,14 +464,12 @@ def approve_refund(
     )
     now = datetime.now(UTC)
     extra_fields: dict[str, Any] = {
+        "customer_choice": customer_choice,
         "amount_approved_ngn": amount_approved,
         "approval_level": required_level,
         "approved_by": actor_id,
         "approved_at": now,
     }
-    if final_status == "processed":
-        extra_fields["processed_by"] = actor_id
-        extra_fields["processed_at"] = now
 
     updated = repo.approve_refund_and_adjust_billing(
         tenant_id,
@@ -455,7 +495,12 @@ def approve_refund(
         actor_id=actor_id,
         actor_role=str(ctx.role),
         before_state={"status": "pending_approval"},
-        after_state={"status": final_status, "amount_approved_ngn": str(amount_approved), "approval_level": required_level},
+        after_state={
+            "status": final_status,
+            "amount_approved_ngn": str(amount_approved),
+            "approval_level": required_level,
+            "customer_choice": customer_choice,
+        },
         ip_address=ip_address,
     )
 
@@ -468,12 +513,92 @@ def approve_refund(
             "refund_type": refund_type,
             "amount_approved": str(amount_approved),
             "final_status": final_status,
+            "customer_choice": customer_choice,
             "customer_id": str(refund["customer_id"]),
         },
         request_id=request_id,
     )
 
-    return _fmt_refund(updated)
+    return _fmt_refund(_with_joined_refs(refund, updated))
+
+
+# ---------------------------------------------------------------------------
+# Process / record bank payout disbursement
+# ---------------------------------------------------------------------------
+
+
+def process_refund(
+    tenant_id: str,
+    refund_id: str,
+    req: Any,
+    actor_id: str,
+    ctx: Any,
+    request_id: str = "",
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Record bank transfer disbursement for an approved refund (approved -> processed)."""
+    refund = repo.get_refund_request_by_id(tenant_id, refund_id)
+    if not refund:
+        raise ResourceNotFoundError("refund_request", refund_id)
+
+    if refund["status"] != "approved":
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state=refund["status"],
+            requested_state="processed",
+            allowed=["approved"],
+        )
+
+    now = datetime.now(UTC)
+    extra: dict[str, Any] = {
+        "processed_by": actor_id,
+        "processed_at": now,
+        "payout_reference": req.payout_reference,
+    }
+    if getattr(req, "notes", None):
+        extra["payout_notes"] = req.notes
+
+    updated = repo.update_refund_status(
+        tenant_id,
+        refund_id,
+        "processed",
+        extra=extra,
+        expected_status="approved",
+    )
+    if not updated:
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state="changed by another request",
+            requested_state="processed",
+            allowed=["approved"],
+        )
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="refund_request",
+        entity_id=refund_id,
+        action="STATUS_CHANGE",
+        actor_id=actor_id,
+        actor_role=str(ctx.role),
+        before_state={"status": "approved"},
+        after_state={"status": "processed", "payout_reference": req.payout_reference},
+        ip_address=ip_address,
+    )
+
+    publish_event(
+        source="logistics.refunds",
+        detail_type="RefundProcessed",
+        tenant_id=tenant_id,
+        payload={
+            "refund_id": refund_id,
+            "payout_reference": req.payout_reference,
+            "amount_approved": str(updated.get("amount_approved_ngn") or updated.get("amount_ngn") or "0"),
+            "customer_id": str(refund["customer_id"]),
+        },
+        request_id=request_id,
+    )
+
+    return _fmt_refund(_with_joined_refs(refund, updated))
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +667,7 @@ def reject_refund(
         ip_address=ip_address,
     )
 
-    return _fmt_refund(updated)
+    return _fmt_refund(_with_joined_refs(refund, updated))
 
 
 # ---------------------------------------------------------------------------
@@ -603,6 +728,10 @@ def _fmt_refund(row: dict[str, Any]) -> dict[str, Any]:
         "customer_name": row.get("customer_name"),
         "invoice_number": row.get("invoice_number"),
         "claim_reference": row.get("claim_reference"),
+        "missing_item_id": str(row["missing_item_id"]) if row.get("missing_item_id") else None,
+        "missing_item_reference": row.get("missing_item_tag"),
+        "seized_item_id": str(row["seized_item_id"]) if row.get("seized_item_id") else None,
+        "seized_item_reference": row.get("seized_item_tag"),
         "reason": row.get("reason"),
         "rejection_reason": row.get("rejection_reason"),
         "approval_level": row.get("approval_level"),
@@ -622,5 +751,9 @@ def _fmt_refund(row: dict[str, Any]) -> dict[str, Any]:
             if row.get("account_number")
             else None
         ),
+        "payout_reference": row.get("payout_reference"),
+        "payout_notes": row.get("payout_notes"),
+        "approved_at": row.get("approved_at"),
+        "processed_at": row.get("processed_at"),
         "created_at": row["created_at"],
     }

@@ -97,7 +97,7 @@ describe('MyClaimsNew — only arrived shipments can be claimed against', () => 
     await userEvent.type(screen.getByLabelText(/description of damage/i), 'crushed carton')
     await userEvent.click(screen.getByRole('button', { name: /next: add evidence/i }))
 
-    expect(await screen.findByText(/attach photos or videos/i)).toBeInTheDocument()
+    expect(await screen.findByText(/attach photos or pdf documents/i)).toBeInTheDocument()
     expect(claimsApi.file).toHaveBeenCalledWith(
       expect.objectContaining({ container_id: 'CONT-pl1', description: 'crushed carton' }),
       expect.any(String),

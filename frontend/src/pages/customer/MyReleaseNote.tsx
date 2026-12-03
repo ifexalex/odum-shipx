@@ -111,7 +111,13 @@ export function MyReleaseNote(): JSX.Element {
       header={
         <PageHeader
           title="Release note"
-          meta="Show this at the warehouse to collect your goods."
+          meta={
+            note.status === 'picked_up'
+              ? 'Goods collected from the warehouse.'
+              : note.status === 'expired'
+                ? 'This release note has expired — contact your shipping company to re-issue.'
+                : 'Show this at the warehouse to collect your goods.'
+          }
           primary={
             <Button variant="primary" icon="download" loading={downloading} onClick={() => void downloadPdf()}>
               Download PDF
