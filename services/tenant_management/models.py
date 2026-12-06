@@ -1126,6 +1126,9 @@ class PlanVersionRequest(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     price_minor: int | None = Field(default=None, ge=0, le=100_000_000)
     price_ngn_minor: int | None = Field(default=None, ge=0, le=100_000_000_000)
+    # Paying ahead (migration 102): the naira price for a quarter and for a year of a monthly version.
+    price_ngn_quarterly_minor: int | None = Field(default=None, ge=0, le=300_000_000_000)
+    price_ngn_annual_minor: int | None = Field(default=None, ge=0, le=1_200_000_000_000)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     billing_cycle: Literal["monthly", "annual"] | None = None
     limits: PlanLimitsBody | None = None
@@ -1181,6 +1184,14 @@ class PayInvoiceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     callback_url: str | None = Field(default=None, max_length=500)
+
+
+class BillingCycleRequest(BaseModel):
+    """Body of ``POST /v1/tenants/me/plan/billing-cycle`` (migration 102): the cycle to pay on from the next period."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    billing_cycle: Literal["monthly", "quarterly", "annual"]
 
 
 class BuyAddonRequest(BaseModel):

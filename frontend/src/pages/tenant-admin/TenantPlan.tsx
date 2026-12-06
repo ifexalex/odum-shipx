@@ -12,7 +12,12 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { configKeys } from '../../api/keys'
-import { quotaApi, type SubscriptionTier, type TenantAddonKind } from '../../api/tenantManagement'
+import {
+  quotaApi,
+  type SubscriptionTier,
+  type TenantAddonKind,
+  type TenantBillingCycle,
+} from '../../api/tenantManagement'
 import {
   Action,
   Badge,
@@ -98,6 +103,23 @@ export function TenantPlan(): JSX.Element {
   }
 
   const [addonBusy, setAddonBusy] = useState<string | null>(null)
+  const [cycleBusy, setCycleBusy] = useState<TenantBillingCycle | null>(null)
+
+  async function handleCycle(cycle: TenantBillingCycle): Promise<void> {
+    setCycleBusy(cycle)
+    try {
+      const result = await quotaApi.setBillingCycle(cycle)
+      toast.success(
+        result.pending_billing_cycle ? 'Billing will change' : 'Billing stays as it is',
+        result.pending_billing_cycle ? 'From your next billing period.' : undefined,
+      )
+      void qc.invalidateQueries({ queryKey: configKeys.plan() })
+    } catch (err) {
+      toast.error('Could not change how you pay', err instanceof ApiError ? err.message : undefined)
+    } finally {
+      setCycleBusy(null)
+    }
+  }
 
   // An add-on is a purchase invoice too (migration 101): raise it, then pay it; it starts when paid.
   async function handleBuyAddon(kind: TenantAddonKind): Promise<void> {
@@ -330,6 +352,42 @@ export function TenantPlan(): JSX.Element {
           })}
         </div>
       </Card>
+
+      {plan.billing && plan.billing.options.length > 1 && (
+        <Card>
+          <SectionHead
+            title="How you pay"
+            sub="Pay ahead and save: a quarter is 10% off and a year is two months free. A change starts with your next billing period."
+          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
+            {plan.billing.options.map((option) => {
+              const current = option.cycle === plan.billing?.billing_cycle
+              const pending = option.cycle === plan.billing?.pending_billing_cycle
+              const label = ({ monthly: 'Monthly', quarterly: 'Every 3 months', annual: 'Yearly' } as const)[option.cycle]
+              return (
+                <div key={option.cycle} data-testid={`cycle-${option.cycle}`} style={{ minWidth: 180 }}>
+                  <p style={{ margin: 0, fontWeight: 600 }}>{label}</p>
+                  <p style={{ margin: 0 }}>{formatMinor(option.price_minor, 'NGN')}</p>
+                  {option.saving_minor > 0 && (
+                    <p style={{ margin: 0, color: 'var(--color-ink-3)', fontSize: 'var(--text-sm)' }}>
+                      Save {formatMinor(option.saving_minor, 'NGN')}
+                    </p>
+                  )}
+                  {current && !plan.billing?.pending_billing_cycle ? (
+                    <Badge>Current</Badge>
+                  ) : pending ? (
+                    <Badge>From next period</Badge>
+                  ) : (
+                    <Button variant="secondary" size="sm" loading={cycleBusy === option.cycle} onClick={() => void handleCycle(option.cycle)}>
+                      {current ? 'Keep paying this way' : `Switch to ${label.toLowerCase()}`}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+      )}
 
       {plan.addons && (plan.addons.offers.length > 0 || plan.addons.held.length > 0) && (
         <Card>
