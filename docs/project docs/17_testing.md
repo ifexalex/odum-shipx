@@ -2673,5 +2673,20 @@ up-to-date address changes nothing; another environment's extension is never tak
 `https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims` is accepted (other host, other env,
 missing path, http refused); a 403 fails with the missing permission named; a change Entra did not keep fails; no
 extension says to run `setup_entra.sh`; an environment without the Graph app is skipped.
+### New tenants told how to sign in (2026-12-06)
+
+`tests/unit/test_onboarding_sign_in_guidance.py` (8 tests): the company welcome shows the administrator's email, the
+spam and 48-hour notes, the "Forgot password?" fallback and a sign-in button (English and Chinese); the activation email
+says what to do once its link expires; without an app URL the welcome still goes, without the button; Graph error logs
+carry no email address (plain or URL-encoded), and object ids are kept.
+
+### Entra users purged on dev teardown (2026-12-06)
+
+`tests/unit/test_purge_environment_entra_users.py` (11 tests, fake Graph): teardown deletes the environment's users and
+its tenants' groups and purges them from the recycle bin; the platform admin and console-created platform users are
+never deleted, even when the database names them; a dry run deletes nothing; `orphans` mode removes only what the live
+database does not reference; staging, demo, prod and an unset environment are refused; a missing
+`User.DeleteRestore.All` is reported, not a failure; a failed deletion fails (so the stack is kept); no email reaches
+the log.
 
 - Frontend (onboarding, 2026-12-06): e2e `primary-actions.spec.ts` onboarding flow now fills **Confirm email**; `lib/emailTypos.test.ts` (provider typos suggested, company domains and correct providers left alone, `sameEmail`), `CreateTenantPage.test.tsx` (+2: Create disabled until the admin email is confirmed; "Use it" takes the suggestion and the address is sent trimmed).

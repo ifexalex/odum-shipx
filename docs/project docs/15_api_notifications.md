@@ -93,6 +93,22 @@ Each SQS message body contains:
 - From address: `SES_FROM_ADDRESS`. The code default `notifications@logistics.example.com` is a placeholder that SES and ACS both reject as unverified — `send_email` **refuses to send** from it in production rather than letting it fail as a provider error
 - Cost tracking: publish `UsageRecorded` event (metric_type = 'emails_sent')
 
+## Implementation notes / ground-truth gaps found (2026-12-06 — a new tenant was not told how to get in)
+
+Found live while onboarding a tenant on dev:
+- **The company welcome (`tenant_onboarded`) said only "account is set up and ready to use".** It goes to the
+  primary contact, while the set-password link goes separately to the initial admin (`account_activation`). The admin's
+  address was mistyped, so the set-password email went nowhere, and nothing told anyone. The welcome now names the
+  administrator's email (a row, "Administrator's email", so a typo is visible), says a separate set-password email is
+  coming (check spam; the link lasts 48 hours), and gives the fallback: the sign-in page's "Forgot password?" with that
+  address. It has a **Sign in** button (`login_link`, from `shared.app_urls.login_url`; omitted, with a warning, when no
+  app URL is configured). Subject: "Your company account is ready — how to sign in". Chinese versions match.
+- **`account_activation`** now says what to do once its 48-hour link has expired ("Forgot password?" with this email).
+- **No PII in logs:** the Entra adapter's Graph error log (`shared/providers/azure/entra.py::_graph`) printed the
+  request path and Graph's message, both of which carry the email on a user lookup
+  (`GET /users/<email>` → "Resource '<email>' does not exist"). Both are now redacted (`_redact`, plain and URL-encoded).
+- The WhatsApp `tenant_welcome` template is a Meta-approved template and is unchanged.
+
 ## Implementation notes / ground-truth gaps found (2026-11-13 — invite links were broken and no notification was tenant-branded)
 
 Reported as: *"when i send an invite it should be sent via email, i realized that
@@ -370,7 +386,7 @@ Fixed by calling `shared/notifications.py::enqueue_notifications` directly from 
 | `shipment_update` | `tracking/service.py::update_container_status`, for `in_transit`/`arrived`/`customs_clearance`/`fully_released` (not `at_warehouse` — that's `container_arrived`; not `cleared` — that's `payment_due`, which is richer than a bare status ping) | customer | dead |
 | `damage_claim_update` | `claims/service.py::start_inspection` and both `resolve_claim` paths (old-style + `_resolve_claim_new_style`) | customer | dead |
 | `packing_list_approved` | `packing_list/service.py::_apply_approval_side_effects` (shared by single-item and bulk approve) | customer | dead |
-| `tenant_onboarded` | `tenant_management/service.py::create_tenant` | the new tenant's primary contact | dead |
+| `tenant_onboarded` | `tenant_management/tenants.py::create_tenant` | the new tenant's primary contact | ~~dead~~ wired (2026-11); since 2026-12-06 carries `admin_email` and a `login_link` button, and explains the set-password email and the "Forgot password?" fallback |
 | `tenant_suspended` | `tenant_management/service.py::suspend_tenant` (since 2026-11-29 `suspensions.py`; `{reason}` is the category label, and the other admins are emailed too; see `07_api_tenant_management.md` Phase 2b) | the tenant's primary contact | dead |
 | `release_note_generated` | `scheduled/release_expiry.py` | customer | already worked |
 | `cbm_dispute_update` | `scheduled/sla_check.py`, `scheduled/dispute_escalation.py` | **staff** (email only) — the only staff notification anywhere in the app | already worked |

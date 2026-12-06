@@ -27,6 +27,7 @@ the Phase-4 setup checklist in docs/project docs/18_cicd_pipeline.md).
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -47,6 +48,14 @@ _REPLICATION_BACKOFF_SECONDS = 0.5  # 0.5 + 1 + 2 ≈ 3.5s worst case
 
 _GRAPH_BASE = os.environ.get("GRAPH_BASE_URL", "https://graph.microsoft.com/v1.0")
 _GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+
+
+_EMAIL = re.compile(r"[^\s/'\"?&=]+(?:@|%40)[^\s/'\"?&=]+")
+
+
+def _redact(text: str) -> str:
+    """``text`` with email addresses (plain or URL-encoded) replaced, for logs."""
+    return _EMAIL.sub("<email>", text)
 
 
 def email_to_upn(email: str, user_domain: str) -> str:
@@ -159,7 +168,9 @@ class EntraIdentityProvider:
             # so callers can treat "already exists" idempotently.
             if exc.code == 409 or (exc.code == 400 and ("ObjectConflict" in detail or "already exists" in detail)):
                 raise DuplicateResourceError("user", path) from exc
-            logger.warning("Graph %s %s failed: %s %s", method, path, exc.code, detail)
+            # Never an email in the logs: a user lookup's path, and Graph's "Resource '<email>' does not exist" detail,
+            # carry the address (found live 2026-12-06).
+            logger.warning("Graph %s %s failed: %s %s", method, _redact(path), exc.code, _redact(detail))
             raise ExternalServiceError("Entra", f"{exc.code}: {detail}") from exc
         except urllib.error.URLError as exc:
             raise ExternalServiceError("Entra", str(exc)) from exc

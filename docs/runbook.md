@@ -264,12 +264,27 @@ so the `/auth/callback` redirect URI does not need the same treatment.
 SKIP_SECRET=1 SKIP_ADMIN=1 ENTRA_TENANT_ID=<ciam-tenant> ENVIRONMENT=<env> ./scripts/setup_entra.sh` (the script now
 appends `/token-claims` when it is missing; Entra calls the URL verbatim).
 
-**Accounts after a dev rebuild.** Entra (the CIAM tenant) is not part of the dev stack, so its accounts survive a
-rebuild while the database does not. The platform admin (`platform_admin` group, created once by `setup_entra.sh`)
-signs in as before: the role comes from the group, not the database. Tenant users' Entra accounts survive too, but
-their `tenant_user` rows do not, and onboarding a tenant again with the same email is refused (an existing directory
-account is never reused, so a tenant cannot capture a platform admin's account); use new emails on a fresh dev, or
-delete the orphaned accounts in Entra first.
+**Accounts when dev is torn down (2026-12-06, owner's decision).** Entra (the CIAM tenant) is not part of the dev
+stack, so `terraform destroy` alone left every account ShipX had created there (names and emails) after the data it
+belonged to was gone. Both teardowns now remove them first: the deploy's ephemeral teardown and `dev-reaper-azure.yml`
+run `.github/actions/purge-entra-users`, which runs `scripts/purge_environment_entra_users.py` inside the stack
+through its migrate job (it can reach the private database and holds the Graph credentials). It deletes the Entra
+users named by the stack's `tenant_user.cognito_sub` (staff, tenant admins and customers) and its tenants'
+`{tenant_id}:{role}` groups, then purges them from Entra's recycle bin.
+
+- **Always kept:** members of the `platform_admin` group (the platform admin, created once by `setup_entra.sh`) and
+  every `platform_user` subject. The platform admin signs in to a fresh dev as before: the role comes from the group.
+- **Dev only:** the script refuses any `ENVIRONMENT` but `dev`. Staging, demo and prod users leave only through
+  ShipX's deactivation and GDPR erasure flows.
+- **On failure the stack is kept**, so the database that names the users is not lost; the next run retries. A manual
+  reaper run with `force: true` destroys anyway (the users are then left behind; clean up with `mode=orphans`).
+- **Recycle bin:** purging deleted users needs `User.DeleteRestore.All` on `shipx-graph-provisioner`; without it they
+  stay recoverable until Entra purges them itself after 30 days, which the log reports.
+- **Leftovers from before this existed:** `Purge Entra users (dev)` (`entra-purge-dev.yml`, manual) with
+  `mode=orphans` deletes every user and ShipX tenant group the running dev stack's database does not reference,
+  platform admins kept. Run with `apply=false` first: it lists directory object ids only (never names or emails).
+- **A stack deployed before this change** cannot run the script (its image lacks it): the reaper keeps failing for it
+  until dev is redeployed, or run the reaper with `force: true`.
 
 (The portal/Graph `/beta` equivalents are `customAuthenticationExtensions` + `authenticationEventListeners`
 under Enterprise apps → Custom authentication extensions, if you ever need to do it by hand.)

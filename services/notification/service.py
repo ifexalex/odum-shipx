@@ -566,7 +566,7 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "damage_claim_update": "Update on your damage claim",
     "cbm_dispute_update": "CBM dispute update",
     "packing_list_approved": "Your packing list has been approved",
-    "tenant_onboarded": "Welcome to the platform",
+    "tenant_onboarded": "Your company account is ready — how to sign in",
     "tenant_suspended": "Account suspended",
     "container_arrived": "Your goods have arrived at the warehouse",
     "customer_registered": "Welcome — your account is ready",
@@ -590,7 +590,7 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "damage_claim_update": "损坏索赔更新",
     "cbm_dispute_update": "CBM争议更新",
     "packing_list_approved": "装箱单已审批",
-    "tenant_onboarded": "欢迎加入平台",
+    "tenant_onboarded": "您的公司账户已开通 — 如何登录",
     "tenant_suspended": "账户已暂停",
     "container_arrived": "您的货物已到达仓库",
     "customer_registered": "欢迎 — 您的账户已准备就绪",
@@ -631,7 +631,8 @@ _EMAIL_BODIES: dict[str, str] = {
     "account_activation": (
         "An account has been created for you on {company_name}'s logistics portal. "
         "Use the button below to set your password and sign in. "
-        "The link expires in 48 hours."
+        'The link expires in 48 hours. If it has expired, open the sign-in page, choose "Forgot password?" and '
+        "enter this email address to set a new password."
     ),
     "customer_registered": (
         "Welcome to {company_name}. Your account is ready — check your email for the link to set your password."
@@ -665,7 +666,15 @@ _EMAIL_BODIES: dict[str, str] = {
         "{company_name} could not confirm the payment you reported. The reason is below. "
         "Please get in touch, or resubmit with the correct proof of payment."
     ),
-    "tenant_onboarded": "Your company's {company_name} account is set up and ready to use.",
+    # Sent to the company's primary contact, who may not be the admin. Found live 2026-12-06: it said only "ready to
+    # use", so nobody knew a separate set-password email was on its way (it went to a mistyped admin address) or what
+    # to do without it. The admin's address and a sign-in button are in the details below.
+    "tenant_onboarded": (
+        "Your company's {company_name} account is set up. Your administrator, shown below, has been sent a separate "
+        "email with a link to set their password; check the spam folder, and note the link expires in 48 hours. "
+        'If it does not arrive or has expired, open the sign-in page, choose "Forgot password?" and enter that email '
+        "address to set a new password. If the address below is wrong, contact us."
+    ),
     "tenant_suspended": "Your company's {company_name} account has been suspended. Please contact support.",
     "storage_first_reminder": (
         "Your goods with {company_name} are ready for collection. Please collect them before your free storage period ends."
@@ -685,7 +694,10 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
         "{company_name} 已为您创建账户，您可以查询货物状态、应付金额并下载提货单。"
         "请点击下方按钮设置密码以完成开通。链接将在48小时后失效——如已失效，请联系我们重新发送。"
     ),
-    "account_activation": ("{company_name} 物流平台已为您创建账户。请点击下方按钮设置密码并登录。链接将在48小时后失效。"),
+    "account_activation": (
+        "{company_name} 物流平台已为您创建账户。请点击下方按钮设置密码并登录。链接将在48小时后失效。"
+        "如链接已失效，请打开登录页面，点击“Forgot password?”（忘记密码）并输入此邮箱以设置新密码。"
+    ),
     "pickup_code_issued": (
         "{company_name} 已为您的提货单生成取货码。提货人须向仓库出示此码，"
         "请仅告知您派去提货的人，并妥善保管：我们绝不会向您索要。"
@@ -704,7 +716,11 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "cbm_dispute_update": "您向 {company_name} 提出的CBM测量异议有新进展。",
     "payment_claim_confirmed": "{company_name} 已确认您的付款。谢谢——无需其他操作。",
     "payment_claim_rejected": "{company_name} 未能确认您申报的付款，原因如下。请联系我们或重新提交正确的付款凭证。",
-    "tenant_onboarded": "您公司的 {company_name} 账户已开通并可以使用。",
+    "tenant_onboarded": (
+        "您公司的 {company_name} 账户已开通。管理员（见下方）将另外收到一封设置密码的邮件，"
+        "请检查垃圾邮件文件夹；链接48小时后失效。如未收到或链接已失效，请打开登录页面，"
+        "点击“Forgot password?”（忘记密码）并输入该邮箱以设置新密码。如下方邮箱有误，请联系我们。"
+    ),
     "tenant_suspended": "您公司的 {company_name} 账户已被暂停，请联系客服。",
     "storage_first_reminder": "您在 {company_name} 的货物已可提货，请在免费仓储期结束前前往提取。",
     "storage_final_reminder": "您在 {company_name} 的免费仓储期今日结束，未提取货物自明日起将按日计收仓储费。",
@@ -715,6 +731,9 @@ _DEFAULT_EMAIL_BODY_ZH = "您有一条来自 {company_name} 的新通知，详�
 # Keys that are plumbing, not information: already shown elsewhere in the
 # message, or meaningless to the person reading it.
 _HIDDEN_EMAIL_FIELDS = frozenset({"name", "company_name"})
+
+# Row labels clearer than the key's own words.
+_FIELD_LABELS: dict[str, str] = {"admin_email": "Administrator's email"}
 
 _LINK_LABELS: dict[str, str] = {
     "activation_link": "Set your password",
@@ -730,6 +749,8 @@ _LINK_LABELS_ZH: dict[str, str] = {
 
 def _field_label(key: str) -> str:
     """Human label for a template_data key, e.g. container_number → Container number."""
+    if key in _FIELD_LABELS:
+        return _FIELD_LABELS[key]
     words = key.replace("_", " ").strip()
     return words[:1].upper() + words[1:] if words else key
 
