@@ -108,6 +108,22 @@ DEFAULT_CONFIGS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
+def _onboarded_template_data(company_name: str, admin_email: str) -> dict[str, str]:
+    """The company welcome's details: who the admin is, and a sign-in button when the app's URL is known.
+
+    Found live 2026-12-06: the welcome only said "ready to use"; the admin's set-password email went to a mistyped
+    address and nobody could tell. The primary contact now sees the admin's address (to spot a typo) and how to sign in.
+    """
+    from shared.app_urls import MissingBaseUrlError, login_url
+
+    data = {"company_name": company_name, "admin_email": admin_email}
+    try:
+        data["login_link"] = login_url()
+    except MissingBaseUrlError:
+        logger.warning("tenant_onboarded: no app base URL configured; welcome sent without a sign-in button")
+    return data
+
+
 def create_tenant(
     req: CreateTenantRequest,
     actor_id: str,
@@ -320,7 +336,7 @@ def create_tenant(
                 "whatsapp": "",
                 "name": req.company_name,
             },
-            template_data={"company_name": req.company_name},
+            template_data=_onboarded_template_data(req.company_name, req.initial_admin.email),
             request_id=request_id,
         )
     except Exception as exc:
