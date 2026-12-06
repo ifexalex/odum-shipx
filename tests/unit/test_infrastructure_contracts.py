@@ -405,6 +405,22 @@ class TestAzureInfrastructureContracts:
         declared = set(re.findall(r'^\s{4}(\w+)\s*=\s*"[^"]+"', block.group(1), re.M))
         assert declared == set(JOBS), f"Azure scheduled_jobs drift: {declared ^ set(JOBS)}"
 
+    def test_azure_scheduled_job_names_fit_32_char_limit_without_collisions(self):
+        from services.scheduled.run import JOBS
+
+        text = AZURE_CONTAINER_APP_TF.read_text()
+        assert 'trim(substr("${var.name_prefix}-job-${replace(each.key, "_", "-")}", 0, 32), "-")' in text, (
+            "azurerm_container_app_job.scheduled must cap names at 32 chars (Azure limit) with no trailing '-'"
+        )
+        name_re = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
+        for env in ("dev", "demo", "staging", "prod"):
+            prefix = f"shipx-{env}"
+            derived = {job: f"{prefix}-job-{job.replace('_', '-')}"[:32].strip("-") for job in JOBS}
+            for job, azure_name in derived.items():
+                assert len(azure_name) <= 32, f"{env}/{job} -> {azure_name!r} exceeds 32 chars"
+                assert name_re.match(azure_name), f"{env}/{job} -> {azure_name!r} is not a valid Azure Container App Job name"
+            assert len(set(derived.values())) == len(derived), f"Name collision after 32-char truncation in {env}: {derived}"
+
     def test_azure_api_and_claims_use_multiple_revisions_for_blue_green(self):
         text = AZURE_CONTAINER_APP_TF.read_text()
         for resource_name in ("api", "claims"):
