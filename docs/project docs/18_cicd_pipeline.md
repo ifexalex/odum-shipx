@@ -967,6 +967,8 @@ everything after it):
    kept; §11.7 of the cross-cutting standards), then `terraform destroy`. A failed purge skips the destroy so the
    database that names the users is kept for a retry. `entra-purge-dev.yml` (manual) runs the same purge without a
    teardown, including `mode=orphans` for leftovers from earlier stacks.
+   The job runs the image's `purge-entra <mode> [apply]` entrypoint command (positional words: `az … --args`
+   rejects `--flags`).
 
 Because step 1 applies the infra, a first-ever environment stands up from this pipeline alone
 (given the tfstate account + secrets + registered resource providers exist). There is no separate
