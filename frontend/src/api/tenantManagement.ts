@@ -2049,6 +2049,13 @@ export interface TenantPlanSummary {
     issued_at: string | null
     due_at: string | null
     paid_at: string | null
+    /** Migration 099: the invoice's own id (`id` above is its number), used to pay it. */
+    invoice_id: string
+    /** An open naira invoice: payable on this page through Paystack. */
+    payable_online: boolean
+    /** `auto` when ShipX issued it each period; `manual` when a ShipX admin recorded it. */
+    source: 'auto' | 'manual'
+    line_items: Array<{ kind: string; description: string; amount_minor: number }>
   }>
   pending_upgrade_request: TenantPlanUpgradeRequest | null
 }
@@ -2064,5 +2071,21 @@ export const quotaApi = {
       method: 'POST',
       path: '/v1/tenants/me/plan/upgrade-request',
       body,
+    }),
+
+  /** Open a Paystack checkout for a ShipX invoice (migration 099); redirect to `authorization_url`. */
+  payInvoice: (invoiceId: string, callbackUrl: string) =>
+    apiRequest<{ authorization_url: string; reference: string; invoice_number: string }>({
+      method: 'POST',
+      path: `/v1/tenants/me/plan/invoices/${invoiceId}/pay`,
+      body: { callback_url: callbackUrl },
+    }),
+
+  /** Settle the payment Paystack returned from, by asking Paystack directly (the webhook may be late). */
+  verifyInvoicePayment: (invoiceId: string, reference: string) =>
+    apiRequest<{ gateway_status: string; status: string }>({
+      method: 'POST',
+      path: `/v1/tenants/me/plan/invoices/${invoiceId}/verify`,
+      body: { reference },
     }),
 }

@@ -27,12 +27,14 @@ const pages = sources(join(SRC, 'pages')).filter(
 )
 const app = [...pages, ...sources(join(SRC, 'shell')), ...sources(join(SRC, 'auth'))]
 
-/** Where accent is allowed: signing in (auth screens, the session-timeout prompt) and paying (the customer invoice). */
+/** Where accent is allowed: signing in (auth screens, the session-timeout prompt) and paying (the customer invoice, a
+ * tenant's ShipX invoice). */
 const ACCENT_ALLOWED = [
   /^pages\/auth\//,
   /^auth\/SessionTimeoutModal\.tsx$/,
   /^pages\/customer\/MyBillingDetail\.tsx$/,
   /^pages\/customer\/MyShipmentDetail\.tsx$/, // "Pay outstanding"
+  /^pages\/tenant-admin\/TenantPlan\.tsx$/, // paying a ShipX invoice (migration 099)
 ]
 
 describe('button rules (FD-07)', () => {

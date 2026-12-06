@@ -694,6 +694,21 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
                 # Non-payment event type or non-successful status — acknowledge and skip.
                 return {"statusCode": 200, "body": ""}
 
+            # A tenant paying its ShipX subscription invoice (migration 099): the charge is in ODUM's own account, so
+            # it is signed with the platform key; settled by invoicing.settle_payment, never as a billing payment.
+            if str(extracted.get("billing_id") or "").startswith("SUB-"):
+                from services.tenant_management import invoicing
+
+                from . import paystack as paystack_client
+
+                platform_secret = paystack_client.get_platform_paystack_secret()
+                if not platform_secret or not wh.verify_paystack_signature(raw_body, paystack_sig, platform_secret):
+                    logger.warning("Invalid Paystack signature on a subscription invoice payment — rejecting")
+                    return {"statusCode": 200, "body": ""}
+                data = payload.get("data")
+                invoicing.settle_payment(data if isinstance(data, dict) else {})
+                return {"statusCode": 200, "body": ""}
+
             if extracted.get("is_dva") and extracted.get("receiver_account_number"):
                 from . import paystack as paystack_client
 

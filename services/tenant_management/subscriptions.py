@@ -5,7 +5,9 @@
   was cancelled without converting) or ``cancelled``. It follows the tenant: created with it (as a trial when asked),
   moved to the tier's active version when its plan changes, cancelled when it is offboarded and reactivated with it. The
   hourly usage job adds any that are missing (tenants made by scripts).
-* **Invoices** are raised outside ShipX and recorded here (D1): number, period, amount in the currency actually billed,
+* **Invoices** are issued automatically each period in naira and paid through ODUM's Paystack (``invoicing.py``,
+  migration 099; this superseded decision D1 on 2026-12-06), or ~~raised outside ShipX and recorded here (D1)~~ recorded
+  here by an admin when paid outside Paystack: number, period, amount in the currency actually billed,
   due date; then marked paid (with the date and a reference) or voided. Overdue means issued and past its due date. The
   tenant sees its own on its Plan page. Overdue invoices are chased by ``dunning.py`` (Phase 4b); paying or voiding the
   last one stops the chase.
@@ -201,7 +203,7 @@ def get_subscription(tenant_id: str) -> dict[str, Any] | None:
 _INVOICE_COLUMNS = """
     i.id, i.tenant_id, i.number, i.period_start, i.period_end, i.amount_minor, i.currency, i.status, i.issued_at,
     i.due_at, i.paid_at, i.payment_reference, i.notes, i.created_at, i.dunning_stage, i.dunning_last_at,
-    i.dunning_approval_id
+    i.dunning_approval_id, i.source, i.plan_version_id, i.line_items
 """
 
 
@@ -216,6 +218,9 @@ def _invoice_view(row: dict[str, Any], today: date) -> dict[str, Any]:
         "state": "overdue" if overdue else state,
         "days_overdue": (today - row["due_at"]).days if overdue else 0,
         "dunning_approval_id": str(row["dunning_approval_id"]) if row.get("dunning_approval_id") else None,
+        "plan_version_id": str(row["plan_version_id"]) if row.get("plan_version_id") else None,
+        # Online payment is offered for an open naira invoice (invoicing.start_payment, migration 099).
+        "payable_online": state == "issued" and str(row["currency"]).strip() == "NGN",
     }
 
 

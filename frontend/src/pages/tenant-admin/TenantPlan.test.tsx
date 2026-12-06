@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { quotaApi, type TenantPlanSummary } from '../../api/tenantManagement'
 import { TenantPlan } from './TenantPlan'
@@ -13,6 +14,8 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       ...original.quotaApi,
       getMyPlan: vi.fn(),
       requestPlanUpgrade: vi.fn(),
+      payInvoice: vi.fn(),
+      verifyInvoicePayment: vi.fn(),
     },
   }
 })
@@ -81,9 +84,24 @@ const PLAN: TenantPlanSummary = {
       issued_at: '2026-11-01',
       due_at: '2026-11-15',
       paid_at: null,
+      invoice_id: 'a1b2c3d4-0000-4000-8000-000000000001',
+      payable_online: false,
+      source: 'manual',
+      line_items: [],
     },
   ],
   pending_upgrade_request: null,
+}
+
+function renderPlan(path = '/admin/plan'): void {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={qc}>
+        <TenantPlan />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
 }
 
 beforeEach(() => {
@@ -103,12 +121,7 @@ describe('TenantPlan', () => {
       requested_at: '2026-11-28T00:00:00Z',
     })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <QueryClientProvider client={qc}>
-        <TenantPlan />
-      </QueryClientProvider>,
-    )
+    renderPlan()
 
     expect(await screen.findByText('4 / 10')).toBeInTheDocument()
     // The platform's recorded invoices, with their state (platform audit Phase 4a).
@@ -135,14 +148,69 @@ describe('TenantPlan', () => {
       renewal_date: null,
       invoices: [],
     })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <QueryClientProvider client={qc}>
-        <TenantPlan />
-      </QueryClientProvider>,
-    )
+    renderPlan()
     expect(await screen.findByText(/^Your trial ends on /)).toBeInTheDocument()
     expect(screen.getByText('Trial ends')).toBeInTheDocument()
     expect(screen.queryByText('Next renewal')).toBeNull()
+  })
+
+  describe('paying a ShipX invoice (migration 099)', () => {
+    const NAIRA_INVOICE = {
+      ...PLAN.invoices[0],
+      id: 'SX-2026-00042',
+      amount_minor: 7_500_000,
+      currency: 'NGN',
+      amount_usd: null,
+      amount_ngn: 75000,
+      status: 'issued' as const,
+      invoice_id: 'a1b2c3d4-0000-4000-8000-000000000042',
+      payable_online: true,
+      source: 'auto' as const,
+    }
+
+    it('offers Pay on an open naira invoice and redirects to Paystack, coming back to this page', async () => {
+      const assign = vi.fn()
+      Object.defineProperty(window, 'location', {
+        value: { ...window.location, assign, origin: 'https://acme.shipx.co' },
+        writable: true,
+      })
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, invoices: [NAIRA_INVOICE] })
+      vi.mocked(quotaApi.payInvoice).mockResolvedValue({
+        authorization_url: 'https://checkout.paystack.com/sub1',
+        reference: 'SUB-x.1',
+        invoice_number: 'SX-2026-00042',
+      })
+      renderPlan()
+
+      await userEvent.click(await screen.findByRole('button', { name: /^Pay /i }))
+      await waitFor(() =>
+        expect(quotaApi.payInvoice).toHaveBeenCalledWith(
+          NAIRA_INVOICE.invoice_id,
+          `https://acme.shipx.co/admin/plan?invoice=${NAIRA_INVOICE.invoice_id}`,
+        ),
+      )
+      expect(assign).toHaveBeenCalledWith('https://checkout.paystack.com/sub1')
+    })
+
+    it('offers no Pay on a paid or non-naira invoice', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue(PLAN) // overdue USD, recorded by an admin
+      renderPlan()
+      await screen.findByText('SX-2026-00001')
+      expect(screen.queryByRole('button', { name: /^Pay /i })).toBeNull()
+    })
+
+    it('confirms the payment once when Paystack sends the admin back', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, invoices: [] })
+      vi.mocked(quotaApi.verifyInvoicePayment).mockResolvedValue({ gateway_status: 'success', status: 'paid' })
+      renderPlan(`/admin/plan?invoice=${NAIRA_INVOICE.invoice_id}&reference=SUB-${NAIRA_INVOICE.invoice_id}.0123456789`)
+
+      await waitFor(() =>
+        expect(quotaApi.verifyInvoicePayment).toHaveBeenCalledWith(
+          NAIRA_INVOICE.invoice_id,
+          `SUB-${NAIRA_INVOICE.invoice_id}.0123456789`,
+        ),
+      )
+      expect(quotaApi.verifyInvoicePayment).toHaveBeenCalledTimes(1)
+    })
   })
 })

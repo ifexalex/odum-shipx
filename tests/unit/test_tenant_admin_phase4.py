@@ -143,6 +143,10 @@ class TestTC20PlanAndUpgradeRequest:
                 "issued_at": "2026-11-01",
                 "due_at": "2026-11-15",
                 "paid_at": None,
+                "invoice_id": "a1b2c3d4-0000-4000-8000-000000000001",  # migration 099
+                "payable_online": False,
+                "source": "manual",
+                "line_items": [],
             }
         ]
 
@@ -323,6 +327,7 @@ def _invoice() -> dict:
     from datetime import date
 
     return {
+        "id": "a1b2c3d4-0000-4000-8000-000000000001",
         "number": "SX-2026-00001",
         "period_start": date(2026, 11, 1),
         "period_end": date(2026, 11, 30),
@@ -333,4 +338,7 @@ def _invoice() -> dict:
         "issued_at": date(2026, 11, 1),
         "due_at": date(2026, 11, 15),
         "paid_at": None,
+        "source": "manual",
+        "payable_online": False,
+        "line_items": [],
     }
