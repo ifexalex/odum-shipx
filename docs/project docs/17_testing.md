@@ -2658,4 +2658,20 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 - Frontend: `auth/stepUp.test.ts` (token store; the client prompts on `STEP_UP_REQUIRED` and retries once with the token, reports a cancel, sends the token only to platform routes, ignores other 403s), `shell/StepUpHost.test.tsx`, `pages/platform/PlatformApprovals.test.tsx`, `PlatformAdmins.test.tsx`, and new cases in `PlatformTenantDetail.test.tsx` and `PlatformAuditLog.test.tsx`.
 - Frontend: `PlatformTenantList.test.tsx` (server filters, platform-total chip counts, loading the 51st tenant), `PlatformDashboard.test.tsx` (rows named by the server), `PlatformAuditLog.test.tsx` (new: the action list and actor column), `PlatformSettings.test.tsx` (maintenance wording, new general fields, "Check fields"), `PlatformTenantDetail.test.tsx` (edit sends only changes; reactivate shows the notices), `TenantBlockedScreen.test.tsx` and `api/client.test.ts` (the maintenance screen and message).
 - Migration 075 was checked by hand against Postgres 15 as `logistics_app`, inside rolled-back transactions: the plain `UPDATE` is denied under 074's grants, the function anonymises, `DELETE` is denied, and the function refuses a non-`PLATFORM` context.
+
+### Landing page pricing (2026-12-06)
+
+`tests/unit/test_landing_pricing.py` (12 tests) reads `frontend/src/pages/marketing/LandingPage.tsx` and checks each
+plan card against `shared/tier_limits.py` (catalogue price and 10 × year-ahead price, `TIER_LIMITS`,
+`AUDIT_LOG_VISIBLE_DAYS`), that Enterprise-only features are not promised on Starter or Business, and the add-on
+(`addons.PRICES_MINOR`) and overage (`usage_billing.DEFAULT_OVERAGE_RATE_MINOR`) prices in the notes. A price or limit
+change that forgets the public page fails CI.
+### Entra claims address on deploy (2026-12-06)
+
+`tests/unit/test_reconcile_entra_claims_url.py` (19 tests, a fake Graph with CIAM's rule that the resource id is `api://<target host>/<app id>` and one of the app's identifier URIs; the one-time switch to the Front Door address, the portal step printed when the app cannot be edited, and only this environment's Front Door host accepted): a rebuilt dev stack is registered; an
+up-to-date address changes nothing; another environment's extension is never taken over; only this environment's
+`https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims` is accepted (other host, other env,
+missing path, http refused); a 403 fails with the missing permission named; a change Entra did not keep fails; no
+extension says to run `setup_entra.sh`; an environment without the Graph app is skipped.
+
 - Frontend (onboarding, 2026-12-06): e2e `primary-actions.spec.ts` onboarding flow now fills **Confirm email**; `lib/emailTypos.test.ts` (provider typos suggested, company domains and correct providers left alone, `sameEmail`), `CreateTenantPage.test.tsx` (+2: Create disabled until the admin email is confirmed; "Use it" takes the suggestion and the address is sent trimmed).

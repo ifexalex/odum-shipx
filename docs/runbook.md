@@ -154,6 +154,25 @@ The frontend has defence in depth across layers:
 
 ## Azure deployment — required one-time setup (Entra auth)
 
+> **What is manual, and how often (ADR-014, 2026-12-06).** Entra is set up **once per environment**; after that,
+> deploys and rebuilds need nothing in Entra or the portal. Sign-in claims go through the environment's **Front Door
+> hostname** (`https://<front door host>/token-claims`), which survives a rebuild, and every deploy checks that Entra
+> still calls it (`scripts/reconcile_entra_claims_url.py`, failing with the exact fix if not).
+>
+> | Environment | Status | One-time step | Later deploys / rebuilds |
+> |---|---|---|---|
+> | **dev** | Entra live (CIAM tenant `062cb98d-…`) | Set the claims resource app's Application ID URI to `api://shipx-dev-fde-a3d7cufpbwgwcgc2.z03.azurefd.net/bc01467b-2122-41be-ae25-c678d9248c16` (Entra admin center → App registrations → All applications → `bc01467b-…` → Expose an API → Application ID URI → Edit), then deploy: the pipeline switches the extension | Nothing |
+> | **staging, demo, prod** | Entra not configured (tfvars commented out) | The environment's whole Entra setup below, once, by a directory admin, when the environment is first enabled; it includes the identifier URI `api://<that env's front door host>/<resource app id>` | Nothing |
+>
+> The step comes back only if an environment's Front Door **endpoint** is renamed or deleted (new hostname); normal
+> deploys and destroy/apply rebuilds keep it. **Use a separate CIAM tenant for prod** (its real users isolated from
+> test accounts; one `shipx-token-claims` extension per tenant, and the deploy never takes over another environment's
+> extension). Staging and demo may share a non-production tenant only with distinct extension names (`EXT_NAME`).
+>
+> Why the pipeline cannot do the identifier URI itself: on CIAM that needs `Application.ReadWrite.All` (edit any app,
+> declined as too broad), because an app cannot be made the owner of another app there, so the narrow
+> `Application.ReadWrite.OwnedBy` does not apply. The pipeline holds only `CustomAuthenticationExtension.ReadWrite.All`.
+
 **Applies only when `DEPLOY_CLOUD=azure`.** The Azure pipeline deploys everything except **one**
 Entra-tenant step that has **no Terraform/azuread resource** and that the Contributor deploy identity
 cannot perform. **Login is broken until it's done** — the deploy succeeds (the claims provider runs
@@ -208,6 +227,49 @@ the pipeline can't:
 5. Best-effort **admin-consent** (prints the portal "Grant permission" fallback if a click is needed).
 6. Prints the exact **`entra_claims_caller_audience` / `_issuer` / `_jwks_url`** tfvars to set — then
    re-run `deploy-azure.yml` so the claims container validates the inbound token with those values.
+
+**The claims address after a rebuild (2026-12-06).** A rebuilt Container Apps environment gets a new random default
+domain, so the claims app's address changes (`…niceflower-e336bb33…` → `…gentlesmoke-b53bc85a…` on dev). Entra kept
+calling the deleted address and **every sign-in failed** with `AADSTS1100001` (underlying error `1003027`), surfaced
+by the login page as "External service 'Entra' unavailable. 400". The Azure deploy now runs
+`scripts/reconcile_entra_claims_url.py` after the apps are rolled: as `shipx-graph-provisioner` it points the
+`shipx-token-claims` extension at this deployment's `entra_claims_endpoint_url`. It refuses any address that is not
+`https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims`, never takes over an extension that
+points at another environment, and **fails the deploy** when it cannot fix the address (a 403 names the missing
+permission). **On CIAM the URL cannot change alone** (Graph 400 `DomainNameDoesNotMatch`): the extension's resource id must be
+`api://<claims host>/<resource app id>`, so a new host also needs a new identifier URI on that resource app, and on
+CIAM the deploy cannot get rights to edit it (an app cannot own another app: "The request is currently not
+supported"; `Application.ReadWrite.All` was declined as too broad). **So the claims address is the Front Door host**
+(`/token-claims` route to the claims app; `entra_claims_endpoint_url` = `<frontend_url>/token-claims`), which
+survives a rebuild: the extension and its resource app are set once and the deploy step only confirms them. The app
+id, and so `entra_claims_caller_audience`, never changes. On dev the resource app is
+`bc01467b-2122-41be-ae25-c678d9248c16` (named `shipx-token-claims-api`); a second app with the same name
+(`021eea21-…`) is not used by sign-in.
+
+**One-time switch to the Front Door address (per environment):** set the resource app's Application ID URI to
+`api://<front door host>/<app id>` in the Entra admin center (App registrations → All applications → the app →
+Expose an API → Application ID URI → Edit), then run the deploy: it switches the extension's target URL and resource
+id together (`CustomAuthenticationExtension.ReadWrite.All` on `shipx-graph-provisioner`). If the URI is not set yet,
+the deploy fails and prints exactly what to set. If the script's extension step fails with 403 "AADB2C … required delegated permissions
+(CustomAuthenticationExtension.ReadWrite.All)": the Azure CLI cannot hold that scope on CIAM (`az login --scope …`
+fails with AADSTS65002, Microsoft's first-party CLI is not preauthorized), and a directory-admin role does not help.
+Set the target URL in the Entra admin center (External Identities → Custom authentication extensions →
+`shipx-token-claims` → Endpoint configuration) or with Graph PowerShell (`Connect-MgGraph -Scopes
+CustomAuthenticationExtension.ReadWrite.All`), and grant the provisioning app's application permission in the portal
+(App registrations → `shipx-graph-provisioner` → API permissions → Add → Microsoft Graph → Application →
+`CustomAuthenticationExtension.ReadWrite.All` → Grant admin consent); from then on the deploy keeps it current. The Front Door hostname is stable across rebuilds,
+so the `/auth/callback` redirect URI does not need the same treatment.
+
+**Manual fix (if the deploy step is not yet permitted):** `CLAIMS_ENDPOINT=https://<claims-app>/token-claims
+SKIP_SECRET=1 SKIP_ADMIN=1 ENTRA_TENANT_ID=<ciam-tenant> ENVIRONMENT=<env> ./scripts/setup_entra.sh` (the script now
+appends `/token-claims` when it is missing; Entra calls the URL verbatim).
+
+**Accounts after a dev rebuild.** Entra (the CIAM tenant) is not part of the dev stack, so its accounts survive a
+rebuild while the database does not. The platform admin (`platform_admin` group, created once by `setup_entra.sh`)
+signs in as before: the role comes from the group, not the database. Tenant users' Entra accounts survive too, but
+their `tenant_user` rows do not, and onboarding a tenant again with the same email is refused (an existing directory
+account is never reused, so a tenant cannot capture a platform admin's account); use new emails on a fresh dev, or
+delete the orphaned accounts in Entra first.
 
 (The portal/Graph `/beta` equivalents are `customAuthenticationExtensions` + `authenticationEventListeners`
 under Enterprise apps → Custom authentication extensions, if you ever need to do it by hand.)

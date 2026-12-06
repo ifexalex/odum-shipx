@@ -35,6 +35,18 @@ variable "api_origin_host" {
   default     = ""
 }
 
+variable "enable_claims_origin" {
+  description = "Whether Front Door serves /token-claims from the Entra claims Container App. Plan-time boolean, like enable_api_origin."
+  type        = bool
+  default     = true
+}
+
+variable "claims_origin_host" {
+  description = "Entra claims Container App ingress FQDN. Behind Front Door its address is the stable Front Door hostname, so Entra's custom authentication extension (target URL and api://<host>/<app id> resource id) never changes when the Container Apps environment is rebuilt with a new random domain."
+  type        = string
+  default     = ""
+}
+
 variable "frontdoor_profile_id" {
   description = "Resource id of the Front Door profile (created at the root; see the note in main.tf)."
   type        = string

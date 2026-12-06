@@ -140,6 +140,50 @@ resource "azurerm_cdn_frontdoor_origin" "api" {
   certificate_name_check_enabled = true
 }
 
+# ---------------------------------------------------------------------------
+# Entra claims origin — Entra's sign-in extension calls /token-claims on the
+# Front Door hostname, which survives a rebuild, instead of the Container Apps
+# hostname, whose environment domain is random per environment (found live
+# 2026-12-06: after a dev rebuild every sign-in failed, AADSTS1100001/1003027).
+# On CIAM the extension's resource id must be api://<target host>/<app id>, so a
+# stable host means the extension and its resource app are set once, and the
+# deploy needs no permission to edit app registrations.
+# ---------------------------------------------------------------------------
+resource "azurerm_cdn_frontdoor_origin_group" "claims" {
+  count                    = var.enable_claims_origin ? 1 : 0
+  name                     = "claims-origins"
+  cdn_frontdoor_profile_id = var.frontdoor_profile_id
+  session_affinity_enabled = false
+
+  load_balancing {
+    sample_size                 = 4
+    successful_samples_required = 3
+  }
+
+  health_probe {
+    path                = "/health"
+    protocol            = "Https"
+    request_type        = "GET"
+    interval_in_seconds = 100
+  }
+}
+
+resource "azurerm_cdn_frontdoor_origin" "claims" {
+  count                         = var.enable_claims_origin ? 1 : 0
+  name                          = "entra-claims-container-app"
+  cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.claims[0].id
+  enabled                       = true
+
+  host_name          = var.claims_origin_host
+  origin_host_header = var.claims_origin_host
+  http_port          = 80
+  https_port         = 443
+  priority           = 1
+  weight             = 1
+
+  certificate_name_check_enabled = true
+}
+
 # Security response headers — mirrors the AWS response-headers policy.
 resource "azurerm_cdn_frontdoor_rule_set" "headers" {
   name                     = "securityheaders"
@@ -230,5 +274,20 @@ resource "azurerm_cdn_frontdoor_route" "api" {
   patterns_to_match      = ["/v1/*", "/health"]
   forwarding_protocol    = "HttpsOnly"
   https_redirect_enabled = true
+  link_to_default_domain = true
+}
+
+# Claims route — only the one POST endpoint Entra calls; never cached. HTTPS only (Entra never uses HTTP).
+resource "azurerm_cdn_frontdoor_route" "claims" {
+  count                         = var.enable_claims_origin ? 1 : 0
+  name                          = "claims-route"
+  cdn_frontdoor_endpoint_id     = azurerm_cdn_frontdoor_endpoint.frontend.id
+  cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.claims[0].id
+  cdn_frontdoor_origin_ids      = [azurerm_cdn_frontdoor_origin.claims[0].id]
+
+  supported_protocols    = ["Https"]
+  patterns_to_match      = ["/token-claims"]
+  forwarding_protocol    = "HttpsOnly"
+  https_redirect_enabled = false
   link_to_default_domain = true
 }
