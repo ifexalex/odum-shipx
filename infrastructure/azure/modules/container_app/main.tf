@@ -457,7 +457,11 @@ resource "azurerm_container_app" "worker" {
 resource "azurerm_container_app_job" "scheduled" {
   for_each = local.scheduled_jobs
 
-  name                         = "${var.name_prefix}-job-${replace(each.key, "_", "-")}"
+  # Azure Container App Job names must be <= 32 chars and cannot end with '-'.
+  # Truncating preserves every existing <= 32-char name while keeping longer
+  # keys (e.g. subscription_billing, staging prefix) valid; uniqueness is
+  # enforced across all environments in tests/unit/test_infrastructure_contracts.py.
+  name                         = trim(substr("${var.name_prefix}-job-${replace(each.key, "_", "-")}", 0, 32), "-")
   resource_group_name          = var.resource_group_name
   location                     = var.location
   container_app_environment_id = azurerm_container_app_environment.main.id
