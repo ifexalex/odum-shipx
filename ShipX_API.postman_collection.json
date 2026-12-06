@@ -5609,6 +5609,90 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Buy an Add-on",
+          "request": {
+            "method": "POST",
+            "description": "Buy extra_containers (this month) or extra_seats (monthly, Business) (migration 101). Returns a purchase invoice; pay it with 'Pay a ShipX Invoice'; the add-on starts when paid. 422 ADDON_NOT_OFFERED / ADDON_LIMIT_REACHED.",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"extra_seats\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/addons",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "addons"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel an Add-on",
+          "request": {
+            "method": "POST",
+            "description": "Stop recurring seats at the end of the current billing period (no refund).",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/addons/{{addon_id}}/cancel",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "addons",
+                "{{addon_id}}",
+                "cancel"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },

@@ -75,6 +75,7 @@ from .models import (
     AddOnboardingNoteRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
+    BuyAddonRequest,
     BuyMessageCreditsRequest,
     ConvertTrialRequest,
     CreateCustomerNoteRequest,
@@ -320,6 +321,24 @@ def _dispatch(
                         ip_address=ip_address,
                     )
                     return success(result, request_id=request_id)
+                # POST /v1/tenants/me/plan/addons and …/addons/{id}/cancel — paid add-ons (migration 101): buying raises
+                # a purchase invoice and the add-on starts when it is paid; cancelling ends recurring seats at the end
+                # of the billing period.
+                if len(parts) >= 5 and parts[4] == "addons" and method == "POST":
+                    from shared.tier_limits import get_tenant_tier
+
+                    from . import addons
+
+                    if len(parts) == 5:
+                        req_addon = parse_validated(BuyAddonRequest, _parse_body(event))
+                        result = addons.buy(
+                            ctx.tenant_id, req_addon.kind, req_addon.quantity, tier=get_tenant_tier(ctx.tenant_id)
+                        )
+                        return created(result, location="/v1/tenants/me/plan", request_id=request_id)
+                    if len(parts) == 7 and parts[6] == "cancel":
+                        if not _is_uuid(parts[5]):
+                            raise ResourceNotFoundError("addon", parts[5])
+                        return success(addons.cancel(ctx.tenant_id, parts[5]), request_id=request_id)
                 # POST /v1/tenants/me/plan/message-credits — buy credit packs: raises a purchase invoice, paid like any
                 # other; the credits are granted when it is paid (migration 100).
                 if len(parts) == 5 and parts[4] == "message-credits" and method == "POST":

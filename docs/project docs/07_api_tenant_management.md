@@ -386,6 +386,32 @@ Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitle
 
 **Implementation notes / ground-truth gaps found (2026-12-06).** (1) The tenant Plan page's invoice rows carried only the number, so nothing could act on an invoice; they now carry its id. (2) The callback-URL origin check lived only inside the customer checkout; it is now `shared.origin_guard.callback_url_allowed`, shared by both checkouts. Covered by `tests/unit/test_subscription_invoicing.py`, `tests/db/test_subscription_invoicing.py` and `TenantPlan.test.tsx`.
 
+### Paid add-ons (migration 101, 2026-12-06)
+
+**Why.** These are the cost and monetization analysis's bridges, so a growing tenant isn't blocked before it changes plan. `services/tenant_management/addons.py`.
+
+**Offers.**
+
+| Add-on | Starter | Business | Enterprise |
+|---|---|---|---|
+| Extra containers, this calendar month (one-off) | ₦18,000 each | ₦14,000 each | agreed terms, set as a limit override |
+| Extra staff seats, monthly until cancelled | not offered | ₦10,000 each, at most 5 in all | agreed terms, set as a limit override |
+
+**Buying.** One statement raises a `purchase` invoice and a `pending_payment` row in `tenant_addon` tied to it. When the invoice is paid (`invoicing.fulfil_purchase_safely`, online or by hand), the add-on becomes `active` from that day: containers until the month's end, seats until cancelled. A voided invoice voids its pending add-on.
+
+**Limits.** `shared.tier_limits` adds active add-ons on top of the plan limit, or on top of the override when there is one: seats to `users`, containers to `containers_per_month`. An unlimited dimension stays unlimited. `effective_limits_for` now makes four reads.
+
+**Renewal.** Active recurring seats bought before a billing period are a line item on that period's invoice. Cancelling sets `ends_on` to the end of the current billing period, with no refund. The billing job marks add-ons past their end as `ended`, and returns `addons_ended`.
+
+| Method | Path | Body | Who | Result |
+|---|---|---|---|---|
+| POST | `/v1/tenants/me/plan/addons` | `{kind: extra_containers \| extra_seats, quantity: 1..50}` | tenant_admin | 201 `{invoice_id, number, addon_id, amount_minor, currency}`. 422 `ADDON_NOT_OFFERED`, `ADDON_LIMIT_REACHED` |
+| POST | `/v1/tenants/me/plan/addons/{id}/cancel` | none | tenant_admin | `{id, kind, quantity, ends_on}`. 404 when it is not this tenant's active, uncancelled seats. Audit `TENANT_ADDON_CANCELLED` |
+
+**Wire change.** `GET /v1/tenants/me/plan` gains `addons: {offers: [{kind, unit_price_minor, recurring, dimension, max_quantity, currency}], held: [{id, kind, quantity, unit_price_minor, recurring, status, starts_on, ends_on}]}`, or `null`.
+
+**Implementation notes / ground-truth gaps found (2026-12-06).** The white-label custom domain add-on (₦60,000 a month on Business) is not built: the custom domain was removed in migration 082, and the analysis marks it Phase 2. Covered by `tests/unit/test_paid_addons.py`, `tests/db/test_paid_addons.py` and `TenantPlan.test.tsx`.
+
 ### Message overage and credit packs (migration 100, 2026-12-06)
 
 **Why.** The owner decided (2026-12-06) that the monthly message quota (`messages_per_month`) never stops a message. What goes over it is billed. Before this, only announcements stopped at the quota, and every operational alert kept sending at ODUM's cost. `services/tenant_management/usage_billing.py`.

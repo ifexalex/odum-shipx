@@ -447,6 +447,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — platform admin audit Phase 4a (2026-12-01)
 
 - **`shared/tier_limits.py`**: limits come from plan versions: `get_effective_limits(tier, tenant_id)` = the tenant's subscribed version (else the tier's active version, else `TIER_LIMITS`) ⊕ its quota override; `get_all_plan_limits()` = each tier's active version; `effective_limits_for(pairs)` in three reads. Fails open to `TIER_LIMITS`. The `plan_limits` setting is no longer read (`PLAN_LIMITS_SETTING_KEY` kept for migration history).
+  Since migration 101, active paid add-ons are added on top of the plan limit or override (`_addons`, `_add_addons`).
 - **`shared/platform_audit.PlatformAuditAction`** gains `PLAN_VERSION_CREATED`, `PLAN_PRICE_CHANGED`, `PLAN_SUBSCRIBERS_MOVED`, `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`; `PLAN_LIMITS_UPDATED` is no longer written and left the list (older rows keep it).
 - **`shared/tenant_data.NOT_TENANT_DATA`** lists `plan_version`, `tenant_subscription`, `subscription_invoice`.
 

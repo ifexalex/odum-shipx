@@ -18,7 +18,8 @@ version 1 by migration 088 and is no longer read. Prices come from the plan vers
 ``plan_pricing`` setting was folded into them by migration 096. ``DEFAULT_PLAN_CATALOG`` is only the fallback when the
 versions cannot be read.
 
-Overrides are partial — only the dimensions present are replaced.
+Overrides are partial — only the dimensions present are replaced. Then (migration 101) the tenant's running paid
+add-ons add to theirs: extra seats to ``users``, extra containers to ``containers_per_month``.
 
 Reads fail-open to the static defaults: quota enforcement is a soft
 commercial limit, not a security boundary, so an infra failure must not
@@ -144,6 +145,38 @@ def _overrides(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
         number: int | float = float(row["value"]) if dimension == "storage_gb" else int(row["value"])
         result.setdefault(str(row["tenant_id"]), {})[dimension] = number
     return result
+
+
+_ADDON_DIMENSION = {"extra_seats": "users", "extra_containers": "containers_per_month"}
+
+
+def _addons(tenant_ids: list[str]) -> dict[str, dict[str, int]]:
+    """Each tenant's running paid add-ons (migration 101), as extra units per limit dimension."""
+    if not tenant_ids:
+        return {}
+    rows = _query(
+        """
+        SELECT tenant_id::text AS tenant_id, kind, SUM(quantity) AS quantity FROM tenant_addon
+        WHERE tenant_id = ANY(%s::uuid[]) AND status = 'active' AND starts_on <= CURRENT_DATE
+          AND (ends_on IS NULL OR ends_on >= CURRENT_DATE)
+        GROUP BY tenant_id, kind
+        """,
+        (tenant_ids,),
+    )
+    result: dict[str, dict[str, int]] = {}
+    for row in rows or []:
+        dimension = _ADDON_DIMENSION.get(str(row.get("kind")))
+        if dimension and row.get("tenant_id") and isinstance(row.get("quantity"), int | float):
+            result.setdefault(str(row["tenant_id"]), {})[dimension] = int(row["quantity"])
+    return result
+
+
+def _add_addons(limits: dict[str, Any], extra: dict[str, int] | None) -> None:
+    """Paid add-ons add to the plan limit or override; an unlimited dimension stays unlimited."""
+    for dimension, quantity in (extra or {}).items():
+        current = limits.get(dimension)
+        if isinstance(current, int | float) and current < 999999:
+            limits[dimension] = current + quantity
 
 
 def _sanitize(override: Any) -> dict[str, Any]:
@@ -291,6 +324,7 @@ def get_effective_limits(tier: str, tenant_id: str | None = None) -> dict[str, A
         limits = dict(active.get(tier, active[DEFAULT_TIER]))
     if tenant_id:
         limits.update(_sanitize(_overrides([tenant_id]).get(tenant_id)))
+        _add_addons(limits, _addons([tenant_id]).get(tenant_id))
     return limits
 
 
@@ -300,7 +334,7 @@ def get_all_plan_limits() -> dict[str, dict[str, Any]]:
 
 
 def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """Effective limits for many tenants at once, keyed by tenant id: three reads, not several per tenant.
+    """Effective limits for many tenants at once, keyed by tenant id: four reads, not several per tenant.
 
     Args:
         tenants: ``(tenant_id, tier)`` pairs.
@@ -309,10 +343,12 @@ def effective_limits_for(tenants: list[tuple[str, str]]) -> dict[str, dict[str, 
     ids = [tenant_id for tenant_id, _ in tenants]
     subscribed = _subscribed_limits(ids)
     tenant_overrides = _overrides(ids)
+    tenant_addons = _addons(ids)
 
     result: dict[str, dict[str, Any]] = {}
     for tenant_id, tier in tenants:
         limits = dict(subscribed.get(tenant_id) or active.get(tier, active[DEFAULT_TIER]))
         limits.update(_sanitize(tenant_overrides.get(tenant_id)))
+        _add_addons(limits, tenant_addons.get(tenant_id))
         result[tenant_id] = limits
     return result

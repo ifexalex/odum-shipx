@@ -92,11 +92,13 @@ class TestHealthScore:
 
 
 class TestBulkLimits:
-    def test_three_reads_for_any_number_of_tenants(self):
-        """Active versions, subscriptions and quota overrides: three reads however many tenants (Phase 4a)."""
+    def test_four_reads_for_any_number_of_tenants(self):
+        """Active versions, subscriptions, quota overrides and paid add-ons: four reads however many tenants."""
         from shared import tier_limits
 
         def read(_scope, sql, params):
+            if "tenant_addon" in sql:  # paid add-ons (migration 101): t3 bought 2 extra seats
+                return [{"tenant_id": "t3", "kind": "extra_seats", "quantity": 2}]
             if "tenant_limit_override" in sql:  # the overrides register (Phase 4c)
                 return [{"tenant_id": "t2", "dimension": "users", "value": 99}]
             if "tenant_subscription" in sql:
@@ -105,8 +107,8 @@ class TestBulkLimits:
 
         with patch("shared.db.execute_with_tenant", side_effect=read) as reads:
             limits = tier_limits.effective_limits_for([("t1", "starter"), ("t2", "starter"), ("t3", "business")])
-        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 20)
-        assert reads.call_count == 3
+        assert (limits["t1"]["users"], limits["t2"]["users"], limits["t3"]["users"]) == (12, 99, 22)
+        assert reads.call_count == 4
 
 
 class TestHealthRefresh:

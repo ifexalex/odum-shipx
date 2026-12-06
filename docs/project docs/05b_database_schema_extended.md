@@ -107,6 +107,11 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 **Migration 099 (automatic subscription invoices, 2026-12-06; ADR-013)**: `subscription_invoice.source` (`manual` | `auto`, default `manual`), `plan_version_id` (FK `plan_version`, set null), `line_items` (JSONB array, default `[]`), and the unique index `uq_subscription_invoice_auto_period (tenant_id, period_start) WHERE source = 'auto'` (void rows included, so a voided automatic invoice is not issued again). Downgrade drops the index and columns.
 
 **Migration 100 (message overage and credit packs, 2026-12-06)**:
+
+**Migration 101 (paid add-ons, 2026-12-06)**: `tenant_addon`:
+- `kind` (`extra_containers` | `extra_seats`), `quantity` (1 to 1,000), `unit_price_minor` (the price at purchase) and `recurring`.
+- `status` (`pending_payment` → `active` → `ended`, or `void`), `starts_on`, `ends_on` (null while recurring) and `subscription_invoice_id`, unique when set.
+- `tenant_or_platform` RLS; the app role has no DELETE. Registered in `shared/tenant_data.py`.
 - `message_credit_ledger`: `entry` is `purchase` (+, needs `subscription_invoice_id`, unique per invoice), `usage` (−, needs `month`, unique per tenant and month) or `adjustment` (±). It also holds `credits`, `note` and `created_by`. The balance is the sum.
 - `usage_charge`: `kind = 'message_overage'`, `month` (1st of the month), `quantity`, `unit_price_minor`, `amount_minor`, `currency` and `subscription_invoice_id` (set when invoiced); unique `(tenant_id, kind, month)`.
 - Both are `tenant_or_platform` RLS. The tenant reads, the platform writes; the app role has no DELETE on either and no UPDATE on the ledger.

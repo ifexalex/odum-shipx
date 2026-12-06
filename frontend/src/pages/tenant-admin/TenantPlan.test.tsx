@@ -15,6 +15,8 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       getMyPlan: vi.fn(),
       requestPlanUpgrade: vi.fn(),
       buyMessageCredits: vi.fn(),
+      buyAddon: vi.fn(),
+      cancelAddon: vi.fn(),
       payInvoice: vi.fn(),
       verifyInvoicePayment: vi.fn(),
     },
@@ -93,6 +95,7 @@ const PLAN: TenantPlanSummary = {
   ],
   pending_upgrade_request: null,
   message_credits: null,
+  addons: null,
 }
 
 function renderPlan(path = '/admin/plan'): void {
@@ -264,4 +267,83 @@ describe('TenantPlan', () => {
       )
     })
   })
+
+  describe('add-ons (migration 101)', () => {
+    const ADDONS = {
+      offers: [
+        {
+          kind: 'extra_containers' as const,
+          unit_price_minor: 1_400_000,
+          recurring: false,
+          dimension: 'containers_per_month' as const,
+          max_quantity: 50,
+          currency: 'NGN' as const,
+        },
+        {
+          kind: 'extra_seats' as const,
+          unit_price_minor: 1_000_000,
+          recurring: true,
+          dimension: 'users' as const,
+          max_quantity: 5,
+          currency: 'NGN' as const,
+        },
+      ],
+      held: [
+        {
+          id: 'addon-1',
+          kind: 'extra_seats' as const,
+          quantity: 2,
+          unit_price_minor: 1_000_000,
+          recurring: true,
+          status: 'active' as const,
+          starts_on: '2026-12-06',
+          ends_on: null,
+        },
+      ],
+    }
+
+    it('buys a seat as an invoice and goes to paying it', async () => {
+      const assign = vi.fn()
+      Object.defineProperty(window, 'location', {
+        value: { ...window.location, assign, origin: 'https://acme.shipx.co' },
+        writable: true,
+      })
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, addons: ADDONS })
+      vi.mocked(quotaApi.buyAddon).mockResolvedValue({
+        invoice_id: 'seat-inv',
+        number: 'SX-2026-00101',
+        addon_id: 'a2',
+        amount_minor: 1_000_000,
+        currency: 'NGN',
+      })
+      vi.mocked(quotaApi.payInvoice).mockResolvedValue({
+        authorization_url: 'https://checkout.paystack.com/seat',
+        reference: 'SUB-x.1',
+        invoice_number: 'SX-2026-00101',
+      })
+      renderPlan()
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Add a seat' }))
+      await waitFor(() => expect(quotaApi.buyAddon).toHaveBeenCalledWith('extra_seats', 1))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.paystack.com/seat'))
+    })
+
+    it('stops recurring seats at the period end', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, addons: ADDONS })
+      vi.mocked(quotaApi.cancelAddon).mockResolvedValue({ id: 'addon-1', ends_on: '2027-01-14' })
+      renderPlan()
+
+      expect(await screen.findByTestId('held-addon')).toHaveTextContent('2 extra seats')
+      await userEvent.click(screen.getByRole('button', { name: 'Stop at period end' }))
+      await waitFor(() => expect(quotaApi.cancelAddon).toHaveBeenCalledWith('addon-1'))
+    })
+
+    it('shows nothing on a plan with no add-ons to buy and none held', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, addons: { offers: [], held: [] } })
+      renderPlan()
+      await screen.findByText('SX-2026-00001')
+      expect(screen.queryByText('Add-ons')).toBeNull()
+    })
+  })
 })
+

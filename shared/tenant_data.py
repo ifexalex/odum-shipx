@@ -148,6 +148,7 @@ NOT_TENANT_DATA: dict[str, str] = {
     "platform_fee_ledger": "ODUM's platform DVA fee collection and split-tampering ledger; cascades with the tenant",
     "message_credit_ledger": "the platform's record of the tenant's message credits; cascades with the tenant",
     "usage_charge": "the platform's usage charges to the tenant (message overage); cascades with the tenant",
+    "tenant_addon": "the platform's record of the tenant's paid add-ons; cascades with the tenant",
 }
 
 #: Keys inside ``tenant_config.config_value`` that hold credentials, by config key.

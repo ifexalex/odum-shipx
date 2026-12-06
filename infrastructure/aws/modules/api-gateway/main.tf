@@ -269,6 +269,8 @@ locals {
     "POST /v1/tenants/me/plan/invoices/{id}/pay"                 = "tenant_management" # pay a ShipX invoice (099)
     "POST /v1/tenants/me/plan/invoices/{id}/verify"              = "tenant_management"
     "POST /v1/tenants/me/plan/message-credits"                   = "tenant_management" # buy credit packs (100)
+    "POST /v1/tenants/me/plan/addons"                            = "tenant_management" # paid add-ons (101)
+    "POST /v1/tenants/me/plan/addons/{id}/cancel"                = "tenant_management"
     "GET /v1/tenant/reports/{kind}"                              = "tenant_management"
     "GET /v1/tenant/scheduled-reports"                           = "tenant_management"
     "POST /v1/tenant/scheduled-reports"                          = "tenant_management"
