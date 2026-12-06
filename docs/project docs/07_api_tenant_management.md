@@ -336,7 +336,7 @@ Covered by `tests/unit/test_platform_admin_phase3c.py`, `tests/db/test_support.p
 
 **Subscriptions.** `tenant_subscription`, one per tenant, backfilled by migration 088 (offboarded tenants as cancelled). Created with the tenant, moved to the new tier's active version when its plan changes (`PATCH /v1/platform/tenants/{id}` with `subscription_tier`), cancelled at offboarding, restarted at reactivation; the hourly usage job adds any missing (`subscriptions.ensure_all`). A subscription step that fails is logged and never undoes the tenant change.
 
-**Invoices** (D1). Raised outside ShipX and recorded per tenant (`subscription_invoice`): numbered `SX-YYYY-NNNNN` from a sequence, amount in minor units of the currency actually billed (D10), period, issue and due dates; `issued` → `paid` (date, reference) or `void`. Overdue = issued and past due. The tenant sees its own on `GET /v1/tenants/me/plan` (read in its own RLS scope, void ones left out). Audit: `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`.
+**Invoices** (~~D1~~ superseded by ADR-013 on 2026-12-06: issued automatically in naira and paid through Paystack, see "Automatic subscription invoices" below; manual recording stays for invoices paid outside Paystack). Raised outside ShipX and recorded per tenant (`subscription_invoice`): numbered `SX-YYYY-NNNNN` from a sequence, amount in minor units of the currency actually billed (D10), period, issue and due dates; `issued` → `paid` (date, reference) or `void`. Overdue = issued and past due. The tenant sees its own on `GET /v1/tenants/me/plan` (read in its own RLS scope, void ones left out). Audit: `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`.
 
 **Revenue.** MRR = the monthly-equivalent list price of every active subscription of a tenant that is not offboarded (an annual price counts a twelfth, rounded to the minor unit), per currency; ARR = 12 × MRR. Churn (30 days) = subscriptions cancelled in the window ÷ (active now + cancelled in the window), with the MRR they took. A suspended tenant's subscription still counts (it is not cancelled). `tests/db/test_revenue.py` checks MRR, ARR and churn against a hand calculation.
 
@@ -359,6 +359,32 @@ Covered by `tests/unit/test_platform_admin_phase4a.py`, `tests/db/test_revenue.p
 **Implementation notes / ground-truth gaps found (2026-12-03).** (1) Settings → Plans changed prices with no second admin (it wrote `plan_pricing` directly), against D4. Fixed: prices are refused there. (2) Tenants saw the plan version's dollar price beside the setting's naira price, which did not match (version 1 said $99, the naira figure ₦75,000 matched $52). Fixed: both come from the version. (3) ~~Still open: version 1's limits (088 seed, e.g. 10 starter seats) differ from #221's `TIER_LIMITS` (5).~~ Closed by migration 097 (2026-12-06), see "Version 1 limits aligned" below.
 
 Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitlements.py`, `tests/db/test_revenue.py` and the frontend tests `PlatformSettings.test.tsx` and `revenue/PlatformPlans.test.tsx`.
+
+### Automatic subscription invoices (migration 099, 2026-12-06; ADR-013)
+
+**Why.** Decision D1 had a platform admin raise every invoice outside ShipX and record it by hand. The owner decided that ShipX invoices its own subscriptions in naira and that tenants pay through Paystack (cost and monetization analysis). `services/tenant_management/invoicing.py`.
+
+**Issuing.** The hourly `subscription_billing` job (`invoicing.run`, between trials and dunning) issues the current period's invoice for every `active` subscription of a tenant that is not offboarded:
+- **Period:** anchored on `COALESCE(converted_at, started_at)`, as long as the version's cycle (1, 3 or 12 months; the 31st clamps to the month's end).
+- **Amount and terms:** the version's `price_ngn_minor`, `currency = 'NGN'`, due 7 days after issue, `source = 'auto'`, `plan_version_id` set, and `line_items = [{"kind": "plan", "description", "amount_minor"}]`.
+- **Skipped:** a period covered by a non-void manual invoice, and a version with no naira price (logged). Trials, expired and cancelled subscriptions are not invoiced.
+- **Idempotent:** a unique index on `(tenant_id, period_start)` for automatic invoices, void ones included, so a voided automatic invoice is not issued again. Nothing is back-billed.
+- **On issue:** audit `SUBSCRIPTION_INVOICE_ISSUED` (no actor), and an in-app notification to the tenant's admins.
+
+**Paying.**
+
+| Method | Path | Body | Who | Result |
+|---|---|---|---|---|
+| POST | `/v1/tenants/me/plan/invoices/{invoice_id}/pay` | `{callback_url?}` (our origins only) | tenant_admin | `{authorization_url, access_code, reference, amount_ngn, invoice_number}`: Paystack checkout in ODUM's account (platform key), reference `SUB-{invoice_id}.{nonce}`. ODUM bears Paystack's fee. 422 `INVOICE_NOT_OPEN`, `SUBSCRIPTION_INVOICE_NOT_NAIRA`, `PLATFORM_PAYSTACK_NOT_CONFIGURED`, `TENANT_EMAIL_MISSING`, `BR-PAY-INIT-005`; 404 another tenant's invoice |
+| POST | `/v1/tenants/me/plan/invoices/{invoice_id}/verify` | `{reference}` (`SUB-{id}.{nonce}`) | tenant_admin | `{gateway_status, status}`: asks Paystack directly, then settles. 422 `BR-PAY-VERIFY-001` when the reference names another invoice |
+
+**Settling** (`invoicing.settle_payment`). This runs from the payment webhook, where a `SUB-` reference is verified with the platform key and never treated as a billing payment, and from `verify`. A successful naira charge of at least the invoice amount (±₦1) marks it `paid`, with `paid_at` and `payment_reference`. It is audited `SUBSCRIPTION_INVOICE_PAID` (`via: paystack`), stops dunning (`dunning.settle`), and notifies the admins. A repeat is a no-op. A short charge is logged and leaves the invoice open.
+
+**Wire changes.**
+- Platform invoice views (`GET …/tenants/{id}/subscription` and revenue) gain `source`, `plan_version_id`, `line_items` and `payable_online`.
+- Each invoice on `GET /v1/tenants/me/plan` gains `invoice_id` (`id` stays the number), `payable_online`, `source` and `line_items`.
+
+**Implementation notes / ground-truth gaps found (2026-12-06).** (1) The tenant Plan page's invoice rows carried only the number, so nothing could act on an invoice; they now carry its id. (2) The callback-URL origin check lived only inside the customer checkout; it is now `shared.origin_guard.callback_url_allowed`, shared by both checkouts. Covered by `tests/unit/test_subscription_invoicing.py`, `tests/db/test_subscription_invoicing.py` and `TenantPlan.test.tsx`.
 
 ### Version 1 limits aligned (migration 097, 2026-12-06)
 

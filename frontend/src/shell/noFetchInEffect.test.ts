@@ -21,11 +21,14 @@ const SOURCES = import.meta.glob(['../pages/**/*.tsx', '../shell/**/*.tsx', '../
 }) as Record<string, string>
 
 /**
- * The one effect allowed to call an API module, and why. It is not a read: landing on the page after a Paystack
- * redirect POSTs the reference once so the server can verify and record the payment. A query would retry and refetch
- * a write.
+ * The effects allowed to call an API module, and why. Neither is a read: landing on the page after a Paystack redirect
+ * POSTs the reference once so the server can verify and record the payment. A query would retry and refetch a write.
+ * The customer paying an invoice, and (migration 099) a tenant admin paying a ShipX subscription invoice.
  */
-const ALLOWED = new Set(['../pages/customer/PaymentSuccess.tsx: billingApi.verifyPayment'])
+const ALLOWED = new Set([
+  '../pages/customer/PaymentSuccess.tsx: billingApi.verifyPayment',
+  '../pages/tenant-admin/TenantPlan.tsx: quotaApi.verifyInvoicePayment',
+])
 
 /** Local names bound to an API object by an aliased import from an `api/` module (`import { xApi as y }`). */
 function aliasedApiObjects(text: string): string[] {

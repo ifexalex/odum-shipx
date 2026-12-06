@@ -100,6 +100,7 @@ from .models import (
     MetricSeriesQuery,
     OffboardTenantRequest,
     OverrideRegisterQuery,
+    PayInvoiceRequest,
     PaystackConfigRequest,
     PlanUpgradeRequest,
     PlanVersionRequest,
@@ -135,6 +136,7 @@ from .models import (
     UpdateTenantSecurityRequest,
     UpdateTenantUserRequest,
     UpsertNotificationTemplateRequest,
+    VerifyInvoicePaymentRequest,
 )
 
 # Module-level init (runs once on cold start)
@@ -316,6 +318,23 @@ def _dispatch(
                         actor_id=ctx.user_id,
                         ip_address=ip_address,
                     )
+                    return success(result, request_id=request_id)
+                # POST /v1/tenants/me/plan/invoices/{id}/pay|verify — pay a ShipX invoice through ODUM's Paystack
+                # (migration 099). Own tenant only: the invoice is looked up with the caller's tenant id.
+                if len(parts) == 7 and parts[4] == "invoices" and parts[6] in ("pay", "verify") and method == "POST":
+                    invoice_id = parts[5]
+                    if not _is_uuid(invoice_id):
+                        raise ResourceNotFoundError("invoice", invoice_id)
+                    from . import invoicing
+
+                    if parts[6] == "pay":
+                        req_pay = parse_validated(PayInvoiceRequest, _parse_body(event))
+                        result = invoicing.start_payment(
+                            ctx.tenant_id, invoice_id, callback_url=req_pay.callback_url, request_id=request_id
+                        )
+                        return success(result, request_id=request_id)
+                    req_verify = parse_validated(VerifyInvoicePaymentRequest, _parse_body(event))
+                    result = invoicing.confirm_payment(ctx.tenant_id, invoice_id, req_verify.reference, ip_address=ip_address)
                     return success(result, request_id=request_id)
                 raise ResourceNotFoundError("route", path)
 

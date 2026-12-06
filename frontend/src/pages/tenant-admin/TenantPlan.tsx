@@ -8,7 +8,8 @@
  * then; overdue invoices say so above the list.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { configKeys } from '../../api/keys'
 import { quotaApi, type SubscriptionTier } from '../../api/tenantManagement'
@@ -50,12 +51,48 @@ export function TenantPlan(): JSX.Element {
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [payingId, setPayingId] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const verifiedRef = useRef<string | null>(null)
 
   const planQ = useQuery({
     queryKey: configKeys.plan(),
     queryFn: () => quotaApi.getMyPlan(),
     staleTime: STALE_30S,
   })
+
+  // Back from Paystack (migration 099): `?invoice=` is ours, `reference` is appended by Paystack. Ask the server to
+  // confirm with Paystack directly, once, rather than wait for the webhook; then clear the URL.
+  const returnedInvoice = searchParams.get('invoice')
+  const returnedReference = searchParams.get('reference') ?? searchParams.get('trxref')
+  useEffect(() => {
+    if (!returnedInvoice || !returnedReference || verifiedRef.current === returnedReference) return
+    verifiedRef.current = returnedReference
+    void (async () => {
+      try {
+        const result = await quotaApi.verifyInvoicePayment(returnedInvoice, returnedReference)
+        if (result.status === 'paid') toast.success('Invoice paid', 'Thank you. Your payment was received.')
+        else toast.info('Payment not confirmed yet', 'Paystack has not confirmed it. Refresh in a minute.')
+      } catch (err) {
+        toast.error('Could not confirm the payment', err instanceof ApiError ? err.message : undefined)
+      } finally {
+        void qc.invalidateQueries({ queryKey: configKeys.plan() })
+        setSearchParams({}, { replace: true })
+      }
+    })()
+  }, [returnedInvoice, returnedReference, qc, setSearchParams])
+
+  async function handlePayInvoice(invoiceId: string): Promise<void> {
+    setPayingId(invoiceId)
+    try {
+      const callbackUrl = `${window.location.origin}/admin/plan?invoice=${invoiceId}`
+      const session = await quotaApi.payInvoice(invoiceId, callbackUrl)
+      window.location.assign(session.authorization_url)
+    } catch (err) {
+      toast.error('Could not start the payment', err instanceof ApiError ? err.message : undefined)
+      setPayingId(null)
+    }
+  }
 
   async function handleRequestUpgrade(): Promise<void> {
     if (!upgradeTier) return
@@ -253,7 +290,10 @@ export function TenantPlan(): JSX.Element {
 
       <Card padding="none">
         <div style={{ padding: 'var(--space-4)' }}>
-          <SectionHead title="ShipX invoices" sub="Subscription invoices issued to your company." />
+          <SectionHead
+            title="ShipX invoices"
+            sub="Issued each billing period in naira. Pay an open one here by card or bank transfer through Paystack."
+          />
         </div>
         <Table
           columns={[
@@ -261,6 +301,7 @@ export function TenantPlan(): JSX.Element {
             { title: 'Period' },
             { title: 'Amount', align: 'right' }, // in each invoice's own currency
             { title: 'Status' },
+            { title: '', align: 'right' },
           ]}
           rows={plan.invoices.map((inv) => ({
             cells: [
@@ -268,6 +309,20 @@ export function TenantPlan(): JSX.Element {
               <span key="p">{inv.period}</span>,
               <Mono key="a">{formatMinor(inv.amount_minor, inv.currency)}</Mono>,
               <StatusBadge key="s" kind="subscriptionInvoice" status={inv.status} />,
+              inv.payable_online ? (
+                <Button
+                  key="pay"
+                  size="sm"
+                  variant="accent"
+                  loading={payingId === inv.invoice_id}
+                  disabled={payingId !== null && payingId !== inv.invoice_id}
+                  onClick={() => void handlePayInvoice(inv.invoice_id)}
+                >
+                  Pay {formatMinor(inv.amount_minor, inv.currency)}
+                </Button>
+              ) : (
+                <span key="pay" />
+              ),
             ],
           }))}
           emptyState={

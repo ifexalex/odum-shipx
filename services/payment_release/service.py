@@ -2291,19 +2291,13 @@ def initialize_online_payment(
                 "callback_url must be an http(s) URL.",
                 rule_id="BR-PAY-INIT-004",
             )
-        from urllib.parse import urlparse
+        from shared.origin_guard import callback_url_allowed
 
-        from shared.origin_guard import trusted_origins
-
-        allowed = trusted_origins()
-        if allowed:
-            parsed = urlparse(callback_url)
-            origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
-            if origin not in allowed:
-                raise BusinessRuleViolationError(
-                    "callback_url origin is not allowed.",
-                    rule_id="BR-PAY-INIT-005",
-                )
+        if not callback_url_allowed(callback_url):
+            raise BusinessRuleViolationError(
+                "callback_url origin is not allowed.",
+                rule_id="BR-PAY-INIT-005",
+            )
 
     # The checkout goes the way the tenant's DVA transfers go (card_checkout.py): ODUM's account with the tenant's
     # subaccount (S1), or the tenant's own account with ODUM's split (E1, plan permitting). The payer pays ODUM's
