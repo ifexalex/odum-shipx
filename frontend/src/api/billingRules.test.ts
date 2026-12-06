@@ -59,6 +59,9 @@ describe('canRecordPayment', () => {
   it('allows tenant_admin on partially_paid billing', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'partially_paid' }), 'tenant_admin')).toBe(true)
   })
+  it('allows recording what is still owed after release (a direct transfer to the tenant, 2026-12-06)', () => {
+    expect(canRecordPayment(makeBilling({ payment_status: 'released_with_outstanding' }), 'nigeria_office_staff')).toBe(true)
+  })
   it('blocks nigeria on paid billing', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'paid' }), 'nigeria_office_staff')).toBe(false)
   })

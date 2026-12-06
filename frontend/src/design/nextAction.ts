@@ -19,6 +19,7 @@ const NEXT: Record<Exclude<RecordKind, 'container'>, Readonly<Record<string, str
   invoice: {
     unpaid: 'Record payment',
     partially_paid: 'Record payment',
+    released_with_outstanding: 'Record payment',
     paid: 'Generate release note',
     overpaid: 'Generate release note',
   },

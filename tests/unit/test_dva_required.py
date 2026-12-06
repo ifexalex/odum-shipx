@@ -133,3 +133,36 @@ class TestRetiredRoutes:
     def test_a_tenant_cannot_disconnect_its_dva(self) -> None:
         response = _route("tenant_management", "DELETE", "/v1/tenant/config/paystack", UserRole.TENANT_ADMIN)
         assert response["statusCode"] in (404, 405)
+
+
+class TestStaffRecordADirectTransfer:
+    """A customer who pays straight into the tenant's own bank account is never blocked (owner's decision 2026-12-06).
+
+    Staff record it on the invoice ("Record payment", method Bank transfer) whatever the plan and whether or not the
+    tenant has a DVA; it marks the invoice paid like any other payment.
+    """
+
+    @pytest.mark.parametrize("role", [UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN])
+    def test_staff_record_it_with_no_dva_set_up(self, role: UserRole) -> None:
+        body = {"amount_ngn": "50656.00", "payment_method": "bank_transfer", "payment_reference": "NIP/GTB/001"}
+        with (
+            patch.object(pr_service.repo, "get_tenant_paystack_config", return_value=None),
+            patch.object(pr_service, "confirm_payment", return_value={"new_payment_status": "paid"}) as record,
+            patch("services.payment_release.handler.check_idempotency", return_value=None, create=True),
+            patch("services.payment_release.handler.store_idempotency", create=True),
+        ):
+            response = _route("payment_release", "POST", "/v1/payments/b1/confirm", role, body)
+        assert response["statusCode"] == 201
+        assert record.call_args.args[2].payment_method == "bank_transfer"
+
+    @pytest.mark.parametrize("status", ["unpaid", "partially_paid", "released_with_outstanding"])
+    def test_any_invoice_still_owing_takes_it(self, status: str) -> None:
+        billing = {"id": "b1", "status": status, "customer_id": "c1", "tenant_id": TENANT_ID}
+        req = pr_service.ConfirmPaymentRequest(amount_ngn=Decimal("1000"), payment_method="bank_transfer")
+        with (
+            patch.object(pr_service.repo, "get_billing_by_id", return_value=billing),
+            patch.object(pr_service.repo, "get_tenant_short", return_value="ACM"),
+            patch.object(pr_service.repo, "record_payment", side_effect=RuntimeError("reached the write")),
+        ):
+            with pytest.raises(RuntimeError, match="reached the write"):  # past every refusal
+                pr_service.confirm_payment(TENANT_ID, "b1", req, actor_id="u1", ctx=SimpleNamespace(role="tenant_admin"))

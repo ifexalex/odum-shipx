@@ -694,6 +694,9 @@ User feedback: "misc fees" in the billing breakdown doesn't say what the fee is 
   and for a BYO key no longer in the plan. `ConfigLayout` Payments health is ok only when `paystack_config.enabled`
   and `accepting_payments` is not false. API client: `paymentClaimApi.getUploadUrl/submit`,
   `configApi.deletePaystackConfig` and `BankTransferConfig` removed; `PaystackConfig.accepting_payments` added.
+  Direct transfers to the tenant stay possible: staff **Record payment** (method Bank transfer); `canRecordPayment`
+  and `nextAction` now include `released_with_outstanding` (it was hidden there — gap fixed); the customer's invoice
+  says "Already paid … directly? Their staff will record it".
 - **The "Manual bank transfer" bank account was hardcoded and wrong for most tenants** — see `07_api_tenant_management.md`'s "Manual Bank Transfer Configuration" and `13_api_payment_release.md`'s "Payment Claims" sections. Not ambiguous so much as actively incorrect: every tenant's customers were shown the same one tenant's bank account.
 - **There was no customer-side confirmation step for a manual bank transfer at all** — reported directly by the user mid-session ("should have a button to allow the user to indicate that the payment is done, and also they must upload the evidence of payment before they can submit it for staff verification"). New `PaymentClaimPanel` in `MyBillingDetail.tsx`: an "I've made this payment" button opens a form requiring both an amount and a mandatory evidence upload (reusing `EvidenceUploader` from the damage-claims flow) before "Submit for review" enables. A pending claim shows a status banner in place of the form; a rejected one shows the reason and lets the customer resubmit. Full backend account in `13_api_payment_release.md`.
 

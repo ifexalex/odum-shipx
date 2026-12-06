@@ -976,7 +976,7 @@ old 7-column bare-total export.
 change, not a regression: `GET /v1/tenant/config` now allows `CUSTOMER`)
 and ~~`test_update_tenant_config_saves_bank_transfer_config`~~ (removed 2026-12-06 with the retired bank transfer;
 `tests/unit/test_dva_required.py` covers what replaced it: payments open only by DVA or card, no claim submission, no
-disconnect, bank details never saved or returned, the BYO key refused after leaving Enterprise).
+disconnect, bank details never saved or returned, the BYO key refused after leaving Enterprise, and staff recording a direct transfer on any plan and any invoice still owing).
 
 **Found live, not just in unit tests:** the first version of
 `create_payment_claim()`'s INSERT had no `ON CONFLICT` clause at all,

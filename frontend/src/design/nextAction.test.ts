@@ -29,6 +29,7 @@ describe('the next step of a record (FD-23)', () => {
     ['refund', 'pending_review', 'Complete review'],
     ['refund', 'pending_approval', 'Approve refund'],
     ['refund', 'approved', 'Record payout'],
+    ['invoice', 'released_with_outstanding', 'Record payment'],
   ] as const)('%s %s → %s', (kind, status, label) => {
     expect(nextActionLabel(kind, status)).toBe(label)
   })
@@ -37,7 +38,7 @@ describe('the next step of a record (FD-23)', () => {
     ['container', ['fully_released', 'cancelled']],
     ['packingList', ['approved']],
     ['manifest', ['verified', 'resolved']],
-    ['invoice', ['waived', 'cancelled', 'released_with_outstanding']],
+    ['invoice', ['waived', 'cancelled']],
     ['releaseNote', ['picked_up', 'expired', 'cancelled']],
     ['dispute', ['resolved_adjusted', 'resolved_no_change', 'closed']],
     ['claim', ['resolved', 'closed']],

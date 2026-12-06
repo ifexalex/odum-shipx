@@ -139,7 +139,14 @@ it is retired:
   rejected. `SubmitPaymentClaimRequest`, `submit_payment_claim`, `generate_payment_claim_upload_url` and
   `repo.create_payment_claim` are gone.
 - Customers pay by DVA (the main way: the invoice's lead **Pay** button gets the transfer account) or by card.
-  Staff still record cash and other offline payments with `POST /v1/payments/{billing-id}/confirm`.
+- **A direct transfer is never blocked.** A customer who pays straight into the tenant's own bank account (an old
+  customer, or one who prefers it) is recorded by staff: **Record payment** on the invoice, method *Bank transfer*,
+  `POST /v1/payments/{billing-id}/confirm` (tenant_admin, nigeria_office_staff). It works on any plan, with or without a
+  DVA, on any invoice still owing (`unpaid`, `partially_paid`, `released_with_outstanding`; only `cancelled` and
+  `waived` are refused) and marks the invoice paid, issuing the release note, like any other payment. ODUM earns no
+  fee on it. **Gap fixed:** the staff page hid Record payment on `released_with_outstanding` invoices
+  (`billingRules.canRecordPayment`), although the backend accepted it. The customer's invoice says "Already paid …
+  directly? Their staff will record it".
 - `card_checkout.accepting_payments(tenant_id)` says whether customers can pay now: ODUM's DVA (any plan), or the
   tenant's own key on a plan with `byo_paystack`. It drives the customer-facing `paystack_config.enabled`, the invoice
   PDF and the tenant's Payments health check.

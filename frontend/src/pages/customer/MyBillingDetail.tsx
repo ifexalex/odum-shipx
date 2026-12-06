@@ -398,6 +398,11 @@ export function MyBillingDetail(): JSX.Element {
                     transfer yet. Contact them to pay this invoice.
                   </Banner>
                 )}
+                {/* A payment made straight to the company is recorded by its staff (canRecordPayment), never blocked. */}
+                <p className={styles.fieldHint}>
+                  Already paid {branding?.display_name?.trim() || 'your shipping company'} directly? Their staff will
+                  record it and this invoice will update.
+                </p>
                 <div className={styles.paymentOptions}>
                   {/* Instant verified bank transfer (DVA): the main way to pay. */}
                   {paymentsOpen && (
