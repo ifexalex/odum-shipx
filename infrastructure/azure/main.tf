@@ -45,12 +45,11 @@ resource "terraform_data" "auth_config_guard" {
           oidc_jwks_url, oidc_audience, entra_client_id,
           entra_token_endpoint, entra_redirect_uri
 
-        Populate environments/${var.environment}.tfvars. To obtain the values,
-        run against the target Entra tenant (see docs/runbook.md):
-          scripts/setup_entra_auth.sh             (provisioning app + consent)
-          scripts/setup_entra_claims_provider.sh  (redirect URI + claims; prints
-                                                   the issuer/JWKS to use)
-          scripts/setup_entra_platform_admin.sh   (platform_admin group)
+        Populate environments/${var.environment}.tfvars. To obtain all values in
+        dependency order in one run (see docs/runbook.md):
+          az login --tenant <CIAM tenant id> --allow-no-subscriptions
+          ENTRA_TENANT_ID=<id> ADMIN_EMAIL=<email> ENVIRONMENT=${var.environment} \
+            scripts/setup_entra.sh
 
         To stand the environment up without auth, set auth_provider = "aws".
       EOT

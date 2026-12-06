@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# NOTE: Prefer scripts/setup_entra.sh, which runs setup_entra_auth.sh,
+# setup_entra_platform_admin.sh, and setup_entra_claims_provider.sh in
+# dependency order and prints all required tfvars/secrets in one summary.
 #
 # setup_entra_platform_admin.sh — provision a ShipX platform admin in Microsoft
 # Entra (External ID / CIAM) and configure the SPA app registration so the

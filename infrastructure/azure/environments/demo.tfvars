@@ -18,16 +18,13 @@ notification_allowlist = "ifexalex2@gmail.com,ifexanda@gmail.com,ifexalex@gmail.
 # That failure is deliberate: without these values the stack deploys healthy
 # and every single sign-in fails, which is far more expensive to diagnose.
 #
-# To fill it in, run these against the Entra tenant that will own demo users
-# (a tenant SEPARATE from dev's, so a demo test cannot touch dev identities):
+# To fill it in, run the unified setup script against the Entra tenant that will
+# own demo users (a tenant SEPARATE from dev's, so a demo test cannot touch dev):
 #   az login --tenant <demo CIAM tenant id> --allow-no-subscriptions
-#   ENTRA_TENANT_ID=<id> ../../../scripts/setup_entra_auth.sh
-#   ../../../scripts/setup_entra_claims_provider.sh
-#   ../../../scripts/setup_entra_platform_admin.sh
-# Each script prints the exact values to paste here. Do NOT hand-assemble the
-# issuer or JWKS URL — copy what setup_entra_claims_provider.sh reports, which
-# it reads from the tenant's OIDC discovery document. A guessed issuer host is
-# what produced AADSTS1100001 in dev.
+#   ENTRA_TENANT_ID=<id> ADMIN_EMAIL=<email> ENVIRONMENT=demo ../../../scripts/setup_entra.sh
+# It runs all steps in dependency order and prints the complete copy-pasteable
+# tfvars block (including the real OIDC discovery issuer/JWKS) plus the
+# ENTRA_GRAPH_CLIENT_SECRET command at the end.
 #
 # entra_local_accounts = true
 # auth_cookie_samesite = "Lax"
