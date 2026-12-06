@@ -216,8 +216,22 @@ output "entra_claims_app_name" {
 }
 
 output "entra_claims_endpoint_url" {
-  description = "Register this URL as the Entra custom authentication extension target."
-  value       = "https://${module.container_app.claims_app_fqdn}/token-claims"
+  description = "Register this URL as the Entra custom authentication extension target: the Front Door route when the frontend exists (stable across rebuilds), else the claims Container App itself."
+  value = (
+    var.enable_frontend
+    ? "${one(module.frontend[*].frontend_url)}/token-claims"
+    : "https://${module.container_app.claims_app_fqdn}/token-claims"
+  )
+}
+
+output "entra_graph_tenant_id" {
+  description = "CIAM tenant of the Graph provisioning app; the deploy uses it to point Entra at the claims app (not a secret)."
+  value       = var.entra_graph_tenant_id
+}
+
+output "entra_graph_client_id" {
+  description = "Client id of the Graph provisioning app (shipx-graph-provisioner); not a secret."
+  value       = var.entra_graph_client_id
 }
 
 output "entra_claims_principal_id" {

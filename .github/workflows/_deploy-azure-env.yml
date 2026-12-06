@@ -104,6 +104,8 @@ jobs:
               "api_app": out["api_app_name"]["value"],
               "claims_app": out["entra_claims_app_name"]["value"],
               "claims_url": out["entra_claims_endpoint_url"]["value"],
+              "entra_graph_tenant_id": out.get("entra_graph_tenant_id", {}).get("value", ""),
+              "entra_graph_client_id": out.get("entra_graph_client_id", {}).get("value", ""),
           }
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               for k, v in vals.items():
@@ -496,6 +498,19 @@ jobs:
             fi
           done
           wait_batch
+
+      # A rebuilt Container Apps environment gets a new random domain, so the claims app's address changes; Entra
+      # must call the new one on sign-in or every sign-in fails (AADSTS1100001 / 1003027, found live 2026-12-06).
+      # Refuses an address that is not this environment's claims app and never takes over another environment's
+      # extension. Needs CustomAuthenticationExtension.ReadWrite.All on shipx-graph-provisioner (setup_entra.sh).
+      - name: Point Entra sign-in at this deployment's claims app
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          CLAIMS_ENDPOINT: ${{ steps.tf.outputs.claims_url }}
+          ENTRA_GRAPH_TENANT_ID: ${{ steps.tf.outputs.entra_graph_tenant_id }}
+          ENTRA_GRAPH_CLIENT_ID: ${{ steps.tf.outputs.entra_graph_client_id }}
+          ENTRA_GRAPH_CLIENT_SECRET: ${{ secrets.ENTRA_GRAPH_CLIENT_SECRET }}
+        run: python3 scripts/reconcile_entra_claims_url.py
 
       # Shared read-only smoke suite for direct rollouts (ephemeral dev / demo).
       - name: Smoke test
