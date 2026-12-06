@@ -100,6 +100,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 096 (plan prices from one source, 2026-12-03)**: `plan_version.price_ngn_minor` (see item 15). Every version is backfilled with its tier's naira price from the `plan_pricing` setting where an admin set one, else the default catalogue (×12 for an annual version). Version 1 of a tier still holding 088's seed price (9900 / 29900 / 79900, USD, monthly) takes the catalogue USD price; one still holding the seed description takes the catalogue description. Versions changed since are left alone; limits are not touched. `plan_pricing` is no longer read (row kept for history). Downgrade drops the column; the aligned prices stay. Runs in the PLATFORM RLS scope (`plan_version` forces RLS).
 
+**Migration 097 (version 1 limits aligned, 2026-12-06)**: no schema change. Version 1 of a tier whose `limits` still equal 088's seed takes the published limits, all five dimensions (starter 5 seats / 5 containers / 5 GB / 2 warehouses / 1,500 messages; business 20 / 15 / 25 / 5 / 6,000; enterprise 100 / 40 / 100 / 999999 / 18,000). For each tenant subscribed to an aligned version with usage above a lowered limit, a `tenant_limit_override` row at the old limit, expiring in 90 days. Usage is counted per tenant in that tenant's RLS scope; plan and override rows are written in the PLATFORM scope. Downgrade restores the seed where the limits are still the aligned ones and ends (`removed`) the overrides it recorded.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

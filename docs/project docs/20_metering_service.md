@@ -118,10 +118,13 @@ Triggered by API Gateway for Platform Admin usage endpoints.
 ```python
 # services/metering/service.py
 
+# Superseded: limits now come from the tenant's plan version (shared/tier_limits.get_effective_limits).
+# The published tiers (TIER_LIMITS, plan version 1 since migration 097):
 TIER_LIMITS = {
-    "starter": {"users": 10, "containers_per_month": 5, "storage_gb": 5},
-    "business": {"users": 50, "containers_per_month": 25, "storage_gb": 25},
-    "enterprise": {"users": 999999, "containers_per_month": 999999, "storage_gb": 999999},
+    "starter": {"users": 5, "containers_per_month": 5, "storage_gb": 5, "warehouses": 2, "messages_per_month": 1500},
+    "business": {"users": 20, "containers_per_month": 15, "storage_gb": 25, "warehouses": 5, "messages_per_month": 6000},
+    "enterprise": {"users": 100, "containers_per_month": 40, "storage_gb": 100, "warehouses": 999999,
+                   "messages_per_month": 18000},
 }
 
 def check_user_limit(tenant_id: str) -> None:

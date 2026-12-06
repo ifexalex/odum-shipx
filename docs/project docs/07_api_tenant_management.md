@@ -356,9 +356,25 @@ Covered by `tests/unit/test_platform_admin_phase4a.py`, `tests/db/test_revenue.p
 
 **Wire changes.** `GET /v1/platform/plan-versions`: each version gains `price_ngn_minor`; `POST …/plan-versions/{tier}` accepts it. `GET /v1/platform/plans`: each `pricing[tier]` is `{name, version, monthly_price_usd, monthly_price_ngn, description}` from the active version (`monthly_price_ngn` may be `null`). `GET /v1/tenants/me/plan`: `monthly_price_ngn` is the tenant's own version's naira price (it was always `null`); each plan's `monthly_price_ngn` comes from that tier's active version (it came from the setting) and each plan gains `price_ngn_minor`; `monthly_price_usd` is `null` for a version not priced in USD.
 
-**Implementation notes / ground-truth gaps found (2026-12-03).** (1) Settings → Plans changed prices with no second admin (it wrote `plan_pricing` directly), against D4. Fixed: prices are refused there. (2) Tenants saw the plan version's dollar price beside the setting's naira price, which did not match (version 1 said $99, the naira figure ₦75,000 matched $52). Fixed: both come from the version. (3) Still open: version 1's limits (088 seed, e.g. 10 starter seats) differ from #221's `TIER_LIMITS` (5). The version's limits are the ones enforced; a lower limit could block a live tenant, so aligning them is left to the Plans tab.
+**Implementation notes / ground-truth gaps found (2026-12-03).** (1) Settings → Plans changed prices with no second admin (it wrote `plan_pricing` directly), against D4. Fixed: prices are refused there. (2) Tenants saw the plan version's dollar price beside the setting's naira price, which did not match (version 1 said $99, the naira figure ₦75,000 matched $52). Fixed: both come from the version. (3) ~~Still open: version 1's limits (088 seed, e.g. 10 starter seats) differ from #221's `TIER_LIMITS` (5).~~ Closed by migration 097 (2026-12-06), see "Version 1 limits aligned" below.
 
 Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitlements.py`, `tests/db/test_revenue.py` and the frontend tests `PlatformSettings.test.tsx` and `revenue/PlatformPlans.test.tsx`.
+
+### Version 1 limits aligned (migration 097, 2026-12-06)
+
+**Why.** Version 1's limits were 088's placeholders (seats 10 / 50 / unlimited, containers 5 / 25 / unlimited, storage 5 / 25 / unlimited GB), and those are the limits enforced, so the published tiers in `TIER_LIMITS` (and the cost and monetization analysis) were not. Warehouses and messages already applied, because a version's limits sit on top of `TIER_LIMITS`.
+
+**What.** Version 1 of each tier still holding the seed now holds every published limit:
+
+| Tier | Seats | Containers / month | Storage | Warehouses | Messages / month |
+|---|---:|---:|---:|---:|---:|
+| Starter | 5 | 5 | 5 GB | 2 | 1,500 |
+| Business | 20 | 15 | 25 GB | 5 | 6,000 |
+| Enterprise | 100 | 40 | 100 GB | unlimited | 18,000 |
+
+A version anyone changed is left alone. A tenant on an aligned version whose usage (staff seats, containers created this month, stored GB) is above a lowered limit gets a `tenant_limit_override` at the **old** limit for that dimension, expiring in 90 days, reason "Usage was above the new plan limit when migration 097 aligned the plan; the old limit is kept for 90 days". It shows in the overrides register: extend it, move the tenant up a plan, or let it lapse. No wire-format change.
+
+**Implementation notes / ground-truth gaps found (2026-12-06).** Enterprise was unlimited on seats, containers and storage; it is now 100 / 40 / 100 GB, with larger customers given a per-tenant override, as the analysis prices them. Covered by `tests/unit/test_plan_limits_alignment.py` and `tests/db/test_revenue.py`.
 
 ### Trials and dunning (platform audit Phase 4b, 2026-12-01)
 

@@ -127,7 +127,7 @@ def test_versions_carry_or_keep_subscribers_and_limits_follow_the_version(admin,
     from shared.tier_limits import get_effective_limits
 
     starter_a = tenants["ids"][0]
-    assert get_effective_limits("starter", starter_a)["users"] == 10
+    assert get_effective_limits("starter", starter_a)["users"] == 5  # version 1, aligned by migration 097
     naira_before = plan_catalog.active_version("starter")["price_ngn_minor"]
     new = plan_catalog.update_details("starter", limits={"users": 12}, actor_id=str(uuid.uuid4()), platform_user_id=None)
     assert new["version"] == 2 and new["subscribers"] >= 2  # the limit change carried them
