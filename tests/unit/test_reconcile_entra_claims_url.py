@@ -5,8 +5,10 @@ every sign-in failed with AADSTS1100001 until setup_entra.sh was re-run by hand.
 """
 
 import importlib.util
+import io
 import json
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +20,13 @@ assert _spec is not None and _spec.loader is not None
 rec = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rec)
 
-OLD = "https://shipx-dev-entra-claims.niceflower-e336bb33.northeurope.azurecontainerapps.io/token-claims"
-NEW = "https://shipx-dev-entra-claims.gentlesmoke-b53bc85a.northeurope.azurecontainerapps.io/token-claims"
+OLD_HOST = "shipx-dev-entra-claims.niceflower-e336bb33.northeurope.azurecontainerapps.io"
+NEW_HOST = "shipx-dev-entra-claims.gentlesmoke-b53bc85a.northeurope.azurecontainerapps.io"
+OLD = f"https://{OLD_HOST}/token-claims"
+NEW = f"https://{NEW_HOST}/token-claims"
 DEMO = "https://shipx-demo-entra-claims.bluesky-11112222.northeurope.azurecontainerapps.io/token-claims"
+APP_ID = "bc01467b-2122-41be-ae25-c678d9248c16"
+UNRELATED_URI = "api://shipx-claims-extra"
 ENV = {
     "ENTRA_GRAPH_TENANT_ID": "062cb98d-8990-4947-81c4-223cb1e9b8f3",
     "ENTRA_GRAPH_CLIENT_ID": "37c40cbe-5995-4b37-9d2a-0d6a02624426",
@@ -30,13 +36,20 @@ ENV = {
 }
 
 
+def _bad_request(url: str, code: str, message: str) -> urllib.error.HTTPError:
+    payload = io.BytesIO(json.dumps({"error": {"code": code, "message": message}}).encode())
+    return urllib.error.HTTPError(url, 400, "Bad Request", {}, payload)  # type: ignore[arg-type]
+
+
 class FakeGraph:
-    """Token endpoint + the custom authentication extensions collection."""
+    """Token endpoint, the custom authentication extensions and the extension's resource app, with CIAM's rules:
+    the extension's resource id must be ``api://<target host>/<app id>`` and one of that app's identifier URIs."""
 
     def __init__(self, extensions: list[dict[str, Any]], patch_status: int | None = None, apply_patch: bool = True):
         self.extensions = extensions
         self.patch_status = patch_status
         self.apply_patch = apply_patch
+        self.identifier_uris = [f"api://{OLD_HOST}/{APP_ID}", UNRELATED_URI]
         self.calls: list[tuple[str, str]] = []
         self.sent: list[dict[str, Any]] = []
 
@@ -45,16 +58,32 @@ class FakeGraph:
         if "oauth2/v2.0/token" in url:
             return {"access_token": "t"}
         assert headers["Authorization"] == "Bearer t"
+        if f"applications(appId='{APP_ID}')" in url:
+            if method == "PATCH":
+                if self.patch_status:
+                    raise urllib.error.HTTPError(url, self.patch_status, "Forbidden", {}, None)  # type: ignore[arg-type]
+                self.identifier_uris = json.loads(body or b"{}")["identifierUris"]
+                return {}
+            return {"identifierUris": self.identifier_uris}
         if method == "GET" and url.endswith("/customAuthenticationExtensions"):
             return {"value": [*self.extensions, _other()]}
         ext = next(e for e in self.extensions if url.endswith(e["id"]))
         if method == "PATCH":
-            if self.patch_status:
-                raise urllib.error.HTTPError(url, self.patch_status, "Forbidden", {}, None)  # type: ignore[arg-type]
             sent = json.loads(body or b"{}")
             self.sent.append(sent)
+            target = sent["endpointConfiguration"]["targetUrl"]
+            resource = sent["authenticationConfiguration"]["resourceId"]
+            if resource != f"api://{urllib.parse.urlsplit(target).hostname}/{APP_ID}":
+                raise _bad_request(
+                    url,
+                    "AADB2C",
+                    "DomainNameDoesNotMatch:The fully qualified domain name in resourceId should match that of the targetUrl",
+                )
+            if resource not in self.identifier_uris:
+                raise _bad_request(url, "AADB2C", "resourceId is not an identifier URI of the resource app")
             if self.apply_patch:
                 ext["endpointConfiguration"] = sent["endpointConfiguration"]
+                ext["authenticationConfiguration"] = sent["authenticationConfiguration"]
             return {}
         return ext
 
@@ -64,13 +93,17 @@ class FakeGraph:
 
 
 def _ext(url: str) -> dict[str, Any]:
+    host = urllib.parse.urlsplit(url).hostname
     return {
         "@odata.type": "#microsoft.graph.onTokenIssuanceStartCustomExtension",
         "id": "ext-1",
         "displayName": "shipx-token-claims",
         "description": "ShipX DB-backed tenant_id/role claims provider.",
         "endpointConfiguration": {"@odata.type": "#microsoft.graph.httpRequestEndpoint", "targetUrl": url},
-        "authenticationConfiguration": {"@odata.type": "#microsoft.graph.azureAdTokenAuthentication", "resourceId": "r1"},
+        "authenticationConfiguration": {
+            "@odata.type": "#microsoft.graph.azureAdTokenAuthentication",
+            "resourceId": f"api://{host}/{APP_ID}",
+        },
         "claimsForTokenConfiguration": [{"claimIdInApiResponse": "tenant_id"}, {"claimIdInApiResponse": "role"}],
     }
 
@@ -81,33 +114,42 @@ def _other() -> dict[str, Any]:
 
 
 def test_a_rebuilt_dev_stack_is_registered() -> None:
+    """Found live: changing the URL alone is refused (DomainNameDoesNotMatch); the resource id and the app's
+    identifier URI move with it, and the app id (the audience the claims app checks) stays the same."""
     graph = FakeGraph([_ext(OLD)])
     assert rec.main(ENV, graph) == 0
-    assert graph.extensions[0]["endpointConfiguration"]["targetUrl"] == NEW
+    ext = graph.extensions[0]
+    assert ext["endpointConfiguration"]["targetUrl"] == NEW
+    assert ext["authenticationConfiguration"]["resourceId"] == f"api://{NEW_HOST}/{APP_ID}"
+    assert graph.identifier_uris == [UNRELATED_URI, f"api://{NEW_HOST}/{APP_ID}"]
 
 
-def test_the_update_sends_the_whole_definition_with_only_the_address_changed() -> None:
-    """The first deploy run got a 400 from Graph; a partial PATCH is one likely cause, so send what setup_entra.sh sends."""
+def test_the_update_sends_the_whole_definition() -> None:
     graph = FakeGraph([_ext(OLD)])
     rec.main(ENV, graph)
     (sent,) = graph.sent
-    expected = {k: v for k, v in _ext(NEW).items() if k != "id"}
-    assert sent == expected
+    assert sent == {k: v for k, v in _ext(NEW).items() if k != "id"}
 
 
 def test_graphs_error_message_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
     class Rejecting(FakeGraph):
         def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> dict[str, Any]:
-            if method == "PATCH":
-                import io
-
-                payload = io.BytesIO(b'{"error": {"code": "BadRequest", "message": "Invalid property"}}')
-                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, payload)  # type: ignore[arg-type]
+            if method == "PATCH" and "customAuthenticationExtensions" in url:
+                raise _bad_request(url, "BadRequest", "Invalid property")
             return super().__call__(method, url, headers, body)
 
     assert rec.main(ENV, Rejecting([_ext(OLD)])) == 1
     out = capsys.readouterr().out
     assert "400 (BadRequest: Invalid property)" in out and "customAuthenticationExtensions/ext-1" in out
+
+
+def test_a_resource_id_of_another_shape_is_not_guessed(capsys: pytest.CaptureFixture[str]) -> None:
+    ext = _ext(OLD)
+    ext["authenticationConfiguration"]["resourceId"] = APP_ID
+    graph = FakeGraph([ext])
+    assert rec.main(ENV, graph) == 1
+    assert not graph.patched
+    assert "api://<host>/<app id>" in capsys.readouterr().out
 
 
 def test_already_current_changes_nothing() -> None:
@@ -141,7 +183,7 @@ def test_only_this_environments_claims_app_can_be_registered(endpoint: str) -> N
 def test_missing_permission_fails_the_deploy_with_the_fix(capsys: pytest.CaptureFixture[str]) -> None:
     assert rec.main(ENV, FakeGraph([_ext(OLD)], patch_status=403)) == 1
     out = capsys.readouterr().out
-    assert "403" in out and "CustomAuthenticationExtension.ReadWrite.All" in out
+    assert "403" in out and "Application.ReadWrite.OwnedBy" in out and "CustomAuthenticationExtension.ReadWrite.All" in out
 
 
 def test_a_change_entra_did_not_keep_fails() -> None:

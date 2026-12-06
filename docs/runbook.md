@@ -217,8 +217,14 @@ by the login page as "External service 'Entra' unavailable. 400". The Azure depl
 `shipx-token-claims` extension at this deployment's `entra_claims_endpoint_url`. It refuses any address that is not
 `https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims`, never takes over an extension that
 points at another environment, and **fails the deploy** when it cannot fix the address (a 403 names the missing
-permission). One-time: re-run `scripts/setup_entra.sh` with `SKIP_SECRET=1 SKIP_ADMIN=1` so the provisioning app gets
-`CustomAuthenticationExtension.ReadWrite.All` with admin consent. If the script's extension step fails with 403 "AADB2C … required delegated permissions
+permission). **On CIAM the URL cannot change alone** (Graph 400 `DomainNameDoesNotMatch`): the extension's resource id must be
+`api://<claims host>/<resource app id>`, so the step also moves that resource app's identifier URI and the extension's
+resource id; the app id, and so `entra_claims_caller_audience`, never changes. On dev the resource app is
+`bc01467b-2122-41be-ae25-c678d9248c16` (named `shipx-token-claims-api`); a second app with the same name
+(`021eea21-…`, `api://021eea21-…`) is not used by sign-in, so the script now finds the resource app from the
+extension, not by name. One-time: the provisioning app needs `CustomAuthenticationExtension.ReadWrite.All` and
+`Application.ReadWrite.OwnedBy` (admin-consented) and must be an **owner** of the resource app; re-run
+`scripts/setup_entra.sh` with `SKIP_SECRET=1 SKIP_ADMIN=1` (it adds both permissions and the owner). If the script's extension step fails with 403 "AADB2C … required delegated permissions
 (CustomAuthenticationExtension.ReadWrite.All)": the Azure CLI cannot hold that scope on CIAM (`az login --scope …`
 fails with AADSTS65002, Microsoft's first-party CLI is not preauthorized), and a directory-admin role does not help.
 Set the target URL in the Entra admin center (External Identities → Custom authentication extensions →
