@@ -1,0 +1,52 @@
+name: Purge Entra users (dev)
+
+# Removes dev's users and ShipX tenant groups from the Entra (CIAM) tenant without destroying anything else
+# (scripts/purge_environment_entra_users.py, run inside the environment). Platform admins are always kept.
+#
+#   mode=orphans      one-off: accounts left by dev stacks destroyed before teardown purged Entra (their databases
+#                     are gone, so they cannot be matched; everyone this stack's database does not reference goes).
+#   mode=environment  this stack's own users (what teardown does).
+#
+# apply=false (default) only lists directory object ids; run it first, read the list, then run with apply=true.
+# Needs the dev stack to be up (the purge runs through its migrate job).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "orphans (leftovers from destroyed stacks) or environment (this stack's users)"
+        type: choice
+        options: [orphans, environment]
+        default: orphans
+      apply:
+        description: "Delete (otherwise list only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      group: deploy-azure-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: ./.github/actions/purge-entra-users
+        with:
+          resource-group: shipx-dev-rg
+          mode: ${{ inputs.mode }}
+          apply: ${{ inputs.apply }}

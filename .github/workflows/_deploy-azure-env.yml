@@ -525,6 +525,15 @@ jobs:
       # ── Ephemeral teardown (auto-destroy dev once verification passes) ──────
       # If verification fails, the stack stays alive for up to 4 hours for log
       # inspection and is then automatically destroyed by dev-reaper-azure.yml.
+      # The environment's users leave Entra with it (owner's decision 2026-12-06): Entra is outside Terraform, so
+      # destroy alone left their names and emails in the directory. Runs first, because it reads the database that
+      # destroy removes; a failure skips the destroy so it can be retried. Platform admins are always kept.
+      - name: Ephemeral teardown — remove this environment's users from Entra
+        if: success() && inputs.ephemeral
+        uses: ./.github/actions/purge-entra-users
+        with:
+          resource-group: ${{ steps.tf.outputs.rg }}
+
       - name: Ephemeral teardown (terraform destroy)
         if: success() && inputs.ephemeral
         working-directory: infrastructure/azure

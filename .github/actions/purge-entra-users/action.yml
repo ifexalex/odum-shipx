@@ -1,0 +1,83 @@
+name: Purge an ephemeral environment's Entra users
+description: >-
+  Runs scripts/purge_environment_entra_users.py inside the environment, through its migrate Container App Job (the job
+  reaches the private database and holds the Graph credentials). Used before `terraform destroy` so an ephemeral
+  environment's users and groups leave Entra with it; platform admins are always kept (owner's decision 2026-12-06).
+  The job's args are pointed at the script for one execution and always restored to `migrate`. Fails when the purge
+  fails, so the caller keeps the stack for a retry instead of losing the database that names the users.
+
+inputs:
+  resource-group:
+    description: "The environment's resource group"
+    required: true
+  mode:
+    description: "environment (this environment's users; the teardown) or orphans (one-off clean-up of older leftovers)"
+    required: false
+    default: "environment"
+  apply:
+    description: "'true' deletes; anything else is a dry run that only lists directory object ids"
+    required: false
+    default: "true"
+
+outputs:
+  outcome:
+    description: "purged | dry-run | skipped"
+    value: ${{ steps.run.outputs.outcome }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        RG: ${{ inputs.resource-group }}
+        MODE: ${{ inputs.mode }}
+        APPLY: ${{ inputs.apply }}
+      run: |
+        set -euo pipefail
+        if [ "$(az group exists -n "$RG")" != "true" ]; then
+          echo "Resource group $RG does not exist; no environment, nothing to purge."
+          echo "outcome=skipped" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        JOB=$(az containerapp job list -g "$RG" --query "[?ends_with(name, '-job-migrate')].name | [0]" -o tsv)
+        if [ -z "$JOB" ]; then
+          echo "::error::No migrate job in $RG, so the environment's users cannot be read; keeping the stack."
+          exit 1
+        fi
+        SCRIPT_ARGS=(python scripts/purge_environment_entra_users.py --mode "$MODE")
+        [ "$APPLY" = "true" ] && SCRIPT_ARGS+=(--apply)
+
+        restore() {
+          az containerapp job update -g "$RG" -n "$JOB" --args migrate --output none \
+            || echo "::warning::Could not restore $JOB args to 'migrate'."
+        }
+        trap restore EXIT
+        az containerapp job update -g "$RG" -n "$JOB" --args "${SCRIPT_ARGS[@]}" --output none
+        EXEC=$(az containerapp job start -g "$RG" -n "$JOB" --query name -o tsv)
+        echo "Started Entra purge ($MODE, apply=$APPLY): $EXEC"
+
+        STATUS=""
+        for _ in $(seq 1 40); do
+          STATUS=$(az containerapp job execution list -g "$RG" --name "$JOB" \
+            --query "[?name=='$EXEC'].properties.status | [0]" -o tsv)
+          echo "purge status: ${STATUS:-<pending>}"
+          case "$STATUS" in
+            Succeeded|Failed|Degraded) break ;;
+          esac
+          sleep 15
+        done
+
+        echo "--- purge log (directory object ids only) ---"
+        az containerapp job logs show -g "$RG" --name "$JOB" --execution "$EXEC" --container migrate --tail 200 2>/dev/null \
+          || echo "(logs not retrieved via CLI — see the job execution in Log Analytics)"
+
+        if [ "$STATUS" != "Succeeded" ]; then
+          echo "::error::Entra purge did not succeed (status: ${STATUS:-unknown}); keeping the stack so it can be retried."
+          exit 1
+        fi
+        if [ "$APPLY" = "true" ]; then
+          echo "outcome=purged" >> "$GITHUB_OUTPUT"
+        else
+          echo "outcome=dry-run" >> "$GITHUB_OUTPUT"
+        fi

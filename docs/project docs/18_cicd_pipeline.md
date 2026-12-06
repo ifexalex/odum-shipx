@@ -962,6 +962,11 @@ everything after it):
    configured. Terraform outputs `entra_graph_tenant_id` /
    `entra_graph_client_id` feed it.
 6. **Smoke** the live ingress (health 200, unauthenticated `/v1/*` → 401) — read-only, prod-safe.
+7. **Ephemeral teardown** (dev, when verification passed and `keep_alive` is off; also `dev-reaper-azure.yml`):
+   first `.github/actions/purge-entra-users` removes the stack's users and tenant groups from Entra (platform admins
+   kept; §11.7 of the cross-cutting standards), then `terraform destroy`. A failed purge skips the destroy so the
+   database that names the users is kept for a retry. `entra-purge-dev.yml` (manual) runs the same purge without a
+   teardown, including `mode=orphans` for leftovers from earlier stacks.
 
 Because step 1 applies the infra, a first-ever environment stands up from this pipeline alone
 (given the tfstate account + secrets + registered resource providers exist). There is no separate

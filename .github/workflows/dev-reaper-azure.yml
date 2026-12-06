@@ -112,8 +112,18 @@ jobs:
         with:
           terraform_version: "1.7.5"
 
-      - name: Destroy expired ephemeral dev stack
+      # The stack's users leave Entra with it (owner's decision 2026-12-06), before destroy removes the database that
+      # names them. If this fails the stack is kept for a retry; a manual run with force=true destroys anyway.
+      - name: Remove the stack's users from Entra
+        id: purge
         if: steps.check.outputs.should_destroy == 'true'
+        continue-on-error: ${{ inputs.force == true }}
+        uses: ./.github/actions/purge-entra-users
+        with:
+          resource-group: shipx-dev-rg
+
+      - name: Destroy expired ephemeral dev stack
+        if: steps.check.outputs.should_destroy == 'true' && (steps.purge.outcome == 'success' || inputs.force == true)
         working-directory: infrastructure/azure
         run: |
           set -euo pipefail
