@@ -218,7 +218,7 @@ by the login page as "External service 'Entra' unavailable. 400". The Azure depl
 `https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims`, never takes over an extension that
 points at another environment, and **fails the deploy** when it cannot fix the address (a 403 names the missing
 permission). One-time: re-run `scripts/setup_entra.sh` with `SKIP_SECRET=1 SKIP_ADMIN=1` so the provisioning app gets
-`CustomAuthenticationExtension.ReadWrite.All` with admin consent. The Front Door hostname is stable across rebuilds,
+`CustomAuthenticationExtension.ReadWrite.All` with admin consent. If the script's extension step fails with 403 "AADB2C … required delegated permissions (CustomAuthenticationExtension.ReadWrite.All)", the Azure CLI's own sign-in lacks that delegated scope (a directory-admin role is not enough on CIAM): run `az login --tenant <ciam-tenant> --allow-no-subscriptions --scope "https://graph.microsoft.com/CustomAuthenticationExtension.ReadWrite.All"`, consent, and re-run; the script now prints this command when it happens. The Front Door hostname is stable across rebuilds,
 so the `/auth/callback` redirect URI does not need the same treatment.
 
 **Manual fix (if the deploy step is not yet permitted):** `CLAIMS_ENDPOINT=https://<claims-app>/token-claims

@@ -684,6 +684,13 @@ else
 fi
 
 # 4c. Custom authentication extension + listener (requires CLAIMS_ENDPOINT)
+# Writing the extension needs the delegated scope CustomAuthenticationExtension.ReadWrite.All on the Azure CLI's own
+# sign-in, which a CIAM tenant does not consent by default (found live 2026-12-06: 403 "AADB2C … required delegated
+# permissions"). Being a directory admin is not enough; the fix is a one-time scoped login.
+ext_scope_hint() {
+  warn "Graph refused to write the custom authentication extension (missing delegated scope)."
+  note_action "Consent the Azure CLI to the scope, then re-run this script: az login --tenant ${ENTRA_TENANT_ID} --allow-no-subscriptions --scope \"https://graph.microsoft.com/CustomAuthenticationExtension.ReadWrite.All\""
+}
 if [ -n "${CLAIMS_ENDPOINT:-}" ] && [ "${SPA_APP_ID}" != "<would-be-created>" ] && [ "${RESOURCE_APP_ID}" != "<would-be-created>" ]; then
   EXT_BODY="$(cat <<JSON
 {
@@ -702,18 +709,25 @@ JSON
   if [ -z "${EXT_ID}" ]; then
     if ! would "create custom authentication extension '${EXT_NAME}' → ${CLAIMS_ENDPOINT}"; then
       log "Creating custom authentication extension '${EXT_NAME}' → ${CLAIMS_ENDPOINT}…"
-      EXT_ID="$(az rest --method POST \
+      if EXT_ID="$(az rest --method POST \
         --url "${GRAPH_BETA}/identity/customAuthenticationExtensions" \
-        --headers "Content-Type=application/json" --body "${EXT_BODY}" --query id -o tsv)"
-      ok "Created extension: ${EXT_ID}"
+        --headers "Content-Type=application/json" --body "${EXT_BODY}" --query id -o tsv)"; then
+        ok "Created extension: ${EXT_ID}"
+      else
+        EXT_ID=""
+        ext_scope_hint
+      fi
     fi
   else
     if ! would "reconcile custom authentication extension ${EXT_ID}"; then
       log "Reconciling custom authentication extension ${EXT_ID}…"
-      az rest --method PATCH \
+      if az rest --method PATCH \
         --url "${GRAPH_BETA}/identity/customAuthenticationExtensions/${EXT_ID}" \
-        --headers "Content-Type=application/json" --body "${EXT_BODY}" >/dev/null
-      ok "Reconciled extension: ${EXT_ID}"
+        --headers "Content-Type=application/json" --body "${EXT_BODY}" >/dev/null; then
+        ok "Reconciled extension: ${EXT_ID}"
+      else
+        ext_scope_hint
+      fi
     fi
   fi
 
