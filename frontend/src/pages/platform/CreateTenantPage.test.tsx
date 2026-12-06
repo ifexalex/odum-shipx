@@ -1,6 +1,7 @@
 /**
  * 2.3 — Create Tenant: the provisioning form sends the nested backend contract, and (platform audit Phase 4b, C-04) can
- * start the tenant on a trial whose length defaults from Platform Settings.
+ * start the tenant on a trial whose length defaults from Platform Settings. The admin's email is typed twice and a
+ * mistyped provider is flagged (found live 2026-12-06: an admin created as `…@gmaila.com` was locked out).
  */
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -30,6 +31,7 @@ async function fillIn(): Promise<void> {
   await userEvent.type(screen.getByLabelText(/Primary contact email/), 'ops@kano.test')
   await userEvent.type(screen.getByLabelText(/Full name/), 'Bello Musa')
   await userEvent.type(screen.getByLabelText(/^Email/), 'bello@kano.test')
+  await userEvent.type(screen.getByLabelText(/Confirm email/), 'Bello@kano.test ')
 }
 
 function renderPage() {
@@ -77,5 +79,40 @@ describe('CreateTenantPage', () => {
     await userEvent.clear(days)
     await userEvent.type(days, '400')
     expect(screen.getByRole('button', { name: 'Create tenant' })).toBeDisabled()
+  })
+
+  it('will not create the tenant until the admin email is typed the same twice', async () => {
+    vi.mocked(platformSettingsApi.get).mockResolvedValue({ default_trial_days: 0 } as never)
+    renderPage()
+    await userEvent.type(screen.getByLabelText(/Company name/), 'Kano Express')
+    await userEvent.type(screen.getByLabelText(/Primary contact email/), 'ops@kano.test')
+    await userEvent.type(screen.getByLabelText(/Full name/), 'Bello Musa')
+    await userEvent.type(screen.getByLabelText(/^Email/), 'bello@kano.test')
+    const create = screen.getByRole('button', { name: 'Create tenant' })
+    expect(create).toBeDisabled()
+    await userEvent.type(screen.getByLabelText(/Confirm email/), 'bello@kano.tset')
+    expect(screen.getByText("Doesn't match the email above")).toBeInTheDocument()
+    expect(create).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText(/Confirm email/))
+    await userEvent.type(screen.getByLabelText(/Confirm email/), 'bello@kano.test')
+    expect(create).toBeEnabled()
+  })
+
+  it('offers the right provider for a mistyped one, and sends the address trimmed', async () => {
+    vi.mocked(platformSettingsApi.get).mockResolvedValue({ default_trial_days: 0 } as never)
+    renderPage()
+    await userEvent.type(screen.getByLabelText(/Company name/), 'Kano Express')
+    await userEvent.type(screen.getByLabelText(/Primary contact email/), 'ops@kano.test')
+    await userEvent.type(screen.getByLabelText(/Full name/), 'Bello Musa')
+    await userEvent.type(screen.getByLabelText(/^Email/), 'bello@gmaila.com')
+    expect(screen.getByText('bello@gmail.com')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Use it' }))
+    expect(screen.getByLabelText(/^Email/)).toHaveValue('bello@gmail.com')
+    await userEvent.type(screen.getByLabelText(/Confirm email/), 'bello@gmail.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Create tenant' }))
+    expect(platformApi.createTenant).toHaveBeenCalledWith(
+      expect.objectContaining({ initial_admin: { email: 'bello@gmail.com', full_name: 'Bello Musa' } }),
+    )
+    expect(await screen.findByText(/link to set their password/)).toBeInTheDocument()
   })
 })
