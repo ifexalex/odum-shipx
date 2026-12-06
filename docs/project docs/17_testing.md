@@ -2658,3 +2658,11 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 - Frontend: `auth/stepUp.test.ts` (token store; the client prompts on `STEP_UP_REQUIRED` and retries once with the token, reports a cancel, sends the token only to platform routes, ignores other 403s), `shell/StepUpHost.test.tsx`, `pages/platform/PlatformApprovals.test.tsx`, `PlatformAdmins.test.tsx`, and new cases in `PlatformTenantDetail.test.tsx` and `PlatformAuditLog.test.tsx`.
 - Frontend: `PlatformTenantList.test.tsx` (server filters, platform-total chip counts, loading the 51st tenant), `PlatformDashboard.test.tsx` (rows named by the server), `PlatformAuditLog.test.tsx` (new: the action list and actor column), `PlatformSettings.test.tsx` (maintenance wording, new general fields, "Check fields"), `PlatformTenantDetail.test.tsx` (edit sends only changes; reactivate shows the notices), `TenantBlockedScreen.test.tsx` and `api/client.test.ts` (the maintenance screen and message).
 - Migration 075 was checked by hand against Postgres 15 as `logistics_app`, inside rolled-back transactions: the plain `UPDATE` is denied under 074's grants, the function anonymises, `DELETE` is denied, and the function refuses a non-`PLATFORM` context.
+
+### New tenants told how to sign in (2026-12-06)
+
+`tests/unit/test_onboarding_sign_in_guidance.py` (8 tests): the company welcome shows the administrator's email, the
+spam and 48-hour notes, the "Forgot password?" fallback and a sign-in button (English and Chinese); the activation email
+says what to do once its link expires; without an app URL the welcome still goes, without the button; Graph error logs
+carry no email address (plain or URL-encoded), and object ids are kept.
+
