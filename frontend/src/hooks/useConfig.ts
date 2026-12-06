@@ -112,7 +112,7 @@ export function useBranding(enabled = true) {
 
 /**
  * The whole tenant config (GET /v1/tenant/config), for the settings forms that edit one part of it. Shares
- * `configKeys.tenantConfig()` with `useBranding` and `useBankTransferConfig`, so two panels on one page make one request.
+ * `configKeys.tenantConfig()` with `useBranding` and `usePaymentConfig`, so two panels on one page make one request.
  */
 export function useTenantConfig(options: ConfigReadOptions = {}) {
   return useQuery({
@@ -124,13 +124,14 @@ export function useTenantConfig(options: ConfigReadOptions = {}) {
 }
 
 /**
- * Bank-transfer details for the customer-facing manual-payment panel.
+ * Whether the tenant is accepting payments (by instant bank transfer or card) and its branding, for the customer's
+ * invoice page.
  *
  * Shares `configKeys.tenantConfig()` with `useBranding` — both read the same
  * GET /v1/tenant/config response, so the customer billing page reuses whatever
  * the shell already fetched instead of issuing its own request.
  */
-export function useBankTransferConfig(enabled = true) {
+export function usePaymentConfig(enabled = true) {
   const query = useQuery({
     queryKey: configKeys.tenantConfig(),
     queryFn: () => configApi.getConfig(),
@@ -139,7 +140,6 @@ export function useBankTransferConfig(enabled = true) {
   })
   return {
     ...query,
-    bankConfig: query.data?.bank_transfer_config ?? null,
     paystackConfig: query.data?.paystack_config ?? null,
     branding: query.data?.branding_config ?? null,
   }

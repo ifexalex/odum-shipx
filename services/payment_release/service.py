@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from shared import pickup_code, uploads
+from shared import pickup_code
 from shared.audit import log_audit
 from shared.db import tenant_transaction
 from shared.events import publish_event
@@ -22,7 +22,6 @@ from shared.exceptions import (
     InsufficientPermissionsError,
     ResourceNotFoundError,
     ServiceUnavailableError,
-    ValidationError,
 )
 from shared.notifications import enqueue_notification, enqueue_notifications
 from shared.providers import get_storage_provider
@@ -62,22 +61,6 @@ def _is_note_expired(note: dict[str, Any]) -> bool:
     else:
         return False
     return vu_date < date.today()
-
-
-def _validate_evidence_file_key(tenant_id: str, billing_id: str, file_key: str) -> None:
-    """Ensure a payment-claim evidence S3 key belongs strictly to this tenant and billing."""
-    prefix = f"{tenant_id}/payment-claims/{billing_id}/"
-    if not isinstance(file_key, str) or not file_key.startswith(prefix):
-        raise ValidationError(
-            "Invalid evidence file key for this invoice.",
-            field_errors={"evidence_file_key": "Must reference a file uploaded for this billing record"},
-        )
-    remainder = file_key[len(prefix) :]
-    if not remainder or "/" in remainder or "\\" in remainder or ".." in remainder:
-        raise ValidationError(
-            "Invalid evidence file key.",
-            field_errors={"evidence_file_key": "Invalid file path"},
-        )
 
 
 _PAYMENT_STAFF_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
@@ -279,15 +262,11 @@ def confirm_payment(
 
 
 # ---------------------------------------------------------------------------
-# Payment claims — customer-submitted "I've made this payment" + evidence
+# Payment claims — customers' "I've made this payment" transfers to the tenant's own account
 #
-# Bug found live: the manual bank-transfer option only ever showed static
-# instructions with no way for the customer to say "I've sent it," and no
-# required proof — staff had no queue and no paper trail, only whatever they
-# happened to notice arrive in the bank account. A claim is the customer's
-# submission; confirming one creates the real `payment_record` (the actual
-# source of truth for billing totals) via the existing confirm_payment()
-# above — the claim itself is a queue/audit trail, never a second ledger.
+# Customers can no longer submit them (owner's decision 2026-12-06): a transfer to the tenant's own account carried
+# no ODUM fee, so customers now pay by DVA or card only, and staff record cash and other offline payments with
+# confirm_payment(). Claims already submitted are still listed, opened and confirmed or rejected here.
 # ---------------------------------------------------------------------------
 
 
@@ -296,129 +275,6 @@ def _customer_owns_billing(tenant_id: str, ctx: Any, billing: dict[str, Any]) ->
         return True
     customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
     return customer is not None and str(billing["customer_id"]) == str(customer["id"])
-
-
-def generate_payment_claim_upload_url(
-    tenant_id: str,
-    billing_id: str,
-    filename: str,
-    content_type: str,
-    ctx: Any,
-    size_bytes: object = None,
-) -> dict[str, Any]:
-    uploads.EVIDENCE.check(content_type, size_bytes)
-
-    billing = repo.get_billing_by_id(tenant_id, billing_id)
-    if not billing or not _customer_owns_billing(tenant_id, ctx, billing):
-        raise ResourceNotFoundError("billing", billing_id)
-
-    upload = uploads.presign_upload(
-        uploads.EVIDENCE, tenant_id, ("payment-claims", billing_id), filename, content_type, size_bytes
-    )
-    return {"file_key": upload.key, **upload.as_response()}
-
-
-def submit_payment_claim(
-    tenant_id: str,
-    billing_id: str,
-    req: Any,
-    actor_id: str,
-    ctx: Any,
-    request_id: str = "",
-    ip_address: str | None = None,
-) -> dict[str, Any]:
-    """Record a customer's "I've made this payment" claim. Evidence is
-    mandatory at the model level (SubmitPaymentClaimRequest) — a claim can
-    never reach this far without a file already uploaded to S3.
-    """
-    billing = repo.get_billing_by_id(tenant_id, billing_id)
-    if not billing or not _customer_owns_billing(tenant_id, ctx, billing):
-        raise ResourceNotFoundError("billing", billing_id)
-
-    if billing["status"] in {"paid", "overpaid", "waived", "cancelled"} or (
-        billing.get("balance_ngn") is not None and Decimal(str(billing["balance_ngn"])) <= Decimal("0")
-    ):
-        raise BusinessRuleViolationError(
-            "This invoice has no outstanding balance to submit a payment against.",
-            rule_id="BILLING_NOT_PAYABLE",
-        )
-
-    _validate_evidence_file_key(tenant_id, billing_id, req.evidence_file_key)
-
-    # The evidence must exist and be within the limit; an Azure upload is not bound to its declared size.
-    uploads.check_stored_size(uploads.EVIDENCE, req.evidence_file_key)
-
-    customer = repo.get_customer_by_user_id(tenant_id, actor_id)
-    customer_id = str(customer["id"]) if customer else str(billing["customer_id"])
-
-    claim = repo.create_payment_claim(
-        tenant_id,
-        {
-            "tenant_id": tenant_id,
-            "billing_id": billing_id,
-            "customer_id": customer_id,
-            "amount_ngn": Decimal(str(req.amount_ngn)),
-            "evidence_file_key": req.evidence_file_key,
-            "evidence_file_name": req.evidence_file_name,
-            "customer_note": req.customer_note,
-        },
-    )
-    if claim is None:
-        # Only failure mode: idx_payment_claim_one_pending_per_billing already
-        # has a pending claim for this billing — surface as a clear business
-        # rule, not a raw unique-violation 500.
-        raise BusinessRuleViolationError(
-            "A payment claim is already pending review for this invoice.",
-            rule_id="PAYMENT_CLAIM_ALREADY_PENDING",
-        )
-
-    publish_event(
-        source="logistics.payment_release",
-        detail_type="PaymentClaimSubmitted",
-        tenant_id=tenant_id,
-        payload={"claim_id": str(claim["id"]), "billing_id": billing_id, "amount_ngn": str(claim["amount_ngn"])},
-        request_id=request_id,
-    )
-    log_audit(
-        tenant_id=tenant_id,
-        entity_type="payment_claim",
-        entity_id=str(claim["id"]),
-        action="CREATE",
-        actor_id=actor_id,
-        actor_role=str(ctx.role),
-        after_state={"billing_id": billing_id, "amount_ngn": str(claim["amount_ngn"]), "status": "pending"},
-        ip_address=ip_address,
-    )
-    # Ground-truth gap found live, reported by the user: they submitted a
-    # payment but "on the staff's notification, it did not tell the staff
-    # the customer who submitted the payment" — the notification carried
-    # only an amount, nothing to identify who paid or which invoice/container
-    # it was for, so a staff member had to open the claim just to know whose
-    # payment they were looking at. `billing` already carries customer_name/
-    # customer_phone/container_number/invoice_number for free (get_billing_by_id's
-    # join) — no extra query needed to include them here.
-    # Customer name lives in the (unclamped) title, not repeated here — the
-    # notification panel's body text is CSS-clamped to 2 lines, so every
-    # character here is competing for very little space.
-    customer_name = billing.get("customer_name") or "A customer"
-    identifying_bits = [f"NGN {claim['amount_ngn']}", f"Invoice {billing['invoice_number']}"]
-    if billing.get("container_number"):
-        identifying_bits.append(f"Container {billing['container_number']}")
-    if billing.get("customer_phone"):
-        identifying_bits.append(str(billing["customer_phone"]))
-    body = " · ".join(identifying_bits)
-
-    for role in ("nigeria_office_staff", "tenant_admin"):
-        notify_staff(
-            tenant_id=tenant_id,
-            event_type="payment_claim_submitted",
-            entity_type="payment_claim",
-            entity_id=str(claim["id"]),
-            title=f"New payment claim — {customer_name}",
-            body=body,
-            target_role=role,
-        )
-    return dict(claim)
 
 
 def list_payment_claims(tenant_id: str, billing_id: str, ctx: Any) -> list[dict[str, Any]]:
@@ -2306,7 +2162,7 @@ def initialize_online_payment(
     route = card_checkout.resolve_route(tenant_id, new_checkout=True)
     if route is None:
         raise BusinessRuleViolationError(
-            "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
+            "Online payment isn't set up for this shipping company yet — please contact them to pay.",
             rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
     card_quote = card_checkout.quote(route, outstanding)
@@ -2378,7 +2234,7 @@ def confirm_online_payment(
     route = card_checkout.resolve_route(tenant_id, new_checkout=False)
     if route is None:
         raise BusinessRuleViolationError(
-            "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
+            "Online payment isn't set up for this shipping company yet — please contact them to pay.",
             rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
 
@@ -2534,7 +2390,7 @@ def create_dva_quote(
     ps_cfg = repo.get_tenant_paystack_config(tenant_id)
     if not ps_cfg or not ps_cfg.get("enabled"):
         raise BusinessRuleViolationError(
-            "Instant DVA transfer isn't set up for this shipping company yet — please use manual bank transfer.",
+            "Instant transfer isn't set up for this shipping company yet — please contact them to pay.",
             rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
 
@@ -2553,10 +2409,20 @@ def create_dva_quote(
                 rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
             )
     else:
+        from .card_checkout import byo_key_allowed
+
+        # A key saved on Enterprise stops issuing DVAs when the tenant leaves it (owner's decision 2026-12-06): the
+        # tenant admin connects a payout account and ODUM's DVA takes over. Card checkout refuses the same case.
+        if not byo_key_allowed(tenant_id):
+            logger.warning("DVA refused for tenant=%s: BYO Paystack key without the byo_paystack feature", tenant_id)
+            raise BusinessRuleViolationError(
+                "Instant transfer isn't available for this shipping company right now — please contact them to pay.",
+                rule_id="BYO_PAYSTACK_NOT_IN_PLAN",
+            )
         secret_key = repo.get_tenant_paystack_secret(tenant_id)
         if not secret_key:
             raise BusinessRuleViolationError(
-                "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
+                "Instant transfer isn't set up for this shipping company yet — please contact them to pay.",
                 rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
             )
         if paystack.get_odum_settlement_bank() and not ps_cfg.get("odum_split_code"):

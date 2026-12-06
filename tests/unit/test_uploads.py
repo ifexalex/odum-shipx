@@ -107,10 +107,6 @@ class TestTheServicesUseIt:
                 ),
             ),
             ("excel", lambda s: s.generate_import_presigned_url(TENANT, "application/octet-stream")),
-            (
-                "payment_release",
-                lambda s: s.generate_payment_claim_upload_url(TENANT, "b1", "a.bin", "application/octet-stream", MagicMock()),
-            ),
         ],
     )
     def test_unknown_type(self, module, call):
@@ -177,21 +173,6 @@ class TestSizeLimit:
         storage.object_size.return_value = 1234
         with patch("shared.uploads.get_storage_provider", return_value=storage):
             assert uploads.check_stored_size(uploads.EVIDENCE, "k") == 1234
-
-    def test_a_payment_claim_with_an_oversize_stored_file_is_refused(self):
-        # An Azure upload is not bound to its declared size; the claim checks the stored file.
-        from services.payment_release import service
-
-        req = MagicMock(evidence_file_key=f"{TENANT}/payment-claims/b1/a.png", amount_ngn=1000)
-        with (
-            patch.object(service.repo, "get_billing_by_id", return_value={"id": "b1", "status": "unpaid", "customer_id": "cu1"}),
-            patch.object(service, "_customer_owns_billing", return_value=True),
-            patch("shared.uploads.check_stored_size", side_effect=BusinessRuleViolationError("big", rule_id="FILE_TOO_LARGE")),
-            patch.object(service.repo, "create_payment_claim") as create,
-            pytest.raises(BusinessRuleViolationError),
-        ):
-            service.submit_payment_claim(TENANT, "b1", req, actor_id="u1", ctx=MagicMock())
-        create.assert_not_called()
 
     def test_an_import_with_an_oversize_stored_file_is_refused_before_reading(self):
         from services.excel import service

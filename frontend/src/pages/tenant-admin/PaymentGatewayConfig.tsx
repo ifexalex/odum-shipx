@@ -1,19 +1,18 @@
 /**
- * Multi-tenant Paystack config (2026-07-19) — each tenant connects their own
- * Paystack secret key so customer online payments land directly in their own
- * account. There is no platform-wide key anywhere in the system; a tenant
- * who hasn't connected one yet simply doesn't offer "Pay online" — bank
- * transfer remains available regardless (see MyBillingDetail.tsx).
+ * How a tenant's customers pay: instant bank transfer (a DVA) or card, both through Paystack so ODUM's fee is never
+ * bypassed (owner's decision 2026-12-06). Normal bank transfer to the tenant's own account is retired.
  *
- * Modelled closely on WebhookConfig.tsx: masked status display, a
- * password-type input for a new key (never prefilled with the real value —
- * GET /v1/tenant/config only ever returns last4), Save + Test-connection +
- * Disconnect actions.
+ * Every plan can use ODUM's DVA by connecting a payout account (Option S1). Enterprise can instead connect its own
+ * Paystack key (Option E1). One replaces the other; neither can be disconnected, only replaced, so customers always
+ * have a way to pay once it is set up. A key saved on Enterprise stops working when the tenant leaves Enterprise
+ * (`accepting_payments` false): the page then asks for a payout account so ODUM's DVA takes over.
+ *
+ * The key is never shown (GET /v1/tenant/config returns only last4).
  */
 import { useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
-import { configApi, type BankTransferConfig, type NigerianBank, type PaystackConfig } from '../../api/tenantManagement'
-import { Banner, Button, Card, ConfirmDialog, Field, Icon, Mono, PageSkeleton, Select } from '../../design/components'
+import { configApi, type NigerianBank, type PaystackConfig } from '../../api/tenantManagement'
+import { Banner, Button, Card, Field, Icon, Mono, PageSkeleton, Select } from '../../design/components'
 import { useTenantConfig } from '../../hooks/useConfig'
 import { useSeedOnce } from '../../hooks/useSeedOnce'
 import { formatNgn } from '../../lib/format'
@@ -22,131 +21,6 @@ import { FeatureGate } from '../../shell/FeatureGate'
 import styles from './PaymentGatewayConfig.module.css'
 import { toast } from '../../design/toast'
 import { PageHeader } from '../../shell/PageHeader'
-
-const EMPTY_BANK_FORM = { bank_name: '', account_name: '', account_number: '', sort_code: '', instructions: '' }
-
-/**
- * Ground-truth gap found live: MyBillingDetail.tsx's "Manual bank transfer"
- * panel used to show one hardcoded bank account to every tenant's customers
- * — a real money-misdirection risk, not just an ambiguity. This is the
- * tenant-admin side of making it a real per-tenant setting.
- */
-// `initial` is the saved value the page has just read (it renders this panel only once that read has finished), so the
-// panel starts from it and needs no request of its own: the two panels used to fetch the same config separately.
-function BankTransferSettings({ initial }: { initial: BankTransferConfig | null }): JSX.Element {
-  const [config, setConfig] = useState<BankTransferConfig | null>(initial)
-  const [form, setForm] = useState(
-    initial
-      ? {
-          bank_name: initial.bank_name,
-          account_name: initial.account_name,
-          account_number: initial.account_number,
-          sort_code: initial.sort_code ?? '',
-          instructions: initial.instructions ?? '',
-        }
-      : EMPTY_BANK_FORM,
-  )
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-
-  const canSave = form.bank_name.trim() && form.account_name.trim() && form.account_number.trim()
-
-  async function handleSave(): Promise<void> {
-    if (!canSave) return
-    setSaving(true)
-    setSaveError(null)
-    try {
-      const updated = await configApi.updateConfig({
-        bank_transfer_config: {
-          bank_name: form.bank_name.trim(),
-          account_name: form.account_name.trim(),
-          account_number: form.account_number.trim(),
-          sort_code: form.sort_code.trim() || null,
-          instructions: form.instructions.trim() || null,
-        },
-      })
-      setConfig(updated.bank_transfer_config ?? null)
-      toast.success('Bank details saved', 'Customers paying by transfer see the new account.')
-    } catch (err) {
-      setSaveError(err instanceof ApiError ? err.message : 'Could not save these bank details.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <Card padding="large" style={{ marginBottom: 'var(--space-4)' }}>
-      <SectionHead
-        title="Manual bank transfer"
-        sub="Shown to your customers when they choose to pay by bank transfer. Get this right — it's where their money goes."
-        action={
-          <span className={config ? styles.badgeLive : styles.badgeUnconfigured}>
-            {config ? 'Configured' : 'Not set'}
-          </span>
-        }
-      />
-      {!config && (
-        <div style={{ marginBottom: 'var(--space-4)' }}>
-          <Banner variant="warning" title="No bank account configured">
-            Until you save one, customers who choose "Manual bank transfer" won't be shown any account
-            details — that option is effectively unusable for them.
-          </Banner>
-        </div>
-      )}
-      {saveError && (
-        <div style={{ marginBottom: 'var(--space-4)' }}>
-          <Banner variant="error">{saveError}</Banner>
-        </div>
-      )}
-      <div className={styles.bankGrid}>
-        <Field
-          label="Bank name"
-          name="bank_name"
-          required
-          value={form.bank_name}
-          onChange={(e) => setForm({ ...form, bank_name: e.target.value })}
-        />
-        <Field
-          label="Account name"
-          name="account_name"
-          required
-          value={form.account_name}
-          onChange={(e) => setForm({ ...form, account_name: e.target.value })}
-        />
-        <Field
-          label="Account number"
-          name="account_number"
-          required
-          value={form.account_number}
-          onChange={(e) => setForm({ ...form, account_number: e.target.value })}
-        />
-        <Field
-          label="Sort code"
-          name="sort_code"
-          optional
-          value={form.sort_code}
-          onChange={(e) => setForm({ ...form, sort_code: e.target.value })}
-        />
-      </div>
-      <div style={{ marginTop: 'var(--space-4)' }}>
-        <Field
-          label="Extra instructions"
-          name="instructions"
-          multiline
-          optional
-          placeholder="e.g. Use your invoice number as the payment description"
-          value={form.instructions}
-          onChange={(e) => setForm({ ...form, instructions: e.target.value })}
-        />
-      </div>
-      <div className={styles.footer}>
-        <Button variant="primary" loading={saving} disabled={!canSave} onClick={() => void handleSave()}>
-          Save bank details
-        </Button>
-      </div>
-    </Card>
-  )
-}
 
 const KEY_PATTERN = /^sk_(test|live)_[A-Za-z0-9]{20,}$/
 
@@ -168,18 +42,14 @@ const DEFAULT_BANKS: NigerianBank[] = [
 function ManagedPayoutCard({
   config,
   onConfigured,
-  onDisconnected,
 }: {
   config: PaystackConfig | null
   onConfigured: (next: PaystackConfig) => void
-  onDisconnected: () => void
 }): JSX.Element {
   const [banks, setBanks] = useState<NigerianBank[]>(DEFAULT_BANKS)
   const [selectedBankCode, setSelectedBankCode] = useState<string | null>(null)
   const [accountNumber, setAccountNumber] = useState('')
   const [saving, setSaving] = useState(false)
-  const [disconnecting, setDisconnecting] = useState(false)
-  const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const isManaged = config?.enabled === true && config?.mode === 'odum_managed'
@@ -213,21 +83,6 @@ function ManagedPayoutCard({
       setError(err instanceof ApiError ? err.message : 'Could not verify payout bank account.')
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function handleDisconnectPayout(): Promise<void> {
-    setDisconnecting(true)
-    setError(null)
-    try {
-      await configApi.deletePaystackConfig()
-      toast.success('Payout account disconnected')
-      setShowDisconnectConfirm(false)
-      onDisconnected()
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not disconnect payout account.')
-    } finally {
-      setDisconnecting(false)
     }
   }
 
@@ -276,26 +131,10 @@ function ManagedPayoutCard({
         />
       </div>
       <div className={styles.footer}>
-        {isManaged && (
-          <Button variant="danger-ghost" onClick={() => setShowDisconnectConfirm(true)}>
-            Disconnect payout account
-          </Button>
-        )}
         <Button variant="primary" loading={saving} disabled={!validNuban} onClick={() => void handleSavePayout()}>
           {isManaged ? 'Update payout account' : 'Connect payout account'}
         </Button>
       </div>
-      <ConfirmDialog
-        open={showDisconnectConfirm}
-        title="Disconnect payout account"
-        confirmLabel="Disconnect"
-        undo="You can reconnect a payout bank account at any time. Manual bank transfer stays available."
-        busy={disconnecting}
-        onConfirm={() => void handleDisconnectPayout()}
-        onCancel={() => setShowDisconnectConfirm(false)}
-      >
-        Instant verified DVA transfers will be disabled immediately. Customers will only see manual bank transfer until you reconnect.
-      </ConfirmDialog>
     </Card>
   )
 }
@@ -311,9 +150,6 @@ export function PaymentGatewayConfig(): JSX.Element {
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null)
-
-  const [disconnecting, setDisconnecting] = useState(false)
-  const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false)
 
   useSeedOnce(tenantConfig, (res) => setConfig(res.paystack_config ?? null))
 
@@ -352,47 +188,45 @@ export function PaymentGatewayConfig(): JSX.Element {
     }
   }
 
-  async function handleDisconnect(): Promise<void> {
-    setDisconnecting(true)
-    try {
-      await configApi.deletePaystackConfig()
-      toast.success('Paystack disconnected')
-      setConfig(null)
-      setTestResult(null)
-      setShowDisconnectConfirm(false)
-    } catch (err) {
-      setSaveError(err instanceof ApiError ? err.message : 'Could not disconnect Paystack.')
-    } finally {
-      setDisconnecting(false)
-    }
-  }
-
   if (loading) return <PageSkeleton kind="form" label="Loading the page" />
 
   const byoConnected = config?.enabled === true && config?.mode !== 'odum_managed'
+  // Customers can pay only by DVA or card, so until one of them works they cannot pay at all.
+  const accepting = config?.enabled === true && config.accepting_payments !== false
 
   return (
     <div>
       <PageHeader
         title="Payments"
-        meta="Bank transfer details for customer payments, plus optional instant online payment via Paystack."
+        meta="Customers pay by instant bank transfer or card. Set up ODUM's instant transfer, or on Enterprise your own Paystack."
       />
+      {byoConnected && config?.accepting_payments === false ? (
+        <div style={{ marginBottom: 'var(--space-4)' }}>
+          <Banner variant="error" title="Your customers can't pay right now">
+            Your plan no longer includes your own Paystack account. Connect a payout account below so your customers can
+            pay by instant bank transfer and card again.
+          </Banner>
+        </div>
+      ) : (
+        !accepting && (
+          <div style={{ marginBottom: 'var(--space-4)' }}>
+            <Banner variant="warning" title="Your customers can't pay yet">
+              Connect a payout account below. Your customers then pay by instant bank transfer or card, and each payment
+              is confirmed automatically.
+            </Banner>
+          </div>
+        )
+      )}
       {saveError && (
         <div style={{ marginBottom: 'var(--space-4)' }}>
           <Banner variant="error">{saveError}</Banner>
         </div>
       )}
 
-      <BankTransferSettings initial={tenantConfig.data?.bank_transfer_config ?? null} />
-
       <ManagedPayoutCard
         config={config}
         onConfigured={(next) => {
           setConfig(next)
-          setTestResult(null)
-        }}
-        onDisconnected={() => {
-          setConfig(null)
           setTestResult(null)
         }}
       />
@@ -409,7 +243,7 @@ export function PaymentGatewayConfig(): JSX.Element {
       >
       <Card padding="large" style={{ marginBottom: 'var(--space-4)' }}>
         <SectionHead
-          title="Paystack (optional online checkout)"
+          title="Your own Paystack account"
           sub="Customer payments go straight to your own Paystack account — ShipX never holds or touches your funds."
           action={
             byoConnected ? (
@@ -467,11 +301,6 @@ export function PaymentGatewayConfig(): JSX.Element {
         </div>
 
         <div className={styles.footer}>
-          {byoConnected && (
-            <Button variant="danger-ghost" onClick={() => setShowDisconnectConfirm(true)}>
-              Disconnect
-            </Button>
-          )}
           <Button
             variant="primary"
             loading={saving}
@@ -483,25 +312,8 @@ export function PaymentGatewayConfig(): JSX.Element {
         </div>
       </Card>
 
-      {!byoConnected && (
-        <Banner variant="info" title="Online payment is unavailable until you connect a key">
-          Customers can still pay by bank transfer in the meantime — connecting Paystack just adds the
-          instant card/transfer/USSD option.
-        </Banner>
-      )}
       </FeatureGate>
 
-      <ConfirmDialog
-        open={showDisconnectConfirm}
-        title="Disconnect Paystack"
-        confirmLabel="Disconnect"
-        undo="You can reconnect a Paystack key at any time. Bank transfer stays available."
-        busy={disconnecting}
-        onConfirm={() => void handleDisconnect()}
-        onCancel={() => setShowDisconnectConfirm(false)}
-      >
-        Online payment will stop working immediately. Customers won&apos;t see the &quot;Pay online&quot; option until you reconnect a key.
-      </ConfirmDialog>
     </div>
   )
 }

@@ -163,7 +163,7 @@ describe('TenantPlan', () => {
 
   describe('paying a ShipX invoice (migration 099)', () => {
     const NAIRA_INVOICE = {
-      ...PLAN.invoices[0],
+      ...(PLAN.invoices[0] as (typeof PLAN.invoices)[number]),
       id: 'SX-2026-00042',
       amount_minor: 7_500_000,
       currency: 'NGN',

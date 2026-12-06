@@ -313,13 +313,12 @@ BILLING = {
     "balance_ngn": Decimal("45500"),
     "billed_at": datetime(2026, 11, 21, 9, 0, tzinfo=UTC),
 }
-BANK = {"bank_name": "Zenith Bank", "account_name": "Acme Cargo Ltd", "account_number": "1012345678"}
 
 
 class TestInvoice:
     def test_is_a_branded_invoice_with_line_items_not_a_column_dump(self):
         charges = [{"description": f"清关费 customs fee {i}", "amount_ngn": "1000"} for i in range(40)]
-        pages = _assert_well_formed(generate_invoice_pdf(BRAND, BILLING, charges, bank=BANK, online=True), "Invoice INV-A-002")
+        pages = _assert_well_formed(generate_invoice_pdf(BRAND, BILLING, charges, online=True), "Invoice INV-A-002")
         text = "\n".join(pages)
         for expected in (
             "INVOICE",
@@ -330,8 +329,7 @@ class TestInvoice:
             "-₦2,000",
             "₦145,500",
             "₦45,500",
-            "Zenith Bank",
-            "1012345678",
+            "instant bank transfer or card",
         ):
             assert expected in text, expected
         for column_name in ("Cbm Rate Usd", "Exchange Rate Ngn", "Misc Fees Itemized", "partially_paid", "1550.0000", "2.000000"):
@@ -342,11 +340,13 @@ class TestInvoice:
         assert [line[0] for line in lines] == ["Shipping", "Customs", "Storage fees", "Carried over", "Credit applied"]
         assert shipping_detail(BILLING) == "2.000 CBM × $45.00 per CBM × ₦1,550 per $"
 
-    def test_how_to_pay_uses_only_what_the_tenant_set(self):
-        assert how_to_pay(BILLING, None, False, BRAND) == [
+    def test_how_to_pay_is_the_dva_or_card_never_the_tenants_own_account(self):
+        assert how_to_pay(BILLING, False, BRAND) == [
             "Contact us to pay: +234 1 234 5678 or support@acme.example. Quote INV-A-002."
         ]
-        assert any("Zenith Bank" in line for line in how_to_pay(BILLING, BANK, False, BRAND))
+        assert how_to_pay(BILLING, True, BRAND) == [
+            "Pay by instant bank transfer or card: open this invoice in your account and choose Pay."
+        ]
 
     def test_a_paid_invoice_asks_for_nothing(self):
         text = "\n".join(

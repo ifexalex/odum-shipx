@@ -15,7 +15,6 @@
  */
 
 import { apiDownloadFile, apiRequest, apiRequestList, type ExportFormat, type DataExportFormat } from './client'
-import type { PresignedResponse } from '../hooks/useFileUpload'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -567,25 +566,11 @@ export const billingApi = {
 }
 
 /**
- * Manual bank-transfer payment claims — the customer's "I've made this
- * payment" submission with mandatory evidence, reviewed by staff. See
- * services/payment_release/service.py's payment-claim functions.
+ * Bank-transfer payment claims already submitted ("I've made this payment", with a receipt), reviewed by staff.
+ * Customers can no longer submit one (owner's decision 2026-12-06): they pay by instant bank transfer (DVA) or card,
+ * so ODUM's fee is never bypassed. See services/payment_release/service.py's payment-claim functions.
  */
 export const paymentClaimApi = {
-  /** Presigned S3 POST for the evidence file — upload directly, then submit() with the returned file_key. */
-  getUploadUrl: (billingId: string, filename: string, contentType: string, sizeBytes: number) =>
-    apiRequest<PresignedResponse>({
-      method: 'POST',
-      path: '/v1/payments/claims/presigned-url',
-      body: { billing_id: billingId, filename, content_type: contentType, size_bytes: sizeBytes },
-    }),
-
-  submit: (
-    billingId: string,
-    body: { amount_ngn: number; evidence_file_key: string; evidence_file_name: string; customer_note?: string },
-    idempotencyKey: string,
-  ) => apiRequest<PaymentClaim>({ method: 'POST', path: `/v1/payments/${billingId}/claims`, body, idempotencyKey }),
-
   listForBilling: (billingId: string) =>
     apiRequest<PaymentClaim[]>({ method: 'GET', path: `/v1/payments/${billingId}/claims` }),
 

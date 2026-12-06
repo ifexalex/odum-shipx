@@ -416,10 +416,8 @@ def _dispatch(
             # staff roles: printable documents (packing list / release note)
             # render the tenant's branding_config (company name, footer text),
             # and warehouse/china/nigeria staff all print them. Also readable
-            # by CUSTOMER — MyBillingDetail.tsx's "Manual bank transfer" panel
-            # needs this tenant's real bank_transfer_config, not a hardcoded
-            # one (ground-truth gap: it previously showed every tenant's
-            # customers the same hardcoded account). Safe to widen: the
+            # by CUSTOMER — MyBillingDetail.tsx needs the branding and whether
+            # the tenant is accepting payments (paystack_config.enabled). Safe to widen: the
             # response already masks webhook_config.secret and strips
             # paystack_config's secret key entirely, and every write plus the
             # webhook sub-routes stay behind the tenant_admin assert.
@@ -1895,12 +1893,6 @@ def _tenant_admin_routes(
             body = _parse_body(event)
             req = parse_validated(PaystackConfigRequest, body)
             result = service.update_paystack_config(tenant_id, req, actor_id=ctx.user_id, ip_address=ip_address)
-            return success(result, request_id=request_id)
-
-        # DELETE /v1/tenant/config/paystack — disconnect (bank-transfer-only until reconfigured)
-        if config_sub == "paystack" and config_action is None and method == "DELETE":
-            ctx.assert_role(UserRole.TENANT_ADMIN)
-            result = service.delete_paystack_config(tenant_id, actor_id=ctx.user_id, ip_address=ip_address)
             return success(result, request_id=request_id)
 
         # POST /v1/tenant/config/paystack/test — live connectivity check

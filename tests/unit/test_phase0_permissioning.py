@@ -173,11 +173,16 @@ class TestH9RoleScopedTenantConfig:
         cust_ctx = TenantContext(tenant_id="tenant-1", user_id="u-cust", role=UserRole.CUSTOMER)
         admin_ctx = TenantContext(tenant_id="tenant-1", user_id="u-admin", role=UserRole.TENANT_ADMIN)
 
-        with patch.object(tenant_config.repo, "get_all_configs", return_value=rows):
+        with (
+            patch.object(tenant_config.repo, "get_all_configs", return_value=rows),
+            patch("services.payment_release.card_checkout.accepting_payments", return_value=True),
+        ):
             cust_cfg = tenant_config.get_tenant_config("tenant-1", ctx=cust_ctx)
             admin_cfg = tenant_config.get_tenant_config("tenant-1", ctx=admin_ctx)
 
-        assert set(cust_cfg.keys()) == {"branding_config", "bank_transfer_config", "default_transit_days", "paystack_config"}
+        # The retired bank transfer details are never returned, not even to the admin (owner's decision 2026-12-06).
+        assert set(cust_cfg.keys()) == {"branding_config", "default_transit_days", "paystack_config"}
+        assert "bank_transfer_config" not in admin_cfg
         assert cust_cfg["paystack_config"] == {"enabled": True, "mode": "byo_paystack"}
         assert "last4" not in cust_cfg["paystack_config"]
         assert "configured_by" not in cust_cfg["paystack_config"]

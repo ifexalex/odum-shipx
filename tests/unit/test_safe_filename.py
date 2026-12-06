@@ -126,19 +126,6 @@ class TestUploadFlowsSanitiseTheKeyAndTheStoredName:
         assert storage.presigned_upload.call_args.args[0] == result["s3_key"]
         assert create.call_args.args[1]["filename"] == EXPECTED
 
-    def test_payment_claim_evidence(self):
-        from services.payment_release import service
-
-        storage = _storage()
-        ctx = TenantContext(tenant_id=TENANT, user_id="user-1", role=UserRole.NIGERIA_OFFICE_STAFF)
-        with (
-            patch("shared.uploads.get_storage_provider", return_value=storage),
-            patch.object(service.repo, "get_billing_by_id", return_value={"id": "b1", "customer_id": "cu1"}),
-        ):
-            result = service.generate_payment_claim_upload_url(TENANT, "b1", HOSTILE, "image/png", ctx, size_bytes=1024)
-
-        assert re.fullmatch(f"{TENANT}/payment-claims/b1/{UNIQUE}{re.escape(EXPECTED)}", result["file_key"])
-
     def test_unusable_filename_is_a_422_before_any_storage_call(self):
         from services.claims import service
 
