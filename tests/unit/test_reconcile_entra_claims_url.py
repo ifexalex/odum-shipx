@@ -38,20 +38,23 @@ class FakeGraph:
         self.patch_status = patch_status
         self.apply_patch = apply_patch
         self.calls: list[tuple[str, str]] = []
+        self.sent: list[dict[str, Any]] = []
 
     def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> dict[str, Any]:
         self.calls.append((method, url))
         if "oauth2/v2.0/token" in url:
             return {"access_token": "t"}
         assert headers["Authorization"] == "Bearer t"
-        if method == "GET" and "$filter" in url:
-            return {"value": self.extensions}
+        if method == "GET" and url.endswith("/customAuthenticationExtensions"):
+            return {"value": [*self.extensions, _other()]}
         ext = next(e for e in self.extensions if url.endswith(e["id"]))
         if method == "PATCH":
             if self.patch_status:
                 raise urllib.error.HTTPError(url, self.patch_status, "Forbidden", {}, None)  # type: ignore[arg-type]
+            sent = json.loads(body or b"{}")
+            self.sent.append(sent)
             if self.apply_patch:
-                ext["endpointConfiguration"] = json.loads(body or b"{}")["endpointConfiguration"]
+                ext["endpointConfiguration"] = sent["endpointConfiguration"]
             return {}
         return ext
 
@@ -61,13 +64,50 @@ class FakeGraph:
 
 
 def _ext(url: str) -> dict[str, Any]:
-    return {"id": "ext-1", "displayName": "shipx-token-claims", "endpointConfiguration": {"targetUrl": url}}
+    return {
+        "@odata.type": "#microsoft.graph.onTokenIssuanceStartCustomExtension",
+        "id": "ext-1",
+        "displayName": "shipx-token-claims",
+        "description": "ShipX DB-backed tenant_id/role claims provider.",
+        "endpointConfiguration": {"@odata.type": "#microsoft.graph.httpRequestEndpoint", "targetUrl": url},
+        "authenticationConfiguration": {"@odata.type": "#microsoft.graph.azureAdTokenAuthentication", "resourceId": "r1"},
+        "claimsForTokenConfiguration": [{"claimIdInApiResponse": "tenant_id"}, {"claimIdInApiResponse": "role"}],
+    }
+
+
+def _other() -> dict[str, Any]:
+    """An unrelated extension in the same tenant, which must be ignored."""
+    return {"id": "ext-9", "displayName": "someone-else", "endpointConfiguration": {"targetUrl": "https://example.com/x"}}
 
 
 def test_a_rebuilt_dev_stack_is_registered() -> None:
     graph = FakeGraph([_ext(OLD)])
     assert rec.main(ENV, graph) == 0
     assert graph.extensions[0]["endpointConfiguration"]["targetUrl"] == NEW
+
+
+def test_the_update_sends_the_whole_definition_with_only_the_address_changed() -> None:
+    """The first deploy run got a 400 from Graph; a partial PATCH is one likely cause, so send what setup_entra.sh sends."""
+    graph = FakeGraph([_ext(OLD)])
+    rec.main(ENV, graph)
+    (sent,) = graph.sent
+    expected = {k: v for k, v in _ext(NEW).items() if k != "id"}
+    assert sent == expected
+
+
+def test_graphs_error_message_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
+    class Rejecting(FakeGraph):
+        def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> dict[str, Any]:
+            if method == "PATCH":
+                import io
+
+                payload = io.BytesIO(b'{"error": {"code": "BadRequest", "message": "Invalid property"}}')
+                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, payload)  # type: ignore[arg-type]
+            return super().__call__(method, url, headers, body)
+
+    assert rec.main(ENV, Rejecting([_ext(OLD)])) == 1
+    out = capsys.readouterr().out
+    assert "400 (BadRequest: Invalid property)" in out and "customAuthenticationExtensions/ext-1" in out
 
 
 def test_already_current_changes_nothing() -> None:

@@ -86,6 +86,43 @@ def get_token(tenant_id: str, client_id: str, client_secret: str, http: Requeste
     return str(token)
 
 
+_WRITABLE = (
+    "displayName",
+    "description",
+    "authenticationConfiguration",
+    "clientConfiguration",
+    "claimsForTokenConfiguration",
+    "behaviorOnError",
+)
+
+
+def full_definition(extension: dict[str, Any], endpoint: str) -> dict[str, Any]:
+    """The extension's whole writable definition with only the target URL changed.
+
+    The first deploy run got a 400 from Graph and a PATCH carrying the endpoint alone is one likely cause, so this sends
+    what ``setup_entra.sh`` sends: the type, the endpoint, and every writable property as Graph returned it.
+    """
+    body: dict[str, Any] = {
+        "@odata.type": extension.get("@odata.type") or "#microsoft.graph.onTokenIssuanceStartCustomExtension",
+        "endpointConfiguration": {"@odata.type": "#microsoft.graph.httpRequestEndpoint", "targetUrl": endpoint},
+    }
+    for key in _WRITABLE:
+        if extension.get(key) is not None:
+            body[key] = extension[key]
+    return body
+
+
+def _graph_error(exc: urllib.error.HTTPError) -> str:
+    """Graph's error code and message from a failed call (no secrets: Graph never echoes the token)."""
+    try:
+        error = json.loads(exc.read() or b"{}").get("error") or {}
+    except (ValueError, OSError):
+        return ""
+    if isinstance(error, str):  # the token endpoint returns {"error": "...", "error_description": "..."}
+        return error
+    return ": ".join(str(part) for part in (error.get("code"), error.get("message")) if part)
+
+
 def reconcile(token: str, ext_name: str, endpoint: str, env: str, http: Requester = _http) -> str:
     """Point the extension at ``endpoint``. Returns ``"current"`` or ``"updated"``.
 
@@ -96,9 +133,10 @@ def reconcile(token: str, ext_name: str, endpoint: str, env: str, http: Requeste
     if not belongs_to(endpoint, env):
         raise ReconcileError(f"refusing to register {endpoint!r}: not the {env} claims app")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    query = urllib.parse.quote(f"displayName eq '{ext_name}'")
-    found = http("GET", f"{GRAPH}/identity/customAuthenticationExtensions?$filter={query}", headers, None)
-    extensions = found.get("value") or []
+    # Listed and matched here rather than with a server-side $filter, which may not be supported for an app-only
+    # caller: the first deploy run got a 400 from Graph, from this call or the PATCH.
+    found = http("GET", f"{GRAPH}/identity/customAuthenticationExtensions", headers, None)
+    extensions = [e for e in found.get("value") or [] if e.get("displayName") == ext_name]
     if not extensions:
         raise ReconcileError(f"no custom authentication extension named {ext_name!r}; run scripts/setup_entra.sh once")
     if len(extensions) > 1:
@@ -109,11 +147,8 @@ def reconcile(token: str, ext_name: str, endpoint: str, env: str, http: Requeste
         return "current"
     if current and not belongs_to(current, env):
         raise ReconcileError(f"extension {ext_name!r} points at another environment ({current!r}); not taking it over")
-    patch = {
-        "@odata.type": "#microsoft.graph.onTokenIssuanceStartCustomExtension",
-        "endpointConfiguration": {"@odata.type": "#microsoft.graph.httpRequestEndpoint", "targetUrl": endpoint},
-    }
     url = f"{GRAPH}/identity/customAuthenticationExtensions/{extension['id']}"
+    patch = full_definition(extension, endpoint)
     http("PATCH", url, headers, json.dumps(patch).encode())
     after = http("GET", url, headers, None)
     if (after.get("endpointConfiguration") or {}).get("targetUrl") != endpoint:
@@ -147,7 +182,8 @@ def main(environ: dict[str, str] | None = None, http: Requester = _http) -> int:
             if exc.code == 403
             else ""
         )
-        print(f"::error::Entra sign-in claims address: Graph returned {exc.code}{hint}")
+        detail = _graph_error(exc)
+        print(f"::error::Entra sign-in claims address: {exc.url} returned {exc.code}{f' ({detail})' if detail else ''}{hint}")
         return 1
     except urllib.error.URLError as exc:
         print(f"::error::Entra sign-in claims address: could not reach Entra ({exc.reason})")
