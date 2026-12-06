@@ -189,7 +189,20 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "available_plans": available_plans,
         "invoices": invoices,
         "pending_upgrade_request": pending_upgrade,
+        # Migration 100: message credits, the pack offer, the overage rate and overage not yet invoiced.
+        "message_credits": _message_credits(tenant_id, tier),
     }
+
+
+def _message_credits(tenant_id: str, tier: str) -> dict[str, Any] | None:
+    """The Plan page's message credits block; None when it cannot be read (the page still loads)."""
+    from . import usage_billing
+
+    try:
+        return usage_billing.summary(tenant_id, tier)
+    except Exception as exc:
+        logger.warning("Message credits unreadable for tenant %s: %s", tenant_id, type(exc).__name__)
+        return None
 
 
 def _notify_platform_team_upgrade(

@@ -201,6 +201,7 @@ After the delivery counts, the hourly job adds a subscription for every tenant t
 2. **Dunning** (`dunning.run`): for each issued invoice past due, the latest reminder due (1, 7, 14 days), then at 21 days, and at least 7 days after the final reminder, a `non_payment_suspension` approval proposed by ShipX. Nothing is suspended without a person's approval.
 
 1b. **Invoices** (`invoicing.run`, migration 099, runs between the two): the current period's naira invoice for each active subscription that has none; idempotent through a unique index; see `07_api_tenant_management.md` "Automatic subscription invoices". Adds `invoices_issued` to the result.
+   Since migration 100 it first closes the previous calendar month's message usage (`usage_billing.close_month`, from the 2nd: credits first, then an overage charge), puts pending charges on the period invoice it issues, and gives subscriptions not billed monthly a separate usage invoice. It adds `overage_months_closed`, `overage_charged_messages` and `usage_invoices_issued` to the result.
 
 Result: `{trial_reminders, trials_expired, trial_failures, invoices_issued, invoice_reminders, suspensions_proposed, dunning_failures}`; the two `*_failures` count as the run's failures on the Operations page.
 

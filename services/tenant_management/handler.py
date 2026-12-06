@@ -75,6 +75,7 @@ from .models import (
     AddOnboardingNoteRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
+    BuyMessageCreditsRequest,
     ConvertTrialRequest,
     CreateCustomerNoteRequest,
     CreateFeatureFlagRequest,
@@ -319,6 +320,16 @@ def _dispatch(
                         ip_address=ip_address,
                     )
                     return success(result, request_id=request_id)
+                # POST /v1/tenants/me/plan/message-credits — buy credit packs: raises a purchase invoice, paid like any
+                # other; the credits are granted when it is paid (migration 100).
+                if len(parts) == 5 and parts[4] == "message-credits" and method == "POST":
+                    from shared.tier_limits import get_tenant_tier
+
+                    from . import usage_billing
+
+                    req_credits = parse_validated(BuyMessageCreditsRequest, _parse_body(event))
+                    result = usage_billing.buy_credit_packs(ctx.tenant_id, req_credits.packs, tier=get_tenant_tier(ctx.tenant_id))
+                    return created(result, location="/v1/tenants/me/plan", request_id=request_id)
                 # POST /v1/tenants/me/plan/invoices/{id}/pay|verify — pay a ShipX invoice through ODUM's Paystack
                 # (migration 099). Own tenant only: the invoice is looked up with the caller's tenant id.
                 if len(parts) == 7 and parts[4] == "invoices" and parts[6] in ("pay", "verify") and method == "POST":

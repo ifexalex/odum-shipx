@@ -1183,6 +1183,14 @@ class PayInvoiceRequest(BaseModel):
     callback_url: str | None = Field(default=None, max_length=500)
 
 
+class BuyMessageCreditsRequest(BaseModel):
+    """Body of ``POST /v1/tenants/me/plan/message-credits`` (migration 100): how many packs of 1,000 messages."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    packs: int = Field(ge=1, le=50)
+
+
 class VerifyInvoicePaymentRequest(BaseModel):
     """Body of ``POST /v1/tenants/me/plan/invoices/{invoice_id}/verify`` (migration 099): the reference Paystack appended
     to the return URL, ``SUB-{invoice id}.{nonce}``."""

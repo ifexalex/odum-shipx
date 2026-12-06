@@ -2058,6 +2058,18 @@ export interface TenantPlanSummary {
     line_items: Array<{ kind: string; description: string; amount_minor: number }>
   }>
   pending_upgrade_request: TenantPlanUpgradeRequest | null
+  /**
+   * Migration 100: messages over the monthly quota are never held back; they come out of these credits, else are
+   * charged at `overage_rate_minor` (kobo per message) on the next invoice. `null` when it could not be read.
+   */
+  message_credits: {
+    balance: number
+    pack_size: number
+    pack_price_minor: number
+    overage_rate_minor: number
+    pending_overage_minor: number
+    currency: 'NGN'
+  } | null
 }
 
 export const quotaApi = {
@@ -2079,6 +2091,14 @@ export const quotaApi = {
       method: 'POST',
       path: `/v1/tenants/me/plan/invoices/${invoiceId}/pay`,
       body: { callback_url: callbackUrl },
+    }),
+
+  /** Buy message credit packs (migration 100): raises a purchase invoice; pay it with `payInvoice`. */
+  buyMessageCredits: (packs: number) =>
+    apiRequest<{ invoice_id: string; number: string; amount_minor: number; currency: 'NGN'; credits: number }>({
+      method: 'POST',
+      path: '/v1/tenants/me/plan/message-credits',
+      body: { packs },
     }),
 
   /** Settle the payment Paystack returned from, by asking Paystack directly (the webhook may be late). */

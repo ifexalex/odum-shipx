@@ -549,6 +549,9 @@ def enqueue_notifications(
                 )
         channels = tuple(permitted)
 
+    # The monthly message quota never holds a message back, announcements included (owner's decision 2026-12-06): what
+    # goes over it is covered by the tenant's message credits, else billed as overage at the month's close
+    # (services/tenant_management/usage_billing.py, migration 100). The 80% mark is only logged.
     quota_status: dict[str, Any] | None = None
     if any(ch in ("whatsapp", "sms") for ch in channels):
         try:
@@ -567,16 +570,6 @@ def enqueue_notifications(
 
     for channel in channels:
         if not should_notify(tenant_id, event_type, channel):
-            continue
-        if event_type == "announcement" and channel in ("whatsapp", "sms") and quota_status and quota_status.get("exceeded"):
-            record_suppressed(
-                tenant_id,
-                event_type,
-                channel,
-                customer_id,
-                str(recipient.get(channel) or recipient.get("phone") or ""),
-                "monthly message quota reached",
-            )
             continue
         queue_url_env = _QUEUE_URL_ENV.get(channel, "")
         queue_url = os.environ.get(queue_url_env, "")

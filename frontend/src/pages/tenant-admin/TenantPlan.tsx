@@ -82,6 +82,21 @@ export function TenantPlan(): JSX.Element {
     })()
   }, [returnedInvoice, returnedReference, qc, setSearchParams])
 
+  const [buyingCredits, setBuyingCredits] = useState(false)
+
+  // A credit pack is a purchase invoice (migration 100): raise it, then pay it like any other.
+  async function handleBuyCredits(): Promise<void> {
+    setBuyingCredits(true)
+    try {
+      const invoice = await quotaApi.buyMessageCredits(1)
+      await handlePayInvoice(invoice.invoice_id)
+    } catch (err) {
+      toast.error('Could not buy message credits', err instanceof ApiError ? err.message : undefined)
+    } finally {
+      setBuyingCredits(false)
+    }
+  }
+
   async function handlePayInvoice(invoiceId: string): Promise<void> {
     setPayingId(invoiceId)
     try {
@@ -287,6 +302,38 @@ export function TenantPlan(): JSX.Element {
           })}
         </div>
       </Card>
+
+      {plan.message_credits && (
+        <Card>
+          <SectionHead
+            title="Message credits"
+            sub="WhatsApp and SMS over your monthly quota are never held back. They use these credits first, then are added to your next ShipX invoice."
+          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-6)', alignItems: 'center' }}>
+            <div>
+              <p style={{ margin: 0, color: 'var(--color-ink-3)', fontSize: 'var(--text-sm)' }}>Credits left</p>
+              <p data-testid="credit-balance" style={{ margin: 0, fontSize: 'var(--text-xl)' }}>
+                {formatCount(plan.message_credits.balance)}
+              </p>
+            </div>
+            <div>
+              <p style={{ margin: 0, color: 'var(--color-ink-3)', fontSize: 'var(--text-sm)' }}>Over the quota</p>
+              <p style={{ margin: 0 }}>{formatMinor(plan.message_credits.overage_rate_minor, 'NGN')} a message</p>
+            </div>
+            {plan.message_credits.pending_overage_minor > 0 && (
+              <div>
+                <p style={{ margin: 0, color: 'var(--color-ink-3)', fontSize: 'var(--text-sm)' }}>On your next invoice</p>
+                <p data-testid="pending-overage" style={{ margin: 0 }}>
+                  {formatMinor(plan.message_credits.pending_overage_minor, 'NGN')}
+                </p>
+              </div>
+            )}
+            <Button variant="secondary" loading={buyingCredits} onClick={() => void handleBuyCredits()}>
+              Buy {formatCount(plan.message_credits.pack_size)} for {formatMinor(plan.message_credits.pack_price_minor, 'NGN')}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       <Card padding="none">
         <div style={{ padding: 'var(--space-4)' }}>

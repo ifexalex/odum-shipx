@@ -35,6 +35,8 @@ from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import PLATFORM_TENANT_ID
 
+from . import usage_billing
+
 logger = logging.getLogger(__name__)
 
 INVOICE_DUE_DAYS = 7
@@ -86,20 +88,30 @@ _DUE_SQL = """
 """
 
 _ISSUE_SQL = """
-    INSERT INTO subscription_invoice
-        (tenant_id, number, period_start, period_end, amount_minor, currency, issued_at, due_at, source,
-         plan_version_id, line_items)
-    SELECT %(tenant_id)s,
-           'SX-' || to_char(%(issued_at)s::date, 'YYYY') || '-' || lpad(nextval('subscription_invoice_number_seq')::text, 5, '0'),
-           %(period_start)s, %(period_end)s, %(amount_minor)s, 'NGN', %(issued_at)s, %(due_at)s, 'auto',
-           %(plan_version_id)s, %(line_items)s::jsonb
-    WHERE NOT EXISTS (
-        SELECT 1 FROM subscription_invoice m
-        WHERE m.tenant_id = %(tenant_id)s AND m.source = 'manual' AND m.status <> 'void'
-          AND m.period_start <= %(period_end)s AND m.period_end >= %(period_start)s
+    WITH inv AS (
+        INSERT INTO subscription_invoice
+            (tenant_id, number, period_start, period_end, amount_minor, currency, issued_at, due_at, source,
+             plan_version_id, line_items)
+        SELECT %(tenant_id)s,
+               'SX-' || to_char(%(issued_at)s::date, 'YYYY') || '-'
+                   || lpad(nextval('subscription_invoice_number_seq')::text, 5, '0'),
+               %(period_start)s, %(period_end)s, %(amount_minor)s, 'NGN', %(issued_at)s, %(due_at)s, 'auto',
+               %(plan_version_id)s, %(line_items)s::jsonb
+        WHERE NOT EXISTS (
+            SELECT 1 FROM subscription_invoice m
+            WHERE m.tenant_id = %(tenant_id)s AND m.source = 'manual' AND m.status <> 'void'
+              AND m.period_start <= %(period_end)s AND m.period_end >= %(period_start)s
+        )
+        ON CONFLICT (tenant_id, period_start) WHERE source = 'auto' DO NOTHING
+        RETURNING id, number
+    ),
+    -- Pending usage charges go on this invoice in the same statement (migration 100): never on two, never lost.
+    attached AS (
+        UPDATE usage_charge SET subscription_invoice_id = (SELECT id FROM inv)
+        WHERE id = ANY(%(charge_ids)s::uuid[]) AND subscription_invoice_id IS NULL AND EXISTS (SELECT 1 FROM inv)
+        RETURNING id
     )
-    ON CONFLICT (tenant_id, period_start) WHERE source = 'auto' DO NOTHING
-    RETURNING id::text AS id, number
+    SELECT inv.id::text AS id, inv.number, (SELECT COUNT(*) FROM attached) AS attached FROM inv
 """
 
 
@@ -129,6 +141,11 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
         start, end = current_period(sub["anchor"], str(sub["billing_cycle"]), today)
         due_at = today + timedelta(days=INVOICE_DUE_DAYS)
         description = f"{sub['plan_name']} plan (version {sub['version']}), {start:%d %b %Y} to {end:%d %b %Y}"
+        # Message overage closed since the last invoice joins this one (usage_billing.py, migration 100).
+        charges = usage_billing.pending_charges(sub["tenant_id"])
+        lines: list[dict[str, Any]] = [{"kind": "plan", "description": description, "amount_minor": int(price)}]
+        lines += [usage_billing.charge_line(c) for c in charges]
+        total = sum(int(line["amount_minor"]) for line in lines)
         row = execute_write_with_tenant(
             PLATFORM_TENANT_ID,
             _ISSUE_SQL,
@@ -136,20 +153,24 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
                 "tenant_id": sub["tenant_id"],
                 "period_start": start,
                 "period_end": end,
-                "amount_minor": int(price),
+                "amount_minor": total,
                 "issued_at": today,
                 "due_at": due_at,
                 "plan_version_id": sub["plan_version_id"],
-                "line_items": json.dumps([{"kind": "plan", "description": description, "amount_minor": int(price)}]),
+                "line_items": json.dumps(lines),
+                "charge_ids": [c["id"] for c in charges],
             },
         )
         if not row:
             continue
+        if int(row["attached"]) != len(charges):
+            logger.error("Invoice %s counted %s usage charges but attached %s", row["number"], len(charges), row["attached"])
         issued += 1
+        price = total
         _audit(
             PlatformAuditAction.SUBSCRIPTION_INVOICE_ISSUED,
             sub["tenant_id"],
-            {"invoice": row["number"], "amount_minor": int(price), "currency": "NGN", "period_start": start.isoformat()},
+            {"invoice": row["number"], "amount_minor": total, "currency": "NGN", "period_start": start.isoformat()},
         )
         notify_staff(
             tenant_id=sub["tenant_id"],
@@ -167,8 +188,14 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
 
 
 def run() -> dict[str, int]:
-    """The subscription billing job's invoicing step."""
-    return {"invoices_issued": issue_due()}
+    """The subscription billing job's invoicing step: close last month's message usage, then issue the period invoices
+    (with any overage), then usage invoices for subscriptions not billed monthly (migration 100)."""
+    closed = usage_billing.close_month()
+    return {
+        **closed,
+        "invoices_issued": issue_due(),
+        "usage_invoices_issued": usage_billing.issue_usage_invoices(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +323,7 @@ def settle_payment(data: dict[str, Any], *, ip_address: str | None = None) -> di
     if not paid:
         return None
     tenant_id = invoice["tenant_id"]
+    grant_credits_safely(invoice_id)
     _audit(
         PlatformAuditAction.SUBSCRIPTION_INVOICE_PAID,
         tenant_id,
@@ -347,6 +375,14 @@ def confirm_payment(tenant_id: str, invoice_id: str, reference: str, *, ip_addre
         PLATFORM_TENANT_ID, "SELECT status FROM subscription_invoice WHERE id = %(id)s", {"id": invoice_id}
     )
     return {"gateway_status": "success", "status": after[0]["status"] if after else rows[0]["status"]}
+
+
+def grant_credits_safely(invoice_id: str) -> None:
+    """A paid credit-pack invoice adds its messages to the tenant's credits (once); never undoes the payment."""
+    try:
+        usage_billing.grant_purchased_credits(invoice_id)
+    except Exception as exc:
+        logger.error("Granting credits for paid invoice %s failed: %s", invoice_id, type(exc).__name__)
 
 
 def _audit(action: PlatformAuditAction, tenant_id: str, details: dict[str, Any], *, ip_address: str | None = None) -> None:

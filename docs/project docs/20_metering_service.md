@@ -118,6 +118,7 @@ Triggered by API Gateway for Platform Admin usage endpoints.
 ```python
 # services/metering/service.py
 
+# messages_per_month is a billing line, not a stop (migration 100): over it, credits then overage.
 # Superseded: limits now come from the tenant's plan version (shared/tier_limits.get_effective_limits).
 # The published tiers (TIER_LIMITS, plan version 1 since migration 097):
 TIER_LIMITS = {
