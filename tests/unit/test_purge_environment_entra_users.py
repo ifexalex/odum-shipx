@@ -5,6 +5,9 @@ data was gone. The platform admin must always survive.
 """
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -125,3 +128,38 @@ def test_no_names_or_emails_are_logged(caplog: pytest.LogCaptureFixture) -> None
     with caplog.at_level("INFO"):
         purge.main(["--mode", "orphans"], graph=graph, rows=_rows(), environ=ENV)
     assert "@" not in caplog.text
+
+
+# --- How the job runs it (found live 2026-12-06: `az containerapp job update --args ... --mode orphans` failed with
+# "unrecognized arguments", so the purge never ran and a failed purge keeps the stack). ---
+
+_REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (["orphans"], "scripts/purge_environment_entra_users.py --mode orphans"),
+        (["environment", "apply"], "scripts/purge_environment_entra_users.py --mode environment --apply"),
+        ([], "scripts/purge_environment_entra_users.py --mode environment"),
+    ],
+)
+def test_the_entrypoint_turns_plain_words_into_the_script_flags(tmp_path: Path, words: list[str], expected: str) -> None:
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\necho "$@"\n')
+    stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    shell = shutil.which("sh")
+    assert shell is not None
+    command = [shell, str(_REPO / "docker-entrypoint.sh"), "purge-entra", *words]
+    run = subprocess.run(command, env=env, capture_output=True, text=True, check=True)  # noqa: S603 - fixed argv, test words
+    assert run.stdout.strip() == expected
+
+
+def test_the_action_passes_the_job_no_dashed_arguments() -> None:
+    action = (_REPO / ".github/actions/purge-entra-users/action.yml").read_text()
+    lines = [line for line in action.splitlines() if "SCRIPT_ARGS" in line and "=" in line and not line.strip().startswith("#")]
+    assert lines, "the action no longer builds SCRIPT_ARGS"
+    for line in lines:
+        words = line.split("(", 1)[1].rsplit(")", 1)[0].split()
+        assert not [w for w in words if w.strip('"').startswith("-")], line

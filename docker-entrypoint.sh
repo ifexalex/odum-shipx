@@ -6,6 +6,7 @@
 #   worker --queue <key>     → Service Bus consumer for one queue
 #   job --job <name>         → run one scheduled job once, then exit
 #   migrate                  → apply Alembic migrations, then exit
+#   purge-entra <mode> [apply] → delete a dev stack's Entra users (scripts/purge_environment_entra_users.py)
 #   <anything else>          → exec verbatim (debugging)
 set -e
 
@@ -36,6 +37,16 @@ case "$cmd" in
     ;;
   migrate)
     exec python scripts/migrate.py
+    ;;
+  purge-entra)
+    # Run through the migrate job by .github/actions/purge-entra-users. Positional words, not --flags: the action
+    # sets them with `az containerapp job update --args`, which takes any --flag as one of its own options.
+    shift
+    mode="${1:-environment}"
+    if [ "${2:-}" = "apply" ]; then
+      exec python scripts/purge_environment_entra_users.py --mode "$mode" --apply
+    fi
+    exec python scripts/purge_environment_entra_users.py --mode "$mode"
     ;;
   claims)
     # Entra custom-claims provider (OnTokenIssuanceStart). Single worker/thread

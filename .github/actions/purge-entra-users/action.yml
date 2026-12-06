@@ -45,8 +45,10 @@ runs:
           echo "::error::No migrate job in $RG, so the environment's users cannot be read; keeping the stack."
           exit 1
         fi
-        SCRIPT_ARGS=(python scripts/purge_environment_entra_users.py --mode "$MODE")
-        [ "$APPLY" = "true" ] && SCRIPT_ARGS+=(--apply)
+        # Plain words only: `az containerapp job update --args` reads anything starting with -- as its own option
+        # ("unrecognized arguments: --mode orphans"), so the entrypoint's purge-entra command takes positionals.
+        SCRIPT_ARGS=(purge-entra "$MODE")
+        [ "$APPLY" = "true" ] && SCRIPT_ARGS+=(apply)
 
         restore() {
           az containerapp job update -g "$RG" -n "$JOB" --args migrate --output none \

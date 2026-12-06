@@ -285,6 +285,11 @@ users named by the stack's `tenant_user.cognito_sub` (staff, tenant admins and c
   platform admins kept. Run with `apply=false` first: it lists directory object ids only (never names or emails).
 - **A stack deployed before this change** cannot run the script (its image lacks it): the reaper keeps failing for it
   until dev is redeployed, or run the reaper with `force: true`.
+- **How the job runs it:** the action sets the migrate job's args to `purge-entra <mode> [apply]` (a
+  `docker-entrypoint.sh` command), then restores `migrate`. Plain words only: `az containerapp job update --args`
+  takes any `--flag` as its own option, which is why the first live run failed with `unrecognized arguments: --mode
+  orphans` (fixed 2026-12-06). A stack whose image predates the `purge-entra` command fails the same way until dev is
+  redeployed.
 
 (The portal/Graph `/beta` equivalents are `customAuthenticationExtensions` + `authenticationEventListeners`
 under Enterprise apps → Custom authentication extensions, if you ever need to do it by hand.)
