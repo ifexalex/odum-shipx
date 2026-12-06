@@ -34,7 +34,7 @@ invoice is issued.
   again, and nothing is back-billed.
 * A plan version with no naira price is not invoiced and is logged. Setting the naira price is a price change, which
   needs a second admin.
-* Usage charges (the next phases) become line items on the same invoice, rather than separate payments.
+* Usage charges become line items on the same invoice, rather than separate payments. Since migration 100 (2026-12-06), message overage is billed this way: the quota never stops a message. Credit packs are `purchase` invoices, and a subscription not billed monthly gets a `usage` invoice for its overage.
 * Paystack's fee on subscription payments is ODUM's cost.
 * The platform admin audit plan's D1 is superseded. That plan lives in a Claude Doc, so update its "Your call" column
   there.

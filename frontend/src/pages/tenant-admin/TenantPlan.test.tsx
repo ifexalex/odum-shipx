@@ -14,6 +14,7 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       ...original.quotaApi,
       getMyPlan: vi.fn(),
       requestPlanUpgrade: vi.fn(),
+      buyMessageCredits: vi.fn(),
       payInvoice: vi.fn(),
       verifyInvoicePayment: vi.fn(),
     },
@@ -91,6 +92,7 @@ const PLAN: TenantPlanSummary = {
     },
   ],
   pending_upgrade_request: null,
+  message_credits: null,
 }
 
 function renderPlan(path = '/admin/plan'): void {
@@ -211,6 +213,55 @@ describe('TenantPlan', () => {
         ),
       )
       expect(quotaApi.verifyInvoicePayment).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('message credits (migration 100)', () => {
+    const CREDITS = {
+      balance: 320,
+      pack_size: 1000,
+      pack_price_minor: 2_500_000,
+      overage_rate_minor: 2500,
+      pending_overage_minor: 500_000,
+      currency: 'NGN' as const,
+    }
+
+    it('shows the balance, the rate and overage waiting for the next invoice', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, message_credits: CREDITS })
+      renderPlan()
+      expect(await screen.findByTestId('credit-balance')).toHaveTextContent('320')
+      expect(screen.getByTestId('pending-overage')).toHaveTextContent('5,000')
+      expect(screen.getByText(/never held back/i)).toBeInTheDocument()
+    })
+
+    it('buys a pack as an invoice and goes straight to paying it', async () => {
+      const assign = vi.fn()
+      Object.defineProperty(window, 'location', {
+        value: { ...window.location, assign, origin: 'https://acme.shipx.co' },
+        writable: true,
+      })
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, message_credits: CREDITS })
+      vi.mocked(quotaApi.buyMessageCredits).mockResolvedValue({
+        invoice_id: 'pack-invoice-1',
+        number: 'SX-2026-00100',
+        amount_minor: 2_500_000,
+        currency: 'NGN',
+        credits: 1000,
+      })
+      vi.mocked(quotaApi.payInvoice).mockResolvedValue({
+        authorization_url: 'https://checkout.paystack.com/pack',
+        reference: 'SUB-x.1',
+        invoice_number: 'SX-2026-00100',
+      })
+      renderPlan()
+
+      await userEvent.click(await screen.findByRole('button', { name: /^Buy 1,000 for/i }))
+      await waitFor(() => expect(quotaApi.buyMessageCredits).toHaveBeenCalledWith(1))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.paystack.com/pack'))
+      expect(quotaApi.payInvoice).toHaveBeenCalledWith(
+        'pack-invoice-1',
+        'https://acme.shipx.co/admin/plan?invoice=pack-invoice-1',
+      )
     })
   })
 })

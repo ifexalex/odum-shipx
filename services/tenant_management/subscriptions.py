@@ -315,6 +315,10 @@ def mark_paid(ctx: TenantContext, tenant_id: str, invoice_id: str, body: Any, *,
         raise BusinessRuleViolationError("Only an issued invoice can be marked paid", rule_id="INVOICE_NOT_OPEN")
     invoice = _get_invoice(tenant_id, invoice_id)
     _audit(PlatformAuditAction.SUBSCRIPTION_INVOICE_PAID, ctx.user_id, invoice, ip_address)
+    # A credit-pack invoice paid outside Paystack still adds its messages (migration 100).
+    from .invoicing import grant_credits_safely
+
+    grant_credits_safely(invoice_id)
     return {**invoice, "dunning": _settle_dunning(ctx, tenant_id, ip_address)}
 
 

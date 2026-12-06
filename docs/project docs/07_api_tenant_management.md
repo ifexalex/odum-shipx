@@ -386,6 +386,32 @@ Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitle
 
 **Implementation notes / ground-truth gaps found (2026-12-06).** (1) The tenant Plan page's invoice rows carried only the number, so nothing could act on an invoice; they now carry its id. (2) The callback-URL origin check lived only inside the customer checkout; it is now `shared.origin_guard.callback_url_allowed`, shared by both checkouts. Covered by `tests/unit/test_subscription_invoicing.py`, `tests/db/test_subscription_invoicing.py` and `TenantPlan.test.tsx`.
 
+### Message overage and credit packs (migration 100, 2026-12-06)
+
+**Why.** The owner decided (2026-12-06) that the monthly message quota (`messages_per_month`) never stops a message. What goes over it is billed. Before this, only announcements stopped at the quota, and every operational alert kept sending at ODUM's cost. `services/tenant_management/usage_billing.py`.
+
+**Month close.** The hourly billing job (`invoicing.run`) closes the previous calendar month from the 2nd of the next. For each active subscription:
+- WhatsApp and SMS sent over the quota (from `usage_record`; the effective limit, overrides included) come out of the tenant's message credits first, as a `usage` entry in `message_credit_ledger`.
+- The rest is a `message_overage` row in `usage_charge`, at the tier rate in kobo per message: ₦25 Starter, ₦20 Business, ₦20 Enterprise. The `message_overage_rates` platform setting overrides a tier's rate, for an agreed Enterprise rate.
+- Both are written in one statement, and only while the month has neither. A month closes once, and credits bought after a close are not drawn against it.
+- Trials are not charged.
+
+**Invoicing the charges.** The next period invoice takes every pending charge as a line item (`kind: message_overage`), in the same statement that issues it. A subscription not billed monthly gets its own `source = 'usage'` invoice when charges are pending, so an annual plan doesn't carry overage for a year.
+
+**Credit packs.**
+
+| Method | Path | Body | Who | Result |
+|---|---|---|---|---|
+| POST | `/v1/tenants/me/plan/message-credits` | `{packs}` (1 to 50) | tenant_admin | 201 `{invoice_id, number, amount_minor, currency: "NGN", credits}`: a `source = 'purchase'` invoice for `packs × 1,000` messages at the tier rate. Pay it with `…/invoices/{invoice_id}/pay`. 422 `CREDIT_PACKS_OUT_OF_RANGE` |
+
+The credits are granted when the invoice is paid, once (a unique index per invoice). Paying online (`invoicing.settle_payment`) and marking it paid by hand (`subscriptions.mark_paid`) both grant them.
+
+**Wire change.** `GET /v1/tenants/me/plan` gains `message_credits: {balance, pack_size, pack_price_minor, overage_rate_minor, pending_overage_minor, currency}`, or `null` when it can't be read.
+
+**Behaviour change.** `shared.notifications.enqueue_notifications` no longer holds an announcement back at the quota (`monthly message quota reached` is gone). The 80% mark is still logged.
+
+**Implementation notes / ground-truth gaps found (2026-12-06).** (1) At the quota, only announcements stopped, so ODUM paid for every operational alert over a tenant's quota with nothing recovered. (2) `created()` needs a `location`; the new 201 route passes `/v1/tenants/me/plan`. Covered by `tests/unit/test_message_overage.py`, `tests/db/test_message_overage.py` and `TenantPlan.test.tsx`.
+
 ### Version 1 limits aligned (migration 097, 2026-12-06)
 
 **Why.** Version 1's limits were 088's placeholders (seats 10 / 50 / unlimited, containers 5 / 25 / unlimited, storage 5 / 25 / unlimited GB), and those are the limits enforced, so the published tiers in `TIER_LIMITS` (and the cost and monetization analysis) were not. Warehouses and messages already applied, because a version's limits sit on top of `TIER_LIMITS`.

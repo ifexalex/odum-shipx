@@ -268,6 +268,7 @@ locals {
     "POST /v1/tenants/me/plan/upgrade-request"                   = "tenant_management"
     "POST /v1/tenants/me/plan/invoices/{id}/pay"                 = "tenant_management" # pay a ShipX invoice (099)
     "POST /v1/tenants/me/plan/invoices/{id}/verify"              = "tenant_management"
+    "POST /v1/tenants/me/plan/message-credits"                   = "tenant_management" # buy credit packs (100)
     "GET /v1/tenant/reports/{kind}"                              = "tenant_management"
     "GET /v1/tenant/scheduled-reports"                           = "tenant_management"
     "POST /v1/tenant/scheduled-reports"                          = "tenant_management"
