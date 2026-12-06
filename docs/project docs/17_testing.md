@@ -2680,3 +2680,12 @@ spam and 48-hour notes, the "Forgot password?" fallback and a sign-in button (En
 says what to do once its link expires; without an app URL the welcome still goes, without the button; Graph error logs
 carry no email address (plain or URL-encoded), and object ids are kept.
 
+### Entra users purged on dev teardown (2026-12-06)
+
+`tests/unit/test_purge_environment_entra_users.py` (11 tests, fake Graph): teardown deletes the environment's users and
+its tenants' groups and purges them from the recycle bin; the platform admin and console-created platform users are
+never deleted, even when the database names them; a dry run deletes nothing; `orphans` mode removes only what the live
+database does not reference; staging, demo, prod and an unset environment are refused; a missing
+`User.DeleteRestore.All` is reported, not a failure; a failed deletion fails (so the stack is kept); no email reaches
+the log.
+

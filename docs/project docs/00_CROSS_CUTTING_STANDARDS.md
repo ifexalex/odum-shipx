@@ -598,6 +598,17 @@ Every export call writes an `EXPORT` audit log entry (entity_type=customer, acti
 
 Steps 2 and 3 are wrapped in `try/except` — a cache or Cognito failure does NOT roll back the offboarding. Since the app re-checks tenant status on every request (step 1 + 2), the security invariant is maintained even if step 3 fails partially.
 
+### 11.7 Identity Directory Retention for Ephemeral Environments
+
+**Rule (2026-12-06, owner's decision):** an ephemeral environment's identities leave the identity provider with it.
+Entra External ID is outside Terraform, so destroying an environment does not remove the accounts ShipX created
+there; keeping names and emails with no environment to use them breaks data minimisation (Art. 5(1)(c)) and storage
+limitation (Art. 5(1)(e)). Teardown of `dev` therefore deletes the environment's users and its tenants' role groups
+from Entra before `terraform destroy` (`scripts/purge_environment_entra_users.py`, see `docs/runbook.md`), and fails
+closed: if the deletion fails the environment is kept rather than destroyed without it. Platform admins are never
+deleted. Long-lived environments (staging, demo, prod) never purge automatically; their users leave through
+deactivation and §11.2 erasure. Logs carry directory object ids only, never names or emails.
+
 ### 11.4 Audit Log PII Masking
 
 `shared/audit.py` masks sensitive fields in `before_state` / `after_state` snapshots. Masked fields:
