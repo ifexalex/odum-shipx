@@ -2689,3 +2689,4 @@ database does not reference; staging, demo, prod and an unset environment are re
 `User.DeleteRestore.All` is reported, not a failure; a failed deletion fails (so the stack is kept); no email reaches
 the log.
 
+- Frontend (onboarding, 2026-12-06): e2e `primary-actions.spec.ts` onboarding flow now fills **Confirm email**; `lib/emailTypos.test.ts` (provider typos suggested, company domains and correct providers left alone, `sameEmail`), `CreateTenantPage.test.tsx` (+2: Create disabled until the admin email is confirmed; "Use it" takes the suggestion and the address is sent trimmed).

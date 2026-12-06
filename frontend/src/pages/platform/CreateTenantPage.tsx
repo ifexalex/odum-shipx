@@ -7,6 +7,9 @@
  *
  * Platform audit Phase 4b (C-04, D8): the tenant can start on a trial. The box is ticked, with the length filled in,
  * when Platform Settings has a default trial length; the trial ends on its date unless it is converted to paid.
+ *
+ * The admin's email is typed twice and checked for a mistyped provider (found live 2026-12-06: an admin created as
+ * `…@gmaila.com` never got the set-password email and could not sign in, and the address cannot be edited afterwards).
  */
 import { useMemo, useState, type JSX } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -17,6 +20,7 @@ import { Banner, Button, Card, CheckboxField, Field, Icon, Mono, PhoneField, Pre
 import { PageHeader } from '../../shell/PageHeader'
 import { UnsavedChangesGuard } from '../../shell/UnsavedChangesGuard'
 import { SectionHead } from '../../shell/SectionHead'
+import { sameEmail, suggestEmail } from '../../lib/emailTypos'
 import { formatCount } from '../../lib/format'
 import { toast } from '../../design/toast'
 
@@ -47,6 +51,23 @@ function formatPlanFeatures(limits: PlanLimits): string[] {
       ? [limits.messages_per_month >= 999999 ? 'Unlimited WA/SMS messages' : `${formatCount(limits.messages_per_month)} WA/SMS messages / month`]
       : []),
   ]
+}
+
+/** "Did you mean …?" under an email field, with one click to take the suggestion. */
+function EmailSuggestion({ email, onAccept }: { email: string; onAccept: (email: string) => void }): JSX.Element | undefined {
+  const suggestion = suggestEmail(email)
+  if (!suggestion) return undefined
+  return (
+    <span>
+      Did you mean <strong>{suggestion}</strong>?{' '}
+      <Pressable
+        onClick={() => onAccept(suggestion)}
+        style={{ color: 'var(--color-primary)', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}
+      >
+        Use it
+      </Pressable>
+    </span>
+  )
 }
 
 function PlanRadio({ name, features, selected, onSelect }: { name: string; features: string[]; selected: boolean; onSelect: () => void }): JSX.Element {
@@ -92,6 +113,8 @@ export function CreateTenantPage(): JSX.Element {
   const [contactPhone, setContactPhone] = useState(lead?.contact_phone ?? '')
   const [adminName, setAdminName] = useState(lead?.contact_name ?? '')
   const [adminEmail, setAdminEmail] = useState(lead?.contact_email ?? '')
+  const [adminEmailConfirm, setAdminEmailConfirm] = useState('')
+  const adminEmailsMatch = sameEmail(adminEmail, adminEmailConfirm)
   const [tier, setTier] = useState<SubscriptionTier>('starter')
   // Trial (Phase 4b): until the admin chooses, follow the platform's default trial length (0 or unset: no trial).
   const defaultTrialDays = usePlatformGeneralSettings().data?.default_trial_days ?? 0
@@ -110,6 +133,7 @@ export function CreateTenantPage(): JSX.Element {
     contactEmail.trim().length > 3 &&
     adminName.trim().length > 0 &&
     adminEmail.trim().length > 3 &&
+    adminEmailsMatch &&
     trialValid &&
     !submitting
 
@@ -122,6 +146,7 @@ export function CreateTenantPage(): JSX.Element {
       contactPhone !== (lead?.contact_phone ?? '') ||
       adminName !== (lead?.contact_name ?? '') ||
       adminEmail !== (lead?.contact_email ?? '') ||
+      adminEmailConfirm !== '' ||
       tier !== 'starter')
 
   async function handleSubmit(): Promise<void> {
@@ -133,7 +158,7 @@ export function CreateTenantPage(): JSX.Element {
         primary_contact_email: contactEmail,
         ...(contactPhone.trim() ? { primary_contact_phone: contactPhone } : {}),
         subscription_tier: tier,
-        initial_admin: { email: adminEmail, full_name: adminName },
+        initial_admin: { email: adminEmail.trim(), full_name: adminName },
         ...(lead ? { onboarding_request_id: lead.id } : {}),
         ...(trial ? { trial_days: trialDays } : {}),
       })
@@ -160,8 +185,9 @@ export function CreateTenantPage(): JSX.Element {
           {trial ? `, as a ${trialDays}-day trial` : ''}.
         </p>
         <Banner variant="info" title="Admin invite sent">
-          {adminEmail} received a temporary password by email. They&apos;ll set their own password on first
-          sign-in and can then invite the rest of the team.
+          <strong>{adminEmail.trim()}</strong> has been emailed a link to set their password (valid for 48 hours). If it
+          doesn&apos;t arrive, they can use &ldquo;Forgot password?&rdquo; on the sign-in page with that address, then
+          invite the rest of the team.
         </Banner>
         <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'center', marginTop: 'var(--space-6)' }}>
           <Button variant="secondary" onClick={() => navigate(`/platform/tenants/${created.id}`)}>
@@ -180,7 +206,7 @@ export function CreateTenantPage(): JSX.Element {
       <UnsavedChangesGuard when={unsaved} />
       <PageHeader
         title="Onboard a new tenant"
-        meta="Creates the tenant account, emails login credentials to the first admin, and applies default configuration."
+        meta="Creates the tenant account, emails the first admin a link to set their password, and applies default configuration."
       />
 
       {lead && (
@@ -199,17 +225,51 @@ export function CreateTenantPage(): JSX.Element {
         <div style={{ height: 12 }} />
         <Field label="Company name" name="company_name" required placeholder="Acme Logistics Ltd" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-4)' }}>
-          <Field label="Primary contact email" name="contact_email" icon="mail" required placeholder="ops@acme.com" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+          <Field
+            label="Primary contact email"
+            name="contact_email"
+            icon="mail"
+            required
+            placeholder="ops@acme.com"
+            value={contactEmail}
+            onChange={(e) => setContactEmail(e.target.value)}
+            helper={<EmailSuggestion email={contactEmail} onAccept={setContactEmail} />}
+          />
           <PhoneField label="Contact phone" name="contact_phone" optional value={contactPhone} onChange={setContactPhone} />
         </div>
       </Card>
 
       <Card padding="large" style={{ marginBottom: 'var(--space-4)' }}>
-        <SectionHead title="Initial admin" sub="Gets a temporary password by email and full tenant-admin access" />
+        <SectionHead
+          title="Initial admin"
+          sub="Gets an email to set their password, and full tenant-admin access. The address can't be changed later, so check it."
+        />
         <div style={{ height: 12 }} />
+        <Field label="Full name" name="admin_name" required placeholder="Amara Okafor" value={adminName} onChange={(e) => setAdminName(e.target.value)} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-4)' }}>
-          <Field label="Full name" name="admin_name" required placeholder="Amara Okafor" value={adminName} onChange={(e) => setAdminName(e.target.value)} />
-          <Field label="Email" name="admin_email" icon="mail" required placeholder="amara@acme.com" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
+          <Field
+            label="Email"
+            name="admin_email"
+            type="email"
+            icon="mail"
+            required
+            placeholder="amara@acme.com"
+            value={adminEmail}
+            onChange={(e) => setAdminEmail(e.target.value)}
+            helper={<EmailSuggestion email={adminEmail} onAccept={setAdminEmail} />}
+          />
+          <Field
+            label="Confirm email"
+            name="admin_email_confirm"
+            type="email"
+            icon="mail"
+            required
+            autoComplete="off"
+            placeholder="Type the admin's email again"
+            value={adminEmailConfirm}
+            onChange={(e) => setAdminEmailConfirm(e.target.value)}
+            error={adminEmailConfirm.trim() && !adminEmailsMatch ? "Doesn't match the email above" : undefined}
+          />
         </div>
       </Card>
 

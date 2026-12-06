@@ -354,6 +354,18 @@ Implementation notes / ground-truth gaps found:
 - **Revenue**: an "On trial" stat; **Past due** (tenant, invoice, amount, days late, chased; a pending proposal links to Approvals) and **Trials** (running by end date, and ended unconverted in 30 days), rows linking to the tenant's Subscription tab.
 - **Tenants list**: **Trial** and **Past due** views (`billing=trial|past_due`; the Overview's new attention links open them); under the plan, "Trial ends …" or "N overdue invoices".
 - **Approvals**: action label "Suspend for non-payment"; a request ShipX proposed shows "ShipX (automatic)" as requester and any approver can decide it.
+
+### Onboarding: the admin's email is confirmed (2026-12-06)
+
+- **Onboard tenant** (`CreateTenantPage.tsx`): the initial admin's email is typed twice (**Confirm email**; case and
+  surrounding spaces ignored) and **Create tenant** stays disabled until they match. Both email fields flag a mistyped
+  provider ("Did you mean …@gmail.com? Use it", `lib/emailTypos.suggestEmail`: common consumer providers only, one
+  slip or two on the long names; a company's own domain is never corrected). The admin email is sent trimmed.
+- **Ground-truth gap fixed:** the page said the admin "received a temporary password by email". Since activation
+  links, they get a link to set their password (48 hours) and can fall back to "Forgot password?"; the header, the
+  section subtitle and the success banner now say so.
+- **Why:** found live on dev: an admin created as `…@gmaila.com` never got the set-password email and could not sign
+  in. The address cannot be edited afterwards (it is the admin's sign-in identity), so the form is the place to catch it.
 - **Tenant Plan page**: during a trial the header and the stat show when it ends (no renewal date) with a banner on what happens then; overdue invoices get a warning banner.
 - **Types (4b):** `TenantSubscription` (`status` `trialing|active|expired|cancelled`, `trial_ends_at`, `trial_reminders_sent`, `converted_at`), `SubscriptionInvoice` (`dunning_stage`, `dunning_last_at`, `dunning_approval_id`, `days_overdue`), `RevenueSummary` (`past_due`, `trialing`, `trials`), `DunningSettlement`, `TenantPlanSummary` (`subscription_status`, `trial_ends_at`, `renewal_date` nullable), `PlatformApproval.requested_by` nullable, `SuspensionCategory` + `trial_ended`, `Tenant` list fields, `TenantListParams.billing`, `CreateTenantInput.trial_days`. API: `convertTrial`, `extendTrial`, `proposeSuspension`.
 
