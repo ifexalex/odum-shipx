@@ -1967,6 +1967,8 @@ export interface TenantQuota {
   tenant_id: string
   period: string
   subscription_tier: SubscriptionTier
+  /** Days of activity log the plan shows (null = all); older records are kept, not deleted (2026-12-06). */
+  audit_log_days?: number | null
   limits: {
     users: QuotaDimension
     containers_per_month: QuotaDimension

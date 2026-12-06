@@ -49,8 +49,9 @@ import {
   EmptyState,
   LinesSkeleton,
 } from '../../design/components'
-import {  formatDateTime } from '../../lib/format'
+import { formatDateTime, plural } from '../../lib/format'
 import { useDateRangeFilter } from '../../hooks/useDateRangeFilter'
+import { useQuota } from '../../hooks/useQuota'
 import { FilterBar } from '../../shell/FilterBar'
 import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
@@ -149,6 +150,9 @@ export function ActivityLog(): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  // How far back the plan shows (30 days Starter, a year Business; null = all). The records are kept.
+  const { quota } = useQuota()
+  const auditLogDays = quota?.audit_log_days ?? null
 
   // Debounce the search box — searching on every keystroke would fire a
   // request per character for what is effectively a live audit query.
@@ -250,6 +254,11 @@ export function ActivityLog(): JSX.Element {
                 }
               >
                 Showing recorded actions by this team member only.
+              </Banner>
+            )}
+            {auditLogDays != null && (
+              <Banner variant="info" title={`Your plan shows the last ${plural(auditLogDays, 'day')} of activity`}>
+                Older records are kept, not deleted. A bigger plan shows more of them.
               </Banner>
             )}
             {error && (

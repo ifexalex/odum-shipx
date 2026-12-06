@@ -17,6 +17,7 @@ from typing import Any
 
 from shared.exceptions import ResourceNotFoundError, UsageLimitExceededError, ValidationError
 from shared.tier_limits import DEFAULT_TIER as _DEFAULT_TIER
+from shared.tier_limits import audit_log_visible_days
 
 from . import repository as repo
 
@@ -231,6 +232,8 @@ def get_tenant_usage(tenant_id: str, period: str | None = None) -> dict[str, Any
         "tenant_id": tenant_id,
         "period": f"{year:04d}-{month:02d}",
         "subscription_tier": tier,
+        # Days of activity log the plan shows (None = all); the records themselves are kept.
+        "audit_log_days": audit_log_visible_days(tier),
         "limits": {
             "users": {"used": current_users, "max": limits["users"]},
             "containers_per_month": {"used": current_containers, "max": limits["containers_per_month"]},
