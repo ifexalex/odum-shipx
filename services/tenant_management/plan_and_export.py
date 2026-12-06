@@ -155,6 +155,12 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
             "issued_at": _iso(inv["issued_at"]),
             "due_at": _iso(inv["due_at"]),
             "paid_at": _iso(inv["paid_at"]),
+            # Migration 099: the invoice's own id (``id`` is its number, kept for compatibility), whether it can be paid
+            # online now, and what it is made of.
+            "invoice_id": inv["id"],
+            "payable_online": bool(inv.get("payable_online")),
+            "source": inv.get("source", "manual"),
+            "line_items": inv.get("line_items") or [],
         }
         for inv in subscriptions.list_invoices(tenant_id, scope=tenant_id)
         if inv["status"] != "void"

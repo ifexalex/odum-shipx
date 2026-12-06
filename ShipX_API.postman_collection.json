@@ -5476,6 +5476,96 @@
             },
             "description": "Phase 3b. Idempotent; 404 when not live for this tenant."
           }
+        },
+        {
+          "name": "Pay a ShipX Invoice (Paystack)",
+          "request": {
+            "method": "POST",
+            "description": "Tenant admin opens a Paystack checkout in ODUM's account for an open naira subscription invoice (migration 099, ADR-013). Returns authorization_url; reference SUB-{invoice_id}.{nonce}. 422 INVOICE_NOT_OPEN / SUBSCRIPTION_INVOICE_NOT_NAIRA / PLATFORM_PAYSTACK_NOT_CONFIGURED / TENANT_EMAIL_MISSING. Take subscription_invoice_id from GET /v1/tenants/me/plan → invoices[].invoice_id.",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"callback_url\": \"http://localhost:5173/admin/plan?invoice={{subscription_invoice_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/invoices/{{subscription_invoice_id}}/pay",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "pay"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify a ShipX Invoice Payment",
+          "request": {
+            "method": "POST",
+            "description": "Asks Paystack directly whether the checkout succeeded and marks the invoice paid (the webhook may be late or, locally, never arrive). Returns {gateway_status, status}.",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"SUB-{{subscription_invoice_id}}.0123456789\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/invoices/{{subscription_invoice_id}}/verify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "invoices",
+                "{{subscription_invoice_id}}",
+                "verify"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },

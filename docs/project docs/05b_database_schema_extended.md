@@ -104,6 +104,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 098 (card checkout in the fee ledger, 2026-12-06)**: `platform_fee_ledger.channel` (`dva` | `card`, default `dva`; existing rows are DVA transfers) and `platform_fee_ledger.card_fee_ngn` (NUMERIC(14,2) ≥ 0, default 0): the card fee the payer was charged on top. A card row's `expected_fee_ngn`/`collected_fee_ngn` are ODUM's verification fee, as for a DVA row. Downgrade drops both columns.
 
+**Migration 099 (automatic subscription invoices, 2026-12-06; ADR-013)**: `subscription_invoice.source` (`manual` | `auto`, default `manual`), `plan_version_id` (FK `plan_version`, set null), `line_items` (JSONB array, default `[]`), and the unique index `uq_subscription_invoice_auto_period (tenant_id, period_start) WHERE source = 'auto'` (void rows included, so a voided automatic invoice is not issued again). Downgrade drops the index and columns.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

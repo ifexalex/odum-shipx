@@ -1174,6 +1174,24 @@ class MarkInvoicePaidRequest(BaseModel):
     payment_reference: str | None = Field(default=None, max_length=120)
 
 
+class PayInvoiceRequest(BaseModel):
+    """Body of ``POST /v1/tenants/me/plan/invoices/{invoice_id}/pay`` (migration 099): where Paystack sends the browser
+    back to. Checked against our own origins (``shared.origin_guard.callback_url_allowed``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    callback_url: str | None = Field(default=None, max_length=500)
+
+
+class VerifyInvoicePaymentRequest(BaseModel):
+    """Body of ``POST /v1/tenants/me/plan/invoices/{invoice_id}/verify`` (migration 099): the reference Paystack appended
+    to the return URL, ``SUB-{invoice id}.{nonce}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reference: str = Field(pattern=r"^SUB-[0-9a-f-]{36}\.[0-9a-f]{1,32}$", max_length=80)
+
+
 class ExtendTrialRequest(BaseModel):
     """Body of ``POST /v1/platform/tenants/{id}/subscription/extend-trial`` (Phase 4b, C-04).
 

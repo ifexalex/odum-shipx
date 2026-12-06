@@ -501,6 +501,8 @@ The response adds `breakdown: {invoice_ngn, verification_fee_ngn, card_fee_ngn, 
 
 **Frontend:** "Pay online" opens a dialog with the breakdown and "Continue to Paystack". It now shows for ODUM-managed tenants too.
 
+**Subscription invoices on the same webhook (migration 099).** A `charge.success` whose reference starts `SUB-` is a tenant paying its ShipX invoice in ODUM's account: it is verified with the platform key and settled by `services/tenant_management/invoicing.settle_payment`, before any DVA or billing lookup. It is never treated as a customer billing payment. See `07_api_tenant_management.md` "Automatic subscription invoices".
+
 Covered by `tests/unit/test_card_checkout.py`; `test_payment_release.py`, `test_payment_webhook.py` and `test_paystack_dva.py` were updated.
 
 ## Payment-claim evidence upload — file name sanitisation (2026-09-23)

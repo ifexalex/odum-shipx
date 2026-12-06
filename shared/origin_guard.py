@@ -46,6 +46,23 @@ def trusted_origins() -> frozenset[str]:
     return frozenset(origins)
 
 
+def callback_url_allowed(url: str) -> bool:
+    """Whether a payment gateway may send the browser back to ``url``: http(s), and one of our origins.
+
+    With no trusted origin configured any http(s) URL is accepted, as before this was shared (local dev); the gateway
+    only ever redirects the payer's own browser there.
+    """
+    from urllib.parse import urlparse
+
+    if not url.startswith(("https://", "http://")):
+        return False
+    allowed = trusted_origins()
+    if not allowed:
+        return True
+    parsed = urlparse(url)
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}" in allowed
+
+
 def _header(event: dict[str, object], name: str) -> str:
     """Read a header off a payload-format-2.0 event, whose header names are lowercased."""
     headers = event.get("headers") or {}
