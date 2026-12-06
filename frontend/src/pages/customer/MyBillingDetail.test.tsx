@@ -72,13 +72,21 @@ describe('MyBillingDetail — pay online (B12)', () => {
     })
   })
 
-  it('initializes a checkout with the payment-success callback and redirects', async () => {
-    vi.mocked(billingApi.initializePayment).mockResolvedValue({
-      authorization_url: 'https://checkout.paystack.com/abc123',
-      reference: 'b1:deadbeef00',
-      access_code: 'abc',
-      amount_ngn: '50656',
-    })
+  const session = {
+    authorization_url: 'https://checkout.paystack.com/abc123',
+    reference: 'b1.deadbeef00',
+    access_code: 'abc',
+    amount_ngn: '52554.30',
+    breakdown: {
+      invoice_ngn: '50656.00',
+      verification_fee_ngn: '1013.12',
+      card_fee_ngn: '885.18',
+      total_ngn: '52554.30',
+    },
+  }
+
+  it('initializes a checkout, shows the fees on top, and redirects only when the customer continues', async () => {
+    vi.mocked(billingApi.initializePayment).mockResolvedValue(session)
     renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: /pay ₦50,656 online/i }))
@@ -89,7 +97,30 @@ describe('MyBillingDetail — pay online (B12)', () => {
         'https://acme.shipx.co/my-billing/b1/payment-success',
       )
     })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Payment verification fee')).toBeInTheDocument()
+    expect(within(dialog).getByText('Card fee (Paystack)')).toBeInTheDocument()
+    expect(within(dialog).getByTestId('card-total')).toHaveTextContent('₦52,554.3')
+    expect(assignSpy).not.toHaveBeenCalled()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /continue to paystack/i }))
     expect(assignSpy).toHaveBeenCalledWith('https://checkout.paystack.com/abc123')
+  })
+
+  it('leaves the customer on the invoice when they cancel the card payment', async () => {
+    vi.mocked(billingApi.initializePayment).mockResolvedValue({
+      ...session,
+      breakdown: { ...session.breakdown, verification_fee_ngn: '0.00' },
+    })
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: /pay ₦50,656 online/i }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByText('Payment verification fee')).toBeNull() // no ODUM split, no fee line
+    await userEvent.click(within(dialog).getByRole('button', { name: /cancel/i }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(assignSpy).not.toHaveBeenCalled()
   })
 
   it('surfaces initialize failures inline without navigating', async () => {
@@ -118,7 +149,7 @@ describe('MyBillingDetail — tiered Paystack DVA vs checkout visibility (Option
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
   })
 
-  it('shows Instant DVA with co-branded trust caption & copy buttons and hides Pay online on odum_managed', async () => {
+  it('shows Instant DVA with co-branded trust caption & copy buttons, and Pay online, on odum_managed', async () => {
     vi.mocked(configApi.getConfig).mockResolvedValue({
       branding_config: { display_name: 'Acme Freight Ltd' },
       paystack_config: { enabled: true, mode: 'odum_managed' },
@@ -136,7 +167,8 @@ describe('MyBillingDetail — tiered Paystack DVA vs checkout visibility (Option
     renderPage()
 
     const dvaBtn = await screen.findByRole('button', { name: /get instant transfer account/i })
-    expect(screen.queryByRole('button', { name: /pay ₦50,656 online/i })).toBeNull()
+    // Cards go through ShipX's Paystack account for an ODUM-managed tenant (card_checkout.py, migration 098).
+    expect(screen.getByRole('button', { name: /pay ₦50,656 online/i })).toBeInTheDocument()
 
     await userEvent.click(dvaBtn)
 

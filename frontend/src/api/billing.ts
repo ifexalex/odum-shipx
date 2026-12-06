@@ -364,6 +364,24 @@ export interface UnbilledCustomer {
   total_cbm: string | number
 }
 
+/**
+ * A Paystack card checkout (migration 098, card_checkout.py). `amount_ngn` is the charge; `breakdown` is what it is
+ * made of: the invoice (what the shipping company receives), ShipX's payment verification fee (the same as on an
+ * instant transfer) and Paystack's card fee, both on top.
+ */
+export interface CardCheckoutSession {
+  authorization_url: string
+  reference: string
+  access_code: string
+  amount_ngn: string
+  breakdown: {
+    invoice_ngn: string
+    verification_fee_ngn: string
+    card_fee_ngn: string
+    total_ngn: string
+  }
+}
+
 export const billingApi = {
   /** Staff only. Feeds the dashboard queue; the fix is `generateForContainer`. */
   unbilled: () => apiRequest<UnbilledCustomer[]>({ method: 'GET', path: '/v1/billing/unbilled' }),
@@ -423,7 +441,7 @@ export const billingApi = {
    * why that alone isn't enough.
    */
   initializePayment: (billingId: string, callbackUrl: string) =>
-    apiRequest<{ authorization_url: string; reference: string; access_code: string; amount_ngn: string }>({
+    apiRequest<CardCheckoutSession>({
       method: 'POST',
       path: `/v1/payments/${billingId}/initialize`,
       body: { callback_url: callbackUrl },

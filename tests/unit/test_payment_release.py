@@ -22,6 +22,13 @@ def _ctx(role: UserRole) -> TenantContext:
     return TenantContext(tenant_id=TENANT_ID, user_id="user-1", role=role)
 
 
+def _own_key_route(secret: str | None):
+    """A checkout route in the tenant's own Paystack account with no ODUM split, or None (card_checkout.py)."""
+    from services.payment_release.card_checkout import CheckoutRoute
+
+    return CheckoutRoute("byo_paystack", secret) if secret else None
+
+
 def _billing(**kw) -> dict:
     base = {
         "id": "billing-001",
@@ -667,7 +674,7 @@ class TestInitializeOnlinePayment:
                 "get_customer_by_user_id",
                 return_value=customer if customer is not None else {"id": "customer-001"},
             ),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value=paystack_secret),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route(paystack_secret)),
             patch(
                 "services.payment_release.paystack.initialize_transaction",
                 return_value=init_result
@@ -687,10 +694,16 @@ class TestInitializeOnlinePayment:
         assert result["authorization_url"].startswith("https://checkout.paystack.com/")
         kwargs = mock_init.call_args.kwargs
         assert kwargs["email"] == "ngozi@example.com"
-        assert kwargs["amount_ngn"] == Decimal("50656.00")
+        # The card fee is on top (card_checkout.py): Paystack's 1.5% + ₦100 grossed up; no ODUM split, so no ODUM fee.
+        assert kwargs["amount_ngn"] == Decimal("51528.93")
+        assert result["breakdown"] == {
+            "invoice_ngn": "50656.00",
+            "verification_fee_ngn": "0.00",
+            "card_fee_ngn": "872.93",
+            "total_ngn": "51528.93",
+        }
         assert kwargs["billing_id"] == "billing-001"
-        # Multi-tenant Paystack (2026-07-19) — the resolved tenant's own key
-        # is passed through, never read from an env var inside paystack.py.
+        # The resolved route's key is passed through, never read from an env var inside paystack.py.
         assert kwargs["secret_key"] == "sk_test_tenant_own_key"
 
     def test_rejects_when_tenant_has_no_paystack_configured(self):
@@ -844,7 +857,7 @@ class TestConfirmOnlinePayment:
         with (
             patch.object(service.repo, "get_billing_by_id", return_value=billing),
             patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "customer-001"}),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value="sk_test_x"),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route("sk_test_x")),
             patch(
                 "services.payment_release.paystack.verify_transaction",
                 return_value={
@@ -883,7 +896,7 @@ class TestConfirmOnlinePayment:
         with (
             patch.object(service.repo, "get_billing_by_id", return_value=self._billing()),
             patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "customer-001"}),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value="sk_test_x"),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route("sk_test_x")),
             patch(
                 "services.payment_release.paystack.verify_transaction",
                 return_value={"status": "success", "id": "gw-tx-999", **charge},
@@ -908,7 +921,7 @@ class TestConfirmOnlinePayment:
         with (
             patch.object(service.repo, "get_billing_by_id", side_effect=[billing, current]),
             patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "customer-001"}),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value="sk_test_x"),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route("sk_test_x")),
             patch(
                 "services.payment_release.paystack.verify_transaction",
                 return_value={"status": "success", "amount": 10000000, "currency": "NGN", "id": "gw-tx-999"},
@@ -929,7 +942,7 @@ class TestConfirmOnlinePayment:
         with (
             patch.object(service.repo, "get_billing_by_id", return_value=billing),
             patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "customer-001"}),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value="sk_test_x"),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route("sk_test_x")),
             patch("services.payment_release.paystack.verify_transaction", return_value={"status": "abandoned"}),
             patch.object(service, "process_webhook_payment") as mock_confirm,
         ):
@@ -970,7 +983,7 @@ class TestConfirmOnlinePayment:
         with (
             patch.object(service.repo, "get_billing_by_id", return_value=billing),
             patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "customer-001"}),
-            patch.object(service.repo, "get_tenant_paystack_secret", return_value=None),
+            patch("services.payment_release.card_checkout.resolve_route", return_value=_own_key_route(None)),
         ):
             with pytest.raises(BusinessRuleViolationError) as exc_info:
                 service.confirm_online_payment(TENANT_ID, "billing-001", "billing-001.abc123", self._ctx())
