@@ -684,12 +684,14 @@ else
 fi
 
 # 4c. Custom authentication extension + listener (requires CLAIMS_ENDPOINT)
-# Writing the extension needs the delegated scope CustomAuthenticationExtension.ReadWrite.All on the Azure CLI's own
-# sign-in, which a CIAM tenant does not consent by default (found live 2026-12-06: 403 "AADB2C … required delegated
-# permissions"). Being a directory admin is not enough; the fix is a one-time scoped login.
+# Writing the extension needs the delegated scope CustomAuthenticationExtension.ReadWrite.All, which the Azure CLI can
+# never get on a CIAM tenant: `az login --scope …` fails with AADSTS65002 (Microsoft's first-party CLI is not
+# preauthorized for it), and a directory-admin role does not help (found live 2026-12-06). Fall back to the portal or
+# Microsoft Graph PowerShell; after the first deploy with CustomAuthenticationExtension.ReadWrite.All consented on
+# shipx-graph-provisioner, the deploy keeps the address current itself (scripts/reconcile_entra_claims_url.py).
 ext_scope_hint() {
-  warn "Graph refused to write the custom authentication extension (missing delegated scope)."
-  note_action "Consent the Azure CLI to the scope, then re-run this script: az login --tenant ${ENTRA_TENANT_ID} --allow-no-subscriptions --scope \"https://graph.microsoft.com/CustomAuthenticationExtension.ReadWrite.All\""
+  warn "Graph refused to write the custom authentication extension: the Azure CLI cannot hold the scope it needs."
+  note_action "Set the extension's target URL to ${CLAIMS_ENDPOINT} in the Entra admin center (External Identities → Custom authentication extensions → ${EXT_NAME} → Endpoint configuration), or with Graph PowerShell: Connect-MgGraph -TenantId ${ENTRA_TENANT_ID} -Scopes CustomAuthenticationExtension.ReadWrite.All"
 }
 if [ -n "${CLAIMS_ENDPOINT:-}" ] && [ "${SPA_APP_ID}" != "<would-be-created>" ] && [ "${RESOURCE_APP_ID}" != "<would-be-created>" ]; then
   EXT_BODY="$(cat <<JSON
