@@ -114,6 +114,8 @@ module "frontend" {
   # host as the SPA → first-party auth cookies, no CORS. (frontend depends on
   # container_app; container_app no longer references frontend, so no cycle.)
   api_origin_host = module.container_app.api_fqdn
+  # Entra calls /token-claims on the stable Front Door hostname (see the claims origin in the module).
+  claims_origin_host = module.container_app.claims_app_fqdn
 }
 
 # ─── Backend provider-adapter targets (object storage + Key Vault) ──────────

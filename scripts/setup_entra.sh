@@ -49,7 +49,7 @@
 #   SKIP_SECRET=1 \
 #   SKIP_ADMIN=1 \
 #   FRONTEND_URL=https://<frontdoor-host> \
-#   CLAIMS_ENDPOINT=https://<claims-app>.azurecontainerapps.io/ \
+#   CLAIMS_ENDPOINT=https://<claims-app>.azurecontainerapps.io/token-claims \
 #     ./scripts/setup_entra.sh
 #
 #   # Or pass --help to see all environment variables and flags.
@@ -76,7 +76,7 @@ Optional env vars:
   ENVIRONMENT         Target ShipX env name for summary commands (default: <env>, e.g. demo|dev|staging|prod)
   FRONTEND_URL        SPA Front Door origin, e.g. https://shipx-demo-fde-xxx.z03.azurefd.net
                       (auto-read from `terraform -chdir=$TF_DIR output frontend_url` if unset)
-  CLAIMS_ENDPOINT     Claims Container App URL, e.g. https://shipx-demo-entra-claims.xxx.azurecontainerapps.io/
+  CLAIMS_ENDPOINT     Claims Container App URL, e.g. https://shipx-demo-entra-claims.xxx.azurecontainerapps.io (/token-claims is added if missing)
                       (auto-read from `terraform -chdir=$TF_DIR output entra_claims_endpoint_url` if unset)
   TF_DIR              Terraform directory for auto-reading outputs (default: infrastructure/azure)
   ENTRA_LOCAL_ACCOUNTS  true|false (default: auto-detected — true on *.ciamlogin.com CIAM tenants, false otherwise)
@@ -147,6 +147,13 @@ PROVISIONED_ROLE_VALUE="CustomAuthenticationExtensions.Receive.Payload"
 #   User.ReadWrite.All                  — create/update tenant users
 #   Group.ReadWrite.All                 — add users to {tenant}:{role} groups
 #   User-PasswordProfile.ReadWrite.All  — set initial passwords (separate from User.ReadWrite.All)
+#   CustomAuthenticationExtension.ReadWrite.All — the deploy points the token-claims extension at the claims app's new
+#                                         address after a rebuild (scripts/reconcile_entra_claims_url.py); its id is
+#                                         resolved by name from the Graph service principal (GRAPH_APP_PERM_NAMES)
+# No app-registration write permission: on CIAM an app cannot own another app (so Application.ReadWrite.OwnedBy cannot
+# apply) and Application.ReadWrite.All is too broad. The claims address is the stable Front Door host instead, and the
+# extension's resource app gets its api://<front door host>/<app id> identifier URI once (portal, or this script).
+declare -a GRAPH_APP_PERM_NAMES=("CustomAuthenticationExtension.ReadWrite.All")
 declare -a GRAPH_APP_PERMS=(
   "741f803b-c850-494e-b5df-cde7c675a1ca:User.ReadWrite.All"
   "62a82d76-70ea-41e2-9197-370581804d09:Group.ReadWrite.All"
@@ -291,6 +298,16 @@ if [ "${GRAPH_APP_ID}" != "<would-be-created>" ]; then
     }
   }
 
+  for PERM_NAME in "${GRAPH_APP_PERM_NAMES[@]}"; do
+    PERM_ID="$(az ad sp show --id "${MS_GRAPH_APP_ID}" --query "appRoles[?value=='${PERM_NAME}'].id | [0]" -o tsv 2>/dev/null || true)"
+    if [ -n "${PERM_ID}" ]; then
+      GRAPH_APP_PERMS+=("${PERM_ID}:${PERM_NAME}")
+    else
+      warn "Could not resolve Graph permission ${PERM_NAME}; the deploy cannot update the claims address."
+      note_action "Add Graph application permission ${PERM_NAME} to ${GRAPH_APP_NAME} and grant admin consent"
+    fi
+  done
+
   log "Reconciling Graph application permissions…"
   for ENTRY in "${GRAPH_APP_PERMS[@]}"; do
     PERM_ID="${ENTRY%%:*}"
@@ -331,7 +348,7 @@ if [ "${GRAPH_APP_ID}" != "<would-be-created>" ]; then
       warn "Admin consent still MISSING for:${MISSING}"
       note_action "Grant admin consent in Entra portal → App registrations → ${GRAPH_APP_NAME} → API permissions (missing:${MISSING})"
     else
-      ok "Verified all 3 Graph application permissions are consented."
+      ok "Verified all ${#GRAPH_APP_PERMS[@]} Graph application permissions are consented."
     fi
   fi
 
@@ -566,6 +583,14 @@ fi
 if [ -z "${CLAIMS_ENDPOINT:-}" ] && command -v terraform >/dev/null 2>&1; then
   CLAIMS_ENDPOINT="$(tf_out entra_claims_endpoint_url)"
 fi
+# Entra calls the target URL verbatim, so it must end in the claims route: accept the bare app URL too.
+if [ -n "${CLAIMS_ENDPOINT:-}" ]; then
+  CLAIMS_ENDPOINT="${CLAIMS_ENDPOINT%/}"
+  case "${CLAIMS_ENDPOINT}" in
+    */token-claims) ;;
+    *) CLAIMS_ENDPOINT="${CLAIMS_ENDPOINT}/token-claims" ;;
+  esac
+fi
 
 # 4a. Resource app (audience for inbound Entra custom-extension tokens) — always safe before first deploy
 if [ -z "${RESOURCE_APP_ID:-}" ]; then
@@ -662,6 +687,15 @@ else
 fi
 
 # 4c. Custom authentication extension + listener (requires CLAIMS_ENDPOINT)
+# Writing the extension needs the delegated scope CustomAuthenticationExtension.ReadWrite.All, which the Azure CLI can
+# never get on a CIAM tenant: `az login --scope …` fails with AADSTS65002 (Microsoft's first-party CLI is not
+# preauthorized for it), and a directory-admin role does not help (found live 2026-12-06). Fall back to the portal or
+# Microsoft Graph PowerShell; after the first deploy with CustomAuthenticationExtension.ReadWrite.All consented on
+# shipx-graph-provisioner, the deploy keeps the address current itself (scripts/reconcile_entra_claims_url.py).
+ext_scope_hint() {
+  warn "Graph refused to write the custom authentication extension: the Azure CLI cannot hold the scope it needs."
+  note_action "Set the extension's target URL to ${CLAIMS_ENDPOINT} in the Entra admin center (External Identities → Custom authentication extensions → ${EXT_NAME} → Endpoint configuration), or with Graph PowerShell: Connect-MgGraph -TenantId ${ENTRA_TENANT_ID} -Scopes CustomAuthenticationExtension.ReadWrite.All"
+}
 if [ -n "${CLAIMS_ENDPOINT:-}" ] && [ "${SPA_APP_ID}" != "<would-be-created>" ] && [ "${RESOURCE_APP_ID}" != "<would-be-created>" ]; then
   EXT_BODY="$(cat <<JSON
 {
@@ -680,18 +714,25 @@ JSON
   if [ -z "${EXT_ID}" ]; then
     if ! would "create custom authentication extension '${EXT_NAME}' → ${CLAIMS_ENDPOINT}"; then
       log "Creating custom authentication extension '${EXT_NAME}' → ${CLAIMS_ENDPOINT}…"
-      EXT_ID="$(az rest --method POST \
+      if EXT_ID="$(az rest --method POST \
         --url "${GRAPH_BETA}/identity/customAuthenticationExtensions" \
-        --headers "Content-Type=application/json" --body "${EXT_BODY}" --query id -o tsv)"
-      ok "Created extension: ${EXT_ID}"
+        --headers "Content-Type=application/json" --body "${EXT_BODY}" --query id -o tsv)"; then
+        ok "Created extension: ${EXT_ID}"
+      else
+        EXT_ID=""
+        ext_scope_hint
+      fi
     fi
   else
     if ! would "reconcile custom authentication extension ${EXT_ID}"; then
       log "Reconciling custom authentication extension ${EXT_ID}…"
-      az rest --method PATCH \
+      if az rest --method PATCH \
         --url "${GRAPH_BETA}/identity/customAuthenticationExtensions/${EXT_ID}" \
-        --headers "Content-Type=application/json" --body "${EXT_BODY}" >/dev/null
-      ok "Reconciled extension: ${EXT_ID}"
+        --headers "Content-Type=application/json" --body "${EXT_BODY}" >/dev/null; then
+        ok "Reconciled extension: ${EXT_ID}"
+      else
+        ext_scope_hint
+      fi
     fi
   fi
 

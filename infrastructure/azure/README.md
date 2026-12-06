@@ -390,6 +390,13 @@ that injects `tenant_id` + `role` into every token at sign-in.
 - **Provisioning:** `scripts/migrate_users_to_entra.py` stamps each provisioned user's Entra `oid`
   into `tenant_user.cognito_sub`, which is how the claims provider resolves them. No directory
   extension attributes are involved.
+- **Address (ADR-014, 2026-12-06):** Entra calls the claims provider at the **Front Door hostname**
+  (`<frontend_url>/token-claims`; `azurerm_cdn_frontdoor_route.claims` in `modules/frontend`), not the Container App's
+  own hostname, whose environment domain is random per rebuild. On CIAM the extension's resource id must be
+  `api://<target host>/<resource app id>`, so a stable host means the extension and the resource app's identifier URI
+  are set once per environment; every deploy then only confirms them (`scripts/reconcile_entra_claims_url.py`). The
+  pipeline holds `CustomAuthenticationExtension.ReadWrite.All` only. Per-environment checklist: `docs/runbook.md` →
+  "What is manual, and how often".
 - **Manual (not Terraformable; required before go-live):** run
   **`./scripts/setup_entra_claims_provider.sh`** (idempotent). It registers the custom authentication
   extension against the endpoint (`terraform output -raw entra_claims_endpoint_url`), binds it to the
