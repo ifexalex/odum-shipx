@@ -49,7 +49,7 @@
 #   SKIP_SECRET=1 \
 #   SKIP_ADMIN=1 \
 #   FRONTEND_URL=https://<frontdoor-host> \
-#   CLAIMS_ENDPOINT=https://<claims-app>.azurecontainerapps.io/ \
+#   CLAIMS_ENDPOINT=https://<claims-app>.azurecontainerapps.io/token-claims \
 #     ./scripts/setup_entra.sh
 #
 #   # Or pass --help to see all environment variables and flags.
@@ -76,7 +76,7 @@ Optional env vars:
   ENVIRONMENT         Target ShipX env name for summary commands (default: <env>, e.g. demo|dev|staging|prod)
   FRONTEND_URL        SPA Front Door origin, e.g. https://shipx-demo-fde-xxx.z03.azurefd.net
                       (auto-read from `terraform -chdir=$TF_DIR output frontend_url` if unset)
-  CLAIMS_ENDPOINT     Claims Container App URL, e.g. https://shipx-demo-entra-claims.xxx.azurecontainerapps.io/
+  CLAIMS_ENDPOINT     Claims Container App URL, e.g. https://shipx-demo-entra-claims.xxx.azurecontainerapps.io (/token-claims is added if missing)
                       (auto-read from `terraform -chdir=$TF_DIR output entra_claims_endpoint_url` if unset)
   TF_DIR              Terraform directory for auto-reading outputs (default: infrastructure/azure)
   ENTRA_LOCAL_ACCOUNTS  true|false (default: auto-detected — true on *.ciamlogin.com CIAM tenants, false otherwise)
@@ -147,6 +147,10 @@ PROVISIONED_ROLE_VALUE="CustomAuthenticationExtensions.Receive.Payload"
 #   User.ReadWrite.All                  — create/update tenant users
 #   Group.ReadWrite.All                 — add users to {tenant}:{role} groups
 #   User-PasswordProfile.ReadWrite.All  — set initial passwords (separate from User.ReadWrite.All)
+#   CustomAuthenticationExtension.ReadWrite.All — the deploy points the token-claims extension at the claims app's new
+#                                         address after a rebuild (scripts/reconcile_entra_claims_url.py); its id is
+#                                         resolved by name from the Graph service principal (GRAPH_APP_PERM_NAMES)
+declare -a GRAPH_APP_PERM_NAMES=("CustomAuthenticationExtension.ReadWrite.All")
 declare -a GRAPH_APP_PERMS=(
   "741f803b-c850-494e-b5df-cde7c675a1ca:User.ReadWrite.All"
   "62a82d76-70ea-41e2-9197-370581804d09:Group.ReadWrite.All"
@@ -291,6 +295,16 @@ if [ "${GRAPH_APP_ID}" != "<would-be-created>" ]; then
     }
   }
 
+  for PERM_NAME in "${GRAPH_APP_PERM_NAMES[@]}"; do
+    PERM_ID="$(az ad sp show --id "${MS_GRAPH_APP_ID}" --query "appRoles[?value=='${PERM_NAME}'].id | [0]" -o tsv 2>/dev/null || true)"
+    if [ -n "${PERM_ID}" ]; then
+      GRAPH_APP_PERMS+=("${PERM_ID}:${PERM_NAME}")
+    else
+      warn "Could not resolve Graph permission ${PERM_NAME}; the deploy cannot update the claims address."
+      note_action "Add Graph application permission ${PERM_NAME} to ${GRAPH_APP_NAME} and grant admin consent"
+    fi
+  done
+
   log "Reconciling Graph application permissions…"
   for ENTRY in "${GRAPH_APP_PERMS[@]}"; do
     PERM_ID="${ENTRY%%:*}"
@@ -331,7 +345,7 @@ if [ "${GRAPH_APP_ID}" != "<would-be-created>" ]; then
       warn "Admin consent still MISSING for:${MISSING}"
       note_action "Grant admin consent in Entra portal → App registrations → ${GRAPH_APP_NAME} → API permissions (missing:${MISSING})"
     else
-      ok "Verified all 3 Graph application permissions are consented."
+      ok "Verified all ${#GRAPH_APP_PERMS[@]} Graph application permissions are consented."
     fi
   fi
 
@@ -565,6 +579,14 @@ if [ -z "${FRONTEND_URL:-}" ] && command -v terraform >/dev/null 2>&1; then
 fi
 if [ -z "${CLAIMS_ENDPOINT:-}" ] && command -v terraform >/dev/null 2>&1; then
   CLAIMS_ENDPOINT="$(tf_out entra_claims_endpoint_url)"
+fi
+# Entra calls the target URL verbatim, so it must end in the claims route: accept the bare app URL too.
+if [ -n "${CLAIMS_ENDPOINT:-}" ]; then
+  CLAIMS_ENDPOINT="${CLAIMS_ENDPOINT%/}"
+  case "${CLAIMS_ENDPOINT}" in
+    */token-claims) ;;
+    *) CLAIMS_ENDPOINT="${CLAIMS_ENDPOINT}/token-claims" ;;
+  esac
 fi
 
 # 4a. Resource app (audience for inbound Entra custom-extension tokens) — always safe before first deploy

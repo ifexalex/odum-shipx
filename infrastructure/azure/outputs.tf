@@ -220,6 +220,16 @@ output "entra_claims_endpoint_url" {
   value       = "https://${module.container_app.claims_app_fqdn}/token-claims"
 }
 
+output "entra_graph_tenant_id" {
+  description = "CIAM tenant of the Graph provisioning app; the deploy uses it to point Entra at the claims app (not a secret)."
+  value       = var.entra_graph_tenant_id
+}
+
+output "entra_graph_client_id" {
+  description = "Client id of the Graph provisioning app (shipx-graph-provisioner); not a secret."
+  value       = var.entra_graph_client_id
+}
+
 output "entra_claims_principal_id" {
   description = "Shared app managed-identity object id — grant it Graph User.Read.All (manual)."
   value       = azurerm_user_assigned_identity.app.principal_id

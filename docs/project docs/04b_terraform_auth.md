@@ -83,3 +83,19 @@ Groups are created dynamically by the Tenant Management Lambda when users are pr
 ## Platform admins' pool (platform audit Phase 1b, 2026-11-28)
 
 `aws_cognito_user_pool.platform` (`{project}-platform-admins-{env}`) and `aws_cognito_user_pool_client.platform_web`, both in `modules/cognito`. MFA `ON` with software tokens only; password policy 14 characters with upper, lower, number and symbol, temporary passwords valid 2 days; admin-created users only; `deletion_protection = ACTIVE`. The client is public (no secret) with `ALLOW_USER_SRP_AUTH` (console sign-in), `ALLOW_USER_PASSWORD_AUTH` (the server-side step-up) and `ALLOW_REFRESH_TOKEN_AUTH`; ID and access tokens last 15 minutes, the refresh token 8 hours; token revocation on. Outputs `platform_user_pool_id`, `platform_user_pool_arn`, `platform_client_id`; the root exposes `cognito_platform_user_pool_id` and `cognito_platform_client_id` for the SPA's `VITE_COGNITO_PLATFORM_*`. The pool keeps `custom:tenant_id` and `custom:role` only so the shared provisioning code works; the backend never reads them from a platform-pool token.
+
+## Implementation notes / ground-truth gaps found
+
+- **Entra kept calling a deleted claims app after a dev rebuild (2026-12-06).** The `shipx-token-claims` custom
+  authentication extension's `targetUrl` is set by `scripts/setup_entra.sh`, but each rebuilt Container Apps
+  environment gets a new random default domain, so the URL changed and every sign-in failed with `AADSTS1100001`
+  (underlying 1003027). The Azure deploy now re-points it (`scripts/reconcile_entra_claims_url.py`, see
+  `18_cicd_pipeline.md`). New Graph application permission on `shipx-graph-provisioner`:
+  `CustomAuthenticationExtension.ReadWrite.All`. **Threat model:** whoever holds that app's secret could point
+  sign-in claims at another endpoint; the app already holds `User.ReadWrite.All` + `Group.ReadWrite.All` (it could add
+  itself to `platform_admin`), so the privilege does not widen, and the deploy step only ever writes this
+  environment's own claims URL (pattern-checked) and refuses to touch another environment's extension. New Terraform
+  outputs `entra_graph_tenant_id` / `entra_graph_client_id` (not secrets).
+- **`setup_entra.sh` `CLAIMS_ENDPOINT`**: its example omitted `/token-claims` although Entra calls the URL verbatim;
+  the script now appends it when missing.
+

@@ -1,0 +1,119 @@
+"""scripts/reconcile_entra_claims_url.py: the deploy points Entra's sign-in claims extension at the new claims app.
+
+Found live 2026-12-06: a rebuilt dev stack got a new Container Apps domain, Entra kept calling the deleted one, and
+every sign-in failed with AADSTS1100001 until setup_entra.sh was re-run by hand.
+"""
+
+import importlib.util
+import json
+import urllib.error
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "reconcile_entra_claims_url.py"
+_spec = importlib.util.spec_from_file_location("reconcile_entra_claims_url", _SCRIPT)
+assert _spec is not None and _spec.loader is not None
+rec = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rec)
+
+OLD = "https://shipx-dev-entra-claims.niceflower-e336bb33.northeurope.azurecontainerapps.io/token-claims"
+NEW = "https://shipx-dev-entra-claims.gentlesmoke-b53bc85a.northeurope.azurecontainerapps.io/token-claims"
+DEMO = "https://shipx-demo-entra-claims.bluesky-11112222.northeurope.azurecontainerapps.io/token-claims"
+ENV = {
+    "ENTRA_GRAPH_TENANT_ID": "062cb98d-8990-4947-81c4-223cb1e9b8f3",
+    "ENTRA_GRAPH_CLIENT_ID": "37c40cbe-5995-4b37-9d2a-0d6a02624426",
+    "ENTRA_GRAPH_CLIENT_SECRET": "s",
+    "CLAIMS_ENDPOINT": NEW,
+    "TARGET_ENV": "dev",
+}
+
+
+class FakeGraph:
+    """Token endpoint + the custom authentication extensions collection."""
+
+    def __init__(self, extensions: list[dict[str, Any]], patch_status: int | None = None, apply_patch: bool = True):
+        self.extensions = extensions
+        self.patch_status = patch_status
+        self.apply_patch = apply_patch
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None) -> dict[str, Any]:
+        self.calls.append((method, url))
+        if "oauth2/v2.0/token" in url:
+            return {"access_token": "t"}
+        assert headers["Authorization"] == "Bearer t"
+        if method == "GET" and "$filter" in url:
+            return {"value": self.extensions}
+        ext = next(e for e in self.extensions if url.endswith(e["id"]))
+        if method == "PATCH":
+            if self.patch_status:
+                raise urllib.error.HTTPError(url, self.patch_status, "Forbidden", {}, None)  # type: ignore[arg-type]
+            if self.apply_patch:
+                ext["endpointConfiguration"] = json.loads(body or b"{}")["endpointConfiguration"]
+            return {}
+        return ext
+
+    @property
+    def patched(self) -> bool:
+        return any(method == "PATCH" for method, _ in self.calls)
+
+
+def _ext(url: str) -> dict[str, Any]:
+    return {"id": "ext-1", "displayName": "shipx-token-claims", "endpointConfiguration": {"targetUrl": url}}
+
+
+def test_a_rebuilt_dev_stack_is_registered() -> None:
+    graph = FakeGraph([_ext(OLD)])
+    assert rec.main(ENV, graph) == 0
+    assert graph.extensions[0]["endpointConfiguration"]["targetUrl"] == NEW
+
+
+def test_already_current_changes_nothing() -> None:
+    graph = FakeGraph([_ext(NEW)])
+    assert rec.main(ENV, graph) == 0
+    assert not graph.patched
+
+
+def test_another_environments_extension_is_never_taken_over(capsys: pytest.CaptureFixture[str]) -> None:
+    graph = FakeGraph([_ext(DEMO)])
+    assert rec.main(ENV, graph) == 1
+    assert not graph.patched
+    assert "another environment" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://evil.example.com/token-claims",
+        "https://shipx-demo-entra-claims.x-1.northeurope.azurecontainerapps.io/token-claims",
+        "https://shipx-dev-entra-claims.x-1.northeurope.azurecontainerapps.io/",
+        "http://shipx-dev-entra-claims.x-1.northeurope.azurecontainerapps.io/token-claims",
+    ],
+)
+def test_only_this_environments_claims_app_can_be_registered(endpoint: str) -> None:
+    graph = FakeGraph([_ext(OLD)])
+    assert rec.main({**ENV, "CLAIMS_ENDPOINT": endpoint}, graph) == 1
+    assert not graph.patched
+
+
+def test_missing_permission_fails_the_deploy_with_the_fix(capsys: pytest.CaptureFixture[str]) -> None:
+    assert rec.main(ENV, FakeGraph([_ext(OLD)], patch_status=403)) == 1
+    out = capsys.readouterr().out
+    assert "403" in out and "CustomAuthenticationExtension.ReadWrite.All" in out
+
+
+def test_a_change_entra_did_not_keep_fails() -> None:
+    assert rec.main(ENV, FakeGraph([_ext(OLD)], apply_patch=False)) == 1
+
+
+def test_no_extension_yet_says_run_setup(capsys: pytest.CaptureFixture[str]) -> None:
+    assert rec.main(ENV, FakeGraph([])) == 1
+    assert "setup_entra.sh" in capsys.readouterr().out
+
+
+def test_an_environment_without_entra_is_skipped() -> None:
+    graph = FakeGraph([_ext(OLD)])
+    assert rec.main({**ENV, "ENTRA_GRAPH_CLIENT_SECRET": ""}, graph) == 0
+    assert graph.calls == []

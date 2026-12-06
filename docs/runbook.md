@@ -209,6 +209,29 @@ the pipeline can't:
 6. Prints the exact **`entra_claims_caller_audience` / `_issuer` / `_jwks_url`** tfvars to set — then
    re-run `deploy-azure.yml` so the claims container validates the inbound token with those values.
 
+**The claims address after a rebuild (2026-12-06).** A rebuilt Container Apps environment gets a new random default
+domain, so the claims app's address changes (`…niceflower-e336bb33…` → `…gentlesmoke-b53bc85a…` on dev). Entra kept
+calling the deleted address and **every sign-in failed** with `AADSTS1100001` (underlying error `1003027`), surfaced
+by the login page as "External service 'Entra' unavailable. 400". The Azure deploy now runs
+`scripts/reconcile_entra_claims_url.py` after the apps are rolled: as `shipx-graph-provisioner` it points the
+`shipx-token-claims` extension at this deployment's `entra_claims_endpoint_url`. It refuses any address that is not
+`https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims`, never takes over an extension that
+points at another environment, and **fails the deploy** when it cannot fix the address (a 403 names the missing
+permission). One-time: re-run `scripts/setup_entra.sh` with `SKIP_SECRET=1 SKIP_ADMIN=1` so the provisioning app gets
+`CustomAuthenticationExtension.ReadWrite.All` with admin consent. The Front Door hostname is stable across rebuilds,
+so the `/auth/callback` redirect URI does not need the same treatment.
+
+**Manual fix (if the deploy step is not yet permitted):** `CLAIMS_ENDPOINT=https://<claims-app>/token-claims
+SKIP_SECRET=1 SKIP_ADMIN=1 ENTRA_TENANT_ID=<ciam-tenant> ENVIRONMENT=<env> ./scripts/setup_entra.sh` (the script now
+appends `/token-claims` when it is missing; Entra calls the URL verbatim).
+
+**Accounts after a dev rebuild.** Entra (the CIAM tenant) is not part of the dev stack, so its accounts survive a
+rebuild while the database does not. The platform admin (`platform_admin` group, created once by `setup_entra.sh`)
+signs in as before: the role comes from the group, not the database. Tenant users' Entra accounts survive too, but
+their `tenant_user` rows do not, and onboarding a tenant again with the same email is refused (an existing directory
+account is never reused, so a tenant cannot capture a platform admin's account); use new emails on a fresh dev, or
+delete the orphaned accounts in Entra first.
+
 (The portal/Graph `/beta` equivalents are `customAuthenticationExtensions` + `authenticationEventListeners`
 under Enterprise apps → Custom authentication extensions, if you ever need to do it by hand.)
 

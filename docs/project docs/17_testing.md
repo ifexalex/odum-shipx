@@ -2658,3 +2658,12 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 - Frontend: `auth/stepUp.test.ts` (token store; the client prompts on `STEP_UP_REQUIRED` and retries once with the token, reports a cancel, sends the token only to platform routes, ignores other 403s), `shell/StepUpHost.test.tsx`, `pages/platform/PlatformApprovals.test.tsx`, `PlatformAdmins.test.tsx`, and new cases in `PlatformTenantDetail.test.tsx` and `PlatformAuditLog.test.tsx`.
 - Frontend: `PlatformTenantList.test.tsx` (server filters, platform-total chip counts, loading the 51st tenant), `PlatformDashboard.test.tsx` (rows named by the server), `PlatformAuditLog.test.tsx` (new: the action list and actor column), `PlatformSettings.test.tsx` (maintenance wording, new general fields, "Check fields"), `PlatformTenantDetail.test.tsx` (edit sends only changes; reactivate shows the notices), `TenantBlockedScreen.test.tsx` and `api/client.test.ts` (the maintenance screen and message).
 - Migration 075 was checked by hand against Postgres 15 as `logistics_app`, inside rolled-back transactions: the plain `UPDATE` is denied under 074's grants, the function anonymises, `DELETE` is denied, and the function refuses a non-`PLATFORM` context.
+
+### Entra claims address on deploy (2026-12-06)
+
+`tests/unit/test_reconcile_entra_claims_url.py` (11 tests, fake Graph): a rebuilt dev stack is registered; an
+up-to-date address changes nothing; another environment's extension is never taken over; only this environment's
+`https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims` is accepted (other host, other env,
+missing path, http refused); a 403 fails with the missing permission named; a change Entra did not keep fails; no
+extension says to run `setup_entra.sh`; an environment without the Graph app is skipped.
+
