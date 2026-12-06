@@ -33,6 +33,7 @@ import json
 import logging
 import time
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from shared.auth import get_tenant_context
@@ -48,8 +49,8 @@ from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
+from . import card_checkout, service
 from . import repository as repo
-from . import service
 from . import webhook as wh
 from .models import (
     ConfirmPaymentRequest,
@@ -682,6 +683,10 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
 
         extracted: dict[str, Any] | None = None
         tenant_id: str | None = None
+        # What is credited to the invoice, and whether release waits: a Paystack card checkout's fees on top are not
+        # the invoice's (card_checkout.settle, below); otherwise the payment is credited as charged.
+        credit_ngn: Decimal | None = None
+        suppress_release = False
 
         if paystack_sig:
             extracted = wh.extract_paystack_payment(payload)
@@ -761,14 +766,28 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
                 logger.warning("Paystack webhook for unknown billing_id=%s — rejecting", billing_id)
                 return {"statusCode": 200, "body": ""}
 
-            secret_key = repo.get_tenant_paystack_secret(tenant_id)
-            if not secret_key:
+            # A checkout is made in ODUM's account (S1) or the tenant's own (E1); the webhook is signed with that
+            # account's key (card_checkout.py). No plan check here: the payment has already been made.
+            route = card_checkout.resolve_route(tenant_id, new_checkout=False)
+            if route is None:
                 logger.warning("Paystack webhook for tenant=%s with no configured gateway — rejecting", tenant_id)
                 return {"statusCode": 200, "body": ""}
 
-            if not wh.verify_paystack_signature(raw_body, paystack_sig, secret_key):
+            if not wh.verify_paystack_signature(raw_body, paystack_sig, route.secret_key):
                 logger.warning("Invalid Paystack HMAC signature for tenant=%s — rejecting webhook", tenant_id)
                 return {"statusCode": 200, "body": ""}
+
+            if extracted.get("gateway_transaction_id"):
+                data = payload.get("data")
+                settlement = card_checkout.settle(
+                    route,
+                    tenant_id=tenant_id,
+                    billing_id=billing_id,
+                    data=data if isinstance(data, dict) else {},
+                    amount_ngn=extracted["amount_ngn"],
+                    gateway_transaction_id=str(extracted["gateway_transaction_id"]),
+                )
+                credit_ngn, suppress_release = settlement.credit_ngn, settlement.suppress_auto_release
 
         elif flutterwave_hash:
             if not wh.verify_flutterwave_signature(flutterwave_hash):
@@ -791,11 +810,12 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
             result = service.process_webhook_payment(
                 tenant_id=tenant_id,
                 billing_id=billing_id,
-                amount_ngn=extracted["amount_ngn"],
+                amount_ngn=credit_ngn if credit_ngn is not None else extracted["amount_ngn"],
                 payment_method=extracted["payment_method"],
                 payment_reference=extracted["payment_reference"],
                 gateway_transaction_id=extracted["gateway_transaction_id"],
                 request_id=request_id,
+                suppress_auto_release=suppress_release,
             )
         except BusinessRuleViolationError as exc:
             # Signature was verified and money may have moved at the gateway, but the

@@ -102,6 +102,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 097 (version 1 limits aligned, 2026-12-06)**: no schema change. Version 1 of a tier whose `limits` still equal 088's seed takes the published limits, all five dimensions (starter 5 seats / 5 containers / 5 GB / 2 warehouses / 1,500 messages; business 20 / 15 / 25 / 5 / 6,000; enterprise 100 / 40 / 100 / 999999 / 18,000). For each tenant subscribed to an aligned version with usage above a lowered limit, a `tenant_limit_override` row at the old limit, expiring in 90 days. Usage is counted per tenant in that tenant's RLS scope; plan and override rows are written in the PLATFORM scope. Downgrade restores the seed where the limits are still the aligned ones and ends (`removed`) the overrides it recorded.
 
+**Migration 098 (card checkout in the fee ledger, 2026-12-06)**: `platform_fee_ledger.channel` (`dva` | `card`, default `dva`; existing rows are DVA transfers) and `platform_fee_ledger.card_fee_ngn` (NUMERIC(14,2) ≥ 0, default 0): the card fee the payer was charged on top. A card row's `expected_fee_ngn`/`collected_fee_ngn` are ODUM's verification fee, as for a DVA row. Downgrade drops both columns.
+
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 
 ## Additional Schema Changes (Migrations 010–014)

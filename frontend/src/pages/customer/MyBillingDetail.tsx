@@ -2,7 +2,14 @@ import { useRef, useState, type JSX } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
-import { billingApi, disputeApi, paymentClaimApi, type Billing, type PaymentClaim } from '../../api/billing'
+import {
+  billingApi,
+  disputeApi,
+  paymentClaimApi,
+  type Billing,
+  type CardCheckoutSession,
+  type PaymentClaim,
+} from '../../api/billing'
 import { billingKeys } from '../../api/keys'
 import { type BankTransferConfig } from '../../api/tenantManagement'
 import { useBankTransferConfig } from '../../hooks/useConfig'
@@ -275,6 +282,47 @@ function CbmDisputeModal({ billing, onCancel, onSuccess }: { billing: Billing; o
   )
 }
 
+/**
+ * What a card payment costs before the customer leaves for Paystack (card_checkout.py, migration 098): the invoice,
+ * ShipX's payment verification fee and Paystack's card fee are shown line by line; the fees are on top, so the
+ * shipping company receives the invoice amount.
+ */
+function CardCheckoutModal({
+  session,
+  onCancel,
+}: {
+  session: CardCheckoutSession
+  onCancel: () => void
+}): JSX.Element {
+  const { breakdown } = session
+  const verificationFee = Number(breakdown.verification_fee_ngn)
+  return (
+    <Modal open onClose={onCancel} title="Pay by card" size="sm">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+        <div>
+          <Kvp label="Invoice" value={formatNgn(Number(breakdown.invoice_ngn))} />
+          {verificationFee > 0 && <Kvp label="Payment verification fee" value={formatNgn(verificationFee)} />}
+          <Kvp label="Card fee (Paystack)" value={formatNgn(Number(breakdown.card_fee_ngn))} />
+          <Kvp
+            label="Total to pay"
+            divider={false}
+            value={<strong data-testid="card-total">{formatNgn(Number(breakdown.total_ngn))}</strong>}
+          />
+        </div>
+        <p className={styles.fieldHint}>
+          Paying by instant bank transfer costs less: it has no card fee.
+        </p>
+        <div className={styles.dialogActions}>
+          <Button variant="ghost" size="lg" onClick={onCancel}>Cancel</Button>
+          <Button variant="accent" size="lg" onClick={() => window.location.assign(session.authorization_url)}>
+            Continue to Paystack
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 export function MyBillingDetail(): JSX.Element {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
@@ -301,13 +349,15 @@ export function MyBillingDetail(): JSX.Element {
 
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
+  const [cardCheckout, setCardCheckout] = useState<CardCheckoutSession | null>(null)
   const [dvaLoading, setDvaLoading] = useState(false)
   const [dvaQuote, setDvaQuote] = useState<Awaited<ReturnType<typeof billingApi.getDvaQuote>> | null>(null)
   const [invoiceLoading, setInvoiceLoading] = useState(false)
 
   const { bankConfig, paystackConfig, branding } = useBankTransferConfig()
   const dvaEnabled = paystackConfig?.enabled === true
-  const checkoutEnabled = paystackConfig?.enabled === true && paystackConfig?.mode !== 'odum_managed'
+  // Every connected tenant takes cards (card_checkout.py): ODUM-managed ones through ShipX's Paystack account.
+  const checkoutEnabled = paystackConfig?.enabled === true
 
   const claimsKey = [...billingKeys.detail(id ?? ''), 'payment-claims']
   const { data: claims = [] } = useQuery({
@@ -373,10 +423,11 @@ export function MyBillingDetail(): JSX.Element {
     setPayError(null)
     try {
       const callbackUrl = `${window.location.origin}/my-billing/${billing.id}/payment-success`
-      const result = await billingApi.initializePayment(billing.id, callbackUrl)
-      window.location.assign(result.authorization_url)
+      // The fees are on top of the invoice, so the customer sees the total before leaving for Paystack.
+      setCardCheckout(await billingApi.initializePayment(billing.id, callbackUrl))
     } catch (err) {
       setPayError(err instanceof ApiError ? err.message : 'Could not start the payment. Try again or use bank transfer.')
+    } finally {
       setPayLoading(false)
     }
   }
@@ -583,8 +634,8 @@ export function MyBillingDetail(): JSX.Element {
                     <div className={styles.paymentOption}>
                       <p className={styles.paymentOptionTitle}>Pay online</p>
                       <p className={styles.paymentOptionDesc}>
-                        Instant card, transfer, or USSD payment via Paystack. You'll be redirected to
-                        a secure checkout page.
+                        Card, transfer, or USSD payment via Paystack. A payment verification fee and the
+                        card fee are added; you see the total before you're taken to the secure checkout page.
                       </p>
                       <Button
                         variant="accent"
@@ -637,6 +688,7 @@ export function MyBillingDetail(): JSX.Element {
         {/* Payment history: the same table staff see (FD-13). */}
         <PaymentsTable payments={billing.payments} title="Payment history" />
       </DetailPage>
+      {cardCheckout && <CardCheckoutModal session={cardCheckout} onCancel={() => setCardCheckout(null)} />}
       {showDispute && (
         <CbmDisputeModal
           billing={billing}

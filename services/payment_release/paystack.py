@@ -40,7 +40,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
 from typing import Any
 
 from shared.exceptions import ExternalServiceError
@@ -62,6 +62,14 @@ ODUM_DVA_FEE_RATE = Decimal("0.02")
 ODUM_DVA_FEE_MIN_NGN = Decimal("500.00")
 ODUM_DVA_FEE_CAP_NGN = Decimal("2000.00")
 ENTERPRISE_DEFAULT_FLAT_FEE_NGN = Decimal("1200.00")
+
+# Paystack's local (Nigerian) card and checkout fee: 1.5% + ₦100, the ₦100 waived under ₦2,500, capped at ₦2,000
+# (https://paystack.com/pricing, checked 2026-12-06). Card checkout passes it on to the payer, on top.
+CARD_FEE_RATE = Decimal("0.015")
+CARD_FEE_FLAT_NGN = Decimal("100.00")
+CARD_FEE_FLAT_WAIVED_BELOW_NGN = Decimal("2500.00")
+CARD_FEE_CAP_NGN = Decimal("2000.00")
+_CENT = Decimal("0.01")
 
 
 def calculate_verification_fee_ngn(
@@ -93,6 +101,38 @@ def calculate_verification_fee_ngn(
     if raw_fee > ODUM_DVA_FEE_CAP_NGN:
         return ODUM_DVA_FEE_CAP_NGN
     return raw_fee
+
+
+def card_fee_ngn(charge_ngn: Decimal) -> Decimal:
+    """Paystack's local fee on a charge of ``charge_ngn``: 1.5% + ₦100 (₦100 waived under ₦2,500), at most ₦2,000."""
+    charge = Decimal(str(charge_ngn))
+    flat = CARD_FEE_FLAT_NGN if charge >= CARD_FEE_FLAT_WAIVED_BELOW_NGN else Decimal("0.00")
+    return min(CARD_FEE_CAP_NGN, (charge * CARD_FEE_RATE + flat).quantize(_CENT, rounding=ROUND_HALF_UP))
+
+
+def gross_up_for_card_fee(net_ngn: Decimal) -> Decimal:
+    """The smallest charge that leaves at least ``net_ngn`` after Paystack's local fee (``card_fee_ngn``).
+
+    Three regimes, tried cheapest first: below ₦2,500 the fee is 1.5% only; above it 1.5% + ₦100; once the fee
+    reaches the cap the charge is simply ``net + ₦2,000``. Each candidate is rounded down to the kobo, then stepped up a
+    kobo at a time until it suffices, because the fee is itself rounded to the kobo.
+    """
+    net = Decimal(str(net_ngn))
+    if net <= 0:
+        return Decimal("0.00")
+    one = Decimal("1")
+    candidates = (
+        (net / (one - CARD_FEE_RATE)).quantize(_CENT, rounding=ROUND_DOWN),
+        ((net + CARD_FEE_FLAT_NGN) / (one - CARD_FEE_RATE)).quantize(_CENT, rounding=ROUND_DOWN),
+        (net + CARD_FEE_CAP_NGN).quantize(_CENT, rounding=ROUND_UP),
+    )
+    for candidate in sorted(candidates):
+        charge = candidate - _CENT
+        for _ in range(4):
+            if charge - card_fee_ngn(charge) >= net:
+                return charge
+            charge += _CENT
+    return (net + CARD_FEE_CAP_NGN).quantize(_CENT, rounding=ROUND_UP)
 
 
 def get_platform_paystack_secret() -> str | None:
@@ -166,13 +206,23 @@ def initialize_transaction(
     callback_url: str | None,
     tenant_id: str,
     request_id: str = "",
+    subaccount: str | None = None,
+    transaction_charge_ngn: Decimal | None = None,
+    split_code: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a Paystack checkout session; returns authorization_url + reference.
 
-    `secret_key` is the calling tenant's own Paystack secret key (resolved by
-    the caller — see module docstring) — the caller is responsible for
-    raising PAYMENT_GATEWAY_NOT_CONFIGURED before reaching here if the
-    tenant hasn't connected a key.
+    `secret_key` is the key of the Paystack account the charge is made in: ODUM's platform key for an ODUM-managed
+    tenant (Option S1), the tenant's own for a BYO-Paystack Enterprise tenant (Option E1). The caller resolves it
+    (services/payment_release/card_checkout.py) and refuses before reaching here when there is none.
+
+    Args:
+        subaccount: Option S1 — the tenant's subaccount; it receives the charge less ``transaction_charge_ngn``, which
+            stays in ODUM's main account. Paystack's fee is borne by the main account (``bearer=account``).
+        transaction_charge_ngn: Option S1 — what ODUM's main account keeps (verification fee + card fee).
+        split_code: Option E1 — the flat split that pays ODUM's subaccount its fee inside the tenant's own account.
+        metadata: Extra metadata merged into the transaction's (the fee breakdown the payment is settled against).
 
     Raises:
         ExternalServiceError: Paystack rejected the request or is unreachable.
@@ -185,10 +235,19 @@ def initialize_transaction(
         "amount": amount_kobo,
         "currency": "NGN",
         "reference": reference,
-        "metadata": {"billing_id": billing_id, "tenant_id": tenant_id, "request_id": request_id},
+        "metadata": {**(metadata or {}), "billing_id": billing_id, "tenant_id": tenant_id, "request_id": request_id},
     }
     if callback_url:
         body["callback_url"] = callback_url
+    if subaccount:
+        body["subaccount"] = subaccount
+        body["bearer"] = "account"
+        if transaction_charge_ngn is not None:
+            body["transaction_charge"] = int(
+                (Decimal(str(transaction_charge_ngn)) * _KOBO_PER_NAIRA).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+    elif split_code:
+        body["split_code"] = split_code
 
     req = urllib.request.Request(
         _PAYSTACK_INITIALIZE_URL,

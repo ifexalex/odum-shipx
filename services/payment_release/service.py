@@ -32,6 +32,7 @@ from shared.validation import safe_filename
 
 from . import repository as repo
 from .models import ConfirmPaymentRequest
+from .split_guard import report_split_tampering
 
 logger = logging.getLogger(__name__)
 
@@ -2249,8 +2250,12 @@ def initialize_online_payment(
     caller's user_id must resolve to the customer on the billing record. The
     payment itself is recorded by the HMAC-verified gateway webhook, never by
     this call or the browser redirect.
+
+    Returns:
+        Paystack's ``authorization_url``, ``access_code`` and ``reference``, the charged ``amount_ngn``, and
+        ``breakdown``: the invoice, ODUM's verification fee, the card fee and the total.
     """
-    from . import paystack
+    from . import card_checkout, paystack
 
     billing = repo.get_billing_by_id(tenant_id, billing_id)
     if not billing:
@@ -2300,26 +2305,32 @@ def initialize_online_payment(
                     rule_id="BR-PAY-INIT-005",
                 )
 
-    # Multi-tenant Paystack (2026-07-19): each tenant connects their own
-    # secret key so payments land in their own account — no platform-wide
-    # fallback. A tenant who hasn't configured one yet gets a clear error;
-    # bank transfer remains available regardless.
-    secret_key = repo.get_tenant_paystack_secret(tenant_id)
-    if not secret_key:
+    # The checkout goes the way the tenant's DVA transfers go (card_checkout.py): ODUM's account with the tenant's
+    # subaccount (S1), or the tenant's own account with ODUM's split (E1, plan permitting). The payer pays ODUM's
+    # verification fee and Paystack's card fee on top; the tenant receives the outstanding balance. Bank transfer
+    # remains available regardless.
+    route = card_checkout.resolve_route(tenant_id, new_checkout=True)
+    if route is None:
         raise BusinessRuleViolationError(
             "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
             rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
+    card_quote = card_checkout.quote(route, outstanding)
 
-    return paystack.initialize_transaction(
-        secret_key=secret_key,
+    session = paystack.initialize_transaction(
+        secret_key=route.secret_key,
         email=email,
-        amount_ngn=outstanding,
+        amount_ngn=card_quote.total_ngn,
         billing_id=billing_id,
         callback_url=callback_url,
         tenant_id=tenant_id,
         request_id=request_id,
+        subaccount=route.subaccount_code,
+        transaction_charge_ngn=card_quote.odum_keeps_ngn if route.subaccount_code else None,
+        split_code=route.split_code,
+        metadata=card_quote.metadata(),
     )
+    return {**session, "breakdown": card_quote.as_response()}
 
 
 def confirm_online_payment(
@@ -2349,7 +2360,7 @@ def confirm_online_payment(
         — "pending"/"failed" mean Paystack itself hasn't confirmed the charge
         yet (or it didn't succeed); this is not an error, just not-yet-paid.
     """
-    from . import paystack
+    from . import card_checkout, paystack
 
     billing = repo.get_billing_by_id(tenant_id, billing_id)
     if not billing:
@@ -2369,14 +2380,15 @@ def confirm_online_payment(
             rule_id="BR-PAY-VERIFY-001",
         )
 
-    secret_key = repo.get_tenant_paystack_secret(tenant_id)
-    if not secret_key:
+    # Verify in the account the checkout was opened in; no plan check, since the payment has already been made.
+    route = card_checkout.resolve_route(tenant_id, new_checkout=False)
+    if route is None:
         raise BusinessRuleViolationError(
             "Online payment isn't set up for this shipping company yet — please use bank transfer instead.",
             rule_id="PAYMENT_GATEWAY_NOT_CONFIGURED",
         )
 
-    data = paystack.verify_transaction(secret_key, reference)
+    data = paystack.verify_transaction(route.secret_key, reference)
 
     if data.get("status") != "success":
         # Not our error — the charge itself didn't succeed (or hasn't yet).
@@ -2402,13 +2414,22 @@ def confirm_online_payment(
             rule_id="BR-PAY-VERIFY-003",
         )
 
+    settlement = card_checkout.settle(
+        route,
+        tenant_id=tenant_id,
+        billing_id=billing_id,
+        data=data,
+        amount_ngn=amount_ngn,
+        gateway_transaction_id=gateway_transaction_id,
+    )
     result = process_webhook_payment(
         tenant_id=tenant_id,
         billing_id=billing_id,
-        amount_ngn=amount_ngn,
+        amount_ngn=settlement.credit_ngn,
         payment_method="paystack",
         payment_reference=reference,
         gateway_transaction_id=gateway_transaction_id,
+        suppress_auto_release=settlement.suppress_auto_release,
         request_id=request_id,
     )
     if result is None:
@@ -2710,46 +2731,8 @@ def process_dva_webhook_payment(
             ledger_status = "split_tampered"
             ledger_notes = "Enterprise BYO-Paystack split mismatch"
             suppress_auto_release = True
-            logger.error(
-                "BYO-Paystack split tampered for tenant=%s gateway_tx=%s expected=%s actual=%s",
-                tenant_id,
-                gateway_tx_id,
-                expected_fee,
-                actual_fee,
-            )
-            try:
-                notify_staff(
-                    tenant_id=tenant_id,
-                    event_type="byo_paystack_split_tampered",
-                    entity_type="billing",
-                    entity_id=primary_billing_id or tenant_id,
-                    title="Paystack split verification failed",
-                    body=(
-                        f"DVA payment {gateway_tx_id} arrived without the expected ODUM platform split. "
-                        "Automatic QR release is paused; please contact ShipX support."
-                    ),
-                    target_role="tenant_admin",
-                )
-            except Exception:
-                logger.exception("Failed to notify tenant_admin of split tampering")
-            try:
-                from shared.platform_audit import PlatformAuditAction
 
-                repo.insert_platform_audit_alert(
-                    action=PlatformAuditAction.BYO_PAYSTACK_SPLIT_TAMPERED,
-                    target_tenant_id=tenant_id,
-                    details={
-                        "gateway_transaction_id": gateway_tx_id,
-                        "billing_ids": billing_ids,
-                        "expected_fee_ngn": str(expected_fee),
-                        "collected_fee_ngn": str(actual_fee),
-                        "expected_subaccount_code": odum_sub or None,
-                    },
-                )
-            except Exception:
-                logger.exception("Failed to write platform_audit_log for split tampering")
-
-    repo.record_platform_fee_ledger(
+    recorded = repo.record_platform_fee_ledger(
         {
             "tenant_id": tenant_id,
             "billing_id": primary_billing_id,
@@ -2763,6 +2746,17 @@ def process_dva_webhook_payment(
             "notes": ledger_notes,
         }
     )
+    # Alert once: a redelivered webhook finds the ledger row already there.
+    if ledger_status == "split_tampered" and recorded:
+        report_split_tampering(
+            tenant_id=tenant_id,
+            gateway_transaction_id=gateway_tx_id,
+            billing_ids=billing_ids,
+            expected_fee_ngn=expected_fee,
+            collected_fee_ngn=collected_fee,
+            expected_subaccount_code=odum_sub,
+            channel="dva",
+        )
 
     if not billing_ids:
         logger.warning("DVA payment %s for tenant=%s has no pending_billing_ids", gateway_tx_id, tenant_id)
