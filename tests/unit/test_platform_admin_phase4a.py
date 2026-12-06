@@ -116,7 +116,7 @@ class TestTierLimits:
         with patch.object(tier_limits, "_query", side_effect=query) as read:
             limits = tier_limits.effective_limits_for([(TENANT_ID, "business"), (other, "starter")])
         assert limits[TENANT_ID]["users"] == 70 and limits[other]["users"] == 3
-        assert read.call_count == 3
+        assert read.call_count == 4  # versions, subscriptions, overrides, paid add-ons (migration 101)
 
 
 # ---------------------------------------------------------------------------

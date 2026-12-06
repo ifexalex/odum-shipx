@@ -315,10 +315,10 @@ def mark_paid(ctx: TenantContext, tenant_id: str, invoice_id: str, body: Any, *,
         raise BusinessRuleViolationError("Only an issued invoice can be marked paid", rule_id="INVOICE_NOT_OPEN")
     invoice = _get_invoice(tenant_id, invoice_id)
     _audit(PlatformAuditAction.SUBSCRIPTION_INVOICE_PAID, ctx.user_id, invoice, ip_address)
-    # A credit-pack invoice paid outside Paystack still adds its messages (migration 100).
-    from .invoicing import grant_credits_safely
+    # A purchase invoice paid outside Paystack still delivers its credits or add-on (migrations 100, 101).
+    from .invoicing import fulfil_purchase_safely
 
-    grant_credits_safely(invoice_id)
+    fulfil_purchase_safely(invoice_id)
     return {**invoice, "dunning": _settle_dunning(ctx, tenant_id, ip_address)}
 
 
@@ -342,6 +342,12 @@ def void_invoice(ctx: TenantContext, tenant_id: str, invoice_id: str, *, ip_addr
         raise BusinessRuleViolationError("Only an issued invoice can be voided", rule_id="INVOICE_NOT_OPEN")
     invoice = _get_invoice(tenant_id, invoice_id)
     _audit(PlatformAuditAction.SUBSCRIPTION_INVOICE_VOIDED, ctx.user_id, invoice, ip_address)
+    try:
+        from .addons import void_pending
+
+        void_pending(invoice_id)  # an add-on waiting for this invoice will never start (migration 101)
+    except Exception as exc:
+        logger.warning("Voiding the pending add-on of invoice %s failed: %s", invoice_id, type(exc).__name__)
     return {**invoice, "dunning": _settle_dunning(ctx, tenant_id, ip_address)}
 
 

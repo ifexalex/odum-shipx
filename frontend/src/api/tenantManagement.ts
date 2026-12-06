@@ -2015,6 +2015,28 @@ export interface TenantPlanUpgradeRequest {
   requested_at: string
 }
 
+export type TenantAddonKind = 'extra_containers' | 'extra_seats'
+
+export interface TenantAddonOffer {
+  kind: TenantAddonKind
+  unit_price_minor: number
+  recurring: boolean
+  dimension: 'users' | 'containers_per_month'
+  max_quantity: number
+  currency: 'NGN'
+}
+
+export interface TenantAddon {
+  id: string
+  kind: TenantAddonKind
+  quantity: number
+  unit_price_minor: number
+  recurring: boolean
+  status: 'pending_payment' | 'active'
+  starts_on: string | null
+  ends_on: string | null
+}
+
 export interface TenantPlanSummary {
   tenant_id: string
   company_name: string | null
@@ -2070,6 +2092,11 @@ export interface TenantPlanSummary {
     pending_overage_minor: number
     currency: 'NGN'
   } | null
+  /** Migration 101: what this plan can buy, and the tenant's pending or running add-ons. `null` when unreadable. */
+  addons: {
+    offers: TenantAddonOffer[]
+    held: TenantAddon[]
+  } | null
 }
 
 export const quotaApi = {
@@ -2091,6 +2118,21 @@ export const quotaApi = {
       method: 'POST',
       path: `/v1/tenants/me/plan/invoices/${invoiceId}/pay`,
       body: { callback_url: callbackUrl },
+    }),
+
+  /** Buy a paid add-on (migration 101): raises a purchase invoice; it starts when paid with `payInvoice`. */
+  buyAddon: (kind: TenantAddonKind, quantity: number) =>
+    apiRequest<{ invoice_id: string; number: string; addon_id: string; amount_minor: number; currency: 'NGN' }>({
+      method: 'POST',
+      path: '/v1/tenants/me/plan/addons',
+      body: { kind, quantity },
+    }),
+
+  /** Stop recurring seats at the end of the current billing period (no refund). */
+  cancelAddon: (addonId: string) =>
+    apiRequest<{ id: string; ends_on: string }>({
+      method: 'POST',
+      path: `/v1/tenants/me/plan/addons/${addonId}/cancel`,
     }),
 
   /** Buy message credit packs (migration 100): raises a purchase invoice; pay it with `payInvoice`. */

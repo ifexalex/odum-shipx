@@ -191,7 +191,20 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "pending_upgrade_request": pending_upgrade,
         # Migration 100: message credits, the pack offer, the overage rate and overage not yet invoiced.
         "message_credits": _message_credits(tenant_id, tier),
+        # Migration 101: the add-ons this plan can buy and the tenant's pending or running ones.
+        "addons": _addons(tenant_id, tier),
     }
+
+
+def _addons(tenant_id: str, tier: str) -> dict[str, Any] | None:
+    """The Plan page's add-ons block; None when it cannot be read (the page still loads)."""
+    from . import addons
+
+    try:
+        return addons.summary(tenant_id, tier)
+    except Exception as exc:
+        logger.warning("Add-ons unreadable for tenant %s: %s", tenant_id, type(exc).__name__)
+        return None
 
 
 def _message_credits(tenant_id: str, tier: str) -> dict[str, Any] | None:

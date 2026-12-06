@@ -35,7 +35,7 @@ from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import PLATFORM_TENANT_ID
 
-from . import usage_billing
+from . import addons, usage_billing
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,8 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
         charges = usage_billing.pending_charges(sub["tenant_id"])
         lines: list[dict[str, Any]] = [{"kind": "plan", "description": description, "amount_minor": int(price)}]
         lines += [usage_billing.charge_line(c) for c in charges]
+        # Recurring add-ons bought before this period renew on it (addons.py, migration 101).
+        lines += addons.renewal_lines(sub["tenant_id"], start)
         total = sum(int(line["amount_minor"]) for line in lines)
         row = execute_write_with_tenant(
             PLATFORM_TENANT_ID,
@@ -192,6 +194,7 @@ def run() -> dict[str, int]:
     (with any overage), then usage invoices for subscriptions not billed monthly (migration 100)."""
     closed = usage_billing.close_month()
     return {
+        "addons_ended": addons.end_lapsed(),
         **closed,
         "invoices_issued": issue_due(),
         "usage_invoices_issued": usage_billing.issue_usage_invoices(),
@@ -323,7 +326,7 @@ def settle_payment(data: dict[str, Any], *, ip_address: str | None = None) -> di
     if not paid:
         return None
     tenant_id = invoice["tenant_id"]
-    grant_credits_safely(invoice_id)
+    fulfil_purchase_safely(invoice_id)
     _audit(
         PlatformAuditAction.SUBSCRIPTION_INVOICE_PAID,
         tenant_id,
@@ -377,12 +380,16 @@ def confirm_payment(tenant_id: str, invoice_id: str, reference: str, *, ip_addre
     return {"gateway_status": "success", "status": after[0]["status"] if after else rows[0]["status"]}
 
 
-def grant_credits_safely(invoice_id: str) -> None:
-    """A paid credit-pack invoice adds its messages to the tenant's credits (once); never undoes the payment."""
-    try:
-        usage_billing.grant_purchased_credits(invoice_id)
-    except Exception as exc:
-        logger.error("Granting credits for paid invoice %s failed: %s", invoice_id, type(exc).__name__)
+def fulfil_purchase_safely(invoice_id: str) -> None:
+    """Deliver what a paid purchase invoice bought, once: message credits (migration 100) and add-ons (migration 101).
+
+    Never undoes the payment; a failure is logged loudly for a platform admin to finish by hand.
+    """
+    for step in (usage_billing.grant_purchased_credits, addons.fulfil):
+        try:
+            step(invoice_id)
+        except Exception as exc:
+            logger.error("Fulfilling paid invoice %s (%s) failed: %s", invoice_id, step.__name__, type(exc).__name__)
 
 
 def _audit(action: PlatformAuditAction, tenant_id: str, details: dict[str, Any], *, ip_address: str | None = None) -> None:
