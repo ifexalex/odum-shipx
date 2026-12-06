@@ -103,4 +103,8 @@ Groups are created dynamically by the Tenant Management Lambda when users are pr
   outputs `entra_graph_tenant_id` / `entra_graph_client_id` (not secrets).
 - **`setup_entra.sh` `CLAIMS_ENDPOINT`**: its example omitted `/token-claims` although Entra calls the URL verbatim;
   the script now appends it when missing.
+- **Per environment (ADR-014):** dev needs one portal change (the claims resource app's Application ID URI →
+  `api://<dev front door host>/<app id>`), then no manual step on any deploy or rebuild. Staging, demo and prod have no
+  Entra yet; each needs its one-time `setup_entra.sh` run when enabled, which includes that identifier URI. Prod gets
+  its own CIAM tenant; staging/demo may share one only with distinct `EXT_NAME`s.
 

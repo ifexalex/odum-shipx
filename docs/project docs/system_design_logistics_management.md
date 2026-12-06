@@ -731,6 +731,13 @@ sequenceDiagram
 
 **Tenant suspension check:** Lambda middleware verifies the tenant's status is `active` before processing any request. If the tenant is suspended (FR-TN-003), the request is rejected with HTTP 403 and a message indicating the account is suspended.
 
+
+**Azure (Entra External ID) — sign-in claims through Front Door (ADR-014, 2026-12-06).** On Azure the token's
+`tenant_id`/`role` come from the claims provider (`services/entra_token_claims`, a Container App), which Entra calls
+on every sign-in through a custom authentication extension. Its address is the environment's **Front Door hostname**
+(`/token-claims` route), which survives a rebuild, so Entra is configured once per environment and deploys never edit
+it; each deploy only verifies it. Production uses its own CIAM tenant.
+
 ### 5.2 Security Controls
 
 | Layer | Control | Implementation |

@@ -154,6 +154,25 @@ The frontend has defence in depth across layers:
 
 ## Azure deployment — required one-time setup (Entra auth)
 
+> **What is manual, and how often (ADR-014, 2026-12-06).** Entra is set up **once per environment**; after that,
+> deploys and rebuilds need nothing in Entra or the portal. Sign-in claims go through the environment's **Front Door
+> hostname** (`https://<front door host>/token-claims`), which survives a rebuild, and every deploy checks that Entra
+> still calls it (`scripts/reconcile_entra_claims_url.py`, failing with the exact fix if not).
+>
+> | Environment | Status | One-time step | Later deploys / rebuilds |
+> |---|---|---|---|
+> | **dev** | Entra live (CIAM tenant `062cb98d-…`) | Set the claims resource app's Application ID URI to `api://shipx-dev-fde-a3d7cufpbwgwcgc2.z03.azurefd.net/bc01467b-2122-41be-ae25-c678d9248c16` (Entra admin center → App registrations → All applications → `bc01467b-…` → Expose an API → Application ID URI → Edit), then deploy: the pipeline switches the extension | Nothing |
+> | **staging, demo, prod** | Entra not configured (tfvars commented out) | The environment's whole Entra setup below, once, by a directory admin, when the environment is first enabled; it includes the identifier URI `api://<that env's front door host>/<resource app id>` | Nothing |
+>
+> The step comes back only if an environment's Front Door **endpoint** is renamed or deleted (new hostname); normal
+> deploys and destroy/apply rebuilds keep it. **Use a separate CIAM tenant for prod** (its real users isolated from
+> test accounts; one `shipx-token-claims` extension per tenant, and the deploy never takes over another environment's
+> extension). Staging and demo may share a non-production tenant only with distinct extension names (`EXT_NAME`).
+>
+> Why the pipeline cannot do the identifier URI itself: on CIAM that needs `Application.ReadWrite.All` (edit any app,
+> declined as too broad), because an app cannot be made the owner of another app there, so the narrow
+> `Application.ReadWrite.OwnedBy` does not apply. The pipeline holds only `CustomAuthenticationExtension.ReadWrite.All`.
+
 **Applies only when `DEPLOY_CLOUD=azure`.** The Azure pipeline deploys everything except **one**
 Entra-tenant step that has **no Terraform/azuread resource** and that the Contributor deploy identity
 cannot perform. **Login is broken until it's done** — the deploy succeeds (the claims provider runs
