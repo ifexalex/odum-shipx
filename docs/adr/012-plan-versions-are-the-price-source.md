@@ -39,5 +39,5 @@ price.
 * Revenue figures for tenants on an unedited version 1 fall from 99 / 299 / 799 USD to 52 / 138 / 345 USD a month,
   matching what tenants were told.
 * Naira prices do not follow the exchange rate. Keeping them in step is a deliberate price change.
-* Still open: version 1's limits differ from #221's `TIER_LIMITS`. The version's limits are the ones enforced, and
-  lowering them could block a live tenant, so the owner decides in the Plans tab.
+* ~~Still open: version 1's limits differ from #221's `TIER_LIMITS`.~~ Closed by migration 097 (2026-12-06): version 1
+  holds the published limits, and a tenant above a lowered limit keeps the old one for 90 days through an override.
