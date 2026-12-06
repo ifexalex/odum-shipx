@@ -5693,6 +5693,49 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Change How You Pay (billing cycle)",
+          "request": {
+            "method": "POST",
+            "description": "Pay monthly, quarterly (10% off) or annual (two months free) from the next billing period (migration 102). Asking for the current cycle cancels a pending switch. 422 BILLING_CYCLE_NOT_OFFERED.",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billing_cycle\": \"annual\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/billing-cycle",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "billing-cycle"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },

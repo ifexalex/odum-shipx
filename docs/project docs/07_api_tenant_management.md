@@ -386,6 +386,31 @@ Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitle
 
 **Implementation notes / ground-truth gaps found (2026-12-06).** (1) The tenant Plan page's invoice rows carried only the number, so nothing could act on an invoice; they now carry its id. (2) The callback-URL origin check lived only inside the customer checkout; it is now `shared.origin_guard.callback_url_allowed`, shared by both checkouts. Covered by `tests/unit/test_subscription_invoicing.py`, `tests/db/test_subscription_invoicing.py` and `TenantPlan.test.tsx`.
 
+### Paying ahead: quarterly and annual (migration 102, 2026-12-06)
+
+**Why.** The owner decided on 2026-12-06 that a year is two months free (10 × monthly) and a quarter is 10% off (3 × monthly × 0.9). A tier has one active plan version, so the discounts are prices on the version, not separate versions.
+
+**Prices.**
+- `plan_version.price_ngn_quarterly_minor` and `price_ngn_annual_minor` hold the prices, backfilled for every monthly version with a naira price. For Starter that is ₦202,500 a quarter and ₦750,000 a year.
+- Both are in `plan_catalog._COMMERCIAL`, so changing them is a price change: it needs a second admin, and Settings → Plans refuses them (`PLAN_PRICE_NEEDS_APPROVAL`).
+- `POST /v1/platform/plan-versions/{tier}` accepts both, and the Plans editor has "Quarter paid ahead" and "Year paid ahead" fields for monthly versions.
+
+**The tenant's cycle.**
+- `tenant_subscription.billing_cycle` is the cycle paid on (`monthly`, `quarterly` or `annual`); a version priced per year is always annual.
+- `pending_billing_cycle` records a switch the tenant asked for. `cycle_anchor` is where the current cycle started.
+- The billing job applies a pending switch at the start of the first period not yet invoiced. That day becomes the new anchor, so a period already paid is never billed again, and the invoice is for the new cycle at its price ("a year paid ahead").
+- Cancelling extra seats ends them at the end of the period on the cycle paid on.
+
+| Method | Path | Body | Who | Result |
+|---|---|---|---|---|
+| POST | `/v1/tenants/me/plan/billing-cycle` | `{billing_cycle: monthly \| quarterly \| annual}` | tenant_admin | `{billing_cycle, pending_billing_cycle}`: a switch from the next period. Asking for the current cycle cancels a pending switch. 422 `BILLING_CYCLE_NOT_OFFERED` |
+
+**Wire changes.**
+- `GET /v1/tenants/me/plan` gains `billing: {billing_cycle, pending_billing_cycle, options: [{cycle, price_minor, saving_minor}], currency}`, or `null`.
+- Plan versions gain `price_ngn_quarterly_minor` and `price_ngn_annual_minor`.
+
+**Implementation notes / ground-truth gaps found (2026-12-06).** MRR and ARR still use the version's USD list price (D10); paying ahead changes the naira collected, not the list revenue. Covered by `tests/unit/test_prepay_cycles.py`, `tests/db/test_prepay_cycles.py`, `TenantPlan.test.tsx` and the revenue tests.
+
 ### Paid add-ons (migration 101, 2026-12-06)
 
 **Why.** These are the cost and monetization analysis's bridges, so a growing tenant isn't blocked before it changes plan. `services/tenant_management/addons.py`.

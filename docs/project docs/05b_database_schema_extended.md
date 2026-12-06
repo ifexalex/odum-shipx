@@ -109,6 +109,11 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 **Migration 100 (message overage and credit packs, 2026-12-06)**:
 
 **Migration 101 (paid add-ons, 2026-12-06)**: `tenant_addon`:
+
+**Migration 102 (paying ahead, 2026-12-06)**:
+- `plan_version.price_ngn_quarterly_minor` and `price_ngn_annual_minor` (kobo, nullable). Monthly versions are backfilled to 3 × monthly × 0.9 and 10 × monthly.
+- `tenant_subscription.billing_cycle` (`monthly` | `quarterly` | `annual`, default monthly, backfilled from the version), `pending_billing_cycle` and `cycle_anchor`.
+- Runs in the PLATFORM RLS scope.
 - `kind` (`extra_containers` | `extra_seats`), `quantity` (1 to 1,000), `unit_price_minor` (the price at purchase) and `recurring`.
 - `status` (`pending_payment` → `active` → `ended`, or `void`), `starts_on`, `ends_on` (null while recurring) and `subscription_invoice_id`, unique when set.
 - `tenant_or_platform` RLS; the app role has no DELETE. Registered in `shared/tenant_data.py`.

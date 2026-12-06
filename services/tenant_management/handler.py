@@ -75,6 +75,7 @@ from .models import (
     AddOnboardingNoteRequest,
     ApprovalDecisionRequest,
     ApprovalListQuery,
+    BillingCycleRequest,
     BuyAddonRequest,
     BuyMessageCreditsRequest,
     ConvertTrialRequest,
@@ -321,6 +322,13 @@ def _dispatch(
                         ip_address=ip_address,
                     )
                     return success(result, request_id=request_id)
+                # POST /v1/tenants/me/plan/billing-cycle — pay monthly, quarterly (10% off) or yearly (two months free)
+                # from the next billing period (migration 102).
+                if len(parts) == 5 and parts[4] == "billing-cycle" and method == "POST":
+                    from . import invoicing
+
+                    req_cycle = parse_validated(BillingCycleRequest, _parse_body(event))
+                    return success(invoicing.request_cycle_change(ctx.tenant_id, req_cycle.billing_cycle), request_id=request_id)
                 # POST /v1/tenants/me/plan/addons and …/addons/{id}/cancel — paid add-ons (migration 101): buying raises
                 # a purchase invoice and the add-on starts when it is paid; cancelling ends recurring seats at the end
                 # of the billing period.

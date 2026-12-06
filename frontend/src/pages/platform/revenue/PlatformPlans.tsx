@@ -41,6 +41,10 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
   const [price, setPrice] = useState((version.price_minor / 100).toFixed(2))
   const [priceNgn, setPriceNgn] = useState(version.price_ngn_minor == null ? '' : String(Math.round(version.price_ngn_minor / 100)))
   const [cycle, setCycle] = useState<BillingCycle>(version.billing_cycle)
+  // Paying ahead (migration 102): naira for a quarter and for a year of a monthly version.
+  const majorOf = (minor: number | null | undefined): string => (minor == null ? '' : String(Math.round(minor / 100)))
+  const [priceQuarter, setPriceQuarter] = useState(majorOf(version.price_ngn_quarterly_minor))
+  const [priceYear, setPriceYear] = useState(majorOf(version.price_ngn_annual_minor))
   const [users, setUsers] = useState(String(version.limits.users ?? ''))
   const [containers, setContainers] = useState(String(version.limits.containers_per_month ?? ''))
   const [storage, setStorage] = useState(String(version.limits.storage_gb ?? ''))
@@ -52,8 +56,16 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
   const priceMinor = Math.round(Number(price) * 100)
   // Blank keeps the version's naira price (it cannot be cleared here).
   const priceNgnMinor = priceNgn.trim() === '' ? version.price_ngn_minor : Math.round(Number(priceNgn) * 100)
-  const priceChanges = priceMinor !== version.price_minor || priceNgnMinor !== version.price_ngn_minor || cycle !== version.billing_cycle
-  const validNgn = priceNgnMinor == null || (Number.isFinite(priceNgnMinor) && priceNgnMinor >= 0)
+  const quarterMinor = priceQuarter.trim() === '' ? (version.price_ngn_quarterly_minor ?? null) : Math.round(Number(priceQuarter) * 100)
+  const yearMinor = priceYear.trim() === '' ? (version.price_ngn_annual_minor ?? null) : Math.round(Number(priceYear) * 100)
+  const priceChanges =
+    priceMinor !== version.price_minor ||
+    priceNgnMinor !== version.price_ngn_minor ||
+    quarterMinor !== (version.price_ngn_quarterly_minor ?? null) ||
+    yearMinor !== (version.price_ngn_annual_minor ?? null) ||
+    cycle !== version.billing_cycle
+  const validMinor = (m: number | null): boolean => m == null || (Number.isFinite(m) && m >= 0)
+  const validNgn = validMinor(priceNgnMinor) && validMinor(quarterMinor) && validMinor(yearMinor)
   const ready =
     Boolean(name.trim()) && Number.isFinite(priceMinor) && priceMinor >= 0 && validNgn && (!priceChanges || confirm.trim() === version.tier)
 
@@ -66,6 +78,8 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
         description: description.trim(),
         price_minor: priceMinor,
         ...(priceNgnMinor != null ? { price_ngn_minor: priceNgnMinor } : {}),
+        ...(quarterMinor != null ? { price_ngn_quarterly_minor: quarterMinor } : {}),
+        ...(yearMinor != null ? { price_ngn_annual_minor: yearMinor } : {}),
         billing_cycle: cycle,
         limits: {
           ...(users ? { users: Number(users) } : {}),
@@ -129,6 +143,26 @@ function EditPlanModal({ version, onClose }: { version: PlanVersion; onClose: ()
           onChange={(e) => setPriceNgn(e.target.value)}
           helper="Shown to tenants beside the dollar price, for the same cycle."
         />
+        {cycle === 'monthly' && (
+          <>
+            <Field
+              label="Quarter paid ahead (NGN)"
+              type="number"
+              prefix="₦"
+              value={priceQuarter}
+              onChange={(e) => setPriceQuarter(e.target.value)}
+              helper="Three months less 10% by default."
+            />
+            <Field
+              label="Year paid ahead (NGN)"
+              type="number"
+              prefix="₦"
+              value={priceYear}
+              onChange={(e) => setPriceYear(e.target.value)}
+              helper="Ten months (two free) by default."
+            />
+          </>
+        )}
         <Select
           label="Billing cycle"
           value={cycle}

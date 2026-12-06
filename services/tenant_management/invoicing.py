@@ -78,14 +78,17 @@ def current_period(anchor: date, cycle: str, today: date) -> tuple[date, date]:
 # Issuing
 # ---------------------------------------------------------------------------
 
-_DUE_SQL = """
-    SELECT ts.tenant_id::text AS tenant_id, COALESCE(ts.converted_at, ts.started_at)::date AS anchor,
-           pv.id::text AS plan_version_id, pv.name AS plan_name, pv.version, pv.billing_cycle, pv.price_ngn_minor
+SUBSCRIPTION_SQL = """
+    SELECT ts.tenant_id::text AS tenant_id,
+           COALESCE(ts.cycle_anchor, COALESCE(ts.converted_at, ts.started_at)::date) AS anchor,
+           ts.billing_cycle AS pay_cycle, ts.pending_billing_cycle,
+           pv.id::text AS plan_version_id, pv.name AS plan_name, pv.version, pv.billing_cycle, pv.price_ngn_minor,
+           pv.price_ngn_quarterly_minor, pv.price_ngn_annual_minor
     FROM tenant_subscription ts
     JOIN plan_version pv ON pv.id = ts.plan_version_id
     JOIN tenant t ON t.id = ts.tenant_id
-    WHERE ts.status = 'active' AND t.status <> 'offboarded'
 """
+_DUE_SQL = SUBSCRIPTION_SQL + " WHERE ts.status = 'active' AND t.status <> 'offboarded'"
 
 _ISSUE_SQL = """
     WITH inv AS (
@@ -115,6 +118,109 @@ _ISSUE_SQL = """
 """
 
 
+def subscription_cycle(sub: dict[str, Any]) -> str:
+    """The cycle a subscription pays on: its own choice on a monthly version; a version priced per year is annual."""
+    if str(sub.get("billing_cycle")) == "annual":
+        return "annual"
+    return str(sub.get("pay_cycle") or "monthly")
+
+
+def cycle_price(sub: dict[str, Any], cycle: str) -> int | None:
+    """The naira price in kobo of one ``cycle`` of the subscription's version (migration 102), or None if not offered."""
+    if cycle == "quarterly":
+        return sub.get("price_ngn_quarterly_minor")
+    if cycle == "annual" and str(sub.get("billing_cycle")) != "annual":
+        return sub.get("price_ngn_annual_minor")
+    return sub.get("price_ngn_minor")
+
+
+def _apply_pending_cycle(sub: dict[str, Any], today: date) -> tuple[str, date]:
+    """The cycle and anchor to bill this run on. A switch the tenant asked for takes effect at the start of the first
+    period not yet invoiced: that period's first day becomes the new anchor, so nothing already paid is billed again."""
+    cycle, anchor = subscription_cycle(sub), sub["anchor"]
+    pending = sub.get("pending_billing_cycle")
+    if not pending or pending == cycle:
+        return cycle, anchor
+    start, _ = current_period(anchor, cycle, today)
+    invoiced = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        "SELECT 1 FROM subscription_invoice WHERE tenant_id = %(tenant_id)s AND source = 'auto' AND period_start = %(start)s",
+        {"tenant_id": sub["tenant_id"], "start": start},
+    )
+    if invoiced:
+        return cycle, anchor
+    switched = execute_write_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        UPDATE tenant_subscription
+        SET billing_cycle = %(cycle)s, pending_billing_cycle = NULL, cycle_anchor = %(start)s, updated_at = NOW()
+        WHERE tenant_id = %(tenant_id)s AND pending_billing_cycle = %(cycle)s
+        RETURNING tenant_id
+        """,
+        {"tenant_id": sub["tenant_id"], "cycle": pending, "start": start},
+    )
+    return (str(pending), start) if switched else (cycle, anchor)
+
+
+def request_cycle_change(tenant_id: str, cycle: str) -> dict[str, Any]:
+    """Ask to pay on ``cycle`` from the next billing period (migration 102); asking for the current cycle cancels a
+    pending switch.
+
+    Raises:
+        ResourceNotFoundError: The tenant has no subscription.
+        BusinessRuleViolationError: Its plan does not offer that cycle (``BILLING_CYCLE_NOT_OFFERED``).
+    """
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        SUBSCRIPTION_SQL + " WHERE ts.tenant_id = %(tenant_id)s",
+        {"tenant_id": tenant_id},
+    )
+    if not rows:
+        raise ResourceNotFoundError("subscription", tenant_id)
+    sub = rows[0]
+    if not cycle_price(sub, cycle) or (str(sub.get("billing_cycle")) == "annual" and cycle != "annual"):
+        raise BusinessRuleViolationError("Your plan cannot be paid that way.", rule_id="BILLING_CYCLE_NOT_OFFERED")
+    pending = None if cycle == subscription_cycle(sub) else cycle
+    execute_write_with_tenant(
+        PLATFORM_TENANT_ID,
+        "UPDATE tenant_subscription SET pending_billing_cycle = %(pending)s, updated_at = NOW() "
+        "WHERE tenant_id = %(tenant_id)s RETURNING tenant_id",
+        {"tenant_id": tenant_id, "pending": pending},
+    )
+    return {"billing_cycle": subscription_cycle(sub), "pending_billing_cycle": pending}
+
+
+def billing_summary(tenant_id: str) -> dict[str, Any] | None:
+    """The Plan page's billing block: the cycle paid on, a pending switch, and the options with their savings."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID, SUBSCRIPTION_SQL + " WHERE ts.tenant_id = %(tenant_id)s", {"tenant_id": tenant_id}
+    )
+    if not rows:
+        return None
+    sub = rows[0]
+    return {
+        "billing_cycle": subscription_cycle(sub),
+        "pending_billing_cycle": sub.get("pending_billing_cycle"),
+        "options": billing_options(sub),
+        "currency": "NGN",
+    }
+
+
+def billing_options(sub: dict[str, Any]) -> list[dict[str, Any]]:
+    """The cycles a subscription can pay on, each with its price and what it saves against paying monthly."""
+    if str(sub.get("billing_cycle")) == "annual":
+        price = sub.get("price_ngn_minor")
+        return [{"cycle": "annual", "price_minor": price, "saving_minor": 0}] if price else []
+    monthly = sub.get("price_ngn_minor")
+    options = []
+    for cycle, months in (("monthly", 1), ("quarterly", 3), ("annual", 12)):
+        price = cycle_price(sub, cycle)
+        if price:
+            saving = max(int(monthly) * months - int(price), 0) if monthly else 0
+            options.append({"cycle": cycle, "price_minor": int(price), "saving_minor": saving})
+    return options
+
+
 def _naira(minor: int) -> str:
     return f"₦{Decimal(minor) / 100:,.2f}"
 
@@ -132,15 +238,20 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
     issued = 0
     sql = _DUE_SQL + (" AND ts.tenant_id = ANY(%(tenant_ids)s::uuid[])" if tenant_ids is not None else "")
     for sub in execute_with_tenant(PLATFORM_TENANT_ID, sql, {"tenant_ids": tenant_ids}):
-        price = sub.get("price_ngn_minor")
+        cycle, anchor = _apply_pending_cycle(sub, today)
+        price = cycle_price(sub, cycle)
         if not price:
             logger.warning(
-                "Plan version %s has no naira price: not invoicing tenant %s", sub["plan_version_id"], sub["tenant_id"]
+                "Plan version %s has no naira price for %s: not invoicing tenant %s",
+                sub["plan_version_id"],
+                cycle,
+                sub["tenant_id"],
             )
             continue
-        start, end = current_period(sub["anchor"], str(sub["billing_cycle"]), today)
+        start, end = current_period(anchor, cycle, today)
         due_at = today + timedelta(days=INVOICE_DUE_DAYS)
-        description = f"{sub['plan_name']} plan (version {sub['version']}), {start:%d %b %Y} to {end:%d %b %Y}"
+        paid_ahead = {"quarterly": ", a quarter paid ahead", "annual": ", a year paid ahead"}.get(cycle, "")
+        description = f"{sub['plan_name']} plan (version {sub['version']}){paid_ahead}, {start:%d %b %Y} to {end:%d %b %Y}"
         # Message overage closed since the last invoice joins this one (usage_billing.py, migration 100).
         charges = usage_billing.pending_charges(sub["tenant_id"])
         lines: list[dict[str, Any]] = [{"kind": "plan", "description": description, "amount_minor": int(price)}]

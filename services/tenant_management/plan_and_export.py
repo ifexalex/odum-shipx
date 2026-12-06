@@ -193,7 +193,20 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "message_credits": _message_credits(tenant_id, tier),
         # Migration 101: the add-ons this plan can buy and the tenant's pending or running ones.
         "addons": _addons(tenant_id, tier),
+        # Migration 102: the cycle paid on, a pending switch, and the cycles offered with their savings.
+        "billing": _billing(tenant_id),
     }
+
+
+def _billing(tenant_id: str) -> dict[str, Any] | None:
+    """The Plan page's billing block; None when it cannot be read (the page still loads)."""
+    from . import invoicing
+
+    try:
+        return invoicing.billing_summary(tenant_id)
+    except Exception as exc:
+        logger.warning("Billing options unreadable for tenant %s: %s", tenant_id, type(exc).__name__)
+        return None
 
 
 def _addons(tenant_id: str, tier: str) -> dict[str, Any] | None:

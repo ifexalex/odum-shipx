@@ -29,12 +29,20 @@ from . import approvals
 logger = logging.getLogger(__name__)
 
 TIERS = tuple(TIER_LIMITS)
-_COMMERCIAL = ("price_minor", "price_ngn_minor", "currency", "billing_cycle")
+# The quarterly and annual naira prices (migration 102) are prices too: changing them needs a second admin.
+_COMMERCIAL = (
+    "price_minor",
+    "price_ngn_minor",
+    "price_ngn_quarterly_minor",
+    "price_ngn_annual_minor",
+    "currency",
+    "billing_cycle",
+)
 _DETAILS = ("name", "description", *_COMMERCIAL, "features")
 
 _VERSIONS_SQL = """
     SELECT pv.id, pv.tier, pv.version, pv.name, pv.description, pv.price_minor, pv.price_ngn_minor, pv.currency,
-           pv.billing_cycle,
+           pv.billing_cycle, pv.price_ngn_quarterly_minor, pv.price_ngn_annual_minor,
            pv.limits, pv.features, pv.status, pv.created_at, pv.retired_at, creator.name AS created_by_name,
            (SELECT COUNT(*) FROM tenant_subscription ts WHERE ts.plan_version_id = pv.id AND ts.status IN ('active', 'trialing'))
                AS subscribers
@@ -106,9 +114,10 @@ def _create_version(
             PLATFORM_TENANT_ID,
             """
             INSERT INTO plan_version
-                (tier, version, name, description, price_minor, price_ngn_minor, currency, billing_cycle, limits, features,
-                 created_by)
-            VALUES (%(tier)s, %(version)s, %(name)s, %(description)s, %(price_minor)s, %(price_ngn_minor)s, %(currency)s,
+                (tier, version, name, description, price_minor, price_ngn_minor, price_ngn_quarterly_minor,
+                 price_ngn_annual_minor, currency, billing_cycle, limits, features, created_by)
+            VALUES (%(tier)s, %(version)s, %(name)s, %(description)s, %(price_minor)s, %(price_ngn_minor)s,
+                    %(price_ngn_quarterly_minor)s, %(price_ngn_annual_minor)s, %(currency)s,
                     %(billing_cycle)s, %(limits)s::jsonb, %(features)s, %(created_by)s)
             RETURNING id
             """,
@@ -119,6 +128,8 @@ def _create_version(
                 "description": fields["description"],
                 "price_minor": fields["price_minor"],
                 "price_ngn_minor": fields.get("price_ngn_minor"),
+                "price_ngn_quarterly_minor": fields.get("price_ngn_quarterly_minor"),
+                "price_ngn_annual_minor": fields.get("price_ngn_annual_minor"),
                 "currency": fields["currency"],
                 "billing_cycle": fields["billing_cycle"],
                 "limits": json.dumps(fields["limits"]),
@@ -157,7 +168,18 @@ def _fields(previous: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]
 def _audit(
     action: PlatformAuditAction, actor_id: str | None, previous: dict[str, Any], new: dict[str, Any], ip: str | None
 ) -> None:
-    keys = ("version", "name", "price_minor", "price_ngn_minor", "currency", "billing_cycle", "limits", "features")
+    keys = (
+        "version",
+        "name",
+        "price_minor",
+        "price_ngn_minor",
+        "price_ngn_quarterly_minor",
+        "price_ngn_annual_minor",
+        "currency",
+        "billing_cycle",
+        "limits",
+        "features",
+    )
     try:
         insert_platform_audit(
             action=action,
@@ -226,6 +248,9 @@ def request_version(
     price = f"{fields['price_minor'] / 100:,.2f} {fields['currency']}/{cycle}"
     if fields.get("price_ngn_minor") is not None:
         price += f" (NGN {fields['price_ngn_minor'] / 100:,.0f})"
+    for key, label in (("price_ngn_quarterly_minor", "quarter"), ("price_ngn_annual_minor", "year")):
+        if fields.get(key) is not None:
+            price += f", NGN {fields[key] / 100:,.0f}/{label} paid ahead"
     protected = approvals.ProtectedAction(
         action=approvals.ApprovalAction.PLAN_PRICE_CHANGE,
         target_label=tier,
@@ -249,6 +274,9 @@ def execute_price_change(payload: dict[str, Any], actor_id: str, ip_address: str
     fields = dict(payload["fields"])
     # A request made before migration 096 has no naira price: the version keeps the current one.
     fields.setdefault("price_ngn_minor", current.get("price_ngn_minor"))
+    # One made before migration 102 keeps the current prices for paying ahead.
+    fields.setdefault("price_ngn_quarterly_minor", current.get("price_ngn_quarterly_minor"))
+    fields.setdefault("price_ngn_annual_minor", current.get("price_ngn_annual_minor"))
     previous, new = _create_version(tier, fields, created_by=payload.get("requested_by"), carry_subscribers=False)
     _audit(PlatformAuditAction.PLAN_PRICE_CHANGED, actor_id, previous, new, ip_address)
     return new
