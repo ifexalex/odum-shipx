@@ -15,6 +15,7 @@ from services.payment_release import handler as pr_handler
 from services.payment_release import paystack
 from services.payment_release import service as pr_service
 from services.payment_release import webhook as wh
+from services.payment_release.card_checkout import CheckoutRoute
 from services.tenant_management import tenant_config
 from services.tenant_management.models import PayoutAccountRequest, PaystackConfigRequest
 from shared.exceptions import BusinessRuleViolationError, ExternalServiceError
@@ -300,7 +301,7 @@ class TestWebhookDisambiguationAndSplitGuard:
             "split_data": {},
         }
         with (
-            patch.object(pr_service, "notify_staff") as mock_notify,
+            patch("services.payment_release.split_guard.notify_staff") as mock_notify,
             patch.object(pr_service.repo, "insert_platform_audit_alert") as mock_platform_alert,
             patch.object(pr_service.repo, "record_platform_fee_ledger") as mock_ledger,
             patch.object(pr_service.repo, "get_billing_by_id", return_value={"id": "b1", "balance_ngn": Decimal("100000.00")}),
@@ -456,7 +457,7 @@ class TestDvaWebhookHandlerRouting:
         with (
             patch.object(pr_handler.repo, "find_dva_by_account_number") as mock_find_dva,
             patch.object(pr_handler.wh, "get_billing_tenant", return_value="t1"),
-            patch.object(pr_handler.repo, "get_tenant_paystack_secret", return_value=tenant_secret),
+            patch.object(pr_handler.card_checkout, "resolve_route", return_value=CheckoutRoute("byo_paystack", tenant_secret)),
             patch.object(pr_handler.service, "process_webhook_payment", return_value={"new_payment_status": "paid"}) as mock_proc,
         ):
             resp = pr_handler.lambda_handler(self._signed_event(payload, tenant_secret), {})

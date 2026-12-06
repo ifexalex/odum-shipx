@@ -469,11 +469,39 @@ Response: `{"gateway_status": "success" | <paystack's own status string>, "new_p
 
 **Verified live against the real Paystack test API** (not mocked) — the practice that's caught a real bug in every pass this session: initialized a real transaction for the exact billing record from the bug report, confirmed `verify_transaction` correctly reported `"abandoned"` before payment; completed the transaction for real via Paystack's server-to-server test Charge API (`4084084084084081`, no OTP required in test mode) to get a genuinely successful reference without needing browser automation against Paystack's own hosted UI; called the new confirmation path against that real reference and confirmed the exact billing record from the report flipped to `status: "paid"`, `balance_ngn: "0.00"`, with a real `payment_record` row referencing the real Paystack gateway transaction id — reproduced via the actual `GET /v1/billing/{customer_id}` HTTP endpoint, not just a direct DB read. Calling it a second time with the same reference correctly reported success again with no duplicate `payment_record` row.
 
-**Secrets (multi-tenant, 2026-07-19):** each tenant connects their own Paystack secret key via `PUT /v1/tenant/config/paystack` — encrypted at rest (`shared/encryption.py`, KMS + Fernet), resolved per-request by `services/payment_release/repository.py::get_tenant_paystack_secret()`. There is **no platform-wide key** — `PAYSTACK_SECRET_KEY` was removed from every env var / Terraform variable. `paystack.initialize_transaction()` now takes `secret_key` as a required parameter (never reads `os.environ`); a tenant with nothing configured gets a clear `PAYMENT_GATEWAY_NOT_CONFIGURED` error and customers fall back to bank transfer. Full design rationale in `07_api_tenant_management.md`'s "Multi-Tenant Paystack" section.
+**Secrets (multi-tenant, 2026-07-19; ~~no platform-wide key~~ superseded: since 089 ODUM-managed tenants use ODUM's platform key, and since 098 so does their card checkout, see "Card checkout" above):** each tenant connects their own Paystack secret key via `PUT /v1/tenant/config/paystack` — encrypted at rest (`shared/encryption.py`, KMS + Fernet), resolved per-request by `services/payment_release/repository.py::get_tenant_paystack_secret()`. There is **no platform-wide key** — `PAYSTACK_SECRET_KEY` was removed from every env var / Terraform variable. `paystack.initialize_transaction()` now takes `secret_key` as a required parameter (never reads `os.environ`); a tenant with nothing configured gets a clear `PAYMENT_GATEWAY_NOT_CONFIGURED` error and customers fall back to bank transfer. Full design rationale in `07_api_tenant_management.md`'s "Multi-Tenant Paystack" section.
 
 **Ground-truth gap found live while auditing log coverage elsewhere (2026-09-07):** `process_webhook_payment`'s `log_audit()` call passed `actor_id="gateway"` — not a UUID, though `audit_log.actor_id` is a `UUID REFERENCES tenant_user(id)` column. Since `log_audit()` never raises (failures are caught and logged as a WARNING only), **every webhook-confirmed payment had silently never been written to the audit trail** since this code was first written — real money, gateway-triggered, with zero audit record and nothing surfacing the failure. Confirmed live: reproduced `invalid input syntax for type uuid: "gateway"` directly against the local DB. Fixed by passing `actor_id=None` (a legitimate "no human actor" value the column already supports; `actor_role="system"` says who/what it was) — see `02_shared_utilities.md`'s `log_audit` write-up and `07_api_tenant_management.md`'s "Tenant Activity Log" section for the full account, including a second call site with the identical bug found in the same pass.
 
 **Customer bell (2026-09-12):** confirming/rejecting a claim now also writes an in-app customer notification (`target_user_id`, not `target_role` — a customer notification is always 1:1), reusing the same `staff_notification` table as the staff bell above. Only customers with a portal account (`customer.user_id` set) receive it. Full account in `15_api_notifications.md`.
+
+## Card checkout: the fees on top, the same route as a transfer (migration 098, 2026-12-06)
+
+Cost and monetization analysis gap 9. `services/payment_release/card_checkout.py`.
+
+**Ground-truth gaps found (2026-12-06).** (1) Card checkout charged the tenant's own Paystack key for the bare invoice. An ODUM-managed tenant (Option S1, Starter and Business) has no key, so it could not take cards at all. (2) A BYO-Paystack tenant (Option E1) took cards with no ODUM fee and no split, and the card payment still auto-issued the release note, so paying by card skipped the fee a DVA transfer charges. (3) A BYO key saved before `byo_paystack` was gated to Enterprise still opened checkouts. (4) A tampered DVA split alerted again on every redelivered webhook. All four are fixed below.
+
+**What the payer is charged.** `POST /v1/payments/{billing-id}/initialize` charges `invoice + verification_fee + card_fee`:
+- `invoice` is the outstanding balance. It is what the tenant receives, and the only part credited to the invoice.
+- `verification_fee` is the DVA fee: S1 2% (₦500 to ₦2,000); E1 the flat split fee (`odum_flat_fee_ngn`, default ₦1,200), or 0 when the tenant's account has no ODUM split.
+- `card_fee` is Paystack's local fee (1.5% + ₦100, the ₦100 waived under ₦2,500, capped at ₦2,000), grossed up (`paystack.gross_up_for_card_fee`, the smallest charge that leaves the other two whole).
+
+The response adds `breakdown: {invoice_ngn, verification_fee_ngn, card_fee_ngn, total_ngn}`. `amount_ngn` is the total. The quote is also written to the transaction's metadata (`shipx_card_quote`).
+
+**Routing** (`card_checkout.resolve_route`):
+- **S1:** ODUM's platform key, `subaccount` = the tenant's subaccount, `transaction_charge` = verification fee + card fee, `bearer=account`. ODUM keeps its fee and pays Paystack's fee from the card fee. The subaccount receives exactly the invoice, so any gap in the card-fee estimate is ODUM's, never the tenant's.
+- **E1:** the tenant's own key with `split_code` = ODUM's flat split. A new checkout needs the `byo_paystack` plan feature; a payment already made is verified whatever the plan.
+- Configs written before 089 with a stored key count as E1.
+
+**Settlement** (`card_checkout.settle`, called by both the webhook and `verify`):
+- **Normal case:** when the charged amount matches the quote (±₦1), the invoice amount is credited and a `platform_fee_ledger` row is written (`channel='card'`, `card_fee_ngn`).
+- **E1 split check:** ODUM's split is checked as for a DVA transfer (`verify_enterprise_split_settlement`). Without ODUM's share the row is `split_tampered`, the release waits (`suppress_auto_release`), and the tenant admin and platform are alerted once (`split_guard.report_split_tampering`, now shared with the DVA path; the alert goes only with a new ledger row).
+- **Fallbacks:** a checkout opened before this change (no quote) is credited in full, as before. So is a charge that does not match its quote, which is logged; fees are not deducted on a guess.
+- **Webhook key:** the webhook's checkout path verifies the HMAC with the route's key, so for S1 that is ODUM's platform key.
+
+**Frontend:** "Pay online" opens a dialog with the breakdown and "Continue to Paystack". It now shows for ODUM-managed tenants too.
+
+Covered by `tests/unit/test_card_checkout.py`; `test_payment_release.py`, `test_payment_webhook.py` and `test_paystack_dva.py` were updated.
 
 ## Payment-claim evidence upload — file name sanitisation (2026-09-23)
 

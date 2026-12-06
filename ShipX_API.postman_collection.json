@@ -8463,6 +8463,7 @@
         {
           "name": "Initialize Online Payment (Paystack)",
           "request": {
+            "description": "Opens a Paystack card checkout (card_checkout.py, migration 098). The charge is the outstanding balance plus ShipX's payment verification fee (the same as an instant transfer: 2%, NGN 500 to 2,000 on ODUM-managed; the flat split fee on BYO-Paystack) plus Paystack's card fee (1.5% + NGN 100, capped at NGN 2,000), grossed up so the shipping company receives the invoice amount. Response adds `breakdown`: {invoice_ngn, verification_fee_ngn, card_fee_ngn, total_ngn}; `amount_ngn` is the total charged. ODUM-managed tenants are charged in ShipX's Paystack account with their subaccount; BYO-Paystack needs the Enterprise byo_paystack feature to open a checkout.",
             "method": "POST",
             "header": [
               {

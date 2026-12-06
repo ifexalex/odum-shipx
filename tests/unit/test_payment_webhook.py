@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
+from services.payment_release.card_checkout import CheckoutRoute
+
 
 class TestVerifyPaystackSignature:
     """Multi-tenant Paystack (2026-07-19): the secret is always the resolved
@@ -272,7 +274,7 @@ class TestASignedEventInAnotherCurrencyDoesNotChangeTheInvoice:
         event = {"headers": {"x-paystack-signature": signature}, "body": body}
         with (
             patch.object(handler.wh, "get_billing_tenant", return_value="tenant-1"),
-            patch.object(handler.repo, "get_tenant_paystack_secret", return_value=self.SECRET),
+            patch.object(handler.card_checkout, "resolve_route", return_value=CheckoutRoute("byo_paystack", self.SECRET)),
             patch.object(handler.service, "process_webhook_payment", return_value={"new_payment_status": "paid"}) as process,
         ):
             response = handler._webhook_routes(event, ["v1", "webhooks", "payment"], "POST", "req-1")

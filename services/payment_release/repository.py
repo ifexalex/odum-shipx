@@ -228,23 +228,28 @@ def find_dva_by_account_number(account_number: str) -> dict[str, Any] | None:
 
 
 def record_platform_fee_ledger(data: dict[str, Any]) -> dict[str, Any] | None:
-    """Record a DVA fee collection or split_tampered event (PLATFORM scope, idempotent)."""
+    """Record a fee collection or split_tampered event for a DVA transfer or a card charge (PLATFORM scope, idempotent).
+
+    ``channel`` defaults to ``dva`` and ``card_fee_ngn`` to 0 (migration 098). Returns the row, or None when the
+    gateway transaction was already recorded.
+    """
+    params = {"channel": "dva", "card_fee_ngn": 0, **data}
     return execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
         INSERT INTO platform_fee_ledger (
-            tenant_id, billing_id, gateway_transaction_id, provider_mode,
-            invoice_amount_ngn, expected_fee_ngn, collected_fee_ngn,
+            tenant_id, billing_id, gateway_transaction_id, provider_mode, channel,
+            invoice_amount_ngn, expected_fee_ngn, collected_fee_ngn, card_fee_ngn,
             paystack_subaccount_code, status, notes
         ) VALUES (
-            %(tenant_id)s, %(billing_id)s, %(gateway_transaction_id)s, %(provider_mode)s,
-            %(invoice_amount_ngn)s, %(expected_fee_ngn)s, %(collected_fee_ngn)s,
+            %(tenant_id)s, %(billing_id)s, %(gateway_transaction_id)s, %(provider_mode)s, %(channel)s,
+            %(invoice_amount_ngn)s, %(expected_fee_ngn)s, %(collected_fee_ngn)s, %(card_fee_ngn)s,
             %(paystack_subaccount_code)s, %(status)s, %(notes)s
         )
         ON CONFLICT (gateway_transaction_id) DO NOTHING
         RETURNING *
         """,
-        data,
+        params,
     )
 
 
