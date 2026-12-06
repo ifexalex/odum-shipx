@@ -27,6 +27,7 @@ block tenant operations (unlike auth checks, which fail closed).
 """
 
 import logging
+from datetime import date, timedelta
 from typing import Any
 
 from shared.exceptions import FeatureNotAvailableError
@@ -97,6 +98,23 @@ DEFAULT_PLAN_CATALOG: dict[str, dict[str, Any]] = {
         ),
     },
 }
+
+# How far back a tenant can see its own activity (audit) log, by plan (owner's decision 2026-12-06: this limits what
+# the tenant sees and exports; the records are kept, so ShipX can still investigate and an upgrade brings history back).
+# None is unlimited.
+AUDIT_LOG_VISIBLE_DAYS: dict[str, int | None] = {"starter": 30, "business": 365, "enterprise": None}
+
+
+def audit_log_visible_days(tier: str) -> int | None:
+    """Days of activity log the tier shows (None = all); an unknown tier gets the starter window."""
+    return AUDIT_LOG_VISIBLE_DAYS.get(tier, AUDIT_LOG_VISIBLE_DAYS[DEFAULT_TIER])
+
+
+def audit_log_visible_from(tier: str, today: date) -> date | None:
+    """The first day of activity the tier shows, or None when it shows everything."""
+    days = audit_log_visible_days(tier)
+    return None if days is None else today - timedelta(days=days)
+
 
 BUSINESS_FEATURES: frozenset[str] = frozenset(
     {

@@ -770,7 +770,15 @@ def list_tenant_activity(
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
     """Tenant-scoped activity feed (audit gap B6) — see
     repository.list_tenant_activity's docstring for the full filter set
-    (actor, entity type(s), action, free-text search, date range, sort)."""
+    (actor, entity type(s), action, free-text search, date range, sort).
+
+    Only the plan's window is shown (``AUDIT_LOG_VISIBLE_DAYS``: 30 days Starter, a year Business, all Enterprise); older
+    records are kept, not deleted.
+    """
+    from datetime import UTC, datetime
+
+    from shared.tier_limits import audit_log_visible_from, get_tenant_tier
+
     return repo.list_tenant_activity(
         tenant_id,
         limit=limit,
@@ -782,4 +790,5 @@ def list_tenant_activity(
         created_after=created_after,
         created_before=created_before,
         sort_direction=sort_direction,
+        visible_from=audit_log_visible_from(get_tenant_tier(tenant_id), datetime.now(UTC).date()),
     )
