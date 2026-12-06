@@ -1183,6 +1183,15 @@ class PayInvoiceRequest(BaseModel):
     callback_url: str | None = Field(default=None, max_length=500)
 
 
+class BuyAddonRequest(BaseModel):
+    """Body of ``POST /v1/tenants/me/plan/addons`` (migration 101)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["extra_containers", "extra_seats"]
+    quantity: int = Field(ge=1, le=50)
+
+
 class BuyMessageCreditsRequest(BaseModel):
     """Body of ``POST /v1/tenants/me/plan/message-credits`` (migration 100): how many packs of 1,000 messages."""
 

@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { configKeys } from '../../api/keys'
-import { quotaApi, type SubscriptionTier } from '../../api/tenantManagement'
+import { quotaApi, type SubscriptionTier, type TenantAddonKind } from '../../api/tenantManagement'
 import {
   Action,
   Badge,
@@ -30,7 +30,7 @@ import {
   Table,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatCount, formatDate, formatMinor, formatNgn, formatUsd } from '../../lib/format'
+import { formatCount, formatDate, formatMinor, formatNgn, formatUsd, plural } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
@@ -94,6 +94,34 @@ export function TenantPlan(): JSX.Element {
       toast.error('Could not buy message credits', err instanceof ApiError ? err.message : undefined)
     } finally {
       setBuyingCredits(false)
+    }
+  }
+
+  const [addonBusy, setAddonBusy] = useState<string | null>(null)
+
+  // An add-on is a purchase invoice too (migration 101): raise it, then pay it; it starts when paid.
+  async function handleBuyAddon(kind: TenantAddonKind): Promise<void> {
+    setAddonBusy(kind)
+    try {
+      const invoice = await quotaApi.buyAddon(kind, 1)
+      await handlePayInvoice(invoice.invoice_id)
+    } catch (err) {
+      toast.error('Could not buy the add-on', err instanceof ApiError ? err.message : undefined)
+    } finally {
+      setAddonBusy(null)
+    }
+  }
+
+  async function handleCancelAddon(addonId: string): Promise<void> {
+    setAddonBusy(addonId)
+    try {
+      const ended = await quotaApi.cancelAddon(addonId)
+      toast.success('Seats will stop', `They end on ${formatDate(ended.ends_on)}; you are not charged after that.`)
+      void qc.invalidateQueries({ queryKey: configKeys.plan() })
+    } catch (err) {
+      toast.error('Could not cancel', err instanceof ApiError ? err.message : undefined)
+    } finally {
+      setAddonBusy(null)
     }
   }
 
@@ -302,6 +330,53 @@ export function TenantPlan(): JSX.Element {
           })}
         </div>
       </Card>
+
+      {plan.addons && (plan.addons.offers.length > 0 || plan.addons.held.length > 0) && (
+        <Card>
+          <SectionHead
+            title="Add-ons"
+            sub="Grow past your plan's limits without changing plan. An add-on starts when its invoice is paid."
+          />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            {plan.addons.offers.map((offer) => (
+              <div key={offer.kind} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)' }}>
+                <span>
+                  {offer.kind === 'extra_seats' ? 'Extra staff seat' : 'Extra container this month'}:{' '}
+                  {formatMinor(offer.unit_price_minor, 'NGN')}
+                  {offer.recurring ? ' a month' : ' each'}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={addonBusy === offer.kind}
+                  onClick={() => void handleBuyAddon(offer.kind)}
+                >
+                  {offer.kind === 'extra_seats' ? 'Add a seat' : 'Add a container'}
+                </Button>
+              </div>
+            ))}
+            {plan.addons.held.map((addon) => (
+              <div key={addon.id} data-testid="held-addon" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-4)' }}>
+                <span>
+                  {plural(addon.quantity, addon.kind === 'extra_seats' ? 'extra seat' : 'extra container')}
+                  {addon.status === 'pending_payment' ? ' (waiting for payment)' : ''}
+                  {addon.ends_on ? ` until ${formatDate(addon.ends_on)}` : ''}
+                </span>
+                {addon.recurring && addon.status === 'active' && !addon.ends_on && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={addonBusy === addon.id}
+                    onClick={() => void handleCancelAddon(addon.id)}
+                  >
+                    Stop at period end
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {plan.message_credits && (
         <Card>
