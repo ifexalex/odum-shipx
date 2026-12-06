@@ -208,18 +208,14 @@ def cancel(tenant_id: str, addon_id: str) -> dict[str, Any]:
     Raises:
         ResourceNotFoundError: Not this tenant's active recurring add-on.
     """
-    from .invoicing import current_period
+    from .invoicing import SUBSCRIPTION_SQL, current_period, subscription_cycle
 
     sub = execute_with_tenant(
-        PLATFORM_TENANT_ID,
-        """
-        SELECT COALESCE(ts.converted_at, ts.started_at)::date AS anchor, pv.billing_cycle
-        FROM tenant_subscription ts JOIN plan_version pv ON pv.id = ts.plan_version_id WHERE ts.tenant_id = %s
-        """,
-        (tenant_id,),
+        PLATFORM_TENANT_ID, SUBSCRIPTION_SQL + " WHERE ts.tenant_id = %(tenant_id)s", {"tenant_id": tenant_id}
     )
     today = datetime.now(UTC).date()
-    ends_on = current_period(sub[0]["anchor"], str(sub[0]["billing_cycle"]), today)[1] if sub else _month_end(today)
+    # The end of the period the tenant has paid for, on the cycle it pays on (migration 102).
+    ends_on = current_period(sub[0]["anchor"], subscription_cycle(sub[0]), today)[1] if sub else _month_end(today)
     row = execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """

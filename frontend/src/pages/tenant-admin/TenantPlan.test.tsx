@@ -17,6 +17,7 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       buyMessageCredits: vi.fn(),
       buyAddon: vi.fn(),
       cancelAddon: vi.fn(),
+      setBillingCycle: vi.fn(),
       payInvoice: vi.fn(),
       verifyInvoicePayment: vi.fn(),
     },
@@ -96,6 +97,7 @@ const PLAN: TenantPlanSummary = {
   pending_upgrade_request: null,
   message_credits: null,
   addons: null,
+  billing: null,
 }
 
 function renderPlan(path = '/admin/plan'): void {
@@ -343,6 +345,37 @@ describe('TenantPlan', () => {
       renderPlan()
       await screen.findByText('SX-2026-00001')
       expect(screen.queryByText('Add-ons')).toBeNull()
+    })
+  })
+
+  describe('paying ahead (migration 102)', () => {
+    const BILLING = {
+      billing_cycle: 'monthly' as const,
+      pending_billing_cycle: null,
+      options: [
+        { cycle: 'monthly' as const, price_minor: 7_500_000, saving_minor: 0 },
+        { cycle: 'quarterly' as const, price_minor: 20_250_000, saving_minor: 2_250_000 },
+        { cycle: 'annual' as const, price_minor: 75_000_000, saving_minor: 15_000_000 },
+      ],
+      currency: 'NGN' as const,
+    }
+
+    it('shows the savings and asks to pay yearly from the next period', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, billing: BILLING })
+      vi.mocked(quotaApi.setBillingCycle).mockResolvedValue({ billing_cycle: 'monthly', pending_billing_cycle: 'annual' })
+      renderPlan()
+
+      expect(await screen.findByTestId('cycle-annual')).toHaveTextContent('Save ₦150,000')
+      expect(screen.getByTestId('cycle-monthly')).toHaveTextContent('Current')
+      await userEvent.click(screen.getByRole('button', { name: 'Switch to yearly' }))
+      await waitFor(() => expect(quotaApi.setBillingCycle).toHaveBeenCalledWith('annual'))
+    })
+
+    it('says a pending switch starts next period, and offers to keep the current cycle', async () => {
+      vi.mocked(quotaApi.getMyPlan).mockResolvedValue({ ...PLAN, billing: { ...BILLING, pending_billing_cycle: 'annual' } })
+      renderPlan()
+      expect(await screen.findByTestId('cycle-annual')).toHaveTextContent('From next period')
+      expect(screen.getByRole('button', { name: 'Keep paying this way' })).toBeInTheDocument()
     })
   })
 })

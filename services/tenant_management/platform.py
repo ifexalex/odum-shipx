@@ -256,7 +256,16 @@ def get_plans() -> dict[str, Any]:
     }
 
 
-_PRICE_KEYS = ("monthly_price_ngn", "monthly_price_usd", "price_minor", "price_ngn_minor", "currency", "billing_cycle")
+_PRICE_KEYS = (
+    "monthly_price_ngn",
+    "monthly_price_usd",
+    "price_minor",
+    "price_ngn_minor",
+    "price_ngn_quarterly_minor",
+    "price_ngn_annual_minor",
+    "currency",
+    "billing_cycle",
+)
 
 
 def update_plan(

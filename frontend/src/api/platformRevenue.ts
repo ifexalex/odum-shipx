@@ -24,6 +24,9 @@ export interface PlanVersion {
   price_minor: number
   /** The naira list price in kobo, same cycle, shown beside the USD price; null when none is set (migration 096). */
   price_ngn_minor: number | null
+  /** Migration 102: naira for a quarter / a year paid ahead (monthly versions); null when not offered. */
+  price_ngn_quarterly_minor?: number | null
+  price_ngn_annual_minor?: number | null
   currency: string
   billing_cycle: BillingCycle
   limits: PlanLimitsShape
@@ -44,6 +47,8 @@ export interface PlanVersionInput {
   description?: string
   price_minor?: number
   price_ngn_minor?: number
+  price_ngn_quarterly_minor?: number
+  price_ngn_annual_minor?: number
   currency?: string
   billing_cycle?: BillingCycle
   limits?: PlanLimitsShape

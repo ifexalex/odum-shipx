@@ -2017,6 +2017,8 @@ export interface TenantPlanUpgradeRequest {
 
 export type TenantAddonKind = 'extra_containers' | 'extra_seats'
 
+export type TenantBillingCycle = 'monthly' | 'quarterly' | 'annual'
+
 export interface TenantAddonOffer {
   kind: TenantAddonKind
   unit_price_minor: number
@@ -2092,6 +2094,13 @@ export interface TenantPlanSummary {
     pending_overage_minor: number
     currency: 'NGN'
   } | null
+  /** Migration 102: the cycle paid on, a pending switch (from the next period), and the cycles offered. */
+  billing: {
+    billing_cycle: TenantBillingCycle
+    pending_billing_cycle: TenantBillingCycle | null
+    options: Array<{ cycle: TenantBillingCycle; price_minor: number; saving_minor: number }>
+    currency: 'NGN'
+  } | null
   /** Migration 101: what this plan can buy, and the tenant's pending or running add-ons. `null` when unreadable. */
   addons: {
     offers: TenantAddonOffer[]
@@ -2118,6 +2127,14 @@ export const quotaApi = {
       method: 'POST',
       path: `/v1/tenants/me/plan/invoices/${invoiceId}/pay`,
       body: { callback_url: callbackUrl },
+    }),
+
+  /** Pay monthly, quarterly or yearly from the next billing period (migration 102); the current cycle cancels a switch. */
+  setBillingCycle: (billingCycle: TenantBillingCycle) =>
+    apiRequest<{ billing_cycle: TenantBillingCycle; pending_billing_cycle: TenantBillingCycle | null }>({
+      method: 'POST',
+      path: '/v1/tenants/me/plan/billing-cycle',
+      body: { billing_cycle: billingCycle },
     }),
 
   /** Buy a paid add-on (migration 101): raises a purchase invoice; it starts when paid with `payInvoice`. */
