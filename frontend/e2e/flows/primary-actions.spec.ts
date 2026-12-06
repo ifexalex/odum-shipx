@@ -123,6 +123,33 @@ test('warehouse: scans a release note and records the pickup with the keyboard o
 })
 
 test('customer: pays an invoice from its page header', async ({ page }) => {
+  // Paystack DVA is outside the local stack: mark the tenant's instant-transfer
+  // channel open and stand in for the DVA quote endpoint so we verify the
+  // header primary CTA opens the instant-transfer account details end-to-end.
+  await page.route('**/v1/tenant/config', async (route) => {
+    const resp = await route.fetch()
+    const body = (await resp.json()) as { data?: Record<string, unknown> }
+    if (body.data) {
+      body.data.paystack_config = { ...(body.data.paystack_config as Record<string, unknown> | undefined), enabled: true }
+    }
+    await route.fulfill({ response: resp, json: body })
+  })
+  await page.route('**/v1/payments/dva-quote', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          provider_mode: 'odum_managed',
+          account_number: '9912345678',
+          account_name: 'ACME / E2E CUSTOMER',
+          bank_name: 'Wema Bank',
+          billing_ids: ['e2e'],
+          invoice_subtotal_ngn: '100000.00',
+          verification_fee_ngn: '1000.00',
+          total_to_transfer_ngn: '101000.00',
+        },
+      },
+    }),
+  )
   await switchRole(page, 'customer')
   await goToViaNav(page, /billing/i)
   // Invoices are cards; one with an amount owed says so.
@@ -131,15 +158,9 @@ test('customer: pays an invoice from its page header', async ({ page }) => {
   const owing = cards.filter({ hasText: /outstanding/ }).first()
   test.skip((await owing.count()) === 0, 'no invoice with an amount owed')
   await owing.click()
-  // Paystack is outside the app: stand in for it, and check the hand-off happens.
-  await page.route('**/v1/payments/*/initialize', (route) =>
-    route.fulfill({
-      json: { data: { authorization_url: `${new URL(page.url()).origin}/paystack-stub`, reference: 'e2e', access_code: 'e2e', amount_ngn: '1' } },
-    }),
-  )
   await expect(headerPrimary(page)).toHaveText(/^Pay ₦/)
   await headerPrimary(page).click()
-  await expect(page).toHaveURL(/\/paystack-stub$/)
+  await expect(page.getByText('9912345678')).toBeVisible()
 })
 
 test('platform admin: onboards a tenant from the tenant list', async ({ page }) => {
