@@ -805,31 +805,8 @@ def create_carryover_entry(tenant_id: str, data: dict[str, Any]) -> dict[str, An
 
 
 # ---------------------------------------------------------------------------
-# Payment claims — customer-submitted "I've made this payment" + evidence
+# Payment claims — customers' "I've made this payment" transfers (no longer submitted; existing ones reviewed)
 # ---------------------------------------------------------------------------
-
-
-def create_payment_claim(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
-    """Returns None if a pending claim already exists for this billing
-    (idx_payment_claim_one_pending_per_billing) — the service layer turns
-    that into a clean 422 rather than letting a raw IntegrityError 500.
-    """
-    return execute_write_with_tenant(
-        tenant_id,
-        """
-        INSERT INTO payment_claim (
-            tenant_id, billing_id, customer_id, amount_ngn,
-            evidence_file_key, evidence_file_name, customer_note
-        ) VALUES (
-            %(tenant_id)s, %(billing_id)s, %(customer_id)s, %(amount_ngn)s,
-            %(evidence_file_key)s, %(evidence_file_name)s, %(customer_note)s
-        )
-        ON CONFLICT (billing_id) WHERE status = 'pending'
-        DO NOTHING
-        RETURNING *
-        """,
-        data,
-    )
 
 
 def get_payment_claim_by_id(tenant_id: str, claim_id: str) -> dict[str, Any] | None:

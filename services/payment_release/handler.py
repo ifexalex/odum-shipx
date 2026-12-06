@@ -5,8 +5,6 @@ Routes:
   POST  /v1/payments/{billing-id}/initialize    — customer (own billing); Paystack hosted checkout
   POST  /v1/payments/{billing-id}/verify        — customer (own billing); reconcile a Paystack
                                                    payment directly, without waiting on the webhook
-  POST  /v1/payments/claims/presigned-url       — customer (own billing)
-  POST  /v1/payments/{billing-id}/claims        — customer (own billing)
   GET   /v1/payments/{billing-id}/claims        — tenant_admin, nigeria_office_staff, customer (own)
   PATCH /v1/payments/claims/{id}/confirm        — tenant_admin, nigeria_office_staff
   PATCH /v1/payments/claims/{id}/reject         — tenant_admin, nigeria_office_staff
@@ -61,7 +59,6 @@ from .models import (
     RecordPickupRequest,
     RejectPaymentClaimRequest,
     SplitReleaseNoteRequest,
-    SubmitPaymentClaimRequest,
     UpdateWarehouseRequest,
     VerifyOnlinePaymentRequest,
 )
@@ -98,7 +95,6 @@ _SPLIT_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
-_CLAIM_SUBMIT_ROLES = (UserRole.CUSTOMER,)
 _CLAIM_READ_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.NIGERIA_OFFICE_STAFF,
@@ -272,26 +268,12 @@ def _payment_routes(
     billing_id = parts[2] if len(parts) > 2 else None
     action = parts[3] if len(parts) > 3 else None
 
-    # POST/GET /v1/payments/{billing-id}/claims — billing-scoped claim submission/listing
-    if billing_id and action == "claims":
-        if method == "POST":
-            ctx.assert_role(*_CLAIM_SUBMIT_ROLES)
-            body = _parse_body(event)
-            req = parse_validated(SubmitPaymentClaimRequest, body)
-            result: Any = service.submit_payment_claim(
-                ctx.tenant_id,
-                billing_id,
-                req,
-                actor_id=ctx.user_id,
-                ctx=ctx,
-                request_id=request_id,
-                ip_address=ip_address,
-            )
-            return created(result, location=f"/v1/payments/{billing_id}/claims/{result['id']}", request_id=request_id)
-        if method == "GET":
-            ctx.assert_role(*_CLAIM_READ_ROLES)
-            result = service.list_payment_claims(ctx.tenant_id, billing_id, ctx)
-            return success(result, request_id=request_id)
+    # GET /v1/payments/{billing-id}/claims — the claims already submitted. Customers can no longer submit one
+    # (owner's decision 2026-12-06): they pay by DVA or card, and staff record offline payments.
+    if billing_id and action == "claims" and method == "GET":
+        ctx.assert_role(*_CLAIM_READ_ROLES)
+        result: Any = service.list_payment_claims(ctx.tenant_id, billing_id, ctx)
+        return success(result, request_id=request_id)
 
     # POST /v1/payments/{billing-id}/initialize — customer-own Paystack checkout
     # (audit gap B12). Ownership + amount guards live in the service; the
@@ -348,33 +330,8 @@ def _payment_routes(
 def _payment_claim_routes(
     event: dict[str, Any], parts: list[str], method: str, ctx: Any, request_id: str, ip_address: str | None = None
 ) -> dict[str, Any]:
-    """Routes under /v1/payments/claims/... — see _payment_routes for the
-    billing-scoped submit/list routes under /v1/payments/{billing_id}/claims.
-    """
-    sub = parts[3] if len(parts) > 3 else None  # "presigned-url" | claim_id
-
-    # POST /v1/payments/claims/presigned-url — evidence upload for a claim
-    # not yet created (mirrors services/claims's presigned-URL flow: the file
-    # is uploaded first, then its key is included in the claim submission).
-    if sub == "presigned-url" and method == "POST":
-        ctx.assert_role(*_CLAIM_SUBMIT_ROLES)
-        body = _parse_body(event)
-        billing_id = body.get("billing_id")
-        filename = body.get("filename")
-        content_type = body.get("content_type")
-        if not billing_id or not filename or not content_type:
-            from shared.exceptions import ValidationError
-
-            raise ValidationError(
-                "billing_id, filename, and content_type are required",
-                field_errors={"body": "billing_id, filename, and content_type are required"},
-            )
-        result = service.generate_payment_claim_upload_url(
-            ctx.tenant_id, billing_id, filename, content_type, ctx, size_bytes=body.get("size_bytes")
-        )
-        return success(result, request_id=request_id)
-
-    claim_id = sub
+    """Routes under /v1/payments/claims/{id}/... — see _payment_routes for the billing-scoped list route."""
+    claim_id = parts[3] if len(parts) > 3 else None
     action = parts[4] if len(parts) > 4 else None
 
     if claim_id and action == "confirm" and method == "PATCH":

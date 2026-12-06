@@ -89,9 +89,8 @@ describe('MyBillingDetail — payment options reflect an in-flight claim', () =>
     expect(await screen.findByText('Your last payment claim was rejected')).toBeInTheDocument()
     expect(screen.getByText(/Amount doesn't match the invoice/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /pay .* online/i })).toBeInTheDocument()
-    // A prior claim (even rejected) auto-expands bank details rather than
-    // requiring "Show bank details" again — the resubmit form is right there.
-    expect(screen.getByRole('button', { name: /i've made this payment/i })).toBeInTheDocument()
+    // No new claim can be submitted (owner's decision 2026-12-06): the customer pays by instant transfer or card.
+    expect(screen.queryByRole('button', { name: /i've made this payment/i })).toBeNull()
   })
 
   it('shows normal payment options when there are no claims at all', async () => {

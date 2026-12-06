@@ -113,6 +113,20 @@ def _money(value: Any) -> Decimal | None:
     return amount if amount.is_finite() and amount >= 0 else None
 
 
+def byo_key_allowed(tenant_id: str) -> bool:
+    """Whether the tenant's plan lets new DVAs and checkouts use its own Paystack key (Enterprise's ``byo_paystack``)."""
+    return has_tier_feature(get_tenant_tier(tenant_id), BYO_PAYSTACK)
+
+
+def accepting_payments(tenant_id: str) -> bool:
+    """Whether the tenant's customers can pay now, by DVA or card: ODUM's DVA, or its own key on a plan that allows it.
+
+    Customers have no other way to pay since normal bank transfer was retired (owner's decision 2026-12-06), so this is
+    what the tenant config, the invoice PDF and the Payments health check report.
+    """
+    return resolve_route(tenant_id, new_checkout=True) is not None
+
+
 def resolve_route(tenant_id: str, *, new_checkout: bool) -> CheckoutRoute | None:
     """The tenant's checkout route, or ``None`` when it cannot take card payments.
 
@@ -133,7 +147,7 @@ def resolve_route(tenant_id: str, *, new_checkout: bool) -> CheckoutRoute | None
             return None
         return CheckoutRoute(ODUM_MANAGED, secret, subaccount_code=subaccount)
     if mode == BYO_PAYSTACK:
-        if new_checkout and not has_tier_feature(get_tenant_tier(tenant_id), BYO_PAYSTACK):
+        if new_checkout and not byo_key_allowed(tenant_id):
             logger.warning("Card checkout refused for tenant=%s: BYO Paystack key without the byo_paystack feature", tenant_id)
             return None
         secret = repo.get_tenant_paystack_secret(tenant_id)

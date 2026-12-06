@@ -100,7 +100,6 @@ def get_default_transit_days(tenant_id: str) -> int:
 _CUSTOMER_VISIBLE_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "branding_config",
-        "bank_transfer_config",
         "default_transit_days",
         "paystack_config",
     }
@@ -113,15 +112,18 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
 
     - ``TENANT_ADMIN`` (or internal callers with ``ctx=None``): full config with
       ``webhook_config.secret`` masked and ``paystack_config.secret_key_encrypted`` stripped.
-    - Non-admin staff: branding, bank transfer, transit days, warehouse address, and
-      ``paystack_config.{enabled,mode}`` only.
-    - ``CUSTOMER``: branding, bank transfer, transit days, and ``paystack_config.{enabled,mode}`` only
+    - Non-admin staff: branding, transit days, warehouse address, and ``paystack_config.{enabled,mode}`` only.
+    - ``CUSTOMER``: branding, transit days, and ``paystack_config.{enabled,mode}`` only
       (never internal FX markup, CBM rates, approval thresholds, subaccount codes, or webhook URLs).
+
+    ``paystack_config.accepting_payments`` (and, for staff and customers, ``enabled``) says whether customers can pay
+    now by DVA or card (``card_checkout.accepting_payments``): a key saved on Enterprise stops counting when the
+    tenant leaves it. The retired ``bank_transfer_config`` (owner's decision 2026-12-06) is never returned.
     """
     from shared.tenant_context import UserRole
 
     rows = repo.get_all_configs(tenant_id)
-    config_map = {row["config_key"]: row["config_value"] for row in rows}
+    config_map = {row["config_key"]: row["config_value"] for row in rows if row["config_key"] != "bank_transfer_config"}
     # The logo is shown through a short-lived link, never its storage key (FD-29).
     if "branding_config" in config_map:
         branding_val = with_logo_url(tenant_id, config_map["branding_config"])
@@ -136,6 +138,10 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     # Always expose the effective default transit duration (45 days unless overridden).
     config_map["default_transit_days"] = _parse_transit_days(config_map.get("default_transit_days"))
     masked = _mask_paystack_config(_mask_webhook_config(config_map))
+    if isinstance(masked.get("paystack_config"), dict) and masked["paystack_config"].get("enabled"):
+        from services.payment_release.card_checkout import accepting_payments
+
+        masked["paystack_config"] = {**masked["paystack_config"], "accepting_payments": accepting_payments(tenant_id)}
 
     if ctx is None or ctx.has_role(UserRole.TENANT_ADMIN):
         return masked
@@ -150,7 +156,7 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     if "paystack_config" in filtered and isinstance(filtered["paystack_config"], dict):
         ps_val = filtered["paystack_config"]
         filtered["paystack_config"] = {
-            "enabled": bool(ps_val.get("enabled")),
+            "enabled": bool(ps_val.get("accepting_payments")),
             "mode": ps_val.get("mode") or "byo_paystack",
         }
     return filtered
@@ -209,19 +215,6 @@ def update_tenant_config(
         )
     if req.webhook_config is not None:
         _update_webhook_config(tenant_id, req.webhook_config, actor_id, ip_address)
-    if req.bank_transfer_config is not None:
-        bank_cfg = req.bank_transfer_config.model_dump()
-        repo.upsert_config(tenant_id, "bank_transfer_config", bank_cfg, updated_by=actor_id)
-        log_audit(
-            tenant_id=tenant_id,
-            entity_type="tenant_config",
-            entity_id=tenant_id,
-            action="UPDATE",
-            actor_id=actor_id,
-            actor_role="tenant_admin",
-            after_state={"bank_transfer_config": bank_cfg},
-            ip_address=ip_address,
-        )
     if req.default_transit_days is not None:
         repo.upsert_config(tenant_id, "default_transit_days", {"days": req.default_transit_days}, updated_by=actor_id)
         log_audit(
@@ -506,27 +499,6 @@ def configure_payout_account(
         ip_address=ip_address,
     )
     return new_ps
-
-
-def delete_paystack_config(
-    tenant_id: str,
-    actor_id: str,
-    ip_address: str | None = None,
-) -> dict[str, Any]:
-    """Disconnect Paystack — online payment reverts to bank-transfer-only
-    for this tenant's customers until reconfigured."""
-    repo.delete_config(tenant_id, "paystack_config")
-    log_audit(
-        tenant_id=tenant_id,
-        entity_type="tenant_config",
-        entity_id=tenant_id,
-        action="UPDATE",
-        actor_id=actor_id,
-        actor_role="tenant_admin",
-        after_state={"action": "paystack_disconnected"},
-        ip_address=ip_address,
-    )
-    return {"enabled": False}
 
 
 def test_paystack_connection(tenant_id: str, actor_id: str, request_id: str = "") -> dict[str, Any]:

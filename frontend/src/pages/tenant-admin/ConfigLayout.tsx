@@ -51,9 +51,11 @@ const SUB_NAV_GROUPS: SubNavGroup[] = [
       {
         icon: 'coin',
         label: 'Payments',
-        desc: 'Bank transfer & Paystack',
+        desc: 'Instant bank transfer & card',
         path: '/admin/config/payments',
-        health: (cfg) => (cfg.bank_transfer_config || cfg.paystack_config?.enabled ? 'ok' : 'warn'),
+        // Customers can pay only by DVA or card (owner's decision 2026-12-06): warn until that works.
+        health: (cfg) =>
+          cfg.paystack_config?.enabled && cfg.paystack_config.accepting_payments !== false ? 'ok' : 'warn',
       },
       { icon: 'coin', label: 'Dollar rate', desc: 'USD → NGN markup', path: '/admin/config/dollar-rate' },
       { icon: 'package', label: 'CBM rate', desc: 'Price per cubic metre', path: '/admin/config/cbm-rate' },

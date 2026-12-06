@@ -16,6 +16,7 @@ from typing import Any
 
 from services.billing import repository as billing_repo
 from services.metering.service import check_container_limit
+from services.payment_release.card_checkout import accepting_payments
 from services.tracking import repository as tracking_repo
 from shared import uploads
 from shared.audit import log_audit
@@ -1371,8 +1372,7 @@ def export_invoice_pdf(
         brand,
         dict(billing),
         repo.get_misc_charges_for_export(tenant_id, billing_id),
-        bank=repo.get_bank_transfer_config(tenant_id),
-        online=repo.paystack_enabled(tenant_id),
+        online=accepting_payments(tenant_id),
     )
     return _publish_pdf(
         tenant_id,

@@ -448,28 +448,6 @@ def get_payment_for_receipt_pdf(tenant_id: str, payment_id: str) -> dict[str, An
     return rows[0] if rows else None
 
 
-def get_bank_transfer_config(tenant_id: str) -> dict[str, Any] | None:
-    """The tenant's bank-transfer details for an invoice's "how to pay" (FD-40), or None when not set."""
-    rows = execute_with_tenant(
-        tenant_id,
-        "SELECT config_value FROM tenant_config WHERE tenant_id = %s AND config_key = 'bank_transfer_config' LIMIT 1",
-        (tenant_id,),
-    )
-    value = rows[0].get("config_value") if rows else None
-    return value if isinstance(value, dict) else None
-
-
-def paystack_enabled(tenant_id: str) -> bool:
-    """Whether the tenant takes card payments online, so the invoice can say so."""
-    rows = execute_with_tenant(
-        tenant_id,
-        "SELECT config_value FROM tenant_config WHERE tenant_id = %s AND config_key = 'paystack_config' LIMIT 1",
-        (tenant_id,),
-    )
-    value = rows[0].get("config_value") if rows else None
-    return isinstance(value, dict) and bool(value.get("enabled"))
-
-
 def get_customer_id_for_user(tenant_id: str, user_id: str) -> str | None:
     """Return the customer.id (as str) for the given user_id, or None."""
     rows = execute_with_tenant(

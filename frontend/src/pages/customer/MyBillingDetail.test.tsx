@@ -185,9 +185,12 @@ describe('MyBillingDetail — tiered Paystack DVA vs checkout visibility (Option
     } as never)
     renderPage()
 
-    await screen.findByText('Manual bank transfer')
+    // Normal bank transfer is retired (owner's decision 2026-12-06): the customer is told to contact the company.
+    expect(await screen.findByText("Payment isn't available yet")).toBeInTheDocument()
+    expect(screen.queryByText('Manual bank transfer')).toBeNull()
     expect(screen.queryByRole('button', { name: /get instant transfer account/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /pay ₦50,656 online/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pay ₦50,656' })).toBeNull()
   })
 })
 
@@ -229,11 +232,30 @@ describe('MyBillingDetail — download invoice', () => {
 
 describe('MyBillingDetail next step (FD-22)', () => {
   it('leads with paying what is owed; a refund (part is paid) is only in the overflow menu', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'odum_managed' } } as never)
     renderPage()
     const header = (await screen.findByRole('heading', { level: 1 })).closest('[data-page-start]') as HTMLElement
-    expect(within(header).getByRole('button', { name: 'Pay ₦50,656' })).toBeInTheDocument()
+    expect(await within(header).findByRole('button', { name: 'Pay ₦50,656' })).toBeInTheDocument()
     expect(within(header).queryByRole('button', { name: /refund/i })).toBeNull()
     await userEvent.click(within(header).getByRole('button', { name: 'More invoice actions' }))
     expect(screen.getByRole('menuitem', { name: 'Request a refund' })).toBeInTheDocument()
+  })
+
+  it('pays by instant bank transfer first: the lead button gets the transfer account, not card checkout', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'odum_managed' } } as never)
+    vi.mocked(billingApi.getDvaQuote).mockResolvedValue({
+      account_number: '9900112233',
+      bank_name: 'Wema Bank',
+      account_name: 'SHIPX / ACME ADA',
+      invoice_subtotal_ngn: '50656.00',
+      verification_fee_ngn: '1013.12',
+      total_to_transfer_ngn: '51669.12',
+    } as never)
+    Element.prototype.scrollIntoView = vi.fn()
+    renderPage()
+    const header = (await screen.findByRole('heading', { level: 1 })).closest('[data-page-start]') as HTMLElement
+    await userEvent.click(await within(header).findByRole('button', { name: 'Pay ₦50,656' }))
+    expect(await screen.findByText('9900112233')).toBeInTheDocument()
+    expect(billingApi.initializePayment).not.toHaveBeenCalled()
   })
 })

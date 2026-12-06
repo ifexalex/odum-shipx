@@ -117,14 +117,14 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 |---|---|---|---|
 | GET | `/v1/tenant/activity` | Tenant-scoped audit feed; `?actor_id=` narrows to one staff member, `?entity_type=` narrows to one kind of record; cursor-paginated; response includes `before_state`/`after_state` | tenant_admin |
 | GET | `/v1/tenant/config` | Get tenant config (webhook_config.secret masked to `****`; paystack_config.secret_key_encrypted stripped entirely) | all staff roles + customer (read widened 2026-07-11 for staff — printable documents render `branding_config` for whoever prints them; widened again 2026-09-06 for customer — `MyBillingDetail.tsx`'s bank-transfer panel needs `bank_transfer_config`) |
-| PUT | `/v1/tenant/config` | Update branding, notifications, webhook_config, and/or bank_transfer_config. `branding.logo_key` / `branding.logo_url` sent by a client are ignored; the stored logo is kept (FD-29) | tenant_admin |
+| PUT | `/v1/tenant/config` | Update branding, notifications and/or webhook_config (~~bank_transfer_config~~ retired 2026-12-06: ignored, never saved or returned). `branding.logo_key` / `branding.logo_url` sent by a client are ignored; the stored logo is kept (FD-29) | tenant_admin |
 | POST | `/v1/tenant/config/logo/upload-url` | Presign the tenant logo upload (FD-29): `{filename, content_type, size_bytes}`; PNG, JPEG or WebP, at most 5 MB; key under `{tenant_id}/branding/logo/`. 201 | tenant_admin |
 | PUT | `/v1/tenant/config/logo` | Use an uploaded file as the logo: `{file_key}`, which must be this tenant's logo upload (422 otherwise). Confirms the stored size, replaces and deletes the previous logo, audits `logo_set`. Returns `branding_config` with `logo_url` | tenant_admin |
 | DELETE | `/v1/tenant/config/logo` | Stop using a logo; deletes the file, audits `logo_removed` | tenant_admin |
 | POST | `/v1/tenant/config/webhook/rotate-secret` | Generate new HMAC signing secret; returns it once in plaintext | tenant_admin |
 | POST | `/v1/tenant/config/webhook/test` | Send a signed test event to the configured webhook URL; returns delivery result | tenant_admin |
 | PUT | `/v1/tenant/config/paystack` | Connect/replace this tenant's own Paystack secret key (encrypted at rest; always a full replace, never a partial merge) | tenant_admin |
-| DELETE | `/v1/tenant/config/paystack` | Disconnect Paystack — online payment reverts to bank-transfer-only until reconfigured | tenant_admin |
+| ~~DELETE~~ | ~~`/v1/tenant/config/paystack`~~ | **Removed 2026-12-06:** customers can pay only by DVA or card, so a tenant replaces its setup (payout account or, on Enterprise, its own key) but never removes it | — |
 | POST | `/v1/tenant/config/paystack/test` | Live connectivity check against the stored key (real Paystack API call, not shape-only) | tenant_admin |
 | POST | `/v1/tenant/users` | Create user (+ Cognito). **Breaking change (2026-07-20, migration 039):** body is `{email, full_name, roles, primary_role?}` — `role` (singular) removed | tenant_admin |
 | GET | `/v1/tenant/users` | List tenant users. Each row now also carries `roles: TenantUserRole[]` alongside the existing primary `role` | tenant_admin |
@@ -1035,7 +1035,14 @@ Flutterwave (unused — no frontend integration) was left on its original single
 
 **Verified live** (not just unit tests): two tenants each configured with a different key; a webhook payload referencing tenant A's billing but signed with tenant B's key was correctly rejected (billing stayed unpaid); the same payload signed with tenant A's real key was correctly accepted (billing flipped to paid, correct amount). See `tests/unit/test_payment_webhook.py`, `tests/unit/test_payment_release.py::TestInitializeOnlinePayment`, `tests/unit/test_tenant_management.py::TestPaystackConfig`.
 
-### Manual Bank Transfer Configuration (added 2026-09-06)
+### Manual Bank Transfer Configuration (added 2026-09-06; retired 2026-12-06)
+
+> **Retired (owner's decision 2026-12-06):** customers pay by DVA or card only, so ODUM's fee is never bypassed.
+> `bank_transfer_config` is no longer saved (`BankTransferConfigRequest` removed), returned by `GET /v1/tenant/config`
+> (any role), shown to customers or printed on the invoice PDF. Stored rows are left in place, unread. `GET
+> /v1/tenant/config`'s `paystack_config` gains `accepting_payments` (`card_checkout.accepting_payments`); for staff and
+> customers `enabled` now means "customers can pay now", false when a key saved on Enterprise outlived the plan. See
+> `13_api_payment_release.md` "DVA required". The text below is kept as history.
 
 **Ground-truth gap found live, reported directly by the user:** `MyBillingDetail.tsx`'s "Manual bank transfer" payment option hardcoded a single tenant's bank account ("First Bank of Nigeria" / "Acme Shipping Ltd") and showed it to **every** tenant's customers — a Global Cargo Co customer transferring money would have been shown Acme's account details. Not just an ambiguity; a real money-misdirection risk.
 

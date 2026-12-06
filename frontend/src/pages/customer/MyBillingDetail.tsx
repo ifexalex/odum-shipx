@@ -1,6 +1,6 @@
-import { useRef, useState, type JSX } from 'react'
+import { useState, type JSX } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import {
   billingApi,
@@ -8,15 +8,12 @@ import {
   paymentClaimApi,
   type Billing,
   type CardCheckoutSession,
-  type PaymentClaim,
 } from '../../api/billing'
 import { billingKeys } from '../../api/keys'
-import { type BankTransferConfig } from '../../api/tenantManagement'
-import { useBankTransferConfig } from '../../hooks/useConfig'
+import { usePaymentConfig } from '../../hooks/useConfig'
 import { STALE_30S } from '../../lib/queryClient'
 import { Field, Modal, StatusBadge, PageSkeleton } from '../../design/components'
-import { Badge, Banner, Button, Kvp, Mono } from '../../design/components'
-import { EvidenceUploader, type UploadedEvidence } from '../nigeria/EvidenceUploader'
+import { Banner, Button, Kvp, Mono } from '../../design/components'
 import { PaymentsTable } from '../nigeria/billingDetail/Breakdown'
 import { InvoiceBreakdown } from '../shared/InvoiceBreakdown'
 import { DetailPage } from '../../shell/DetailPage'
@@ -28,197 +25,6 @@ import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { toast } from '../../design/toast'
 import { runDocument } from '../../lib/documents'
-
-// Bank details shown when customer selects manual transfer. Ground-truth gap
-// found live: this used to be a single hardcoded account shown to every
-// tenant's customers regardless of who they were actually paying — a real
-// money-misdirection risk, not just an ambiguity. Now reads the tenant's own
-// configured account (tenant-admin's PaymentGatewayConfig.tsx).
-function BankTransferDetails({ config }: { config: BankTransferConfig | null }): JSX.Element {
-  const [copied, setCopied] = useState(false)
-  if (!config) {
-    return (
-      <Banner variant="warning" title="Bank details not available yet">
-        Your shipping company hasn&apos;t set up bank transfer details yet. Contact them directly, or use
-        &quot;Pay online&quot; if available.
-      </Banner>
-    )
-  }
-  function handleCopyAccount(): void {
-    if (!config?.account_number) return
-    void navigator.clipboard?.writeText(config.account_number).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
-  }
-  return (
-    <div className={styles.bankDetails}>
-      <strong>Bank:</strong> {config.bank_name}<br />
-      <strong>Account name:</strong> {config.account_name}<br />
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-        <span>
-          <strong>Account number:</strong> <Mono>{config.account_number}</Mono>
-        </span>
-        <Button variant="ghost" size="sm" onClick={handleCopyAccount}>
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      </span>
-      <br />
-      {config.sort_code && <><strong>Sort code:</strong> {config.sort_code}<br /></>}
-      <br />
-      <em>
-        {(config.instructions ?? 'Use your billing reference as the payment description').replace(/\.?$/, '.')} Once you&apos;ve
-        sent the transfer, use the button below to tell us and attach your receipt — staff can&apos;t confirm
-        a payment they don&apos;t know about.
-      </em>
-    </div>
-  )
-}
-
-// "I've made this payment" — the customer's manual-transfer confirmation,
-// with mandatory evidence. Found live: this step didn't exist at all before
-// — a customer had no way to tell the platform they'd paid, and staff had no
-// queue and no proof, only whatever they happened to notice in the bank
-// account.
-//
-// Only ever rendered when the caller (MyBillingDetail) has already
-// confirmed there's no pending claim for this billing — a pending claim
-// replaces this whole component with a top-level "awaiting confirmation"
-// banner instead, and a rejected one shows its reason above the payment
-// options rather than duplicating it in here. So this component is purely
-// the submission form itself.
-function PaymentClaimPanel({
-  billingId,
-  outstandingNgn,
-  onSubmitted,
-}: {
-  billingId: string
-  outstandingNgn: number
-  onSubmitted: (claim: PaymentClaim) => void
-}): JSX.Element {
-  const idempotencyKey = useRef(crypto.randomUUID())
-  const [showForm, setShowForm] = useState(false)
-  const [amount, setAmount] = useState(String(outstandingNgn))
-  const [transferRef, setTransferRef] = useState('')
-  const [note, setNote] = useState('')
-  const [evidence, setEvidence] = useState<UploadedEvidence | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const parsedAmount = Number(amount)
-  const amountError =
-    amount.trim() === '' || !Number.isFinite(parsedAmount) || parsedAmount <= 0
-      ? 'Enter a transfer amount greater than ₦0.'
-      : undefined
-
-  async function handleSubmit(): Promise<void> {
-    if (!evidence || amountError) return
-    setSubmitting(true)
-    setError(null)
-    try {
-      const combinedNote = [
-        transferRef.trim() ? `Ref: ${transferRef.trim()}` : '',
-        note.trim(),
-      ]
-        .filter(Boolean)
-        .join(' · ')
-      const claim = await paymentClaimApi.submit(
-        billingId,
-        {
-          amount_ngn: parsedAmount,
-          evidence_file_key: evidence.file_key,
-          evidence_file_name: evidence.filename,
-          customer_note: combinedNote || undefined,
-        },
-        idempotencyKey.current,
-      )
-      toast.success('Payment submitted', 'Staff will confirm it shortly.')
-      onSubmitted(claim)
-      setShowForm(false)
-      setEvidence(null)
-      setTransferRef('')
-      setNote('')
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not submit your payment claim.')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <div>
-      {!showForm ? (
-        <Button variant="secondary" onClick={() => setShowForm(true)}>
-          I&apos;ve made this payment
-        </Button>
-      ) : (
-        <div className={styles.claimForm}>
-          {error && <Banner variant="error" title="Could not submit">{error}</Banner>}
-          <Field
-            label="Amount transferred (₦)"
-            name="claim_amount"
-            type="number"
-            required
-            error={amountError}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <Field
-            label="Transfer reference"
-            name="claim_transfer_ref"
-            optional
-            placeholder="e.g. NIP/GTB/20261202/001234"
-            value={transferRef}
-            onChange={(e) => setTransferRef(e.target.value)}
-          />
-          <div>
-            <label className={styles.selectLabel}>
-              Evidence of payment
-            </label>
-            <p className={styles.cardHint}>
-              A screenshot or photo of your transfer receipt — required before you can submit.
-            </p>
-            {evidence ? (
-              <div className={styles.evidenceAttached}>
-                <Badge variant="success">Attached</Badge> {evidence.filename}
-                <Button variant="ghost" size="sm" onClick={() => setEvidence(null)}>
-                  Remove
-                </Button>
-              </div>
-            ) : (
-              <EvidenceUploader
-                getPresignedUrl={(f) => paymentClaimApi.getUploadUrl(billingId, f.name, f.type, f.size)}
-                onUploaded={setEvidence}
-              />
-            )}
-          </div>
-          <Field
-            label="Note"
-            name="claim_note"
-            multiline
-            optional
-            placeholder="e.g. Sent via GTBank mobile app"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-          <div className={styles.formActions}>
-            <Button variant="ghost" onClick={() => { setShowForm(false); setEvidence(null); setError(null) }}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              loading={submitting}
-              disabled={!evidence || Number(amount) <= 0}
-              onClick={() => void handleSubmit()}
-            >
-              Submit for review
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
 
 // 10.4 — CbmDisputeModal (customer-screens.jsx:574): the customer disputes the
 // measured CBM with their own measurement + reason. One active dispute per
@@ -327,7 +133,6 @@ export function MyBillingDetail(): JSX.Element {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
   const navigate = useNavigate()
-  const qc = useQueryClient()
 
   // Router state from MyBilling seeds the first paint; the record itself lives
   // at billingKeys.detail(id), the same cache slot the staff BillingDetail uses,
@@ -354,10 +159,10 @@ export function MyBillingDetail(): JSX.Element {
   const [dvaQuote, setDvaQuote] = useState<Awaited<ReturnType<typeof billingApi.getDvaQuote>> | null>(null)
   const [invoiceLoading, setInvoiceLoading] = useState(false)
 
-  const { bankConfig, paystackConfig, branding } = useBankTransferConfig()
-  const dvaEnabled = paystackConfig?.enabled === true
-  // Every connected tenant takes cards (card_checkout.py): ODUM-managed ones through ShipX's Paystack account.
-  const checkoutEnabled = paystackConfig?.enabled === true
+  // Customers pay by instant bank transfer (DVA) or card only (owner's decision 2026-12-06): `enabled` says whether the
+  // tenant is accepting payments that way, and both channels go through Paystack so ODUM's fee is never bypassed.
+  const { paystackConfig, branding } = usePaymentConfig()
+  const paymentsOpen = paystackConfig?.enabled === true
 
   const claimsKey = [...billingKeys.detail(id ?? ''), 'payment-claims']
   const { data: claims = [] } = useQuery({
@@ -366,12 +171,6 @@ export function MyBillingDetail(): JSX.Element {
     enabled: !!id,
     staleTime: STALE_30S,
   })
-
-  // A customer who already submitted a claim (this session or a previous one)
-  // should see its status without clicking "Show bank details" first. Derived
-  // rather than pushed into state by an effect — the panel only ever opens.
-  const [transferOpened, setTransferOpened] = useState(false)
-  const showTransfer = transferOpened || claims.length > 0
 
   const error = loadError
     ? loadError instanceof ApiError && loadError.status === 404
@@ -426,7 +225,7 @@ export function MyBillingDetail(): JSX.Element {
       // The fees are on top of the invoice, so the customer sees the total before leaving for Paystack.
       setCardCheckout(await billingApi.initializePayment(billing.id, callbackUrl))
     } catch (err) {
-      setPayError(err instanceof ApiError ? err.message : 'Could not start the payment. Try again or use bank transfer.')
+      setPayError(err instanceof ApiError ? err.message : 'Could not start the payment. Try again, or pay by instant bank transfer.')
     } finally {
       setPayLoading(false)
     }
@@ -466,12 +265,21 @@ export function MyBillingDetail(): JSX.Element {
               ),
               billing.billed_at && `Billed ${formatDate(billing.billed_at)}`,
             ]}
-            // The next step is paying (FD-22): it leads, and on a phone it is the bar at the bottom of the screen. Not
-            // while a bank-transfer claim is pending, which would invite a second payment.
+            // The next step is paying (FD-22): it leads, and on a phone it is the bar at the bottom of the screen. It
+            // gets the instant transfer account, the cheaper way to pay. Not while a bank-transfer claim is pending,
+            // which would invite a second payment.
             primary={
               needsPayment &&
+              paymentsOpen &&
               !pendingClaim && (
-                <Button variant="accent" loading={payLoading} onClick={() => void handlePayOnline()}>
+                <Button
+                  variant="accent"
+                  loading={dvaLoading}
+                  onClick={() => {
+                    document.getElementById('pay-now')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    if (!dvaQuote) void handleGetDvaQuote()
+                  }}
+                >
                   Pay {formatNgn(outstanding)}
                 </Button>
               )
@@ -558,6 +366,7 @@ export function MyBillingDetail(): JSX.Element {
           <InvoiceBreakdown billing={billing} />
         </Section>
         {needsPayment && (
+          <div id="pay-now">
           <Section title="Pay now" sub={`${formatNgn(outstanding)} outstanding`}>
             {/* A pending bank-transfer claim means money may already be on its
                 way — showing "Pay online" / bank-transfer instructions here too
@@ -579,13 +388,24 @@ export function MyBillingDetail(): JSX.Element {
                   <div className={styles.sectionGap}>
                     <Banner variant="error" title="Your last payment claim was rejected">
                       {latestClaim.rejection_reason ?? 'Contact your shipping company for details.'}{' '}
-                      You can pay online or submit a new bank-transfer claim below.
+                      You can pay by instant bank transfer or card below.
                     </Banner>
                   </div>
                 )}
+                {!paymentsOpen && (
+                  <Banner variant="warning" title="Payment isn't available yet">
+                    {branding?.display_name?.trim() || 'Your shipping company'} hasn&apos;t set up instant bank
+                    transfer yet. Contact them to pay this invoice.
+                  </Banner>
+                )}
+                {/* A payment made straight to the company is recorded by its staff (canRecordPayment), never blocked. */}
+                <p className={styles.fieldHint}>
+                  Already paid {branding?.display_name?.trim() || 'your shipping company'} directly? Their staff will
+                  record it and this invoice will update.
+                </p>
                 <div className={styles.paymentOptions}>
-                  {/* Instant Verified Bank Transfer (DVA) */}
-                  {dvaEnabled && (
+                  {/* Instant verified bank transfer (DVA): the main way to pay. */}
+                  {paymentsOpen && (
                     <div className={styles.paymentOption}>
                       <p className={styles.paymentOptionTitle}>Instant verified transfer (DVA)</p>
                       <p className={styles.paymentOptionDesc}>
@@ -629,8 +449,8 @@ export function MyBillingDetail(): JSX.Element {
                     </div>
                   )}
 
-                  {/* Pay online — Paystack hosted checkout (Enterprise BYO-Paystack) */}
-                  {checkoutEnabled && (
+                  {/* Card — Paystack hosted checkout, the fees on top (card_checkout.py) */}
+                  {paymentsOpen && (
                     <div className={styles.paymentOption}>
                       <p className={styles.paymentOptionTitle}>Pay online</p>
                       <p className={styles.paymentOptionDesc}>
@@ -652,38 +472,11 @@ export function MyBillingDetail(): JSX.Element {
                     </div>
                   )}
 
-                  {/* Manual bank transfer */}
-                  <div className={styles.paymentOption}>
-                    <p className={styles.paymentOptionTitle}>Manual bank transfer</p>
-                    <p className={styles.paymentOptionDesc}>
-                      Transfer to our account and staff will confirm your payment.
-                    </p>
-                    {showTransfer ? (
-                      <>
-                        <BankTransferDetails config={bankConfig} />
-                        <div className={styles.topGap12}>
-                          <PaymentClaimPanel
-                            billingId={billing.id}
-                            outstandingNgn={outstanding}
-                            onSubmitted={(claim) =>
-                              qc.setQueryData<PaymentClaim[]>(claimsKey, (prev) => [
-                                claim,
-                                ...(prev ?? []),
-                              ])
-                            }
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <Button variant="secondary" onClick={() => setTransferOpened(true)}>
-                        Show bank details
-                      </Button>
-                    )}
-                  </div>
                 </div>
               </>
             )}
           </Section>
+          </div>
         )}
         {/* Payment history: the same table staff see (FD-13). */}
         <PaymentsTable payments={billing.payments} title="Payment history" />

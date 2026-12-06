@@ -456,30 +456,10 @@ class WebhookConfigRequest(BaseModel):
         return value
 
 
-class BankTransferConfigRequest(BaseModel):
-    """This tenant's own bank account for the customer-facing manual
-    "Manual bank transfer" payment option (MyBillingDetail.tsx).
-
-    Ground-truth gap found live: the frontend previously hardcoded a single
-    tenant's bank details and showed them to every tenant's customers — a
-    Global Cargo customer transferring money would have been shown Acme's
-    account. This makes it a real per-tenant setting instead.
-    """
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    bank_name: str = Field(min_length=1, max_length=100)
-    account_name: str = Field(min_length=1, max_length=200)
-    account_number: str = Field(min_length=1, max_length=50)
-    sort_code: str | None = Field(default=None, max_length=20)
-    instructions: str | None = Field(default=None, max_length=500)
-
-
 class UpdateTenantConfigRequest(BaseModel):
     branding: dict[str, Any] | None = None
     notification_preferences: dict[str, Any] | None = None
     webhook_config: WebhookConfigRequest | None = None
-    bank_transfer_config: BankTransferConfigRequest | None = None
     default_transit_days: int | None = Field(default=None, ge=1, le=365)
 
 

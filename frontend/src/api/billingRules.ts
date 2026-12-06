@@ -13,11 +13,17 @@ export function canGenerateInvoices(role: UserRole): boolean {
   return _GENERATE_INVOICE_ROLES.includes(role)
 }
 
+/** Invoice statuses that still owe money, so staff can record a payment against them. */
+const _OWING_STATUSES: ReadonlySet<Billing['payment_status']> = new Set(['unpaid', 'partially_paid', 'released_with_outstanding'])
+
+/**
+ * Whether staff can record a payment on this invoice: any payment made outside ShipX, such as a transfer straight into
+ * the tenant's own bank account or cash. Always allowed while money is owed, whatever the plan or the tenant's DVA set-up
+ * (owner's decision 2026-12-06), so a customer paying the old way is never blocked. The backend
+ * (`POST /v1/payments/{id}/confirm`) refuses only cancelled and waived invoices.
+ */
 export function canRecordPayment(billing: Billing, role: UserRole): boolean {
-  return (
-    _PAYMENT_RECORD_ROLES.includes(role) &&
-    (billing.payment_status === 'unpaid' || billing.payment_status === 'partially_paid')
-  )
+  return _PAYMENT_RECORD_ROLES.includes(role) && _OWING_STATUSES.has(billing.payment_status)
 }
 
 export function canCancelBilling(billing: Billing, role: UserRole): boolean {

@@ -630,7 +630,13 @@ export interface BrandingConfig {
  * online" is unavailable for their customers until they do.
  */
 export interface PaystackConfig {
+  /** For staff and customers: whether customers can pay now, by DVA or card. For the admin: whether it is set up. */
   enabled: boolean
+  /**
+   * Admin only: whether customers can pay now (card_checkout.accepting_payments). False when the tenant's own key
+   * was saved on Enterprise and the tenant has since left it: it then connects a payout account for ODUM's DVA.
+   */
+  accepting_payments?: boolean
   mode?: 'odum_managed' | 'byo_paystack'
   last4?: string | null
   environment?: 'test' | 'live' | null
@@ -650,25 +656,10 @@ export interface NigerianBank {
   code: string
 }
 
-/**
- * This tenant's own bank account for the "Manual bank transfer" payment
- * option (MyBillingDetail.tsx). Ground-truth gap found live: the frontend
- * previously hardcoded a single tenant's bank details for every tenant's
- * customers — this makes it a real per-tenant setting instead.
- */
-export interface BankTransferConfig {
-  bank_name: string
-  account_name: string
-  account_number: string
-  sort_code: string | null
-  instructions: string | null
-}
-
 export interface TenantConfig {
   webhook_config: WebhookConfig | null
   branding_config?: BrandingConfig | null
   paystack_config?: PaystackConfig | null
-  bank_transfer_config?: BankTransferConfig | null
   /** Default transit duration in days used to compute ETA when a container moves to In Transit (default 45). */
   default_transit_days?: number
 }
@@ -810,7 +801,6 @@ export const configApi = {
   updateConfig: (body: {
     webhook_config?: Partial<Omit<WebhookConfig, 'secret'>>
     branding?: BrandingConfig
-    bank_transfer_config?: BankTransferConfig
     default_transit_days?: number
   }) => apiRequest<TenantConfig>({ method: 'PUT', path: '/v1/tenant/config', body }),
 
@@ -832,10 +822,6 @@ export const configApi = {
    * full replace — there's nothing to partially merge, unlike webhook_config. */
   updatePaystackConfig: (secretKey: string) =>
     apiRequest<PaystackConfig>({ method: 'PUT', path: '/v1/tenant/config/paystack', body: { secret_key: secretKey } }),
-
-  /** Disconnect Paystack — online payment reverts to bank-transfer-only for this tenant. */
-  deletePaystackConfig: () =>
-    apiRequest<{ enabled: false }>({ method: 'DELETE', path: '/v1/tenant/config/paystack' }),
 
   /** Live connectivity check against the stored key — proves it actually works, not just present. */
   testPaystackConnection: () =>

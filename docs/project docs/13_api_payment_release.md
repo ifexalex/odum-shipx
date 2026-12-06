@@ -17,8 +17,8 @@ Implement the Payment & Release Lambda service: payment confirmation, release no
 | POST | `/v1/payments/{billing-id}/confirm` | tenant_admin, nigeria_office_staff |
 | POST | `/v1/payments/{billing-id}/initialize` | customer (own billing) — Paystack hosted checkout |
 | POST | `/v1/payments/{billing-id}/verify` | customer (own billing) — reconcile a Paystack payment directly |
-| POST | `/v1/payments/claims/presigned-url` | customer (own billing) |
-| POST | `/v1/payments/{billing-id}/claims` | customer (own billing) |
+| ~~POST~~ | ~~`/v1/payments/claims/presigned-url`~~ | **Removed 2026-12-06** — customers no longer submit transfer claims (see "DVA required") |
+| ~~POST~~ | ~~`/v1/payments/{billing-id}/claims`~~ | **Removed 2026-12-06** |
 | GET | `/v1/payments/{billing-id}/claims` | tenant_admin, nigeria_office_staff, customer (own) |
 | PATCH | `/v1/payments/claims/{id}/confirm` | tenant_admin, nigeria_office_staff |
 | PATCH | `/v1/payments/claims/{id}/reject` | tenant_admin, nigeria_office_staff |
@@ -128,7 +128,37 @@ Two payments that arrive together are applied one after the other, so two halves
 The gateway webhook (`process_webhook_payment`) uses the same function; a repeat of the same `gateway_transaction_id` returns
 `None` and changes nothing. Real-database tests: `tests/db/test_money_integrity.py`.
 
-## Payment Claims — customer "I've made this payment" (2026-09-06)
+## DVA required: normal bank transfer retired (2026-12-06)
+
+**Owner's decision 2026-12-06.** ODUM earns its fee only on payments that go through Paystack (a DVA transfer or a
+card). A normal transfer to the tenant's own account, confirmed by staff from a customer's claim, carried no fee, so
+it is retired:
+
+- `POST /v1/payments/claims/presigned-url` and `POST /v1/payments/{billing-id}/claims` are removed (handler and API
+  Gateway). Claims already submitted are still listed (`GET /v1/payments/{billing-id}/claims`), opened and confirmed or
+  rejected. `SubmitPaymentClaimRequest`, `submit_payment_claim`, `generate_payment_claim_upload_url` and
+  `repo.create_payment_claim` are gone.
+- Customers pay by DVA (the main way: the invoice's lead **Pay** button gets the transfer account) or by card.
+- **A direct transfer is never blocked.** A customer who pays straight into the tenant's own bank account (an old
+  customer, or one who prefers it) is recorded by staff: **Record payment** on the invoice, method *Bank transfer*,
+  `POST /v1/payments/{billing-id}/confirm` (tenant_admin, nigeria_office_staff). It works on any plan, with or without a
+  DVA, on any invoice still owing (`unpaid`, `partially_paid`, `released_with_outstanding`; only `cancelled` and
+  `waived` are refused) and marks the invoice paid, issuing the release note, like any other payment. ODUM earns no
+  fee on it. **Gap fixed:** the staff page hid Record payment on `released_with_outstanding` invoices
+  (`billingRules.canRecordPayment`), although the backend accepted it. The customer's invoice says "Already paid …
+  directly? Their staff will record it".
+- `card_checkout.accepting_payments(tenant_id)` says whether customers can pay now: ODUM's DVA (any plan), or the
+  tenant's own key on a plan with `byo_paystack`. It drives the customer-facing `paystack_config.enabled`, the invoice
+  PDF and the tenant's Payments health check.
+- **Gap fixed — a key kept after leaving Enterprise.** `create_dva_quote` issued DVAs on a saved BYO key whatever the
+  plan (card checkout already refused). It now refuses with `BYO_PAYSTACK_NOT_IN_PLAN` (422); the tenant admin is asked
+  to connect a payout account so ODUM's DVA takes over.
+- Tests: `tests/unit/test_dva_required.py`.
+
+## Payment Claims — customer "I've made this payment" (2026-09-06; submission retired 2026-12-06)
+
+> **Superseded in part (2026-12-06):** customers can no longer submit a claim; see "DVA required" above. Review of
+> claims already submitted works as described below.
 
 **Ground-truth gap reported directly by the user:** the "Manual bank transfer" payment option only ever showed static bank details — there was no way for a customer to tell the platform they'd actually sent the money, and no required proof. Staff had no queue to review and no paper trail; a transfer only ever got recorded if a staff member happened to notice it land in the bank account and manually keyed it in via the confirm-payment flow above, with nothing connecting that record back to what the customer actually sent.
 

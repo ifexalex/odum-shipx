@@ -128,8 +128,6 @@ locals {
     "POST /v1/payments/{billing-id}/confirm"    = "payment_release"
     # Manual bank-transfer payment claims — customer's "I've made this
     # payment" submission with mandatory evidence, reviewed by staff.
-    "POST /v1/payments/claims/presigned-url"              = "payment_release"
-    "POST /v1/payments/{billing-id}/claims"               = "payment_release"
     "GET /v1/payments/{billing-id}/claims"                = "payment_release"
     "PATCH /v1/payments/claims/{id}/confirm"              = "payment_release"
     "PATCH /v1/payments/claims/{id}/reject"               = "payment_release"
@@ -286,7 +284,6 @@ locals {
     "GET /v1/tenant/config/banks"                                = "tenant_management"
     "PUT /v1/tenant/config/payout-account"                       = "tenant_management"
     "PUT /v1/tenant/config/paystack"                             = "tenant_management"
-    "DELETE /v1/tenant/config/paystack"                          = "tenant_management"
     "POST /v1/tenant/config/paystack/test"                       = "tenant_management"
     "POST /v1/tenant/config/webhook/rotate-secret"               = "tenant_management"
     "POST /v1/tenant/config/webhook/test"                        = "tenant_management"

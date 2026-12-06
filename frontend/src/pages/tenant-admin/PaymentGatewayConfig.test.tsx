@@ -23,7 +23,6 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       savePayoutAccount: vi.fn(),
       updatePaystackConfig: vi.fn(),
       testPaystackConnection: vi.fn(),
-      deletePaystackConfig: vi.fn(),
     },
   }
 })
@@ -52,7 +51,6 @@ describe('PaymentGatewayConfig', () => {
 
     expect(await screen.findByText('Test mode')).toBeInTheDocument()
     expect(screen.getByText(/sk_test_.*3afb/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
   })
 
   it('rejects a malformed key before Save is even enabled', async () => {
@@ -115,22 +113,32 @@ describe('PaymentGatewayConfig', () => {
     expect(await screen.findByText(/paystack rejected this key/i)).toBeInTheDocument()
   })
 
-  it('disconnects after confirming the warning modal', async () => {
+  it('offers no way to disconnect: customers would have no way to pay (owner\'s decision 2026-12-06)', async () => {
     vi.mocked(configApi.getConfig).mockResolvedValue({
       webhook_config: null,
       paystack_config: { enabled: true, last4: 'c3afb'.slice(-4), environment: 'test', configured_by: 'u1', configured_at: '2026-07-19T00:00:00Z' },
     })
-    vi.mocked(configApi.deletePaystackConfig).mockResolvedValue({ enabled: false })
     render(withQuery(<PaymentGatewayConfig />))
     await screen.findByText('Test mode')
+    expect(screen.queryByRole('button', { name: /disconnect/i })).toBeNull()
+  })
 
-    await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
-    // Confirm inside the warning modal (second "Disconnect" button)
-    const modalConfirm = screen.getAllByRole('button', { name: 'Disconnect' })[1]!
-    await userEvent.click(modalConfirm)
+  it('warns that customers cannot pay until a payout account is connected', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({ webhook_config: null, paystack_config: null })
+    render(withQuery(<PaymentGatewayConfig />))
+    expect(await screen.findByText("Your customers can't pay yet")).toBeInTheDocument()
+    // Normal bank transfer is retired: no form for the tenant's own bank details.
+    expect(screen.queryByRole('button', { name: 'Save bank details' })).toBeNull()
+  })
 
-    await waitFor(() => expect(configApi.deletePaystackConfig).toHaveBeenCalled())
-    expect(await screen.findByText('Not connected')).toBeInTheDocument()
+  it('asks for a payout account when its own key is no longer in the plan', async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({
+      webhook_config: null,
+      paystack_config: { enabled: true, mode: 'byo_paystack', last4: '3afb', environment: 'live', accepting_payments: false },
+    })
+    render(withQuery(<PaymentGatewayConfig />))
+    expect(await screen.findByText("Your customers can't pay right now")).toBeInTheDocument()
+    expect(screen.getByText(/no longer includes your own Paystack account/)).toBeInTheDocument()
   })
 
   it('reads the tenant config once for both panels (they used to fetch it separately)', async () => {
@@ -140,7 +148,7 @@ describe('PaymentGatewayConfig', () => {
     expect(configApi.getConfig).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps BYO-Paystack card unconnected when mode is odum_managed and supports disconnect on ManagedPayoutCard', async () => {
+  it('keeps BYO-Paystack card unconnected when mode is odum_managed', async () => {
     vi.mocked(configApi.getConfig).mockResolvedValue({
       webhook_config: null,
       paystack_config: {
@@ -153,7 +161,6 @@ describe('PaymentGatewayConfig', () => {
         account_number_last4: '6789',
       },
     })
-    vi.mocked(configApi.deletePaystackConfig).mockResolvedValue({ enabled: false })
     render(withQuery(<PaymentGatewayConfig />))
 
     expect(await screen.findByText('Active')).toBeInTheDocument()
@@ -161,12 +168,7 @@ describe('PaymentGatewayConfig', () => {
     // BYO card must stay "Not connected" and never render sk_undefined
     expect(screen.getByText('Not connected')).toBeInTheDocument()
     expect(screen.queryByText(/sk_undefined/)).toBeNull()
-
-    await userEvent.click(screen.getByRole('button', { name: 'Disconnect payout account' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
-
-    await waitFor(() => expect(configApi.deletePaystackConfig).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('Payout account disconnected')).toBeInTheDocument()
+    expect(screen.queryByText("Your customers can't pay yet")).toBeNull()
   })
 
   it('shows ODUM split status badge on Enterprise BYO-Paystack when odum_subaccount_code is active', async () => {

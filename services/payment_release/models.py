@@ -51,16 +51,6 @@ class VerifyOnlinePaymentRequest(BaseModel):
     reference: str = Field(min_length=1)
 
 
-class SubmitPaymentClaimRequest(BaseModel):
-    """Customer's "I've made this payment" submission — evidence is mandatory,
-    not optional, so a claim can never reach staff without proof attached."""
-
-    amount_ngn: Decimal = Field(gt=Decimal("0"), allow_inf_nan=False)
-    evidence_file_key: str = Field(min_length=1)
-    evidence_file_name: str = Field(min_length=1)
-    customer_note: str | None = None
-
-
 class RejectPaymentClaimRequest(BaseModel):
     reason: str = Field(min_length=1)
 

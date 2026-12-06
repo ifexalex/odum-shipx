@@ -2365,38 +2365,6 @@ class TestWebhookConfig:
             # Should not raise — generates secret automatically
             service.update_tenant_config(TENANT_ID, req, actor_id="user-1")
 
-    def test_update_tenant_config_saves_bank_transfer_config(self):
-        """Ground-truth gap found live: MyBillingDetail.tsx's "Manual bank
-        transfer" panel used to show one hardcoded bank account to every
-        tenant's customers. This is the write path for the real per-tenant
-        setting that replaces it."""
-        from services.tenant_management import service
-        from services.tenant_management.models import BankTransferConfigRequest, UpdateTenantConfigRequest
-
-        upserted = {}
-
-        def capture_upsert(tid, key, value, updated_by=None):
-            upserted[key] = value
-            return value
-
-        with (
-            patch.object(service.repo, "get_all_configs", return_value=[]),
-            patch.object(service.repo, "upsert_config", side_effect=capture_upsert),
-        ):
-            req = UpdateTenantConfigRequest(
-                bank_transfer_config=BankTransferConfigRequest(
-                    bank_name="First Bank of Nigeria",
-                    account_name="Acme Shipping Ltd",
-                    account_number="3012345678",
-                    sort_code="011-152352",
-                    instructions="Use your invoice number as the payment description",
-                )
-            )
-            service.update_tenant_config(TENANT_ID, req, actor_id="user-1")
-
-        assert upserted["bank_transfer_config"]["bank_name"] == "First Bank of Nigeria"
-        assert upserted["bank_transfer_config"]["account_number"] == "3012345678"
-
     def test_webhook_config_request_rejects_http_url(self):
         from pydantic import ValidationError
 
@@ -2603,17 +2571,11 @@ class TestPaystackConfig:
         with pytest.raises(ValidationError):
             PaystackConfigRequest(secret_key="sk_test_short")
 
-    def test_delete_paystack_config_disables(self):
+    def test_a_tenant_cannot_take_its_dva_away(self):
+        """No disconnect (owner's decision 2026-12-06): a tenant replaces its DVA setup, never removes it."""
         from services.tenant_management import service
 
-        with (
-            patch.object(service.repo, "delete_config", return_value=None) as mock_delete,
-            patch("shared.audit.log_audit"),
-        ):
-            result = service.delete_paystack_config(TENANT_ID, actor_id="user-1")
-
-        mock_delete.assert_called_once_with(TENANT_ID, "paystack_config")
-        assert result == {"enabled": False}
+        assert not hasattr(service, "delete_paystack_config")
 
     def test_test_paystack_connection_requires_configured_key(self):
         from services.tenant_management import service

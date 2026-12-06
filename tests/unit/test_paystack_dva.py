@@ -182,6 +182,7 @@ class TestCreateDvaQuoteAndCoBrandedNaming:
             patch.object(pr_service.repo, "get_billing_by_id", return_value=billing),
             patch.object(pr_service.repo, "get_tenant_paystack_config", return_value=ps_cfg),
             patch.object(pr_service.repo, "get_tenant_paystack_secret", return_value="sk_live_" + "x" * 24),
+            patch("services.payment_release.card_checkout.byo_key_allowed", return_value=True),
             patch(
                 "services.payment_release.paystack.get_odum_settlement_bank",
                 return_value={"bank_code": "058", "account_number": "0987654321", "business_name": "ODUM"},

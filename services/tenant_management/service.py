@@ -126,7 +126,6 @@ from .tenant_approvals import (
 )
 from .tenant_config import (
     configure_payout_account,
-    delete_paystack_config,
     get_notification_template,
     get_tenant_config,
     get_tenant_report,
@@ -194,7 +193,6 @@ __all__ = [
     "deactivate_user",
     "delete_container_capacity",
     "delete_customer_note",
-    "delete_paystack_config",
     "delete_scheduled_report",
     "export_customer_data",
     "get_activation_preview",

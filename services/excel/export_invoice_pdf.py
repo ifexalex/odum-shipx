@@ -47,27 +47,23 @@ def line_items(billing: dict[str, Any], charges: Sequence[dict[str, Any]]) -> li
     return lines
 
 
-def how_to_pay(billing: dict[str, Any], bank: dict[str, Any] | None, online: bool, brand: t.Brand) -> list[str]:
-    """Payment instructions, from the tenant's own bank details and gateway; never invented."""
+def how_to_pay(billing: dict[str, Any], online: bool, brand: t.Brand) -> list[str]:
+    """Payment instructions; never invented.
+
+    The tenant's own bank account is never printed: customers pay by instant bank transfer (their DVA) or card, so
+    ODUM's fee is never bypassed (owner's decision 2026-12-06).
+    """
     reference = str(billing.get("invoice_number") or "")
-    lines: list[str] = []
-    if bank and bank.get("account_number"):
-        account = " · ".join(str(bank[key]) for key in ("bank_name", "account_name", "account_number") if bank.get(key))
-        lines.append(f"Bank transfer: {account}" + (f" (sort code {bank['sort_code']})" if bank.get("sort_code") else ""))
-        lines.append(str(bank.get("instructions") or f"Use {reference} as the payment description."))
     if online:
-        lines.append("Card or bank payment online: open this invoice in your account and choose Pay.")
-    if not lines:
-        contact = " or ".join(p for p in (brand.phone, brand.email) if p)
-        lines.append(f"Contact us to pay{f': {contact}' if contact else ''}. Quote {reference}.")
-    return lines
+        return ["Pay by instant bank transfer or card: open this invoice in your account and choose Pay."]
+    contact = " or ".join(p for p in (brand.phone, brand.email) if p)
+    return [f"Contact us to pay{f': {contact}' if contact else ''}. Quote {reference}."]
 
 
 def generate_invoice_pdf(
     brand: t.Brand,
     billing: dict[str, Any],
     charges: Sequence[dict[str, Any]],
-    bank: dict[str, Any] | None = None,
     online: bool = False,
 ) -> BytesIO:
     """Render the invoice.
@@ -76,8 +72,7 @@ def generate_invoice_pdf(
         brand: The tenant's branding (``pdf_theme.Brand``).
         billing: The billing row as ``get_billing_for_export`` returns it.
         charges: Its extra charges (description, amount).
-        bank: The tenant's ``bank_transfer_config``, if set.
-        online: Whether the tenant takes payment online (Paystack).
+        online: Whether the tenant's customers can pay by DVA or card (``card_checkout.accepting_payments``).
     """
     reference = str(billing.get("invoice_number") or billing.get("id") or "")
     outstanding = _decimal(billing.get("balance_ngn"))
@@ -112,7 +107,7 @@ def generate_invoice_pdf(
     if cancelled:
         body += [*t.section("Cancelled"), t.para(str(billing.get("cancel_reason") or "This invoice was cancelled."), "body")]
     elif outstanding > 0:
-        body += [*t.section("How to pay"), *[t.para(line, "body") for line in how_to_pay(billing, bank, online, brand)]]
+        body += [*t.section("How to pay"), *[t.para(line, "body") for line in how_to_pay(billing, online, brand)]]
     return t.render(
         brand,
         "Invoice",
