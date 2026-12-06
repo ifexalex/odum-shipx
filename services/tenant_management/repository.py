@@ -1237,6 +1237,7 @@ def list_tenant_activity(
     created_after: str | None = None,
     created_before: str | None = None,
     sort_direction: str = "desc",
+    visible_from: date | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
     """Tenant-scoped activity feed from audit_log (audit gap B6).
 
@@ -1292,6 +1293,10 @@ def list_tenant_activity(
     if action:
         conditions += " AND a.action = %(action)s"
         extra["action"] = action
+    if visible_from is not None:
+        # The plan's window (shared.tier_limits.AUDIT_LOG_VISIBLE_DAYS): older records are kept but not shown.
+        conditions += " AND a.created_at >= %(visible_from)s"
+        extra["visible_from"] = visible_from
     if created_after:
         conditions += " AND a.created_at >= %(created_after)s"
         extra["created_after"] = created_after

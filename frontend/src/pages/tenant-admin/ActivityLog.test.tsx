@@ -20,6 +20,12 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
   return { ...original, configApi: { ...original.configApi, activity: vi.fn() } }
 })
 
+// The plan's activity window (2026-12-06) comes from the quota; none here unless a test sets one.
+const quotaState = vi.hoisted(() => ({ auditLogDays: null as number | null }))
+vi.mock('../../hooks/useQuota', () => ({
+  useQuota: () => ({ quota: { audit_log_days: quotaState.auditLogDays } }),
+}))
+
 const ENTRY = {
   id: 'a1',
   action: 'UPDATE' as const,
@@ -306,4 +312,18 @@ describe('ActivityLog — tenant-admin audit trail', () => {
     const recordTypeOptions = screen.getByLabelText('Record type').querySelectorAll('option')
     expect(Array.from(recordTypeOptions).some((o) => /imperson/i.test(o.textContent ?? ''))).toBe(false)
   })
+
+  it('says how far back the plan shows, and that older records are kept', async () => {
+    quotaState.auditLogDays = 30
+    vi.mocked(configApi.activity).mockResolvedValue(emptyResult())
+    render(
+      <MemoryRouter>
+        <ActivityLog />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Your plan shows the last 30 days of activity')).toBeInTheDocument()
+    expect(screen.getByText(/Older records are kept, not deleted/)).toBeInTheDocument()
+    quotaState.auditLogDays = null
+  })
 })
+

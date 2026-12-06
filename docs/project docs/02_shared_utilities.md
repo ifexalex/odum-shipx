@@ -966,6 +966,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/tier_limits.py`**: limits come from plan versions: `get_effective_limits(tier, tenant_id)` = the tenant's subscribed version (else the tier's active version, else `TIER_LIMITS`) ⊕ its quota override; `get_all_plan_limits()` = each tier's active version; `effective_limits_for(pairs)` in three reads. Fails open to `TIER_LIMITS`. The `plan_limits` setting is no longer read (`PLAN_LIMITS_SETTING_KEY` kept for migration history).
   Since migration 101, active paid add-ons (`tenant_addon`) are added after the override: seats to `users`, containers to `containers_per_month`; unlimited stays unlimited. `effective_limits_for` makes four reads.
+  `AUDIT_LOG_VISIBLE_DAYS` / `audit_log_visible_days(tier)` / `audit_log_visible_from(tier, today)` (2026-12-06): how far back a tenant sees its activity log, 30 / 365 / all; records are kept.
 - **`shared/platform_audit.PlatformAuditAction`** gains `PLAN_VERSION_CREATED`, `PLAN_PRICE_CHANGED`, `PLAN_SUBSCRIBERS_MOVED`, `SUBSCRIPTION_INVOICE_RECORDED|PAID|VOIDED`; `PLAN_LIMITS_UPDATED` is no longer written and left the list (older rows keep it).
 - **`shared/tenant_data.NOT_TENANT_DATA`** lists `plan_version`, `tenant_subscription`, `subscription_invoice`.
 

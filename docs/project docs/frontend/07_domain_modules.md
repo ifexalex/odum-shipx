@@ -215,6 +215,8 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 **Paying ahead (2026-12-06, migration 102):** `TenantPlan.tsx` has a "How you pay" card when there is more than one option. Each cycle (`cycle-{cycle}`) shows its price and saving, with "Current", "From next period" or a switch button (`quotaApi.setBillingCycle`); "Keep paying this way" cancels a pending switch. `PlatformPlans.tsx`'s edit modal has "Quarter paid ahead" and "Year paid ahead" naira fields for monthly versions, and changing them counts as a price change.
 
+**Activity log window (2026-12-06):** `ActivityLog.tsx` reads `audit_log_days` from `useQuota()` and shows an info banner with the plan's window. The server enforces the window; older records are kept.
+
 **Customer refund filing** (`RefundRequest`) uses `refundsApi.create()` with `refund_type: 'overpayment'` and `customer_choice` (immediate_refund / credit_next_shipment). `customer_id` is sent as an empty string — the backend derives it from the JWT `user_id` for the customer role (per `create_refund()` in `service.py`'s customer path). Account number / account name fields are omitted from the form — those are captured by the accounts team during review.
 
 **Claim filing wizard** (`MyClaimsNew`) is 3 steps: Details (container ID + description + carton tags) → Evidence (EvidenceUploader, same component as staff `ClaimDetail`) → Review. The claim is created after step 1 so the `claim_id` is available for S3 presigned upload in step 2. The customer can skip evidence upload and add it later.

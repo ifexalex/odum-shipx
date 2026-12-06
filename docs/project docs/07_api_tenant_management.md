@@ -386,6 +386,22 @@ Covered by `tests/unit/test_plan_price_source.py`, `tests/unit/test_tier_entitle
 
 **Implementation notes / ground-truth gaps found (2026-12-06).** (1) The tenant Plan page's invoice rows carried only the number, so nothing could act on an invoice; they now carry its id. (2) The callback-URL origin check lived only inside the customer checkout; it is now `shared.origin_guard.callback_url_allowed`, shared by both checkouts. Covered by `tests/unit/test_subscription_invoicing.py`, `tests/db/test_subscription_invoicing.py` and `TenantPlan.test.tsx`.
 
+### Activity log window by plan (2026-12-06)
+
+**Why.** This is the cost and monetization analysis's retention ladder. The owner decided on 2026-12-06 that the window **limits what the tenant sees; the records are kept**, so ShipX can still investigate fraud or a dispute, and an upgrade brings the history back.
+
+**What.**
+- `shared.tier_limits.AUDIT_LOG_VISIBLE_DAYS` sets the window: 30 days on Starter, 365 on Business, and unlimited (`None`) on Enterprise.
+- `GET /v1/tenant/activity` (`tenants.list_tenant_activity`) adds `created_at >= today − window` to every query, whatever `created_after` the caller sends. That includes the staff profile's per-person feed.
+- Nothing is deleted, and no migration is needed.
+- The full tenant data export is an Enterprise feature, and Enterprise has no window.
+
+**Wire change.** `GET /v1/tenants/me/quota` gains `audit_log_days` (`30`, `365` or `null`).
+
+**Frontend.** `ActivityLog.tsx` shows "Your plan shows the last N days of activity. Older records are kept, not deleted." when there is a window.
+
+Covered by `tests/unit/test_audit_retention_by_plan.py`, `tests/db/test_audit_retention_by_plan.py` and `ActivityLog.test.tsx`.
+
 ### Paying ahead: quarterly and annual (migration 102, 2026-12-06)
 
 **Why.** The owner decided on 2026-12-06 that a year is two months free (10 × monthly) and a quarter is 10% off (3 × monthly × 0.9). A tier has one active plan version, so the discounts are prices on the version, not separate versions.
