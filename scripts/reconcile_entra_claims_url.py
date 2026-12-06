@@ -9,14 +9,19 @@ step, the extension kept the old address after every ephemeral ``dev`` rebuild a
 
 On CIAM the address cannot change alone: the extension authenticates to a resource app whose resource id must be
 ``api://<claims hostname>/<resource app id>`` (Graph: 400 ``DomainNameDoesNotMatch`` otherwise, found live
-2026-12-06). So a new hostname means, in order: the resource app's identifier URI, then the extension's target URL
-and resource id together. The resource app's id, and so the audience the claims app validates
-(``entra_claims_caller_audience``), never changes.
+2026-12-06). So a new hostname means the resource app's identifier URI, then the extension's target URL and resource
+id together. The resource app's id, and so the audience the claims app validates (``entra_claims_caller_audience``),
+never changes.
 
-The deploy runs this after the claims app is live. It authenticates as the Graph provisioning app
-(``shipx-graph-provisioner``, client credentials in the CIAM tenant), which needs the application permissions
-``CustomAuthenticationExtension.ReadWrite.All`` and ``Application.ReadWrite.OwnedBy``, and must be an owner of the
-extension's resource app (``setup_entra.sh`` grants and assigns these).
+**The address is now the Front Door hostname** (``https://shipx-<env>-fde-<hash>.zNN.azurefd.net/token-claims``,
+Terraform output ``entra_claims_endpoint_url``), which survives a rebuild, so after a one-time switch this step only
+confirms it. The deploy cannot edit the resource app itself: on CIAM an app cannot own another app ("The request is
+currently not supported"), so ``Application.ReadWrite.OwnedBy`` cannot apply, and ``Application.ReadWrite.All`` was
+declined as too broad. The resource app's identifier URI for the Front Door host is therefore added once in the portal
+(the step says exactly what to set); the step then switches the extension.
+
+The deploy runs this after the apps are live, as the Graph provisioning app (``shipx-graph-provisioner``, client
+credentials in the CIAM tenant), which needs ``CustomAuthenticationExtension.ReadWrite.All`` (``setup_entra.sh``).
 
 Safety:
 * The new address must be this environment's claims app (``https://shipx-<env>-entra-claims.<domain>
@@ -66,9 +71,12 @@ def _http(method: str, url: str, headers: dict[str, str], body: bytes | None) ->
 
 
 def claims_host_pattern(env: str) -> re.Pattern[str]:
-    """The claims app's URL for ``env``: its Container Apps hostname under any environment domain."""
+    """The claims URL for ``env``: its Front Door hostname, or (before Front Door, or without a frontend) its
+    Container Apps hostname under any environment domain."""
+    e = re.escape(env)
     return re.compile(
-        rf"^https://shipx-{re.escape(env)}-entra-claims\.[a-z0-9-]+\.[a-z0-9-]+\.azurecontainerapps\.io/token-claims$"
+        rf"^https://(shipx-{e}-fde-[a-z0-9]+\.z[0-9]+\.azurefd\.net"
+        rf"|shipx-{e}-entra-claims\.[a-z0-9-]+\.[a-z0-9-]+\.azurecontainerapps\.io)/token-claims$"
     )
 
 
@@ -147,7 +155,16 @@ def move_identifier_uri(token: str, app_id: str, old_uri: str, new_uri: str, env
         return parts is not None and parts[1] == app_id and belongs_to(f"https://{parts[0]}/token-claims", env)
 
     kept = [u for u in uris if not (u == old_uri or ours(u))]
-    http("PATCH", url, headers, json.dumps({"identifierUris": [*kept, new_uri]}).encode())
+    try:
+        http("PATCH", url, headers, json.dumps({"identifierUris": [*kept, new_uri]}).encode())
+    except urllib.error.HTTPError as exc:
+        if exc.code != 403:
+            raise
+        raise ReconcileError(
+            f"the claims resource app (appId {app_id}) needs the identifier URI {new_uri}; the deploy may not edit app "
+            "registrations, so set it once in the Entra admin center: App registrations → All applications → "
+            f"{app_id} → Expose an API → Application ID URI → Edit → {new_uri} → Save, then re-run the deploy"
+        ) from exc
 
 
 def _graph_error(exc: urllib.error.HTTPError) -> str:

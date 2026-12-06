@@ -956,7 +956,10 @@ everything after it):
    sign-in fails (`AADSTS1100001`/1003027). Runs as `shipx-graph-provisioner` (needs
    `CustomAuthenticationExtension.ReadWrite.All`, granted by `setup_entra.sh`); only this environment's claims URL
    is accepted, another environment's extension is never taken over, and an unfixable address fails the deploy.
-   Skipped (notice) when the environment has no Graph app configured. Terraform outputs `entra_graph_tenant_id` /
+   Since the claims address is the Front Door host (stable across rebuilds), after a one-time switch this only
+   confirms it; the switch needs the resource app's `api://<front door host>/<app id>` identifier URI set once in the
+   portal, and the step prints exactly that when it is missing. Skipped (notice) when the environment has no Graph app
+   configured. Terraform outputs `entra_graph_tenant_id` /
    `entra_graph_client_id` feed it.
 6. **Smoke** the live ingress (health 200, unauthenticated `/v1/*` → 401) — read-only, prod-safe.
 

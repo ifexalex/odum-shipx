@@ -180,10 +180,47 @@ def test_only_this_environments_claims_app_can_be_registered(endpoint: str) -> N
     assert not graph.patched
 
 
-def test_missing_permission_fails_the_deploy_with_the_fix(capsys: pytest.CaptureFixture[str]) -> None:
-    assert rec.main(ENV, FakeGraph([_ext(OLD)], patch_status=403)) == 1
+def test_an_app_the_deploy_may_not_edit_gets_the_portal_step(capsys: pytest.CaptureFixture[str]) -> None:
+    """On CIAM an app cannot own another app, so the deploy cannot move the identifier URI: it says what to set."""
+    graph = FakeGraph([_ext(OLD)], patch_status=403)
+    assert rec.main(ENV, graph) == 1
     out = capsys.readouterr().out
-    assert "403" in out and "Application.ReadWrite.OwnedBy" in out and "CustomAuthenticationExtension.ReadWrite.All" in out
+    assert f"Application ID URI → Edit → api://{NEW_HOST}/{APP_ID}" in out
+    assert not graph.sent  # the extension is left alone
+
+
+FD_HOST = "shipx-dev-fde-a3d7cufpbwgwcgc2.z03.azurefd.net"
+FD = f"https://{FD_HOST}/token-claims"
+
+
+def test_switching_to_the_stable_front_door_address_once_the_portal_step_is_done() -> None:
+    """The deploy cannot edit the app; once its identifier URI is set in the portal, the deploy switches the extension."""
+    graph = FakeGraph([_ext(OLD)], patch_status=403)
+    graph.identifier_uris = [f"api://{FD_HOST}/{APP_ID}"]  # set in the portal
+    assert rec.main({**ENV, "CLAIMS_ENDPOINT": FD}, graph) == 0
+    ext = graph.extensions[0]
+    assert ext["endpointConfiguration"]["targetUrl"] == FD
+    assert ext["authenticationConfiguration"]["resourceId"] == f"api://{FD_HOST}/{APP_ID}"
+
+
+def test_after_the_switch_a_rebuild_changes_nothing() -> None:
+    graph = FakeGraph([_ext(FD)])
+    assert rec.main({**ENV, "CLAIMS_ENDPOINT": FD}, graph) == 0
+    assert not graph.patched
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://shipx-demo-fde-a3d7cufpbwgwcgc2.z03.azurefd.net/token-claims",
+        "https://shipx-dev-fde-a3d7cufpbwgwcgc2.z03.azurefd.net.evil.com/token-claims",
+        "https://shipx-dev-fde-a3d7cufpbwgwcgc2.z03.azurefd.net/v1/token-claims",
+    ],
+)
+def test_only_this_environments_front_door_address_is_accepted(endpoint: str) -> None:
+    graph = FakeGraph([_ext(OLD)])
+    assert rec.main({**ENV, "CLAIMS_ENDPOINT": endpoint}, graph) == 1
+    assert not graph.patched
 
 
 def test_a_change_entra_did_not_keep_fails() -> None:

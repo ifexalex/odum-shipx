@@ -150,10 +150,10 @@ PROVISIONED_ROLE_VALUE="CustomAuthenticationExtensions.Receive.Payload"
 #   CustomAuthenticationExtension.ReadWrite.All — the deploy points the token-claims extension at the claims app's new
 #                                         address after a rebuild (scripts/reconcile_entra_claims_url.py); its id is
 #                                         resolved by name from the Graph service principal (GRAPH_APP_PERM_NAMES)
-#   Application.ReadWrite.OwnedBy       — on CIAM the extension's resource id must be api://<claims host>/<app id>, so
-#                                         the same deploy step moves that app's identifier URI; OwnedBy limits it to
-#                                         apps the provisioner owns (it is made an owner of that one app below)
-declare -a GRAPH_APP_PERM_NAMES=("CustomAuthenticationExtension.ReadWrite.All" "Application.ReadWrite.OwnedBy")
+# No app-registration write permission: on CIAM an app cannot own another app (so Application.ReadWrite.OwnedBy cannot
+# apply) and Application.ReadWrite.All is too broad. The claims address is the stable Front Door host instead, and the
+# extension's resource app gets its api://<front door host>/<app id> identifier URI once (portal, or this script).
+declare -a GRAPH_APP_PERM_NAMES=("CustomAuthenticationExtension.ReadWrite.All")
 declare -a GRAPH_APP_PERMS=(
   "741f803b-c850-494e-b5df-cde7c675a1ca:User.ReadWrite.All"
   "62a82d76-70ea-41e2-9197-370581804d09:Group.ReadWrite.All"
@@ -733,32 +733,6 @@ JSON
       else
         ext_scope_hint
       fi
-    fi
-  fi
-
-  # The deploy (scripts/reconcile_entra_claims_url.py) moves the resource app's identifier URI with the claims host,
-  # which Application.ReadWrite.OwnedBy allows only on an app the provisioner owns. The resource app is the one in the
-  # extension's resource id (api://<host>/<app id>), not found by name: a second app may share the name.
-  if [ -n "${EXT_ID:-}" ] && [ "${GRAPH_APP_ID}" != "<would-be-created>" ]; then
-    EXT_RESOURCE_ID="$(az rest --method GET \
-      --url "${GRAPH_BETA}/identity/customAuthenticationExtensions/${EXT_ID}" \
-      --query 'authenticationConfiguration.resourceId' -o tsv 2>/dev/null || true)"
-    EXT_RESOURCE_APP_ID="${EXT_RESOURCE_ID##*/}"
-    PROVISIONER_SP_ID="$(az ad sp show --id "${GRAPH_APP_ID}" --query id -o tsv 2>/dev/null || true)"
-    if [ -n "${EXT_RESOURCE_APP_ID}" ] && [ -n "${PROVISIONER_SP_ID}" ]; then
-      IS_OWNER="$(az ad app owner list --id "${EXT_RESOURCE_APP_ID}" --query "[?id=='${PROVISIONER_SP_ID}'] | length(@)" -o tsv 2>/dev/null || echo 0)"
-      if [ "${IS_OWNER}" != "0" ]; then
-        ok "${GRAPH_APP_NAME} already owns the extension's resource app (${EXT_RESOURCE_APP_ID})."
-      elif ! would "make ${GRAPH_APP_NAME} an owner of the extension's resource app ${EXT_RESOURCE_APP_ID}"; then
-        if az ad app owner add --id "${EXT_RESOURCE_APP_ID}" --owner-object-id "${PROVISIONER_SP_ID}" >/dev/null; then
-          ok "${GRAPH_APP_NAME} now owns the extension's resource app (${EXT_RESOURCE_APP_ID})."
-        else
-          warn "Could not make ${GRAPH_APP_NAME} an owner of ${EXT_RESOURCE_APP_ID}."
-          note_action "Make ${GRAPH_APP_NAME} an owner of app ${EXT_RESOURCE_APP_ID}: az ad app owner add --id ${EXT_RESOURCE_APP_ID} --owner-object-id ${PROVISIONER_SP_ID}"
-        fi
-      fi
-    else
-      warn "Could not read the extension's resource app; the deploy cannot move its identifier URI."
     fi
   fi
 

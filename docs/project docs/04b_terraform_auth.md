@@ -91,10 +91,12 @@ Groups are created dynamically by the Tenant Management Lambda when users are pr
   environment gets a new random default domain, so the URL changed and every sign-in failed with `AADSTS1100001`
   (underlying 1003027). The Azure deploy now re-points it (`scripts/reconcile_entra_claims_url.py`, see
   `18_cicd_pipeline.md`). New Graph application permission on `shipx-graph-provisioner`:
-  `CustomAuthenticationExtension.ReadWrite.All` and `Application.ReadWrite.OwnedBy`, and the provisioner is made an
-  owner of the extension's resource app: on CIAM the resource id must be `api://<claims host>/<app id>` (Graph 400
-  `DomainNameDoesNotMatch` when only the URL changed, the second deploy run), so the step moves the app's identifier
-  URI and the extension's resource id with the URL. OwnedBy scopes the app write to that one owned app. **Threat model:** whoever holds that app's secret could point
+  `CustomAuthenticationExtension.ReadWrite.All`. On CIAM the resource id must be `api://<claims host>/<app id>`
+  (Graph 400 `DomainNameDoesNotMatch` when only the URL changed, the second deploy run), and the deploy cannot get
+  rights over the resource app (an app cannot own another app on CIAM; `Application.ReadWrite.All` declined), so the
+  claims address is now the **stable Front Door host**: `azurerm_cdn_frontdoor_route.claims` sends `/token-claims` to
+  the claims Container App and `entra_claims_endpoint_url` is `<frontend_url>/token-claims`. The extension and the
+  resource app's identifier URI are set once; rebuilds change nothing in Entra. **Threat model:** whoever holds that app's secret could point
   sign-in claims at another endpoint; the app already holds `User.ReadWrite.All` + `Group.ReadWrite.All` (it could add
   itself to `platform_admin`), so the privilege does not widen, and the deploy step only ever writes this
   environment's own claims URL (pattern-checked) and refuses to touch another environment's extension. New Terraform

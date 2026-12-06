@@ -2661,7 +2661,7 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 
 ### Entra claims address on deploy (2026-12-06)
 
-`tests/unit/test_reconcile_entra_claims_url.py` (14 tests, a fake Graph with CIAM's rule that the resource id is `api://<target host>/<app id>` and one of the app's identifier URIs): a rebuilt dev stack is registered; an
+`tests/unit/test_reconcile_entra_claims_url.py` (19 tests, a fake Graph with CIAM's rule that the resource id is `api://<target host>/<app id>` and one of the app's identifier URIs; the one-time switch to the Front Door address, the portal step printed when the app cannot be edited, and only this environment's Front Door host accepted): a rebuilt dev stack is registered; an
 up-to-date address changes nothing; another environment's extension is never taken over; only this environment's
 `https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims` is accepted (other host, other env,
 missing path, http refused); a 403 fails with the missing permission named; a change Entra did not keep fails; no

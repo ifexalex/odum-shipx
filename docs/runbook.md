@@ -218,13 +218,20 @@ by the login page as "External service 'Entra' unavailable. 400". The Azure depl
 `https://shipx-<env>-entra-claims.<domain>.azurecontainerapps.io/token-claims`, never takes over an extension that
 points at another environment, and **fails the deploy** when it cannot fix the address (a 403 names the missing
 permission). **On CIAM the URL cannot change alone** (Graph 400 `DomainNameDoesNotMatch`): the extension's resource id must be
-`api://<claims host>/<resource app id>`, so the step also moves that resource app's identifier URI and the extension's
-resource id; the app id, and so `entra_claims_caller_audience`, never changes. On dev the resource app is
+`api://<claims host>/<resource app id>`, so a new host also needs a new identifier URI on that resource app, and on
+CIAM the deploy cannot get rights to edit it (an app cannot own another app: "The request is currently not
+supported"; `Application.ReadWrite.All` was declined as too broad). **So the claims address is the Front Door host**
+(`/token-claims` route to the claims app; `entra_claims_endpoint_url` = `<frontend_url>/token-claims`), which
+survives a rebuild: the extension and its resource app are set once and the deploy step only confirms them. The app
+id, and so `entra_claims_caller_audience`, never changes. On dev the resource app is
 `bc01467b-2122-41be-ae25-c678d9248c16` (named `shipx-token-claims-api`); a second app with the same name
-(`021eea21-…`, `api://021eea21-…`) is not used by sign-in, so the script now finds the resource app from the
-extension, not by name. One-time: the provisioning app needs `CustomAuthenticationExtension.ReadWrite.All` and
-`Application.ReadWrite.OwnedBy` (admin-consented) and must be an **owner** of the resource app; re-run
-`scripts/setup_entra.sh` with `SKIP_SECRET=1 SKIP_ADMIN=1` (it adds both permissions and the owner). If the script's extension step fails with 403 "AADB2C … required delegated permissions
+(`021eea21-…`) is not used by sign-in.
+
+**One-time switch to the Front Door address (per environment):** set the resource app's Application ID URI to
+`api://<front door host>/<app id>` in the Entra admin center (App registrations → All applications → the app →
+Expose an API → Application ID URI → Edit), then run the deploy: it switches the extension's target URL and resource
+id together (`CustomAuthenticationExtension.ReadWrite.All` on `shipx-graph-provisioner`). If the URI is not set yet,
+the deploy fails and prints exactly what to set. If the script's extension step fails with 403 "AADB2C … required delegated permissions
 (CustomAuthenticationExtension.ReadWrite.All)": the Azure CLI cannot hold that scope on CIAM (`az login --scope …`
 fails with AADSTS65002, Microsoft's first-party CLI is not preauthorized), and a directory-admin role does not help.
 Set the target URL in the Entra admin center (External Identities → Custom authentication extensions →
