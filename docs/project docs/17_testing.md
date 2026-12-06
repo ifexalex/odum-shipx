@@ -2659,6 +2659,13 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 - Frontend: `PlatformTenantList.test.tsx` (server filters, platform-total chip counts, loading the 51st tenant), `PlatformDashboard.test.tsx` (rows named by the server), `PlatformAuditLog.test.tsx` (new: the action list and actor column), `PlatformSettings.test.tsx` (maintenance wording, new general fields, "Check fields"), `PlatformTenantDetail.test.tsx` (edit sends only changes; reactivate shows the notices), `TenantBlockedScreen.test.tsx` and `api/client.test.ts` (the maintenance screen and message).
 - Migration 075 was checked by hand against Postgres 15 as `logistics_app`, inside rolled-back transactions: the plain `UPDATE` is denied under 074's grants, the function anonymises, `DELETE` is denied, and the function refuses a non-`PLATFORM` context.
 
+### Landing page pricing (2026-12-06)
+
+`tests/unit/test_landing_pricing.py` (12 tests) reads `frontend/src/pages/marketing/LandingPage.tsx` and checks each
+plan card against `shared/tier_limits.py` (catalogue price and 10 × year-ahead price, `TIER_LIMITS`,
+`AUDIT_LOG_VISIBLE_DAYS`), that Enterprise-only features are not promised on Starter or Business, and the add-on
+(`addons.PRICES_MINOR`) and overage (`usage_billing.DEFAULT_OVERAGE_RATE_MINOR`) prices in the notes. A price or limit
+change that forgets the public page fails CI.
 ### Entra claims address on deploy (2026-12-06)
 
 `tests/unit/test_reconcile_entra_claims_url.py` (19 tests, a fake Graph with CIAM's rule that the resource id is `api://<target host>/<app id>` and one of the app's identifier URIs; the one-time switch to the Front Door address, the portal step printed when the app cannot be edited, and only this environment's Front Door host accepted): a rebuilt dev stack is registered; an

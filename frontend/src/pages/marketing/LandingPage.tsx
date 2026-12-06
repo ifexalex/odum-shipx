@@ -237,13 +237,22 @@ export function LandingPage(): JSX.Element {
   const [legalModal, setLegalModal] = useState<LegalDocKind | null>(null)
   useScrollReveal(rootRef)
 
+  // The published plans (shared/tier_limits.py: DEFAULT_PLAN_CATALOG, TIER_LIMITS, the tier features and
+  // AUDIT_LOG_VISIBLE_DAYS). tests/unit/test_landing_pricing.py fails when they and this page disagree.
   const pricing: PricingTier[] = [
     {
       tier: 'Starter',
-      sub: 'For solo operators getting off spreadsheets.',
-      amount: '₦180k',
-      cadence: 'billed monthly',
-      perks: ['Up to 10 staff users', '20 containers / month', '5 GB document storage', 'SMS + WhatsApp + email alerts'],
+      sub: 'Core operations and instant pickup, for smaller forwarders.',
+      amount: '₦75,000',
+      cadence: 'billed monthly · ₦750,000 a year (two months free)',
+      perks: [
+        'Up to 5 staff users',
+        '5 containers / month',
+        '2 warehouses',
+        '5 GB document storage',
+        '1,500 WhatsApp + SMS messages / month',
+        '30 days of activity log',
+      ],
       cta: (
         <CtaLink to="/get-started" variant="secondary" full>
           Book a demo
@@ -251,16 +260,20 @@ export function LandingPage(): JSX.Element {
       ),
     },
     {
-      tier: 'Professional',
-      sub: 'For established forwarders running steady volume.',
-      amount: '₦480k',
-      cadence: 'billed monthly',
+      tier: 'Business',
+      sub: 'Cash-flow control, governance and your brand.',
+      amount: '₦200,000',
+      cadence: 'billed monthly · ₦2,000,000 a year (two months free)',
       perks: [
-        'Up to 50 staff users',
-        '200 containers / month',
-        '10 GB document storage',
-        'API access for integrations',
-        'Priority support',
+        'Up to 20 staff users',
+        '15 containers / month',
+        '5 warehouses',
+        '25 GB document storage',
+        '6,000 WhatsApp + SMS messages / month',
+        'Automated storage fees and receivables ageing',
+        'Approvals inbox, deeper and scheduled reports',
+        'Your branding on documents and messages',
+        'A year of activity log',
       ],
       featured: true,
       cta: (
@@ -271,10 +284,21 @@ export function LandingPage(): JSX.Element {
     },
     {
       tier: 'Enterprise',
-      sub: 'For large-volume operations with custom needs.',
-      amount: 'Custom',
-      cadence: 'annual contract · white-glove onboarding',
-      perks: ['100+ staff users', '500+ containers / month', '50 GB+ storage', 'SSO & dedicated support'],
+      sub: 'White-label, security and ERP scale.',
+      amount: '₦500,000',
+      cadence: 'billed monthly · ₦5,000,000 a year (two months free)',
+      perks: [
+        'Up to 100 staff users',
+        '40 containers / month',
+        'Unlimited warehouses',
+        '100 GB document storage',
+        '18,000 WhatsApp + SMS messages / month',
+        'Everything in Business',
+        'White-label portal and enforced MFA',
+        'Your own Paystack account',
+        'Outbound webhooks and full data export',
+        'Your full activity log',
+      ],
       cta: (
         <CtaAnchor href="mailto:sales@shipx.co" variant="secondary" full>
           Talk to sales
@@ -516,8 +540,9 @@ export function LandingPage(): JSX.Element {
             <div className={styles.secTag}>Pricing</div>
             <h2>Plans that grow with your cargo.</h2>
             <p>
-              Every plan includes all six role portals, customer self-service, and the billing engine. You only
-              scale up limits as you grow.
+              Every plan includes all six role portals, customer self-service, the billing engine and instant
+              payment: your customers pay by bank transfer or card and their release note is issued automatically.
+              Business and Enterprise add the tools for larger teams.
             </p>
           </div>
           <div className={styles.pricing}>
@@ -543,6 +568,18 @@ export function LandingPage(): JSX.Element {
               </div>
             ))}
           </div>
+          <ul className={styles.pricingNotes} data-reveal="">
+            <li>Pay a quarter ahead for 10% off, or a year ahead for two months free.</li>
+            <li>
+              Need more in a busy month? Add containers (₦18,000 each on Starter, ₦14,000 on Business) or, on Business,
+              staff seats at ₦10,000 each a month.
+            </li>
+            <li>
+              Messages are never cut off: those over your allowance come from a credit pack, or cost ₦25 each on Starter
+              and ₦20 on Business.
+            </li>
+            <li>A small verification fee is added to each customer payment; card payments also carry the card fee.</li>
+          </ul>
         </div>
       </section>
 
