@@ -5566,6 +5566,49 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Buy Message Credits",
+          "request": {
+            "method": "POST",
+            "description": "Buy packs of 1,000 WhatsApp/SMS credits at the tier rate (migration 100). Returns a purchase invoice {invoice_id, number, amount_minor, credits}; pay it with 'Pay a ShipX Invoice'. Credits are granted when it is paid. Over-quota messages use credits first, then are billed as overage on the next invoice.",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"packs\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenants/me/plan/message-credits",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenants",
+                "me",
+                "plan",
+                "message-credits"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },
