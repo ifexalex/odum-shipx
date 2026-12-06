@@ -246,7 +246,7 @@ def get_tenant_quota(tenant_id: str) -> dict[str, Any]:
 
 
 def get_plans() -> dict[str, Any]:
-    """All subscription tiers with plan-level limits, pricing overrides, and feature entitlements."""
+    """All subscription tiers with each tier's active plan version limits, prices, and feature entitlements."""
     from shared.tier_limits import get_all_plan_features, get_all_plan_limits, get_all_plan_pricing
 
     return {
@@ -256,42 +256,47 @@ def get_plans() -> dict[str, Any]:
     }
 
 
+_PRICE_KEYS = ("monthly_price_ngn", "monthly_price_usd", "price_minor", "price_ngn_minor", "currency", "billing_cycle")
+
+
 def update_plan(
     tier: str, body: dict[str, Any], actor_id: str, ip_address: str | None = None, platform_user_id: str | None = None
 ) -> dict[str, Any]:
-    """Change a tier's limits (Phase 4a plan version via ``plan_catalog.update_limits``)
-    and/or platform-wide pricing copy (``platform_settings['plan_pricing']``).
+    """Settings → Plans: change a tier's limits, name or description as one new plan version
+    (``plan_catalog.update_details``). Subscribers on the active version move with it.
+
+    Prices are not changed here: a price change needs a second admin (decision D4) and goes through
+    ``POST /v1/platform/plan-versions/{tier}``. Until migration 096 this wrote the ``plan_pricing`` setting, so a price
+    could change without the second admin, and the tenant plan page showed that setting's naira price beside the plan
+    version's dollar price.
+
+    Raises:
+        ResourceNotFoundError: Unknown tier.
+        ValidationError: A name or description that is empty or too long.
+        BusinessRuleViolationError: A price field (``PLAN_PRICE_NEEDS_APPROVAL``), or nothing valid to change.
     """
     from shared.exceptions import ValidationError
-    from shared.tier_limits import (
-        LIMIT_DIMENSIONS,
-        PLAN_PRICING_SETTING_KEY,
-        TIER_LIMITS,
-    )
+    from shared.tier_limits import LIMIT_DIMENSIONS, TIER_LIMITS
 
-    from .plan_catalog import update_limits
+    from .plan_catalog import update_details
 
     if tier not in TIER_LIMITS:
         raise ResourceNotFoundError("plan", tier)
 
-    limit_override = {
+    if any(body.get(key) is not None for key in _PRICE_KEYS):
+        raise BusinessRuleViolationError(
+            "A price change needs a second admin: change it in Revenue → Plans",
+            rule_id="PLAN_PRICE_NEEDS_APPROVAL",
+        )
+
+    limits = {
         k: v
         for k, v in body.items()
         if k in LIMIT_DIMENSIONS and not isinstance(v, bool) and isinstance(v, int | float) and v >= 0
     }
 
-    pricing_override: dict[str, Any] = {}
-    for price_key in ("monthly_price_ngn", "monthly_price_usd"):
-        if price_key in body and body[price_key] is not None:
-            val = body[price_key]
-            if isinstance(val, bool) or not isinstance(val, int | float) or val < 0:
-                raise ValidationError(
-                    f"{price_key} must be a non-negative number",
-                    field_errors={price_key: "Must be >= 0"},
-                )
-            pricing_override[price_key] = round(val)
-
-    for text_key, max_len in (("name", 80), ("description", 400)):
+    text: dict[str, str] = {}
+    for text_key, max_len in (("name", 80), ("description", 500)):
         if text_key in body and body[text_key] is not None:
             val = body[text_key]
             if not isinstance(val, str) or not val.strip() or len(val.strip()) > max_len:
@@ -299,37 +304,23 @@ def update_plan(
                     f"{text_key} must be a non-empty string (max {max_len} chars)",
                     field_errors={text_key: f"Must be 1–{max_len} characters"},
                 )
-            pricing_override[text_key] = val.strip()
+            text[text_key] = val.strip()
 
-    if not limit_override and not pricing_override:
+    if not limits and not text:
         raise BusinessRuleViolationError(
-            f"No valid limit or pricing fields in body. Allowed limits: {', '.join(sorted(LIMIT_DIMENSIONS))}",
+            f"No valid limit or plan fields in body. Allowed limits: {', '.join(sorted(LIMIT_DIMENSIONS))}",
             rule_id="INVALID_PLAN_LIMITS",
         )
 
-    if limit_override:
-        update_limits(tier, limit_override, actor_id=actor_id, platform_user_id=platform_user_id, ip_address=ip_address)
-
-    if pricing_override:
-        settings = repo.get_platform_settings()
-        plan_pricing = settings.get(PLAN_PRICING_SETTING_KEY) or {}
-        if not isinstance(plan_pricing, dict):
-            plan_pricing = {}
-        before_pricing = dict(plan_pricing.get(tier) or {})
-        plan_pricing[tier] = {**before_pricing, **pricing_override}
-        repo.upsert_platform_setting(PLAN_PRICING_SETTING_KEY, plan_pricing, actor_id)
-        try:
-            repo.insert_platform_audit(
-                action="PLAN_PRICE_CHANGED",
-                actor_id=actor_id,
-                target_tenant_id=None,
-                details={"tier": tier, "pricing": pricing_override},
-                ip_address=ip_address,
-                before_state={"tier": tier, "pricing": before_pricing},
-                after_state={"tier": tier, "pricing": plan_pricing[tier]},
-            )
-        except Exception as exc:
-            logger.warning("Platform audit insert failed: %s", exc)
+    update_details(
+        tier,
+        limits=limits,
+        name=text.get("name"),
+        description=text.get("description"),
+        actor_id=actor_id,
+        platform_user_id=platform_user_id,
+        ip_address=ip_address,
+    )
     return get_plans()
 
 

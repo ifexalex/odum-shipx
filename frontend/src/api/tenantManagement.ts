@@ -1851,10 +1851,15 @@ export interface PlanLimits {
   messages_per_month?: number
 }
 
+/** A tier's price from its active plan version (migration 096: the plan versions are the one source of prices). */
 export interface PlanPricing {
   name: string
-  monthly_price_ngn: number
-  monthly_price_usd: number
+  /** The active version; absent when the versions could not be read and the default catalogue is shown. */
+  version?: number
+  /** Null when the version has no naira price set. */
+  monthly_price_ngn: number | null
+  /** Null when the version is not priced in USD. */
+  monthly_price_usd: number | null
   description: string
 }
 
@@ -1912,7 +1917,8 @@ export const platformSettingsApi = {
     }),
 
   getPlans: () => apiRequest<PlatformPlansResponse>({ method: 'GET', path: '/v1/platform/plans' }),
-  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits & PlanPricing>) =>
+  /** Limits, name and description as a new plan version. Prices are refused (PLAN_PRICE_NEEDS_APPROVAL): use the plan versions. */
+  updatePlan: (tier: SubscriptionTier, body: Partial<PlanLimits> & { name?: string; description?: string }) =>
     apiRequest<PlatformPlansResponse>({ method: 'PUT', path: `/v1/platform/plans/${tier}`, body }),
 }
 

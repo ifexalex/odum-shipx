@@ -35,6 +35,7 @@ import { PageHeader } from '../../shell/PageHeader'
 import { SectionHead } from '../../shell/SectionHead'
 import { Tabs } from '../../shell/Tabs'
 import { toast } from '../../design/toast'
+import { formatNgn, formatUsd } from '../../lib/format'
 
 // ---------------------------------------------------------------------------
 // General
@@ -509,8 +510,6 @@ function PlanEditor({
   const msgVal = limits.messages_per_month ?? 1500
   const [messages, setMessages] = useState(msgVal >= UNLIMITED_SENTINEL ? '50000' : String(msgVal))
   const [messagesUnlimited, setMessagesUnlimited] = useState(msgVal >= UNLIMITED_SENTINEL)
-  const [priceNgn, setPriceNgn] = useState(pricing ? String(pricing.monthly_price_ngn) : '')
-  const [priceUsd, setPriceUsd] = useState(pricing ? String(pricing.monthly_price_usd) : '')
   const [description, setDescription] = useState(pricing?.description ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -519,7 +518,7 @@ function PlanEditor({
     setSaving(true)
     setError(null)
     try {
-      const payload: Partial<PlanLimits & PlanPricing> = {
+      const payload: Partial<PlanLimits> & { description?: string } = {
         users: usersUnlimited ? UNLIMITED_SENTINEL : Number(users),
         containers_per_month: containersUnlimited ? UNLIMITED_SENTINEL : Number(containers),
         storage_gb: storageUnlimited ? UNLIMITED_SENTINEL : Number(storage),
@@ -529,9 +528,7 @@ function PlanEditor({
         ...(limits.messages_per_month !== undefined
           ? { messages_per_month: messagesUnlimited ? UNLIMITED_SENTINEL : Number(messages) }
           : {}),
-        ...(priceNgn.trim() !== '' ? { monthly_price_ngn: Number(priceNgn) } : {}),
-        ...(priceUsd.trim() !== '' ? { monthly_price_usd: Number(priceUsd) } : {}),
-        ...(description.trim() !== '' ? { description: description.trim() } : {}),
+        ...(description.trim() !== '' && description.trim() !== pricing?.description ? { description: description.trim() } : {}),
       }
       const result = await platformSettingsApi.updatePlan(tier, payload)
       toast.success(pricing ? 'Plan updated' : 'Plan limits saved')
@@ -545,24 +542,20 @@ function PlanEditor({
 
   return (
     <Card padding="default">
-      <SectionHead title={tier[0]!.toUpperCase() + tier.slice(1)} sub="Limits and pricing apply to every tenant on this tier unless overridden" />
+      <SectionHead title={tier[0]!.toUpperCase() + tier.slice(1)} sub="Limits apply to every tenant on this tier unless overridden" />
       {error && <div style={{ margin: 'var(--space-2) 0' }}><Banner variant="error" title="Save failed">{error}</Banner></div>}
       {pricing && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-3)' }}>
-          <Field
-            label="Monthly price (NGN)"
-            name={`${tier}_price_ngn`}
-            type="number"
-            value={priceNgn}
-            onChange={(e) => setPriceNgn(e.target.value)}
-          />
-          <Field
-            label="Monthly price (USD)"
-            name={`${tier}_price_usd`}
-            type="number"
-            value={priceUsd}
-            onChange={(e) => setPriceUsd(e.target.value)}
-          />
+          <div data-testid={`${tier}-price`}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>Price{pricing.version ? ` (version ${pricing.version})` : ''}</div>
+            <div style={{ fontWeight: 600 }}>
+              {pricing.monthly_price_ngn != null ? `${formatNgn(pricing.monthly_price_ngn)} · ` : ''}
+              {pricing.monthly_price_usd != null ? formatUsd(pricing.monthly_price_usd) : ''} a month
+            </div>
+            <Link to="/platform/plans" style={{ fontSize: 'var(--text-xs)' }}>
+              Change the price (needs a second admin)
+            </Link>
+          </div>
           <Field
             label="Plan description"
             name={`${tier}_description`}
@@ -644,8 +637,9 @@ function PlanSettings(): JSX.Element {
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
       <Banner variant="info" title="How limits resolve">
         Saving a tier here makes a new version of its plan with these limits; tenants on the current version move with it.
-        Each tenant then gets its version&apos;s limits, then any quota override on its Usage tab. Prices, features and
-        earlier versions are on the <Link to="/platform/plans">Plans</Link> page. Check <strong>Unlimited</strong> on any
+        Each tenant then gets its version&apos;s limits, then any quota override on its Usage tab. Prices (USD, with the
+        naira price beside it), features and earlier versions are on the <Link to="/platform/plans">Plans</Link> page: a
+        price change there needs a second admin. Check <strong>Unlimited</strong> on any
         dimension to lift its cap.
       </Banner>
       {TIERS.map((tier) => (

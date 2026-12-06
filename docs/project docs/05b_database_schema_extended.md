@@ -68,7 +68,7 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 087 (platform audit Phase 3c)** adds to `impersonation_session`: `reason` (1–500; required by the API for new sessions, NULL on older rows), `ticket_ref` (≤ 100), `platform_user_id` and `ended_by` (FK `platform_user`, `ON DELETE SET NULL`), and the partial index `idx_impersonation_session_live (started_at DESC) WHERE ended_at IS NULL`.
 
-15. **`plan_version`** (migration 088, platform audit Phase 4a) — `tier` (`starter|business|enterprise`), `version` (≥ 1; unique per tier), `name` (1–80), `description` (≤ 500), `price_minor BIGINT` (≥ 0), `currency CHAR(3)` (default USD, D10), `billing_cycle` (`monthly|annual`), `limits JSONB`, `features TEXT[]`, `status` (`active|retired`; unique partial index `uq_plan_version_active (tier) WHERE status = 'active'`), `created_by` (FK `platform_user`), `created_at`, `retired_at`. Seeded with version 1 of each tier at 99 / 299 / 799 USD a month, limits = static defaults ⊕ the old `plan_limits` setting.
+15. **`plan_version`** (migration 088, platform audit Phase 4a) — `tier` (`starter|business|enterprise`), `version` (≥ 1; unique per tier), `name` (1–80), `description` (≤ 500), `price_minor BIGINT` (≥ 0), `currency CHAR(3)` (default USD, D10), `billing_cycle` (`monthly|annual`), `limits JSONB`, `features TEXT[]`, `status` (`active|retired`; unique partial index `uq_plan_version_active (tier) WHERE status = 'active'`), `created_by` (FK `platform_user`), `created_at`, `retired_at`. Seeded with version 1 of each tier at 99 / 299 / 799 USD a month, limits = static defaults ⊕ the old `plan_limits` setting. Migration 096 adds `price_ngn_minor BIGINT` (≥ 0, nullable; the naira price in kobo for the same cycle) and aligns version 1's seed price and description to the catalogue tenants were shown (52 / 138 / 345 USD, ₦75,000 / ₦200,000 / ₦500,000).
 
 16. **`tenant_subscription`** (migration 088) — PK `tenant_id` (cascades), `plan_version_id` (FK), `status` (`active|cancelled`; cancelled needs `cancelled_at`), `started_at`, `cancelled_at`, `cancel_reason`, `updated_at`. Index `(plan_version_id)`. Backfilled for every tenant.
 
@@ -97,6 +97,8 @@ Create these tables (all DDL is copied verbatim from the backend engineering spe
 
 **Migration 095 (platform audit Phase 5c: default notification templates)**:
 24. **`platform_notification_template`** — `event_type` (`^[a-z][a-z0-9_]{1,99}$`), `channel` (`sms|email|whatsapp`), `template_body` (1–20000; for WhatsApp a Meta template name), `subject` (≤ 500, email only), `updated_by` (FK `platform_user`, set null), timestamps; unique `(event_type, channel)`. ShipX's default wording; tenants inherit it until they write their own.
+
+**Migration 096 (plan prices from one source, 2026-12-03)**: `plan_version.price_ngn_minor` (see item 15). Every version is backfilled with its tier's naira price from the `plan_pricing` setting where an admin set one, else the default catalogue (×12 for an annual version). Version 1 of a tier still holding 088's seed price (9900 / 29900 / 79900, USD, monthly) takes the catalogue USD price; one still holding the seed description takes the catalogue description. Versions changed since are left alone; limits are not touched. `plan_pricing` is no longer read (row kept for history). Downgrade drops the column; the aligned prices stay. Runs in the PLATFORM RLS scope (`plan_version` forces RLS).
 
 **All table DDL should be copied exactly from the backend engineering specification.** Refer to sections 1.2 and 1.3 of that document.
 

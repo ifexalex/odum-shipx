@@ -17,7 +17,6 @@ from shared.tenant_context import PLATFORM_TENANT_ID
 from shared.tier_limits import (
     DEFAULT_PLAN_CATALOG,
     TIER_LIMITS,
-    get_all_plan_pricing,
     get_tier_features,
 )
 
@@ -71,11 +70,21 @@ def _price_major(price_minor: int) -> float:
     return round(price_minor / 100, 2)
 
 
+def _monthly_ngn(version: dict[str, Any]) -> float | None:
+    """A plan version's naira price as a monthly amount in naira; None when it has none (migration 096)."""
+    from . import subscriptions
+
+    if version.get("price_ngn_minor") is None:
+        return None
+    return _price_major(subscriptions.monthly_minor(int(version["price_ngn_minor"]), version["billing_cycle"]))
+
+
 def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
     """The tenant's plan, price, renewal date, usage, plan comparison, ShipX invoices and upgrade request.
 
     Since platform audit Phase 4a the plans come from the plan catalogue (each tier's active version), the tenant's own
-    plan and renewal from its subscription (it keeps its version, and price, until moved), and the invoices from the
+    plan and renewal from its subscription (it keeps its version, and price, until moved), the naira price beside the
+    dollar one from the same version (migration 096; before, from a separate setting), and the invoices from the
     invoices the platform records (``subscription_invoice``). Before, the prices were constants and the invoice list
     read a setting nothing wrote, so it was always empty.
     """
@@ -86,15 +95,14 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
     tier = str(tenant.get("subscription_tier") or "starter")
     catalog = {t["tier"]: t["active"] for t in plan_catalog.list_catalog()["tiers"] if t["active"]}
     subscription = subscriptions.get_subscription(tenant_id)
-    all_pricing = get_all_plan_pricing()
 
     available_plans: list[dict[str, Any]] = []
     for t_key in ("starter", "business", "enterprise"):
         version = catalog.get(t_key)
-        base = all_pricing.get(t_key, DEFAULT_PLAN_CATALOG[t_key])
         if version is None:
             continue
         monthly = subscriptions.monthly_minor(int(version["price_minor"]), version["billing_cycle"])
+        monthly_ngn = _monthly_ngn(version)
         available_plans.append(
             {
                 "tier": t_key,
@@ -103,9 +111,10 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
                 "price_minor": int(version["price_minor"]),
                 "currency": version["currency"],
                 "billing_cycle": version["billing_cycle"],
-                "monthly_price_usd": _price_major(monthly) if version["currency"] == "USD" else int(base["monthly_price_usd"]),
-                "monthly_price_ngn": int(base["monthly_price_ngn"]),
-                "description": version["description"] or str(base["description"]),
+                "price_ngn_minor": version.get("price_ngn_minor"),
+                "monthly_price_usd": _price_major(monthly) if version["currency"] == "USD" else None,
+                "monthly_price_ngn": monthly_ngn,
+                "description": version["description"] or str(DEFAULT_PLAN_CATALOG[t_key]["description"]),
                 "features": get_tier_features(t_key),
                 "limits": {**TIER_LIMITS[t_key], **dict(version["limits"] or {})},
                 "is_current": t_key == tier,
@@ -115,6 +124,7 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
     if subscription:
         plan_name = subscription["plan_name"]
         monthly_minor = subscriptions.monthly_minor(int(subscription["price_minor"]), subscription["billing_cycle"])
+        monthly_ngn_own = _monthly_ngn(subscription)
         currency = subscription["currency"]
         billing_cycle = subscription["billing_cycle"]
         renewal = subscription["renews_on"]
@@ -124,6 +134,7 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         current = next((p for p in available_plans if p["tier"] == tier), available_plans[0])
         plan_name = current["name"]
         monthly_minor = subscriptions.monthly_minor(current["price_minor"], current["billing_cycle"])
+        monthly_ngn_own = current["monthly_price_ngn"]
         currency = current["currency"]
         billing_cycle = current["billing_cycle"]
         renewal = _next_renewal_date(tenant.get("created_at"), datetime.now(UTC).date())
@@ -158,7 +169,7 @@ def get_tenant_plan(tenant_id: str) -> dict[str, Any]:
         "price_minor": monthly_minor,
         "currency": currency,
         "monthly_price_usd": _price_major(monthly_minor) if currency == "USD" else None,
-        "monthly_price_ngn": None,
+        "monthly_price_ngn": monthly_ngn_own,
         "billing_cycle": billing_cycle,
         "renewal_date": renewal,
         # Phase 4b (C-04): "trialing" until trial_ends_at; "active" once paid. None for a tenant with no subscription yet.

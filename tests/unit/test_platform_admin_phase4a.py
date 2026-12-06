@@ -36,6 +36,7 @@ def _version(**overrides):
         "name": "Business",
         "description": "For established corridors.",
         "price_minor": 29900,
+        "price_ngn_minor": 20000000,
         "currency": "USD",
         "billing_cycle": "monthly",
         "limits": {"users": 50, "containers_per_month": 25, "storage_gb": 25.0},
@@ -200,7 +201,7 @@ class TestCatalog:
         from services.tenant_management import plan_catalog
 
         with pytest.raises(BusinessRuleViolationError) as err:
-            plan_catalog.update_limits("business", {"seats": 5, "users": -1}, actor_id=SUBJECT, platform_user_id=None)
+            plan_catalog.update_details("business", limits={"seats": 5, "users": -1}, actor_id=SUBJECT, platform_user_id=None)
         assert err.value.rule_id == "INVALID_PLAN_LIMITS"
 
     def test_creating_a_version_retires_then_inserts_and_moves_subscribers_in_one_transaction(self):

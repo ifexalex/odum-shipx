@@ -112,13 +112,14 @@ def test_mrr_arr_and_churn_match_a_hand_calculation(admin, catalog):
             cur.execute("DELETE FROM tenant WHERE id = ANY(%s::uuid[])", (ids,))
             cur.execute("DELETE FROM plan_version WHERE id = %s", (annual,))
 
-    # By hand: two starters at 99.00 a month, one business at 2,990.00 a year (249.17 a month), one cancelled starter.
-    hand_mrr = 2 * 9900 + round(299000 / 12)
-    assert _usd(after, "mrr_minor") - _usd(before, "mrr_minor") == hand_mrr == 44717
+    # By hand: two starters at 52.00 a month (version 1 since migration 096), one business at 2,990.00 a year (249.17 a
+    # month), one cancelled starter.
+    hand_mrr = 2 * 5200 + round(299000 / 12)
+    assert _usd(after, "mrr_minor") - _usd(before, "mrr_minor") == hand_mrr == 35317
     assert _usd(after, "arr_minor") - _usd(before, "arr_minor") == hand_mrr * 12
     assert after["active_subscriptions"] - before["active_subscriptions"] == 3
     assert after["churn"]["cancelled"] - before["churn"]["cancelled"] == 1
-    assert int(after["churn"]["mrr_minor"].get("USD", 0)) - int(before["churn"]["mrr_minor"].get("USD", 0)) == 9900
+    assert int(after["churn"]["mrr_minor"].get("USD", 0)) - int(before["churn"]["mrr_minor"].get("USD", 0)) == 5200
 
 
 def test_versions_carry_or_keep_subscribers_and_limits_follow_the_version(admin, tenants, catalog):
@@ -127,8 +128,10 @@ def test_versions_carry_or_keep_subscribers_and_limits_follow_the_version(admin,
 
     starter_a = tenants["ids"][0]
     assert get_effective_limits("starter", starter_a)["users"] == 10
-    new = plan_catalog.update_limits("starter", {"users": 12}, actor_id=str(uuid.uuid4()), platform_user_id=None)
+    naira_before = plan_catalog.active_version("starter")["price_ngn_minor"]
+    new = plan_catalog.update_details("starter", limits={"users": 12}, actor_id=str(uuid.uuid4()), platform_user_id=None)
     assert new["version"] == 2 and new["subscribers"] >= 2  # the limit change carried them
+    assert new["price_ngn_minor"] == naira_before is not None  # the naira price carries to the new version (migration 096)
     assert get_effective_limits("starter", starter_a)["users"] == 12
 
     priced = plan_catalog.execute_price_change(
@@ -190,3 +193,17 @@ def test_the_lifecycle_keeps_one_subscription_per_tenant(admin, tenants):
         cur.execute("DELETE FROM tenant_subscription WHERE tenant_id = %s", (tenant,))
     assert subscriptions.ensure_all() >= 1
     assert subscriptions.get_subscription(tenant) is not None
+
+
+def test_every_seeded_version_has_a_naira_price_and_the_catalogue_reads_it(admin, catalog):
+    """Migration 096: version 1 of each tier carries the naira price; ``get_all_plan_pricing`` reads the versions."""
+    from shared.tier_limits import get_all_plan_pricing
+
+    with admin.cursor() as cur:
+        cur.execute("SELECT tier, price_minor, price_ngn_minor FROM plan_version WHERE version = 1 ORDER BY tier")
+        seeded = {tier: (usd, ngn) for tier, usd, ngn in cur.fetchall()}
+    assert all(ngn is not None for _usd_minor, ngn in seeded.values())
+    pricing = get_all_plan_pricing()
+    starter_usd, starter_ngn = seeded["starter"]
+    assert pricing["starter"]["monthly_price_usd"] == round(starter_usd / 100)
+    assert pricing["starter"]["monthly_price_ngn"] == round(starter_ngn / 100)

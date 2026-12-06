@@ -1,4 +1,4 @@
-"""Subscription tier limits, default pricing, and feature entitlements — single source of truth.
+"""Subscription tier limits, plan prices, and feature entitlements — single source of truth.
 
 Imported by services/metering and services/tenant_management so both use
 identical limits, pricing, and feature gates without duplicating constants or
@@ -14,7 +14,9 @@ Resolution order for a tenant's effective limits (since platform audit Phase 4a,
      15-minute job marks it lapsed. (Until 092 this was the platform setting 'quota_override:{tenant_id}'.)
 
 The ``plan_limits`` platform setting (platform-wide per-plan overrides before Phase 4a) was folded into each tier's
-version 1 by migration 088 and is no longer read.
+version 1 by migration 088 and is no longer read. Prices come from the plan versions too (``get_all_plan_pricing``): the
+``plan_pricing`` setting was folded into them by migration 096. ``DEFAULT_PLAN_CATALOG`` is only the fallback when the
+versions cannot be read.
 
 Overrides are partial — only the dimensions present are replaced.
 
@@ -60,7 +62,7 @@ DEFAULT_TIER = "starter"
 LIMIT_DIMENSIONS = frozenset({"users", "containers_per_month", "storage_gb", "warehouses", "messages_per_month"})
 
 PLAN_LIMITS_SETTING_KEY = "plan_limits"  # read by nothing since Phase 4a; kept for migration history
-PLAN_PRICING_SETTING_KEY = "plan_pricing"
+PLAN_PRICING_SETTING_KEY = "plan_pricing"  # read by nothing since migration 096 (plan versions hold the prices)
 
 # Overrides in force: active and not yet expired (an expired one stops counting before the job marks it lapsed).
 _OVERRIDES_SQL = """
@@ -131,23 +133,6 @@ TIER_ENABLED_FEATURES: dict[str, frozenset[str]] = {
 }
 
 
-def _read_setting(key: str) -> Any | None:
-    """Read a single platform_settings value (PLATFORM scope); None on any failure. Used for ``plan_pricing``."""
-    try:
-        from shared.db import execute_with_tenant
-        from shared.tenant_context import PLATFORM_TENANT_ID
-
-        rows = execute_with_tenant(
-            PLATFORM_TENANT_ID,
-            "SELECT value FROM platform_settings WHERE key = %s LIMIT 1",
-            (key,),
-        )
-        return rows[0]["value"] if rows else None
-    except Exception as exc:
-        logger.warning("tier_limits: could not read platform setting %s: %s", key, exc)
-        return None
-
-
 def _overrides(tenant_ids: list[str]) -> dict[str, dict[str, Any]]:
     """Each tenant's overrides in force, ``{tenant_id: {dimension: value}}``; empty for a tenant with none."""
     if not tenant_ids:
@@ -167,21 +152,39 @@ def _sanitize(override: Any) -> dict[str, Any]:
     return {k: v for k, v in override.items() if k in LIMIT_DIMENSIONS and not isinstance(v, bool) and isinstance(v, int | float)}
 
 
-def get_all_plan_pricing() -> dict[str, dict[str, Any]]:
-    """All tiers' pricing & copy, merged with platform_settings['plan_pricing'] overrides."""
-    pricing_overrides = _read_setting(PLAN_PRICING_SETTING_KEY)
-    if not isinstance(pricing_overrides, dict):
-        pricing_overrides = {}
+def _major(minor: int, cycle: str) -> int:
+    """A price in minor units as a whole monthly amount (an annual price counts a twelfth)."""
+    monthly = minor / 12 if cycle == "annual" else minor
+    return round(monthly / 100)
 
-    result: dict[str, dict[str, Any]] = {}
-    for tier, base in DEFAULT_PLAN_CATALOG.items():
-        raw_ov = pricing_overrides.get(tier)
-        ov: dict[str, Any] = raw_ov if isinstance(raw_ov, dict) else {}
+
+def get_all_plan_pricing() -> dict[str, dict[str, Any]]:
+    """Each tier's name, monthly USD and naira price and description, from its active plan version (migration 096).
+
+    The plan versions are the one source of plan prices. ``monthly_price_ngn`` is None for a version with no naira
+    price set. A tier whose version cannot be read shows the default catalogue.
+    """
+    result: dict[str, dict[str, Any]] = {tier: dict(base) for tier, base in DEFAULT_PLAN_CATALOG.items()}
+    rows = _query(
+        """
+        SELECT tier, version, name, description, price_minor, price_ngn_minor, currency, billing_cycle
+        FROM plan_version WHERE status = 'active'
+        """,
+        (),
+    )
+    for row in rows or []:
+        tier = str(row["tier"])
+        if tier not in result:
+            continue
+        cycle = str(row["billing_cycle"])
+        usd = _major(int(row["price_minor"]), cycle) if str(row["currency"]).strip() == "USD" else None
+        ngn = _major(int(row["price_ngn_minor"]), cycle) if row.get("price_ngn_minor") is not None else None
         result[tier] = {
-            "name": str(ov.get("name") or base["name"]),
-            "monthly_price_usd": int(ov.get("monthly_price_usd", base["monthly_price_usd"])),
-            "monthly_price_ngn": int(ov.get("monthly_price_ngn", base["monthly_price_ngn"])),
-            "description": str(ov.get("description") or base["description"]),
+            "name": str(row["name"]),
+            "version": int(row["version"]),
+            "monthly_price_usd": usd,
+            "monthly_price_ngn": ngn,
+            "description": str(row["description"] or result[tier]["description"]),
         }
     return result
 

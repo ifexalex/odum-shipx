@@ -202,36 +202,41 @@ describe('PlatformSettings — Plans & limits', () => {
     expect(screen.getByRole('button', { name: 'Save enterprise limits' })).toBeInTheDocument()
   })
 
-  it('edits live pricing, warehouses, and monthly messages when pricing is returned', async () => {
+  it('shows the price read-only from the plan version and saves limits and the description', async () => {
     const fullPlans = {
       starter: { users: 5, containers_per_month: 5, storage_gb: 5, warehouses: 2, messages_per_month: 1500 },
       business: { users: 20, containers_per_month: 15, storage_gb: 25, warehouses: 5, messages_per_month: 6000 },
       enterprise: { users: 100, containers_per_month: 40, storage_gb: 100, warehouses: 999999, messages_per_month: 18000 },
     }
     const pricing = {
-      starter: { name: 'Starter', monthly_price_ngn: 75000, monthly_price_usd: 52, description: 'Starter tier' },
-      business: { name: 'Business', monthly_price_ngn: 200000, monthly_price_usd: 138, description: 'Business tier' },
-      enterprise: { name: 'Enterprise', monthly_price_ngn: 500000, monthly_price_usd: 345, description: 'Enterprise tier' },
+      starter: { name: 'Starter', version: 2, monthly_price_ngn: 75000, monthly_price_usd: 52, description: 'Starter tier' },
+      business: { name: 'Business', version: 1, monthly_price_ngn: 200000, monthly_price_usd: 138, description: 'Business tier' },
+      enterprise: { name: 'Enterprise', version: 1, monthly_price_ngn: null, monthly_price_usd: 345, description: 'Enterprise tier' },
     }
     vi.mocked(platformSettingsApi.getPlans).mockResolvedValue({ plans: fullPlans, pricing })
     vi.mocked(platformSettingsApi.updatePlan).mockResolvedValue({
       plans: { ...fullPlans, starter: { ...fullPlans.starter, warehouses: 3, messages_per_month: 2000 } },
-      pricing: { ...pricing, starter: { ...pricing.starter, monthly_price_ngn: 90000, monthly_price_usd: 62 } },
+      pricing: { ...pricing, starter: { ...pricing.starter, version: 3, description: 'Small teams' } },
     })
     renderAt('/platform/settings/plans')
 
-    const ngnInput = await screen.findByDisplayValue('75000')
-    await userEvent.clear(ngnInput)
-    await userEvent.type(ngnInput, '90000')
-    const usdInput = screen.getByDisplayValue('52')
-    await userEvent.clear(usdInput)
-    await userEvent.type(usdInput, '62')
+    // Prices come from the plan version (migration 096) and are changed on the Plans page, with a second admin.
+    const starterPrice = await screen.findByTestId('starter-price')
+    expect(starterPrice).toHaveTextContent('Price (version 2)')
+    expect(starterPrice).toHaveTextContent(/75,000 · \$52(\.00)? a month/)
+    expect(screen.getByTestId('enterprise-price')).not.toHaveTextContent('₦')
+    expect(screen.queryByDisplayValue('75000')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Change the price (needs a second admin)' })[0]).toHaveAttribute('href', '/platform/plans')
+
     const whInput = screen.getByDisplayValue('2')
     await userEvent.clear(whInput)
     await userEvent.type(whInput, '3')
     const msgInput = screen.getByDisplayValue('1500')
     await userEvent.clear(msgInput)
     await userEvent.type(msgInput, '2000')
+    const description = screen.getByDisplayValue('Starter tier')
+    await userEvent.clear(description)
+    await userEvent.type(description, 'Small teams')
 
     await userEvent.click(screen.getByRole('button', { name: 'Save starter plan' }))
 
@@ -242,9 +247,7 @@ describe('PlatformSettings — Plans & limits', () => {
         storage_gb: 5,
         warehouses: 3,
         messages_per_month: 2000,
-        monthly_price_ngn: 90000,
-        monthly_price_usd: 62,
-        description: 'Starter tier',
+        description: 'Small teams',
       }),
     )
     expect(await screen.findByText('Plan updated')).toBeInTheDocument()

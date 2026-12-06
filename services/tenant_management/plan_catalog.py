@@ -1,15 +1,17 @@
 """The plan catalogue: versioned plans (platform audit Phase 4a, C-12, PA-19; decisions D4 and D10).
 
-Each tier has numbered plan versions: name, description, list price in minor units of ``currency`` (USD, D10), billing
-cycle, limits and features. One version per tier is ``active``: new tenants and tenants moved to the tier get it. A
-tenant keeps the version it is on, with its price and limits, until it is moved.
+Each tier has numbered plan versions: name, description, list price in minor units of ``currency`` (USD, D10), the naira
+list price shown beside it (``price_ngn_minor``, kobo, same cycle; migration 096), billing cycle, limits and features.
+The plan versions are the one source of plan prices: the tenant plan page, Settings → Plans and revenue all read them.
+One version per tier is ``active``: new tenants and tenants moved to the tier get it. A tenant keeps the version it is
+on, with its price and limits, until it is moved.
 
-* **A new version** retires the previous active one. When the price, currency and cycle are unchanged (only the
+* **A new version** retires the previous active one. When the prices, currency and cycle are unchanged (only the
   name, description, limits or features move), the previous version's subscribers move with it: nothing commercial
-  changed for them. That is what the Plans tab's limit editor (``PUT /v1/platform/plans/{tier}``) does.
-* **A price change** (price, currency or cycle) needs a second admin: it is the ``plan_price_change`` two-person action.
-  The approved version becomes active for new tenants; existing subscribers stay on their version and price until
-  moved (``move_subscribers``, or a tier change on the tenant).
+  changed for them. That is what Settings → Plans (``PUT /v1/platform/plans/{tier}``, ``update_details``) does.
+* **A price change** (USD or naira price, currency or cycle) needs a second admin: it is the ``plan_price_change``
+  two-person action. The approved version becomes active for new tenants; existing subscribers stay on their version
+  and price until moved (``move_subscribers``, or a tier change on the tenant).
 """
 
 import logging
@@ -27,10 +29,12 @@ from . import approvals
 logger = logging.getLogger(__name__)
 
 TIERS = tuple(TIER_LIMITS)
-_COMMERCIAL = ("price_minor", "currency", "billing_cycle")
+_COMMERCIAL = ("price_minor", "price_ngn_minor", "currency", "billing_cycle")
+_DETAILS = ("name", "description", *_COMMERCIAL, "features")
 
 _VERSIONS_SQL = """
-    SELECT pv.id, pv.tier, pv.version, pv.name, pv.description, pv.price_minor, pv.currency, pv.billing_cycle,
+    SELECT pv.id, pv.tier, pv.version, pv.name, pv.description, pv.price_minor, pv.price_ngn_minor, pv.currency,
+           pv.billing_cycle,
            pv.limits, pv.features, pv.status, pv.created_at, pv.retired_at, creator.name AS created_by_name,
            (SELECT COUNT(*) FROM tenant_subscription ts WHERE ts.plan_version_id = pv.id AND ts.status IN ('active', 'trialing'))
                AS subscribers
@@ -102,9 +106,10 @@ def _create_version(
             PLATFORM_TENANT_ID,
             """
             INSERT INTO plan_version
-                (tier, version, name, description, price_minor, currency, billing_cycle, limits, features, created_by)
-            VALUES (%(tier)s, %(version)s, %(name)s, %(description)s, %(price_minor)s, %(currency)s, %(billing_cycle)s,
-                    %(limits)s::jsonb, %(features)s, %(created_by)s)
+                (tier, version, name, description, price_minor, price_ngn_minor, currency, billing_cycle, limits, features,
+                 created_by)
+            VALUES (%(tier)s, %(version)s, %(name)s, %(description)s, %(price_minor)s, %(price_ngn_minor)s, %(currency)s,
+                    %(billing_cycle)s, %(limits)s::jsonb, %(features)s, %(created_by)s)
             RETURNING id
             """,
             {
@@ -113,6 +118,7 @@ def _create_version(
                 "name": fields["name"],
                 "description": fields["description"],
                 "price_minor": fields["price_minor"],
+                "price_ngn_minor": fields.get("price_ngn_minor"),
                 "currency": fields["currency"],
                 "billing_cycle": fields["billing_cycle"],
                 "limits": json.dumps(fields["limits"]),
@@ -136,7 +142,7 @@ def _create_version(
 
 
 def _fields(previous: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
-    fields = {k: previous[k] for k in ("name", "description", "price_minor", "currency", "billing_cycle", "features")}
+    fields: dict[str, Any] = {k: previous.get(k) for k in _DETAILS}
     fields["limits"] = dict(previous["limits"] or {})
     for key, value in changes.items():
         if value is None:
@@ -151,7 +157,7 @@ def _fields(previous: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]
 def _audit(
     action: PlatformAuditAction, actor_id: str | None, previous: dict[str, Any], new: dict[str, Any], ip: str | None
 ) -> None:
-    keys = ("version", "name", "price_minor", "currency", "billing_cycle", "limits", "features")
+    keys = ("version", "name", "price_minor", "price_ngn_minor", "currency", "billing_cycle", "limits", "features")
     try:
         insert_platform_audit(
             action=action,
@@ -166,23 +172,34 @@ def _audit(
         logger.warning("Platform audit insert failed for a plan version: %s", type(exc).__name__)
 
 
-def update_limits(
-    tier: str, limits: dict[str, Any], *, actor_id: str, platform_user_id: str | None, ip_address: str | None = None
+def update_details(
+    tier: str,
+    *,
+    limits: dict[str, Any] | None = None,
+    name: str | None = None,
+    description: str | None = None,
+    actor_id: str,
+    platform_user_id: str | None,
+    ip_address: str | None = None,
 ) -> dict[str, Any]:
-    """The Plans tab's limit editor: a new version with these limits; the previous version's subscribers move with it.
+    """Settings → Plans: a new version with these limits, name or description, made now; the previous version's
+    subscribers move with it. Nothing commercial changes, so no second admin is needed (a price change goes through
+    ``request_version``).
 
     Raises:
-        BusinessRuleViolationError: No valid limit dimension in ``limits`` (``INVALID_PLAN_LIMITS``).
+        BusinessRuleViolationError: Nothing valid to change (``INVALID_PLAN_LIMITS``), or nothing would change
+            (``PLAN_VERSION_UNCHANGED``).
     """
-    clean = _clean_limits(limits)
-    if not clean:
+    clean = _clean_limits(limits or {})
+    if not clean and name is None and description is None:
         raise BusinessRuleViolationError(
             f"No valid limit dimensions in body. Allowed: {', '.join(sorted(LIMIT_DIMENSIONS))}", rule_id="INVALID_PLAN_LIMITS"
         )
     previous = active_version(tier)
-    previous, new = _create_version(
-        tier, _fields(previous, {"limits": clean}), created_by=platform_user_id, carry_subscribers=True
-    )
+    fields = _fields(previous, {"limits": clean, "name": name, "description": description})
+    if all(fields[k] == previous.get(k) for k in _DETAILS) and fields["limits"] == dict(previous["limits"] or {}):
+        raise BusinessRuleViolationError("That is the current version", rule_id="PLAN_VERSION_UNCHANGED")
+    previous, new = _create_version(tier, fields, created_by=platform_user_id, carry_subscribers=True)
     _audit(PlatformAuditAction.PLAN_VERSION_CREATED, actor_id, previous, new, ip_address)
     return new
 
@@ -198,18 +215,17 @@ def request_version(
     """
     previous = active_version(tier)
     fields = _fields(previous, changes)
-    if all(
-        fields[k] == previous[k] for k in ("name", "description", "price_minor", "currency", "billing_cycle", "features")
-    ) and fields["limits"] == dict(previous["limits"] or {}):
+    if all(fields[k] == previous.get(k) for k in _DETAILS) and fields["limits"] == dict(previous["limits"] or {}):
         raise BusinessRuleViolationError("That is the current version", rule_id="PLAN_VERSION_UNCHANGED")
-    commercial = any(fields[k] != previous[k] for k in _COMMERCIAL)
+    commercial = any(fields[k] != previous.get(k) for k in _COMMERCIAL)
     if not commercial:
         previous, new = _create_version(tier, fields, created_by=ctx.platform_user_id, carry_subscribers=True)
         _audit(PlatformAuditAction.PLAN_VERSION_CREATED, ctx.user_id, previous, new, ip_address)
         return {"outcome": "executed", "result": new}
-    price = (
-        f"{fields['price_minor'] / 100:,.2f} {fields['currency']}/{'month' if fields['billing_cycle'] == 'monthly' else 'year'}"
-    )
+    cycle = "month" if fields["billing_cycle"] == "monthly" else "year"
+    price = f"{fields['price_minor'] / 100:,.2f} {fields['currency']}/{cycle}"
+    if fields.get("price_ngn_minor") is not None:
+        price += f" (NGN {fields['price_ngn_minor'] / 100:,.0f})"
     protected = approvals.ProtectedAction(
         action=approvals.ApprovalAction.PLAN_PRICE_CHANGE,
         target_label=tier,
@@ -227,11 +243,13 @@ def execute_price_change(payload: dict[str, Any], actor_id: str, ip_address: str
         BusinessRuleViolationError: Another version was made since the request (``PLAN_VERSION_CHANGED``).
     """
     tier = str(payload["tier"])
-    if int(active_version(tier)["version"]) != int(payload["from_version"]):
+    current = active_version(tier)
+    if int(current["version"]) != int(payload["from_version"]):
         raise BusinessRuleViolationError("The plan changed after this was requested", rule_id="PLAN_VERSION_CHANGED")
-    previous, new = _create_version(
-        tier, dict(payload["fields"]), created_by=payload.get("requested_by"), carry_subscribers=False
-    )
+    fields = dict(payload["fields"])
+    # A request made before migration 096 has no naira price: the version keeps the current one.
+    fields.setdefault("price_ngn_minor", current.get("price_ngn_minor"))
+    previous, new = _create_version(tier, fields, created_by=payload.get("requested_by"), carry_subscribers=False)
     _audit(PlatformAuditAction.PLAN_PRICE_CHANGED, actor_id, previous, new, ip_address)
     return new
 
