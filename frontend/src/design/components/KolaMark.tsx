@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { colors } from '../theme'
 
 export interface KolaMarkProps {

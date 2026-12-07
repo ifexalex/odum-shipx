@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { useColorScheme } from './colorScheme'
 import { deriveTenantPalette, isValidHexColor } from './deriveBrandShades'
 import { ThemePortalContext } from './themePortal'

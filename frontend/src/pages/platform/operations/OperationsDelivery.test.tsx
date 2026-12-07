@@ -1,6 +1,7 @@
 /**
  * Operations → Delivery (platform audit Phase 3a, C-19): counts by channel, tenant, provider and reason.
  */
+import type { JSX } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
