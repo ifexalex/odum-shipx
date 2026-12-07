@@ -272,8 +272,12 @@ through its migrate job (it can reach the private database and holds the Graph c
 users named by the stack's `tenant_user.cognito_sub` (staff, tenant admins and customers) and its tenants'
 `{tenant_id}:{role}` groups, then purges them from Entra's recycle bin.
 
-- **Always kept:** members of the `platform_admin` group (the platform admin, created once by `setup_entra.sh`) and
-  every `platform_user` subject. The platform admin signs in to a fresh dev as before: the role comes from the group.
+- **Always kept:** members of the `platform_admin` group (the platform admin, created once by `setup_entra.sh`),
+  every `platform_user` subject, and anyone holding an Entra directory role (Global Administrator and the like: the
+  people who run the tenant). The platform admin signs in to a fresh dev as before: the role comes from the group.
+  When a user's roles cannot be read, the user is kept. **Found live 2026-12-07:** the first `orphans` run listed the
+  tenant's Global Administrator (an account no ShipX database names); Entra refused the deletion with 403, so it
+  survived, and the run reported failure. The script now keeps directory-role holders itself.
 - **Dev only:** the script refuses any `ENVIRONMENT` but `dev`. Staging, demo and prod users leave only through
   ShipX's deactivation and GDPR erasure flows.
 - **On failure the stack is kept**, so the database that names the users is not lost; the next run retries. A manual

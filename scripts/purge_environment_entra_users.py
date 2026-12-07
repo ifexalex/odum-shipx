@@ -14,8 +14,10 @@ Modes:
                  One-off, for accounts left by environments destroyed before this script existed; their databases are
                  gone, so they cannot be matched. Only safe in a tenant that serves this environment alone.
 
-Never deleted, in either mode: members of the platform admin group (``ENTRA_PLATFORM_ADMIN_GROUP_ID``) and every
-subject in ``platform_user``. Refuses to run unless ``ENVIRONMENT`` is an ephemeral environment (``dev``): staging,
+Never deleted, in either mode: members of the platform admin group (``ENTRA_PLATFORM_ADMIN_GROUP_ID``), every
+subject in ``platform_user``, and anyone holding an Entra directory role (Global Administrator and the like: the people
+who run the tenant itself; found live 2026-12-07, when orphans mode listed the tenant's Global Administrator and only
+Entra's own refusal kept it). When that role check cannot be made, the user is kept. Refuses to run unless ``ENVIRONMENT`` is an ephemeral environment (``dev``): staging,
 demo and prod users leave only through ShipX's deactivation and GDPR erasure flows.
 
 Deleted users and groups go to Entra's recycle bin, then are purged from it (``/directory/deletedItems``). Purging a
@@ -115,11 +117,25 @@ def protected_ids(graph: Graph, platform_admin_group_id: str, platform_subjects:
     return ids
 
 
+def holds_directory_role(graph: Graph, user_id: str) -> bool:
+    """Whether the user holds an Entra directory role; True (keep) when that cannot be read.
+
+    ``memberOf`` lists a role as a ``#microsoft.graph.directoryRole`` entry even to an app that may not read roles
+    themselves, so ``User.ReadWrite.All`` is enough.
+    """
+    try:
+        memberships = _all(graph, f"/users/{user_id}/memberOf?$select=id")
+    except urllib.error.HTTPError as exc:
+        logger.warning("Could not read the directory roles of user %s (%s); keeping it.", user_id, exc.code)
+        return True
+    return any(str(m.get("@odata.type", "")).endswith(".directoryRole") for m in memberships)
+
+
 def plan_environment(graph: Graph, user_subjects: Iterable[str], tenant_ids: Iterable[str], protected: set[str]) -> Plan:
     """This environment's users (from its database) and its tenants' role groups."""
     plan = Plan()
     for subject in sorted({str(s) for s in user_subjects if s}):
-        if subject in protected:
+        if subject in protected or holds_directory_role(graph, subject):
             plan.protected += 1
         else:
             plan.users.append(subject)
@@ -140,7 +156,10 @@ def plan_orphans(graph: Graph, live_subjects: Iterable[str], tenant_ids: Iterabl
         if uid in protected:
             plan.protected += 1
         elif uid not in live:
-            plan.users.append(uid)
+            if holds_directory_role(graph, uid):
+                plan.protected += 1
+            else:
+                plan.users.append(uid)
     ours = {str(t) for t in tenant_ids}
     for group in _all(graph, "/groups?$select=id,displayName"):
         match = _TENANT_GROUP.match(str(group.get("displayName") or ""))

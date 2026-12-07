@@ -605,8 +605,9 @@ Entra External ID is outside Terraform, so destroying an environment does not re
 there; keeping names and emails with no environment to use them breaks data minimisation (Art. 5(1)(c)) and storage
 limitation (Art. 5(1)(e)). Teardown of `dev` therefore deletes the environment's users and its tenants' role groups
 from Entra before `terraform destroy` (`scripts/purge_environment_entra_users.py`, see `docs/runbook.md`), and fails
-closed: if the deletion fails the environment is kept rather than destroyed without it. Platform admins are never
-deleted. Long-lived environments (staging, demo, prod) never purge automatically; their users leave through
+closed: if the deletion fails the environment is kept rather than destroyed without it. Platform admins and anyone
+holding an Entra directory role (the tenant's own administrators) are never deleted; when a role cannot be checked,
+the account is kept. Long-lived environments (staging, demo, prod) never purge automatically; their users leave through
 deactivation and §11.2 erasure. Logs carry directory object ids only, never names or emails.
 
 ### 11.4 Audit Log PII Masking
