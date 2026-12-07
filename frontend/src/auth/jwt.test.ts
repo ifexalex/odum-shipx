@@ -21,6 +21,11 @@ describe('decodeJwt', () => {
 })
 
 describe('buildSession', () => {
+  it('tells a signed-in account with no ShipX company what to do, in words a person can act on', () => {
+    expect(() => buildSession({ sub: 'u1' })).toThrow(/isn't linked to a ShipX company/)
+    expect(() => buildSession({ 'custom:tenant_id': 't1' })).toThrow(/missing required claims/)
+  })
+
   const tenantId = 'aaaa-bbbb'
 
   it('parses a tenant user from comma-separated groups', () => {

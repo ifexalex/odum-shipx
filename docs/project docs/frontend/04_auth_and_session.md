@@ -227,3 +227,21 @@ default `Strict` for AWS's shared-domain setup). Entra app-registration prerequi
 - **Second step.** `CognitoClient.signIn` rejects with `MfaCodeRequiredError` (enter the TOTP code → `completeMfa('code', code)`, which calls `submitMfaCode`) or, on the first sign-in, `MfaSetupRequiredError` carrying the setup key and an `otpauth://` link (add it to an authenticator app → `completeMfa('setup', code)`, which calls `verifyMfaSetup`). A temporary password goes through `/reset-password?first=1&platform=1` first, which hands the MFA step back to the login screen in navigation state. No QR library is added: the key is shown as text and as an `otpauth://` link.
 - **Session.** Tokens carry `pool`; `establishServerSession(refreshToken, pool)` sends it so the backend refreshes through the right client. A platform-pool token has no tenant or group claims, so the session is built with `PLATFORM` / `platform_admin` (on login here, on refresh from the backend's answer).
 - **Entra step-up.** `auth/EntraClient.beginStepUpSignIn()` opens a small window on the backend's step-up authorize URL, watches it until it is back on our origin (as MSAL's pop-up flow does), reads the code and state, closes it, and exchanges them; the backend returns the fresh ID token without setting the session cookie. `AuthCallback` recognises a step-up `state` (`su.`) and signs nobody in. `StepUpHost` shows "Sign in again" on Entra.
+
+### An unusable session no longer hangs every page (2026-12-07)
+
+- **Found live on dev:** after signing in with an Entra account no ShipX company knows (one left from an earlier
+  environment), every page, the sign-in page included, showed the spinner until the browser's site data was cleared.
+  The backend's callback and `/v1/auth/refresh` set the session cookie and answer 200 for any Entra sign-in; on load
+  `sessionFromIdToken` threw "JWT is missing required claims", the throw escaped `SessionProvider`'s mount-time restore,
+  and `status` stayed `loading` for good. The httpOnly cookie survived reloads, so it never recovered.
+- **Fix:** `restoreFromCookie` catches a token it cannot turn into a session, clears the in-memory token, revokes the
+  server session (`POST /v1/auth/logout` clears the cookie) and reports "not restored", so the visitor lands on the
+  sign-in page. `completeLogin` revokes the session the callback just set when it fails, so the next load does not
+  restore it.
+- **Message:** a token with a subject but no ShipX company now says "This account isn't linked to a ShipX company.
+  Sign in with the email address you were invited with, or ask your company's administrator to invite you." instead of
+  the developer-facing "JWT is missing required claims" (still used when the subject itself is missing).
+- **Not changed:** one browser holds one ShipX session (one httpOnly cookie). Signing in as someone else in another
+  tab replaces it; the first tab becomes that user at its next refresh.
+

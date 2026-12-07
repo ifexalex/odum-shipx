@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { signIn, signOut } from './authClient'
+import { completeInteractiveLogin, signIn, signOut } from './authClient'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { useSession } from './SessionContext'
 import { SessionProvider } from './SessionProvider'
@@ -9,6 +9,7 @@ import { getAuthHeaders } from './tokenStore'
 vi.mock('./authClient', () => ({
   signIn: vi.fn(),
   signOut: vi.fn(),
+  completeInteractiveLogin: vi.fn(),
 }))
 
 // The Cognito refresh token never lives in JS memory past the single
@@ -74,6 +75,35 @@ describe('SessionProvider', () => {
     expect(result.current.session?.tenantId).toBe('t1')
     expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${idToken}` })
     expect(signIn).not.toHaveBeenCalled()
+  })
+
+  // Found live 2026-12-07: a cookie for an account no ShipX company knows made every page spin until site data was
+  // cleared — the session could not be built, the throw escaped the mount-time restore and the status stayed 'loading'.
+  it('drops a restored session it cannot use: signs out, clears the cookie, never hangs in "loading"', async () => {
+    vi.mocked(silentRefresh).mockResolvedValue({ idToken: fakeJwt({ sub: 'orphan-1' }, 3600), expiresIn: 3600 })
+
+    const { result } = await renderSession()
+
+    expect(result.current.status).toBe('unauthenticated')
+    expect(result.current.session).toBeNull()
+    expect(revokeServerSession).toHaveBeenCalledOnce()
+    expect(getAuthHeaders()).toEqual({})
+  })
+
+  it('clears the cookie the sign-in callback set when the account has no ShipX company', async () => {
+    vi.mocked(completeInteractiveLogin).mockResolvedValue({
+      idToken: fakeJwt({ sub: 'orphan-1' }, 3600), accessToken: 'a', refreshToken: '', tenantId: null, role: null, roles: null,
+    })
+    const { result } = await renderSession()
+
+    let error: unknown
+    await act(async () => {
+      await result.current.completeLogin!('code', 'state').catch((err: unknown) => { error = err })
+    })
+
+    expect((error as Error).message).toMatch(/isn't linked to a ShipX company/)
+    expect(result.current.status).toBe('unauthenticated')
+    expect(revokeServerSession).toHaveBeenCalledOnce()
   })
 
   it('settles to "unauthenticated" on mount when there is no valid session cookie to restore', async () => {
