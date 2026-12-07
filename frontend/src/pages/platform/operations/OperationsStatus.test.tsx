@@ -1,6 +1,7 @@
 /**
  * Operations → Status (platform audit Phase 3a, C-18): the worst check leads, each check shows its value.
  */
+import type { JSX } from 'react'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

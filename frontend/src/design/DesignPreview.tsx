@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import { KolaMark } from './components/KolaMark'
 import { ShipxWordmark } from './components/ShipxWordmark'
 import { colors, fonts, radius, shadows, typeScale } from './theme'

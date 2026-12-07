@@ -1,6 +1,7 @@
 /**
  * Operations → Scheduled jobs (platform audit Phase 3a, C-17): states, history, and a run that needs approval.
  */
+import type { JSX } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
