@@ -104,14 +104,26 @@ export function SessionProvider({
   // for a fresh ID token — never a raw Cognito refresh token passed through
   // JS. Used both for the proactive 80%-of-lifetime refresh and for the
   // mount-time silent restore below (same cookie, same call).
+  //
+  // A token the app cannot turn into a session (an account no ShipX company knows) is dropped and its cookie
+  // revoked, so the visitor lands on the sign-in page. Found live 2026-12-07: the throw escaped the mount-time
+  // restore, the status stayed 'loading' and every page, the sign-in page included, spun until site data was cleared.
   async function restoreFromCookie(): Promise<boolean> {
     const tokens = await silentRefresh()
     if (!tokens) return false
-    const next = sessionFromIdToken(tokens.idToken, {
-      tenantId: tokens.tenantId,
-      role: tokens.role,
-      roles: tokens.roles,
-    })
+    let next: Session
+    try {
+      next = sessionFromIdToken(tokens.idToken, {
+        tenantId: tokens.tenantId,
+        role: tokens.role,
+        roles: tokens.roles,
+      })
+    } catch (err) {
+      console.warn('Discarding a session the app cannot use:', err instanceof Error ? err.message : err)
+      clearActiveTokens()
+      void revokeServerSession()
+      return false
+    }
     setActiveTokens({ idToken: tokens.idToken, tokenType: 'cognito' })
     applySession(next)
     scheduleRefresh(next)
@@ -263,6 +275,9 @@ export function SessionProvider({
       scheduleRefresh(next)
       return next
     } catch (err) {
+      // The backend's callback may already have set the session cookie for an account the app cannot use; revoke
+      // it, or the next page load would restore that same session.
+      void revokeServerSession()
       setStatus('unauthenticated')
       throw err
     }

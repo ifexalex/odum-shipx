@@ -2691,3 +2691,4 @@ the log.
 
 - Frontend (onboarding, 2026-12-06): e2e `primary-actions.spec.ts` onboarding flow now fills **Confirm email**; `lib/emailTypos.test.ts` (provider typos suggested, company domains and correct providers left alone, `sameEmail`), `CreateTenantPage.test.tsx` (+2: Create disabled until the admin email is confirmed; "Use it" takes the suggestion and the address is sent trimmed).
 - `tests/unit/test_purge_environment_entra_users.py` (+4, 2026-12-06): `docker-entrypoint.sh purge-entra` passes the script the right flags (stub `python`), and the purge action gives the job no dashed argument (`az --args` rejects them).
+- Frontend (2026-12-07): `auth/SessionProvider.test.tsx` (+2: a restored token with no ShipX company signs out, revokes the cookie and never stays `loading`; a failed `completeLogin` revokes the cookie), `auth/jwt.test.ts` (+1: the no-company message).
