@@ -3,7 +3,9 @@ that replaces AWS's SQS → Lambda event sources. No Azure SDK, no network: the
 message→event wrapping and config are tested directly."""
 
 import json
-from unittest.mock import MagicMock
+import threading
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -59,3 +61,138 @@ class TestMainArgparse:
     def test_rejects_unknown_queue(self):
         with pytest.raises(SystemExit):
             worker.main(["--queue", "bogus"])
+
+
+class _Message:
+    def __init__(self, message_id: str, body: str = "{}") -> None:
+        self.message_id = message_id
+        self._body = body
+
+    def __str__(self) -> str:
+        return self._body
+
+
+class _Receiver:
+    """A receiver that answers each receive call with the next scripted batch, then sets ``stop`` when they run out."""
+
+    def __init__(self, batches: list[list[_Message]], stop: threading.Event, on_receive=None) -> None:
+        self._batches = list(batches)
+        self._stop = stop
+        self._on_receive = on_receive
+        self.receive_calls = 0
+        self.completed: list[str] = []
+        self.abandoned: list[str] = []
+
+    def receive_messages(self, max_message_count: int, max_wait_time: float) -> list[_Message]:
+        self.receive_calls += 1
+        if self._on_receive:
+            self._on_receive(self.receive_calls)
+        if not self._batches:
+            self._stop.set()
+            return []
+        return self._batches.pop(0)
+
+    def complete_message(self, message: _Message) -> None:
+        self.completed.append(message.message_id)
+
+    def abandon_message(self, message: _Message) -> None:
+        self.abandoned.append(message.message_id)
+
+
+class TestConsume:
+    def test_keeps_receiving_through_a_quiet_queue(self):
+        # Regression (2026-12-07): the worker left its loop after 5 idle seconds and exited; Container Apps restarted it
+        # with a growing back-off, so an invite email waited up to ~5 minutes. Quiet periods must not end the loop.
+        stop = threading.Event()
+        receiver = _Receiver([[], [], [], [_Message("invite")]], stop)
+        handler = MagicMock(return_value={"batchItemFailures": []})
+
+        assert worker.consume(receiver, handler, stop, wait_seconds=0) == 1
+        assert receiver.receive_calls == 5  # three empty receives, the message, then the scripted stop
+        assert receiver.completed == ["invite"]
+
+    def test_completes_good_messages_and_abandons_failing_ones(self):
+        stop = threading.Event()
+        receiver = _Receiver([[_Message("ok"), _Message("bad")]], stop)
+
+        def handler(event, _ctx):
+            if event["Records"][0]["messageId"] == "bad":
+                raise RuntimeError("provider down")
+
+        worker.consume(receiver, handler, stop, wait_seconds=0)
+        assert receiver.completed == ["ok"]
+        assert receiver.abandoned == ["bad"]
+
+    def test_a_stop_mid_batch_hands_the_rest_back(self):
+        stop = threading.Event()
+        receiver = _Receiver([[_Message("a"), _Message("b"), _Message("c")]], stop)
+
+        def handler(event, _ctx):
+            stop.set()  # SIGTERM arrives while the first message is being handled
+
+        assert worker.consume(receiver, handler, stop, wait_seconds=0) == 1
+        assert receiver.completed == ["a"]
+        assert receiver.abandoned == ["b", "c"]
+
+
+class TestServe:
+    def test_reconnects_with_back_off_after_the_connection_fails(self, monkeypatch):
+        stop = threading.Event()
+        monkeypatch.setattr(worker, "RECONNECT_DELAY_SECONDS", (0.0, 0.0))
+        attempts: list[int] = []
+
+        @contextmanager
+        def connect():
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise ConnectionError("namespace unreachable")
+            yield _Receiver([[_Message("m")]], stop)
+
+        handler = MagicMock(return_value=None)
+        worker.serve(connect, handler, stop)
+        assert len(attempts) == 3
+        handler.assert_called_once()
+
+    def test_the_back_off_doubles_up_to_its_cap(self, monkeypatch):
+        stop = threading.Event()
+        monkeypatch.setattr(worker, "RECONNECT_DELAY_SECONDS", (1.0, 4.0))
+        waits: list[float] = []
+
+        def fake_wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 5:
+                stop.set()
+            return stop.is_set()
+
+        monkeypatch.setattr(stop, "wait", fake_wait)
+
+        @contextmanager
+        def connect():
+            raise ConnectionError("down")
+            yield  # pragma: no cover
+
+        worker.serve(connect, MagicMock(), stop)
+        assert waits == [1.0, 2.0, 4.0, 4.0, 4.0]
+
+    def test_a_stop_ends_it_without_another_connection(self):
+        stop = threading.Event()
+        stop.set()
+        connect = MagicMock()
+        worker.serve(connect, MagicMock(), stop)
+        connect.assert_not_called()
+
+
+class TestMainSignals:
+    def test_sigterm_stops_the_worker_instead_of_killing_it(self):
+        import signal
+
+        installed = {}
+        with (
+            patch.object(worker.signal, "signal", side_effect=lambda sig, fn: installed.__setitem__(sig, fn)),
+            patch.object(worker, "run_worker") as run,
+        ):
+            worker.main(["--queue", "email"])
+        stop = run.call_args.args[1]
+        assert not stop.is_set()
+        installed[signal.SIGTERM](signal.SIGTERM, None)
+        assert stop.is_set()
