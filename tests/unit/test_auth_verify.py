@@ -1,8 +1,11 @@
 """Unit tests for shared/auth_verify.py — the bearer-token verification shared
 by the AWS Lambda authorizer and the container HTTP app. Fully mocked: no JWKS
-network calls, no real JWTs."""
+network calls (the clock-skew tests sign real RS256 tokens with a throwaway key)."""
 
-from unittest.mock import patch
+import time
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from shared import auth_verify
 
@@ -107,3 +110,41 @@ class TestVerifyOidcJwt:
         monkeypatch.setenv("OIDC_JWKS_URL", "https://entra.example/jwks")
         monkeypatch.setenv("OIDC_AUDIENCE", "aud")
         assert auth_verify.verify_oidc_jwt("not-a-jwt") is None
+
+
+class TestClockSkew:
+    """A fresh token whose issuer's clock runs a little ahead of ours (an Entra step-up, verified at once)."""
+
+    @pytest.fixture
+    def rsa_env(self, monkeypatch):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        monkeypatch.setenv("ENVIRONMENT", "dev")
+        monkeypatch.setenv("OIDC_JWKS_URL", "https://entra.example/jwks")
+        monkeypatch.setenv("OIDC_AUDIENCE", "client-1")
+        monkeypatch.setenv("OIDC_ISSUER", "https://issuer.example/v2.0")
+        jwks = MagicMock()
+        jwks.get_signing_key_from_jwt.return_value = MagicMock(key=key.public_key())
+        monkeypatch.setattr(auth_verify, "_get_jwks_client", lambda _url: jwks)
+        return key
+
+    def _token(self, key, issued_in: int) -> str:
+        import jwt
+
+        now = int(time.time()) + issued_in
+        claims = {"oid": "u-1", "aud": "client-1", "iss": "https://issuer.example/v2.0", "iat": now, "nbf": now}
+        return jwt.encode({**claims, "exp": now + 3600}, key, algorithm="RS256")
+
+    def test_a_token_issued_a_few_seconds_ahead_of_our_clock_verifies(self, rsa_env):
+        claims = auth_verify.verify_oidc_jwt(self._token(rsa_env, issued_in=5))
+        assert claims is not None
+        assert claims["oid"] == "u-1"
+
+    def test_a_token_from_well_beyond_the_leeway_is_refused_and_says_why(self, rsa_env):
+        token = self._token(rsa_env, issued_in=auth_verify.CLOCK_SKEW_LEEWAY_SECONDS + 120)
+        assert auth_verify.verify_oidc_jwt(token) is None
+        assert auth_verify.oidc_rejection_reason(token).startswith("ImmatureSignatureError")
+
+    def test_the_reason_for_a_good_token(self, rsa_env):
+        assert auth_verify.oidc_rejection_reason(self._token(rsa_env, issued_in=0)) == "verifies"
