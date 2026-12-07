@@ -186,8 +186,15 @@ export function buildSession(claims: Record<string, unknown>, server?: ServerCon
   const tenantId =
     (entra ? entra.tenantId : String(claims['custom:tenant_id'] ?? claims.tenant_id ?? '')) ||
     String(server?.tenantId ?? '')
-  if (!userId || !tenantId) {
+  if (!userId) {
     throw new Error('JWT is missing required claims (sub|oid / tenant id)')
+  }
+  if (!tenantId) {
+    // A real sign-in whose account no ShipX company knows: e.g. one left from an earlier environment, or a user
+    // whose access was removed. Shown on the sign-in page, so it says what to do (found live 2026-12-07).
+    throw new Error(
+      "This account isn't linked to a ShipX company. Sign in with the email address you were invited with, or ask your company's administrator to invite you.",
+    )
   }
 
   const impersonatedBy = (claims.impersonated_by as string | undefined) || null
