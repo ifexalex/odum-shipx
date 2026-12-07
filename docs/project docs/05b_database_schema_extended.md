@@ -698,3 +698,15 @@ One row per credit an invoice used: `id`, `tenant_id`, `billing_id` → billing,
 ## Migration 103 — failed support-session starts closed (2026-12-07)
 
 Data only, no schema change. `impersonation_session` rows that have a `reason` (written by the migration-087 code), are still open (`ended_at IS NULL`) and have no `platform_audit_log` `IMPERSONATION_START` row naming them were left by starts that failed after inserting the row (impersonation audit IM-02). Each is closed at its own `started_at` with `end_reason = 'start_failed'`. Older rows without a reason are left alone (before migration 045 the start audit failed silently even for working sessions). Downgrade is a no-op. The start path now signs first and writes the session and its audit row in one transaction, so no new such row can appear.
+
+## Migration 104 — `rate_limit_window` (2026-12-07)
+
+Rate-limit counters for `shared/rate_limit.py` when `RATE_LIMIT_BACKEND=postgres` (impersonation audit IM-18, owner decision IMD-7, ADR-015). Azure runs without Redis, so until this table every limit failed open there.
+
+| Column | Type | Notes |
+|---|---|---|
+| `key` | TEXT PRIMARY KEY | `{policy}:{first 32 hex of sha256(identifier)}`; 1–200 characters. No email, tracking code or address. |
+| `count` | INTEGER NOT NULL | ≥ 0; events in the current window. |
+| `window_ends_at` | TIMESTAMPTZ NOT NULL | Indexed (`idx_rate_limit_window_ends`) for the purge. |
+
+One `INSERT … ON CONFLICT (key) DO UPDATE` counts an event and restarts a window that has ended. The daily `data_cleanup` job deletes ended rows (`_purge_rate_limit_windows`). Only the guessing policies are counted here (`RateLimit.postgres`). In `shared/tenant_data.NOT_TENANT_DATA` (no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT, UPDATE, DELETE`, `TRUNCATE` revoked (`05c`).

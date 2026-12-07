@@ -45,6 +45,7 @@ class TestNoDeletionWithoutAnExport:
             patch.object(data_cleanup.tenant_export, "has_completed_export", return_value=has_export) as check,
             patch.object(data_cleanup, "_delete_tenant") as delete,
             patch.object(data_cleanup, "_purge_security_events", return_value={"security_events_purged": 0}),
+            patch.object(data_cleanup, "_purge_rate_limit_windows", return_value={}),
         ):
             result = data_cleanup.lambda_handler({}, None)
         return result, check, delete

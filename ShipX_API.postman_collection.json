@@ -2827,6 +2827,54 @@
           }
         },
         {
+          "name": "Start support session (impersonate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}",
+                "description": "From POST /v1/platform/auth/step-up (5 minutes). Required since 2026-12-07 (impersonation audit IM-04)."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer reports a missing invoice\",\n  \"ticket_ref\": \"ZD-41\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/impersonate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "impersonate"
+              ]
+            },
+            "description": "Start a 30-minute read-only support session as the tenant's Tenant Admin; returns the HS256 token, session_id and expires_at (201). Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. 503 when the signing secret is not configured."
+          },
+          "response": []
+        },
+        {
           "name": "Support Sessions (live)",
           "request": {
             "method": "GET",

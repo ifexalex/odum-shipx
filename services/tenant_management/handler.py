@@ -156,6 +156,16 @@ _STAFF_ROLES = (
     UserRole.WAREHOUSE_ATTENDANT,
 )
 
+# POST responses that carry a bearer credential. The idempotency store keeps the response body in the
+# database for replay, so storing one of these would leave a live token at rest and hand it to anyone who
+# replays the key (impersonation audit IM-14). A retried start simply opens a new session.
+_UNSTORABLE_POST_SUFFIXES = ("/impersonate",)
+
+
+def _storable(path: str) -> bool:
+    """Whether a successful POST response to ``path`` may be kept for idempotent replay."""
+    return not path.rstrip("/").endswith(_UNSTORABLE_POST_SUFFIXES)
+
 
 # ---------------------------------------------------------------------------
 # Lambda entry point
@@ -227,7 +237,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         response: dict[str, Any] = _dispatch(event, method, path, tenant_ctx, request_id, ip_address)
 
-        if method == "POST" and idempotency_key and response.get("statusCode", 500) < 400:
+        if method == "POST" and idempotency_key and response.get("statusCode", 500) < 400 and _storable(path):
             store_idempotency(
                 idempotency_key,
                 response,
@@ -1083,6 +1093,9 @@ def _platform_routes(
 
             # POST /v1/platform/tenants/{id}/impersonate — start impersonation session
             if action == "impersonate" and method == "POST":
+                # Entering a tenant's data is the most sensitive platform action, so it needs a fresh
+                # re-authentication like the other destructive actions (impersonation audit IM-04, IMD-3).
+                step_up.require_step_up(event, ctx)
                 # A stated reason, and an optional support ticket, for every session (Phase 3c, decision D5).
                 start = parse_validated(StartImpersonationRequest, _parse_body(event))
                 result = impersonation.start_impersonation(

@@ -56,11 +56,14 @@ locals {
     # `logistics_app` (DML-only, NOBYPASSRLS) so PostgreSQL RLS policies are
     # enforced at the database layer. The `migrate` job overrides DATABASE_USER
     # and DATABASE_PASSWORD with the owner login below.
-    DATABASE_USER               = var.db_app_user
-    DATABASE_SSLMODE            = "require"
-    REDIS_HOST                  = var.redis_host
-    REDIS_PORT                  = tostring(var.redis_port)
-    REDIS_SSL                   = "true"
+    DATABASE_USER    = var.db_app_user
+    DATABASE_SSLMODE = "require"
+    REDIS_HOST       = var.redis_host
+    REDIS_PORT       = tostring(var.redis_port)
+    REDIS_SSL        = "true"
+    # Without Redis the guessing limits (sign-in, tracking-phone guesses, lookups) are counted in Postgres
+    # (migration 104, impersonation audit IM-18); with it, every limit is counted in Redis.
+    RATE_LIMIT_BACKEND          = var.enable_redis ? "redis" : "postgres"
     AZURE_EVENT_GRID_ENDPOINT   = var.event_grid_endpoint
     AZURE_KEY_VAULT_URL         = var.key_vault_url
     ENCRYPTION_KEY_VAULT_KEY_ID = var.encryption_key_id

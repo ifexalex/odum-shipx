@@ -1,6 +1,6 @@
 # ADR-007: Rate limiting — Redis-backed, fail-open, and only where Redis is reachable
 
-**Status:** Accepted (2026-11-15, owner decision on audit finding SEC-03).
+**Status:** Accepted (2026-11-15, owner decision on audit finding SEC-03). Amended by ADR-015 (2026-12-07): where Redis is not deployed, the guessing limits are counted in Postgres.
 **Related:** `shared/rate_limit.py`, `shared/client_ip.py`, `shared/distributed_cache.py`,
 `04c_terraform_api_gateway.md`, `docs/runbook.md`.
 

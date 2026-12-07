@@ -48,7 +48,7 @@ class TestLiveSession:
 
         with patch("shared.db.execute_with_tenant", return_value=[{"live": 1}]) as read:
             assert impersonation_sessions.is_live(SESSION_ID) is True
-        assert "ended_at IS NULL AND expires_at > NOW()" in read.call_args.args[1]
+        assert impersonation_sessions.LIVE_CONDITION in read.call_args.args[1]
         cache.set.assert_called_once_with(SESSION_ID, "1")
 
     def test_an_ended_session_is_refused(self, cache):
@@ -272,9 +272,12 @@ class TestRoutes:
         assert _required_platform_permission(method, path.strip("/").split("/")) == permission
 
     def test_starting_needs_a_reason(self):
-        with patch(
-            "services.tenant_management.handler.impersonation.start_impersonation", return_value={"session_id": "s"}
-        ) as start:
+        with (
+            patch(
+                "services.tenant_management.handler.impersonation.start_impersonation", return_value={"session_id": "s"}
+            ) as start,
+            patch("services.tenant_management.handler.step_up.require_step_up"),
+        ):
             assert _call(_event("POST", f"/v1/platform/tenants/{TENANT_ID}/impersonate", {}), "support")["statusCode"] == 422
             start.assert_not_called()
             resp = _call(

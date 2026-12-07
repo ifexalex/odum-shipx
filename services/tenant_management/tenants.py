@@ -642,7 +642,9 @@ def offboard_tenant(
     try:
         from . import impersonation
 
-        impersonation.end_all_sessions_for_tenant(tenant_id, end_reason="tenant_offboarded")
+        impersonation.end_all_sessions_for_tenant(
+            tenant_id, end_reason="tenant_offboarded", actor_id=actor_id, ip_address=ip_address
+        )
     except Exception as exc:
         logger.warning("Impersonation session termination failed for tenant %s: %s", tenant_id, exc)
 
