@@ -25,7 +25,7 @@ import time
 import uuid
 from typing import Any
 
-from shared import rate_limit, security_events
+from shared import rate_limit, security_events, signing_secrets
 from shared.exceptions import LogisticsBaseError, StepUpRequiredError
 from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.platform_identity import platform_client_id
@@ -63,10 +63,15 @@ class StepUpCodeRequiredError(LogisticsBaseError):
 
 
 def _signing_key() -> bytes:
-    """A key for step-up tokens only, derived from the impersonation secret (domain-separated)."""
-    from .impersonation import _get_signing_secret
+    """The key for step-up tokens, from step-up's own secret (impersonation audit IM-16).
 
-    return hashlib.sha256(f"shipx_step_up:{_get_signing_secret()}".encode()).digest()
+    Until 2026-12-07 it was derived from the impersonation secret, which no cloud environment set, so every step-up
+    failed after the password or Microsoft sign-in had been accepted.
+
+    Raises:
+        SigningSecretNotConfiguredError: (503) on a deployed runtime without ``STEP_UP_SECRET``.
+    """
+    return hashlib.sha256(f"shipx_step_up:{signing_secrets.get(signing_secrets.STEP_UP)}".encode()).digest()
 
 
 def mint_step_up_token(subject: str) -> dict[str, Any]:

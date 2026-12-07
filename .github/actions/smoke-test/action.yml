@@ -20,6 +20,12 @@ inputs:
     description: "Maximum acceptable response time in seconds for the health probe"
     required: false
     default: "2.0"
+  require-signing-secrets:
+    description: >-
+      "true" on Azure: the health body must report signing_secrets=configured, and a forged impersonation token must
+      get 401, not 503 (impersonation audit IM-01, IM-07). AWS health has no such field.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -63,6 +69,34 @@ runs:
           fi
         done
         exit "$failed"
+
+    - name: Signing secrets — set, and a forged support-session token is refused with 401
+      if: inputs.require-signing-secrets == 'true'
+      shell: bash
+      env:
+        API_BASE: ${{ inputs.api-base-url }}
+        HEALTH_PATH: ${{ inputs.health-path }}
+      run: |
+        set -euo pipefail
+        signing=$(curl -sf --max-time 15 "${API_BASE}${HEALTH_PATH}" | jq -r '.signing_secrets // "absent"')
+        echo "health signing_secrets: ${signing}"
+        if [ "$signing" != "configured" ]; then
+          echo "FAIL: the impersonation, step-up or sign-in cookie secret is not set on this deployment."
+          echo "      Terraform generates them (container_app module); look for signing_secret_missing in the logs."
+          exit 1
+        fi
+        b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+        header=$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)
+        payload=$(printf '%s' '{"sub":"smoke","impersonated_by":"smoke","session_id":"00000000-0000-0000-0000-000000000000","exp":4102444800}' | b64url)
+        signature=$(openssl rand 32 | b64url)
+        status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 \
+          -H "Authorization: Bearer ${header}.${payload}.${signature}" "${API_BASE}/v1/packing-lists")
+        echo "forged support-session token -> ${status}"
+        if [ "$status" != "401" ]; then
+          echo "FAIL: expected 401 (signature checked and refused), got ${status}."
+          echo "      503 means the API could not load the impersonation secret."
+          exit 1
+        fi
 
     - name: Database reachability — public DB-backed route must not 5xx
       shell: bash

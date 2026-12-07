@@ -1209,6 +1209,10 @@ The CI password is a throwaway value for an ephemeral container, committed
 deliberately and marked as such in the workflow; it is not a secret and never
 reaches a deployed environment.
 
+## Smoke tests could not see a missing signing secret (2026-12-07)
+
+Every Azure deploy passed its smoke step while no environment had the impersonation, step-up or sign-in cookie secret: impersonation and every step-up answered 500 (impersonation audit IM-01, IM-07). `.github/actions/smoke-test` gains the input `require-signing-secrets` (default `"false"`; `"true"` on both Azure API calls in `_deploy-azure-env.yml`). When on, it requires `GET /health` to report `"signing_secrets": "configured"` and sends a support-session token signed with a random key to `/v1/packing-lists`, which must get 401: a 503 means the API could not load the impersonation secret. Needs no credentials. AWS health has no such field, so AWS runs leave it off. A real start-and-end session check needs a platform admin token, which CI does not hold; `tests/db/test_support.py` covers that path.
+
 ## Smoke tests could not see a broken database credential (2026-11-09)
 
 Both smoke suites — `_smoke-test.yml` (AWS) and the smoke step in

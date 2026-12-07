@@ -694,3 +694,7 @@ One row per credit an invoice used: `id`, `tenant_id`, `billing_id` → billing,
 ## Migration 071 — encrypted columns are TEXT (2026-11-19)
 
 `refund_request.account_number` (was VARCHAR(50)), `refund_request.account_name` (VARCHAR(255)) and `pickup_record.id_number` (VARCHAR(100)) are TEXT. `encrypt_field` output is `base64(wrapped key || Fernet token)`, about 264 characters for 10 digits against an in-memory KMS and more against real KMS / Key Vault, so every encrypted write would have failed with `StringDataRightTruncation` in any environment with encryption on (local dev stores plaintext, which hid it). No rewrite of rows. Applied to the local dev database on 2026-11-19.
+
+## Migration 103 — failed support-session starts closed (2026-12-07)
+
+Data only, no schema change. `impersonation_session` rows that have a `reason` (written by the migration-087 code), are still open (`ended_at IS NULL`) and have no `platform_audit_log` `IMPERSONATION_START` row naming them were left by starts that failed after inserting the row (impersonation audit IM-02). Each is closed at its own `started_at` with `end_reason = 'start_failed'`. Older rows without a reason are left alone (before migration 045 the start audit failed silently even for working sessions). Downgrade is a no-op. The start path now signs first and writes the session and its audit row in one transaction, so no new such row can appear.

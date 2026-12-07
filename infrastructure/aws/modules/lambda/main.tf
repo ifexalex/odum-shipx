@@ -5,6 +5,24 @@ resource "random_password" "pickup_code_pepper" {
   special = false
 }
 
+# One HMAC signing secret per purpose (shared/signing_secrets.py; impersonation audit IM-01, IM-16, IM-17), generated
+# once and kept in state. A Lambda without them answers 503 instead of signing with a guessable value. Impersonation
+# tokens still cannot reach a handler on AWS: the JWT authorizers refuse HS256 (audit IM-12, decision IMD-6).
+resource "random_password" "impersonation_secret" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "step_up_secret" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "auth_tx_secret" {
+  length  = 64
+  special = false
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
@@ -166,6 +184,11 @@ locals {
       # Key for the HMAC that hashes release-note pickup codes (shared/pickup_code.py). Without it no codes are issued
       # and none are required; with it, every new release note carries one.
       PICKUP_CODE_PEPPER = random_password.pickup_code_pepper.result
+
+      # Signing secrets: impersonation tokens, step-up tokens, the OAuth transaction cookie (shared/signing_secrets.py).
+      IMPERSONATION_SECRET = random_password.impersonation_secret.result
+      STEP_UP_SECRET       = random_password.step_up_secret.result
+      AUTH_TX_SECRET       = random_password.auth_tx_secret.result
 
       # shared/notifications.py reads these to enqueue; unset, it logs
       # "Queue URL env var not set — notification dropped" and returns False.

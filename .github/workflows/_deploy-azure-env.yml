@@ -295,6 +295,7 @@ jobs:
           health-path: /health
           warmup-seconds: "15"
           sla-seconds: "2.0"
+          require-signing-secrets: "true"
 
       - name: Blue-Green — smoke test isolated Green Entra claims revision
         if: inputs.blue_green
@@ -521,6 +522,7 @@ jobs:
           health-path: /health
           warmup-seconds: "15"
           sla-seconds: "2.0"
+          require-signing-secrets: "true"
 
       # ── Ephemeral teardown (auto-destroy dev once verification passes) ──────
       # If verification fails, the stack stays alive for up to 4 hours for log

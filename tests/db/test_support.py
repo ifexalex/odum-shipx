@@ -1,4 +1,4 @@
-"""Accountable impersonation and the platform lookup against a real database (platform audit Phase 3c, migration 087).
+"""Accountable impersonation and the platform lookup against a real database (platform audit Phase 3c, migration 087), and the start path with nothing mocked (impersonation audit Phase 0).
 
 As the application role: a session stores its reason and ticket, the console lists it across tenants with names, ending
 it records who ended it and the auth check then refuses its token; the lookup's queries run on the real tables in the
@@ -88,3 +88,79 @@ def test_the_lookup_finds_the_tenant_and_nothing_else(tenant):
     assert by_customer["matches"][0]["record_types"] == ["customer"]
     assert set(by_customer["matches"][0]) == {"tenant_id", "company_name", "slug", "status", "record_types"}
     assert nothing == {"query_kind": "reference", "matches": []}
+
+
+# ---------------------------------------------------------------------------
+# Impersonation audit Phase 0 (2026-12-07): the real path, no signing or session check mocked (IM-01, IM-02, IM-07).
+# A deployed runtime (CONTAINER_APP_NAME set) with the secret from the environment, as Terraform now provisions it.
+# ---------------------------------------------------------------------------
+
+
+def _request(claims: dict, method: str) -> dict:
+    return {"requestContext": {"authorizer": {"claims": claims}, "http": {"method": method, "path": "/v1/packing-lists"}}}
+
+
+@pytest.fixture
+def deployed(monkeypatch):
+    monkeypatch.setenv("CONTAINER_APP_NAME", "shipx-test-api")
+    monkeypatch.delenv("IMPERSONATION_SECRET_ARN", raising=False)
+    monkeypatch.delenv("IMPERSONATION_SECRET", raising=False)
+    return monkeypatch
+
+
+def _sessions(admin, tenant_id: str) -> int:
+    with admin.cursor() as cur:
+        cur.execute("SELECT count(*) FROM impersonation_session WHERE target_tenant_id = %s", (tenant_id,))
+        return cur.fetchone()[0]
+
+
+def test_a_real_session_signs_verifies_reads_refuses_a_write_and_ends(admin, tenant, deployed):
+    from services.tenant_management import impersonation
+    from shared.auth import get_tenant_context
+    from shared.auth_verify import build_authorizer_claims
+    from shared.exceptions import BusinessRuleViolationError
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="Round trip")
+    with admin.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM platform_audit_log WHERE action = 'IMPERSONATION_START' AND details ->> 'session_id' = %s",
+            (started["session_id"],),
+        )
+        assert cur.fetchone()[0] == 1
+
+    claims = build_authorizer_claims(started["token"])
+    assert claims is not None and claims["impersonated_by"]
+    ctx = get_tenant_context(_request(claims, "GET"))
+    assert (ctx.tenant_id, ctx.user_id, ctx.read_only, ctx.session_id) == (
+        tenant["tenant"],
+        tenant["admin"],
+        True,
+        started["session_id"],
+    )
+    with pytest.raises(BusinessRuleViolationError):
+        get_tenant_context(_request(claims, "POST"))
+
+    impersonation.end_impersonation(started["session_id"], str(uuid.uuid4()))
+    assert build_authorizer_claims(started["token"]) is None
+
+
+def test_a_start_without_a_secret_writes_nothing(admin, tenant, deployed):
+    from services.tenant_management import impersonation
+    from shared.signing_secrets import SigningSecretNotConfiguredError
+
+    with pytest.raises(SigningSecretNotConfiguredError):
+        impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="No secret")
+    assert _sessions(admin, tenant["tenant"]) == 0
+
+
+def test_a_failed_start_audit_rolls_the_session_back(admin, tenant, deployed):
+    from services.tenant_management import impersonation
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    with (
+        patch("services.tenant_management.repository.insert_platform_audit", side_effect=RuntimeError("audit down")),
+        pytest.raises(RuntimeError),
+    ):
+        impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="Audit down")
+    assert _sessions(admin, tenant["tenant"]) == 0
