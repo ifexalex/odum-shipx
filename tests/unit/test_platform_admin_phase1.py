@@ -440,6 +440,30 @@ class TestStepUpVerification:
         with patch("shared.auth_verify.verify_oidc_jwt", return_value=stale), pytest.raises(step_up.StepUpFailedError):
             step_up.step_up(_ctx(), "a@x.test", password=None, mfa_code=None, id_token="t")
 
+    def test_entra_says_why_a_sign_in_did_not_verify(self, signing_secret, monkeypatch, caplog):
+        from services.tenant_management import step_up
+
+        monkeypatch.setenv("ENVIRONMENT", "prod")
+        monkeypatch.setattr("shared.providers.AUTH_PROVIDER", "azure")
+        with (
+            patch("shared.auth_verify.verify_oidc_jwt", return_value=None),
+            patch("shared.auth_verify.oidc_rejection_reason", return_value="InvalidAudienceError: Audience doesn't match"),
+            pytest.raises(step_up.StepUpFailedError) as exc,
+        ):
+            step_up.step_up(_ctx(), "a@x.test", password=None, mfa_code=None, id_token="t")
+        assert "password" not in exc.value.message  # an Entra admin never typed one into ShipX
+        assert "InvalidAudienceError" in caplog.text
+
+    def test_entra_refuses_a_sign_in_with_another_account_and_says_so(self, signing_secret, monkeypatch):
+        from services.tenant_management import step_up
+
+        monkeypatch.setenv("ENVIRONMENT", "prod")
+        monkeypatch.setattr("shared.providers.AUTH_PROVIDER", "azure")
+        other = {"oid": "someone-else", "auth_time": int(time.time())}
+        with patch("shared.auth_verify.verify_oidc_jwt", return_value=other), pytest.raises(step_up.StepUpFailedError) as exc:
+            step_up.step_up(_ctx(), "a@x.test", password=None, mfa_code=None, id_token="t")
+        assert "different account" in exc.value.message
+
 
 class TestDangerousRoutesNeedStepUp:
     @pytest.mark.parametrize(

@@ -685,8 +685,12 @@ cases); `is_public_route(method, path)` matches the no-JWT routes (`local.public
 api-gateway module); `invoke_handler(service, event)` lazily imports and calls the handler.
 `local_server.py` now imports these instead of its own duplicated copy.
 
-- **Tests:** `tests/unit/test_auth_verify.py` (9 — both token strategies, groups-list flattening,
-  env precedence/fallback), `tests/unit/test_http_routing.py` (19 — every routing special case +
+- **Clock leeway (2026-12-07):** `CLOCK_SKEW_LEEWAY_SECONDS = 60` on `iat`/`nbf`/`exp`; with none, a
+  token verified straight after issue (an Entra step-up) was refused when the IdP's clock ran ahead.
+  `oidc_rejection_reason(token)` says why a token is refused (error class and message, no claim
+  values), for logging a refusal that needs explaining; it is not called on the request path.
+- **Tests:** `tests/unit/test_auth_verify.py` (12 — both token strategies, groups-list flattening,
+  env precedence/fallback, clock skew within and beyond the leeway), `tests/unit/test_http_routing.py` (19 — every routing special case +
   public-route matching), both fully mocked.
 
 ## services/http_app/ + services/queue_worker/ + services/scheduled/run.py — container workloads (added 2026-10-09)

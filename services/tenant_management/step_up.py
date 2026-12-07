@@ -303,16 +303,19 @@ def _unverified_claims(id_token: str) -> dict[str, Any]:
 
 
 def _verify_entra(ctx: TenantContext, id_token: str | None) -> None:
-    from shared.auth_verify import verify_oidc_jwt
+    from shared.auth_verify import oidc_rejection_reason, verify_oidc_jwt
 
     if not id_token:
         raise StepUpFailedError("Sign in again to confirm.")
     claims = verify_oidc_jwt(id_token)
     if not claims:
-        raise StepUpFailedError()
+        # Which check failed (signature, audience, issuer, expiry…): the class and message only, never a claim value.
+        logger.warning("Step-up sign-in for user %s did not verify: %s", ctx.user_id, oidc_rejection_reason(id_token))
+        raise StepUpFailedError("Microsoft sign-in could not be confirmed. Try again.")
     subject = str(claims.get("oid") or claims.get("sub") or "")
     if not hmac.compare_digest(subject, ctx.user_id):
-        raise StepUpFailedError()
+        logger.warning("Step-up sign-in for user %s was made with a different account", ctx.user_id)
+        raise StepUpFailedError("That was a different account. Sign in with the account you are using ShipX with.")
     authenticated_at = int(claims.get("auth_time") or claims.get("iat") or 0)
     if time.time() - authenticated_at > _ENTRA_FRESHNESS_SECONDS:
         raise StepUpFailedError("That sign-in is too old. Sign in again to confirm.")

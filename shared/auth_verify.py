@@ -29,6 +29,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+#: Seconds of clock difference tolerated on ``iat`` / ``nbf`` / ``exp``. With none, a token checked within a second of
+#: being issued (an Entra step-up sign-in, verified straight after the code exchange) was refused as "not yet valid"
+#: whenever the identity provider's clock ran slightly ahead of ours.
+CLOCK_SKEW_LEEWAY_SECONDS = 60
+
 # Cache PyJWKClient per JWKS URL so each request does not perform a fresh outbound
 # JWKS fetch (PyJWKClient caches keys internally for 300s by default).
 _JWKS_CLIENTS: dict[str, Any] = {}
@@ -85,34 +90,57 @@ def verify_oidc_jwt(token: str) -> dict[str, Any] | None:
 def _verify_with(token: str, jwks_url: str, audience: str, issuer: str) -> dict[str, Any] | None:
     """Verify ``token`` against one identity provider's keys, audience and issuer; None when it does not verify."""
     try:
-        import jwt
-
-        env = os.environ.get("ENVIRONMENT", "").strip().lower()
-        if not jwks_url or not audience:
-            return None
-        if not issuer and env not in ("", "local", "test"):
-            logger.warning("OIDC_ISSUER / COGNITO_ISSUER is not configured in environment=%s — rejecting token", env)
-            return None
-        jwks_client = _get_jwks_client(jwks_url)
-        signing_key = jwks_client.get_signing_key_from_jwt(token)
-        decode_kwargs: dict[str, Any] = {
-            "algorithms": ["RS256"],
-            "audience": audience,
-            "options": {"verify_aud": True},
-        }
-        if issuer:
-            decode_kwargs["issuer"] = issuer
-        claims = jwt.decode(token, signing_key.key, **decode_kwargs)
-        # Reject Cognito access tokens (only ID tokens carry tenant/role claims).
-        if claims.get("token_use") is not None and claims.get("token_use") != "id":
-            return None
-        # Reject Entra access tokens (ID tokens never carry delegated OAuth scopes).
-        if claims.get("scp") is not None:
-            return None
-        return dict(claims)
+        return _decode_with(token, jwks_url, audience, issuer)
     except Exception as exc:
         logger.debug("OIDC JWT verification failed: %s", exc)
         return None
+
+
+def _decode_with(token: str, jwks_url: str, audience: str, issuer: str) -> dict[str, Any]:
+    """Verify ``token`` against one identity provider; raise saying why when it does not verify."""
+    import jwt
+
+    env = os.environ.get("ENVIRONMENT", "").strip().lower()
+    if not jwks_url or not audience:
+        raise _NotVerifiedError("no JWKS URL or audience configured")
+    if not issuer and env not in ("", "local", "test"):
+        logger.warning("OIDC_ISSUER / COGNITO_ISSUER is not configured in environment=%s — rejecting token", env)
+        raise _NotVerifiedError("no issuer configured")
+    jwks_client = _get_jwks_client(jwks_url)
+    signing_key = jwks_client.get_signing_key_from_jwt(token)
+    decode_kwargs: dict[str, Any] = {
+        "algorithms": ["RS256"],
+        "audience": audience,
+        "leeway": CLOCK_SKEW_LEEWAY_SECONDS,
+        "options": {"verify_aud": True},
+    }
+    if issuer:
+        decode_kwargs["issuer"] = issuer
+    claims = jwt.decode(token, signing_key.key, **decode_kwargs)
+    # Reject Cognito access tokens (only ID tokens carry tenant/role claims).
+    if claims.get("token_use") is not None and claims.get("token_use") != "id":
+        raise _NotVerifiedError("a Cognito access token, not an ID token")
+    # Reject Entra access tokens (ID tokens never carry delegated OAuth scopes).
+    if claims.get("scp") is not None:
+        raise _NotVerifiedError("an Entra access token, not an ID token")
+    return dict(claims)
+
+
+class _NotVerifiedError(Exception):
+    """A token this module refuses for a reason of its own (not a PyJWT error)."""
+
+
+def oidc_rejection_reason(token: str) -> str:
+    """Say why :func:`verify_oidc_jwt` refuses ``token``: the error class and message, never a claim value.
+
+    For a refusal that needs explaining in the logs (a failed step-up). Not on the request path: every request whose
+    token is an impersonation token is refused by the OIDC check first, and that is expected.
+    """
+    try:
+        _decode_with(token, _jwks_url(), _audience(), _issuer())
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return "verifies"
 
 
 def verify_impersonation(token: str) -> dict[str, Any] | None:
