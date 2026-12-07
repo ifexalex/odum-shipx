@@ -28,14 +28,17 @@ OLD_TENANT = "99999999-2222-3333-4444-555555555555"  # from an environment alrea
 STAFF = "aaaaaaaa-0000-4000-8000-000000000001"
 CUSTOMER = "aaaaaaaa-0000-4000-8000-000000000002"
 ORPHAN = "aaaaaaaa-0000-4000-8000-000000000003"
+DIRECTORY_ADMIN = "aaaaaaaa-0000-4000-8000-000000000004"  # the tenant's Global Administrator: no ShipX row anywhere
 ENV = {"ENVIRONMENT": "dev", "ENTRA_GRAPH_CLIENT_ID": "37c40cbe", "ENTRA_PLATFORM_ADMIN_GROUP_ID": ADMIN_GROUP}
 
 
 class FakeGraph:
-    def __init__(self, purge_status: int | None = None, fail_delete: str | None = None):
+    def __init__(self, purge_status: int | None = None, fail_delete: str | None = None, unreadable_roles: str | None = None):
         self.users = {
-            u: {"id": u, "createdDateTime": "2026-11-01T00:00:00Z"} for u in (ADMIN, CONSOLE_ADMIN, STAFF, CUSTOMER, ORPHAN)
+            u: {"id": u, "createdDateTime": "2026-11-01T00:00:00Z"}
+            for u in (ADMIN, CONSOLE_ADMIN, STAFF, CUSTOMER, ORPHAN, DIRECTORY_ADMIN)
         }
+        self.unreadable_roles = unreadable_roles
         self.groups = {
             "g-admin": {"id": ADMIN_GROUP, "displayName": "platform_admin"},
             "g-ours": {"id": "g-ours", "displayName": f"{TENANT}:tenant_admin"},
@@ -54,6 +57,13 @@ class FakeGraph:
             return {"value": list(self.groups.values())}
         if method == "GET" and path.startswith("/users?"):
             return {"value": list(self.users.values())}
+        if method == "GET" and "/memberOf" in path:
+            user_id = path.split("/")[2]
+            if user_id == self.unreadable_roles:
+                raise urllib.error.HTTPError(path, 403, "x", {}, None)  # type: ignore[arg-type]
+            if user_id == DIRECTORY_ADMIN:
+                return {"value": [{"@odata.type": "#microsoft.graph.directoryRole", "id": "role-global-admin"}]}
+            return {"value": [{"@odata.type": "#microsoft.graph.group", "id": "g-ours"}]}
         if method == "DELETE" and path.startswith("/directory/deletedItems/"):
             if self.purge_status:
                 raise urllib.error.HTTPError(path, self.purge_status, "x", {}, None)  # type: ignore[arg-type]
@@ -163,3 +173,26 @@ def test_the_action_passes_the_job_no_dashed_arguments() -> None:
     for line in lines:
         words = line.split("(", 1)[1].rsplit(")", 1)[0].split()
         assert not [w for w in words if w.strip('"').startswith("-")], line
+
+
+# --- Directory admins (found live 2026-12-07: orphans mode listed the tenant's Global Administrator; only Entra's own
+# 403 kept the account that runs the tenant). ---
+
+
+def test_orphans_mode_never_deletes_someone_who_runs_the_tenant() -> None:
+    graph = FakeGraph()
+    assert purge.main(["--mode", "orphans", "--apply"], graph=graph, rows=_rows(), environ=ENV) == 0
+    assert DIRECTORY_ADMIN not in graph.deleted
+    assert sorted(graph.deleted) == sorted([ORPHAN, "g-old"])
+
+
+def test_teardown_keeps_a_directory_admin_even_if_the_database_names_it() -> None:
+    graph = FakeGraph()
+    assert purge.main(["--apply"], graph=graph, rows=_rows([STAFF, DIRECTORY_ADMIN]), environ=ENV) == 0
+    assert graph.deleted == [STAFF, "g-ours"]
+
+
+def test_a_user_whose_roles_cannot_be_read_is_kept() -> None:
+    graph = FakeGraph(unreadable_roles=ORPHAN)
+    assert purge.main(["--mode", "orphans", "--apply"], graph=graph, rows=_rows(), environ=ENV) == 0
+    assert ORPHAN not in graph.deleted

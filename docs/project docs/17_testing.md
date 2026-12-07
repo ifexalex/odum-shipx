@@ -2691,3 +2691,4 @@ the log.
 
 - Frontend (onboarding, 2026-12-06): e2e `primary-actions.spec.ts` onboarding flow now fills **Confirm email**; `lib/emailTypos.test.ts` (provider typos suggested, company domains and correct providers left alone, `sameEmail`), `CreateTenantPage.test.tsx` (+2: Create disabled until the admin email is confirmed; "Use it" takes the suggestion and the address is sent trimmed).
 - `tests/unit/test_purge_environment_entra_users.py` (+4, 2026-12-06): `docker-entrypoint.sh purge-entra` passes the script the right flags (stub `python`), and the purge action gives the job no dashed argument (`az --args` rejects them).
+- `tests/unit/test_purge_environment_entra_users.py` (+3, 2026-12-07): a directory-role holder is kept in `orphans` mode and in teardown even when the database names it; a user whose roles cannot be read is kept.
