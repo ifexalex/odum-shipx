@@ -38,7 +38,7 @@ import time
 import uuid
 from typing import Any
 
-from shared import providers, rate_limit
+from shared import providers, rate_limit, signing_secrets
 from shared.exceptions import AuthenticationRequiredError, LogisticsBaseError, ResourceNotFoundError
 from shared.logging_config import bind_log_context, clear_log_context, setup_logging
 from shared.observability import init_tracing
@@ -205,14 +205,15 @@ def _read_cookie(event: dict[str, Any], name: str) -> str | None:
 
 
 def _tx_signing_key() -> bytes:
-    """Derive an HMAC key for signing the short-lived OAuth transaction cookie."""
-    seed = (
-        os.environ.get("AUTH_TX_SECRET")
-        or os.environ.get("IMPERSONATION_SECRET")
-        or os.environ.get("ENTRA_CLIENT_ID")
-        or "shipx-dev-tx-cookie"
-    )
-    return hashlib.sha256(f"shipx_auth_tx:{seed}".encode()).digest()
+    """The HMAC key for the short-lived OAuth transaction cookie, from its own secret (impersonation audit IM-17).
+
+    Until 2026-12-07 it fell back to the impersonation secret and then to the public Entra client id, and no cloud
+    environment set either secret, so the cookie's signature proved nothing.
+
+    Raises:
+        SigningSecretNotConfiguredError: (503) on a deployed runtime without ``AUTH_TX_SECRET``.
+    """
+    return hashlib.sha256(f"shipx_auth_tx:{signing_secrets.get(signing_secrets.AUTH_TX)}".encode()).digest()
 
 
 def _sign_tx(payload: dict[str, str]) -> str:

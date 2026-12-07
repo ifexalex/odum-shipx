@@ -150,34 +150,57 @@ def verify_impersonation(token: str) -> dict[str, Any] | None:
     Validates the HS256 signature, confirms the impersonation session has not
     been ended or expired in the DB, and verifies that the token's tenant, user,
     role, and platform_admin claims match the authoritative DB session row.
+
+    Only a token that does not verify (wrong algorithm, bad signature, expired, malformed) is a quiet None: every
+    other token reaches here after OIDC verification fails, so that is the ordinary case. A token that is not HS256
+    never touches the signing secret, so a missing secret cannot turn an expired sign-in into a 503.
+
+    Raises:
+        ServiceUnavailableError: (503, fail closed) when the signing secret is missing on a deployed runtime or the
+            session cannot be looked up (impersonation audit IM-03; before 2026-12-07 both were logged at DEBUG and
+            answered with a 401 that dropped the support session).
     """
+    import jwt
+
+    from shared.exceptions import ServiceUnavailableError
+
     try:
-        from services.tenant_management.impersonation import (
-            get_active_session,
-            verify_impersonation_token,
-        )
-
-        claims = verify_impersonation_token(token)
-        if "impersonated_by" not in claims or "session_id" not in claims:
+        if jwt.get_unverified_header(token).get("alg") != "HS256":
             return None
-
-        session = get_active_session(claims["session_id"])
-        if not session:
-            logger.warning("Impersonation session %s is not active", claims["session_id"])
-            return None
-        if (
-            str(session.get("target_tenant_id") or "") != str(claims.get("tenant_id") or "")
-            or str(session.get("target_user_id") or "") != str(claims.get("sub") or "")
-            or str(session.get("platform_admin_id") or "") != str(claims.get("impersonated_by") or "")
-            or str(session.get("target_role") or "tenant_admin") != str(claims.get("role") or "")
-            or not bool(session.get("read_only", True))
-        ):
-            logger.warning("Impersonation session %s claim mismatch — rejecting token", claims["session_id"])
-            return None
-        return claims
-    except Exception as exc:
-        logger.debug("Impersonation token verification failed: %s", exc)
+    except jwt.InvalidTokenError:
         return None
+
+    from services.tenant_management.impersonation import (
+        get_active_session,
+        verify_impersonation_token,
+    )
+
+    try:
+        claims = verify_impersonation_token(token)
+    except jwt.InvalidTokenError as exc:
+        logger.debug("Impersonation token did not verify: %s", type(exc).__name__)
+        return None
+    if "impersonated_by" not in claims or "session_id" not in claims:
+        return None
+
+    try:
+        session = get_active_session(claims["session_id"])
+    except Exception as exc:
+        logger.warning("Impersonation session %s lookup failed: %s", claims["session_id"], type(exc).__name__)
+        raise ServiceUnavailableError("Could not verify the support session. Try again shortly.") from exc
+    if not session:
+        logger.warning("Impersonation session %s is not active", claims["session_id"])
+        return None
+    if (
+        str(session.get("target_tenant_id") or "") != str(claims.get("tenant_id") or "")
+        or str(session.get("target_user_id") or "") != str(claims.get("sub") or "")
+        or str(session.get("platform_admin_id") or "") != str(claims.get("impersonated_by") or "")
+        or str(session.get("target_role") or "tenant_admin") != str(claims.get("role") or "")
+        or not bool(session.get("read_only", True))
+    ):
+        logger.warning("Impersonation session %s claim mismatch — rejecting token", claims["session_id"])
+        return None
+    return claims
 
 
 def _oidc_claims_to_context(claims: dict[str, Any]) -> dict[str, Any]:

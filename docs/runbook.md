@@ -1378,3 +1378,15 @@ AWS, in this order, so nobody is locked out:
 **Changing what tenants' customers receive.** Settings → Message templates → a channel → Edit. The change reaches every tenant that has not written its own wording for that message within a minute; Reset to built-in undoes it. Variables are `{name}` (the chips show the ones each message provides). WhatsApp entries are names of templates Meta has approved; a new name must be approved in Meta first or the message fails.
 **A tenant says its customers get a generic message.** Its template had a brace outside a `{variable}` (the old editor's buttons inserted `{{variable}}`). Open its Notification templates, fix or Reset to default; saves are now checked.
 
+
+## Impersonation or step-up answers 503 "signing key is not configured" (2026-12-07)
+
+**What it means.** The deployed runtime lacks one of the three signing secrets (`shared/signing_secrets.py`): `IMPERSONATION_SECRET` (support sessions), `STEP_UP_SECRET` (re-authentication before offboarding, suspension, admin changes, approvals, settings) or `AUTH_TX_SECRET` (the cookie that carries a Microsoft sign-in across its redirect; without it nobody can sign in). Until 2026-12-07 none was set anywhere and these failed as 500s (impersonation audit IM-01, IM-16, IM-17).
+
+**Check.** `curl https://<api>/health` shows `"signing_secrets": "missing"`. The log names the variable: `ContainerAppConsoleLogs_CL | where Log_s contains "signing_secret_missing"` (Azure) or the same string in CloudWatch. The value is never logged.
+
+**Fix.** Terraform generates all three (`random_password` in `infrastructure/azure/modules/container_app` and `infrastructure/aws/modules/lambda`): re-run the deploy, or `terraform apply` for that environment. No portal step. A secret must be at least 32 characters.
+
+**Rotating one** (`terraform apply -replace=module.container_app.random_password.step_up_secret`, or the AWS equivalent) ends what it signed: open support sessions, step-up grants under five minutes old, sign-ins mid-redirect. Users just repeat the step.
+
+**Failed starts left behind.** Before the fix each failed "Impersonate" click left an open `impersonation_session` row with no start audit row; migration 103 closes those as `start_failed`, which Support sessions and Tenant 360 show.

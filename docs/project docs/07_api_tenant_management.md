@@ -1290,6 +1290,7 @@ Platform admins can impersonate a tenant's Tenant Admin for read-only support/de
 5. `shared/auth.py:get_tenant_context()` calls `assert_not_read_only(ctx, method)` internally after building the context — this is the **single central chokepoint**. The HTTP method is read directly from `event.requestContext.http.method`. No individual write handler needs to call the guard; any future handler that calls `get_tenant_context()` is automatically protected. Non-GET/HEAD/OPTIONS requests with `read_only=True` raise `BusinessRuleViolationError(rule_id="IMPERSONATION_READ_ONLY")` (HTTP 403) before reaching business logic.
 6. `DELETE /v1/platform/impersonation/{session_id}` — ends the session; sets `ended_at` + `end_reason` (+ `ended_by` since Phase 3c); writes `IMPERSONATION_END` audit record.
 7. **Since Phase 3c:** starting needs `{reason, ticket_ref?}`, stored on the session (migration 087) and in `IMPERSONATION_START`; `shared/auth.get_tenant_context` refuses (401) a token whose session is ended or expired, checked in `shared/impersonation_sessions.py` (10-second cache, evicted on end; a failed lookup is 503, fail closed). Before this an ended session's token kept working until it expired, so "end session" ended nothing but the row.
+8. **Since 2026-12-07 (impersonation audit Phase 0):** start signs the token *before* writing, then inserts the session and its `IMPERSONATION_START` row in one transaction, so a failure leaves nothing behind. With no signing secret it answers **503** `SERVICE_UNAVAILABLE` ("The impersonation signing key is not configured."), not 500.
 
 ### Token format (HS256 JWT)
 ```json
@@ -1304,7 +1305,7 @@ Platform admins can impersonate a tenant's Tenant Admin for read-only support/de
   "iat": 1234567890
 }
 ```
-Signing secret: `IMPERSONATION_SECRET_ARN` (Secrets Manager) or `IMPERSONATION_SECRET` env var (local dev).
+Signing secret: `IMPERSONATION_SECRET` (generated per environment by Terraform since 2026-12-07), or a secrets-provider secret named by `IMPERSONATION_SECRET_ARN`; read through `shared/signing_secrets.py`. A deployed runtime without it answers 503; a local process uses a fixed development value. Step-up and the sign-in cookie have secrets of their own (`STEP_UP_SECRET`, `AUTH_TX_SECRET`).
 
 ### Terraform changes required
 Replace the native Cognito JWT authorizer with a Lambda REQUEST authorizer pointing to `services/authorizer/handler.lambda_handler`. The authorizer Lambda needs:
@@ -1553,3 +1554,18 @@ Found live on dev: offboarding a tenant asked a platform admin to sign in again,
 1. **Zero clock leeway (the probable cause; the verifier did not log why, so it is inferred: config, subject and freshness all check out).** `shared/auth_verify` verified tokens with PyJWT's default leeway of 0, so a token checked within a second of issue was refused as "not yet valid" (`iat`/`nbf`) whenever Entra's clock ran slightly ahead of ours. Ordinary requests never noticed: their token is seconds or minutes old. Verification now allows `CLOCK_SKEW_LEEWAY_SECONDS` (60) on `iat`, `nbf` and `exp`.
 2. **No way to tell why.** The verifier logs failures at debug only. A failed Entra step-up now logs, at warning, which check failed (`oidc_rejection_reason`: the error class and message, never a claim value) or that the sign-in was for a different account.
 3. **Wrong words.** An Entra admin types no password into ShipX, yet was told to check their password and code. The Entra path now says "Microsoft sign-in could not be confirmed. Try again." or "That was a different account. Sign in with the account you are using ShipX with."
+
+## Implementation notes — impersonation and step-up failed on every deployed stack (2026-12-07, impersonation audit Phase 0)
+
+Found live on dev: "Impersonate" on a tenant answered 500. The audit is the Claude Doc "ShipX Impersonation: Audit and Improvement Plan" (findings IM-01 … IM-19, owner decisions IMD-1 … IMD-7). Phase 0 fixed:
+
+1. **No cloud environment had the signing secret (IM-01).** Neither Terraform root nor any workflow set `IMPERSONATION_SECRET` / `IMPERSONATION_SECRET_ARN`, so `_get_signing_secret()` raised `RuntimeError` on every start. Terraform now generates it (`random_password`, Azure Container App secret / AWS Lambda environment), with no manual step.
+2. **Step-up signed with the same missing secret (IM-16).** `step_up._signing_key()` derived its key from the impersonation secret, so after #263 fixed the Microsoft sign-in check, minting the step-up token still failed: offboarding, suspension, admin invites, approvals and settings could not complete. Step-up now has `STEP_UP_SECRET`.
+3. **The OAuth transaction cookie fell back to the public client id (IM-17).** `services/auth/handler._tx_signing_key` used `AUTH_TX_SECRET`, else `IMPERSONATION_SECRET`, else `ENTRA_CLIENT_ID`, else a constant; none of the first two was set, so the cookie carrying the PKCE verifier, state and nonce was signed with a value every login URL shows. It now uses `AUTH_TX_SECRET` only.
+4. **A failed start left an "active" session with no audit row (IM-02).** The row was inserted before the token was signed. Start now signs first and writes session + audit in one `tenant_transaction`. Migration 103 closes the rows already left (`end_reason = 'start_failed'`).
+5. **Verification hid every error at DEBUG (IM-03).** `shared/auth_verify.verify_impersonation` caught everything and returned None, so a missing secret or a database failure looked like a bad token (401, session dropped, nothing logged). Now only a token that does not verify is a quiet None; a missing secret or a failed session lookup is 503, logged at WARNING/ERROR. A token that is not HS256 never reads the secret, so a missing secret cannot turn an expired sign-in into a 503. The container app answers 503 (`error_response`) instead of an uncaught 500.
+6. **Nothing tested the real path (IM-07, backend part).** `tests/db/test_support.py` now signs, verifies, reads, is refused a write and ends a session with nothing mocked, and checks that a start without a secret, or with a failing audit write, leaves no row. The Azure post-deploy smoke step requires `GET /health` → `signing_secrets: "configured"` and that a forged support-session token gets 401, not 503.
+
+Wire change: `GET /health` (container app) gains `"signing_secrets": "configured" | "missing"`. The hand-written JWT fallback in `impersonation.py` was deleted (PyJWT is always installed; verification relies on `jwt.InvalidTokenError`). Rotating a secret (`terraform taint` / `-replace`) ends what it signed: open support sessions, step-up grants under five minutes old, sign-ins mid-redirect.
+
+Not changed (later phases): step-up to start a session, ending a disabled admin's sessions, masking bank details, audit attribution, the per-request access record, the browser flow, AWS (the JWT authorizers still refuse HS256, IM-12).

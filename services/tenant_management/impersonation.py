@@ -10,8 +10,9 @@ Platform admins may "impersonate" a tenant's Tenant Admin for support/debugging:
     The tenant does not see sessions in its own activity log (decision 7.62, kept by D5); the terms of service say
     support may look.
 
-Token format: HS256 JWT signed with a platform-level secret from Secrets Manager
-(env var IMPERSONATION_SECRET_ARN or fallback IMPERSONATION_SECRET for local dev).
+Token format: HS256 JWT signed with the impersonation secret (``shared.signing_secrets.IMPERSONATION``:
+``IMPERSONATION_SECRET``, generated per environment by Terraform, or a provider secret named by
+``IMPERSONATION_SECRET_ARN``). Step-up and the sign-in cookie have secrets of their own.
 
 The token carries:
   {
@@ -41,18 +42,14 @@ Terraform changes required (services/authorizer/ Lambda):
      the new REQUEST authorizer
 """
 
-import json
 import logging
-import os
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from shared import impersonation_sessions
-from shared.db import execute_with_tenant, execute_write_with_tenant
+from shared import impersonation_sessions, signing_secrets
+from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError
-from shared.providers import get_secrets_provider
 from shared.tenant_context import PLATFORM_TENANT_ID
 
 logger = logging.getLogger(__name__)
@@ -66,72 +63,31 @@ _SESSION_TTL_MINUTES = 30
 
 
 def _get_signing_secret() -> str:
-    """Return the HS256 signing secret from Secrets Manager or env fallback."""
-    secret_arn = os.environ.get("IMPERSONATION_SECRET_ARN", "")
-    if secret_arn:
-        return str(json.loads(get_secrets_provider().get_secret(secret_arn))["secret"])
+    """Return the HS256 signing secret.
 
-    secret = os.environ.get("IMPERSONATION_SECRET", "")
-    if not secret:
-        raise RuntimeError("IMPERSONATION_SECRET_ARN or IMPERSONATION_SECRET must be set")
-    return secret
+    Raises:
+        SigningSecretNotConfiguredError: (503) on a deployed runtime without the secret.
+    """
+    return signing_secrets.get(signing_secrets.IMPERSONATION)
 
 
 def _mint_token(payload: dict[str, Any], secret: str) -> str:
-    """Produce a signed HS256 JWT. Uses PyJWT if available, pure-Python fallback."""
-    try:
-        import jwt
+    """Produce a signed HS256 JWT."""
+    import jwt
 
-        return str(jwt.encode(payload, secret, algorithm="HS256"))
-    except ImportError:
-        pass
-
-    import base64
-    import hashlib
-    import hmac
-
-    header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
-    body = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
-    signing_input = f"{header}.{body}".encode()
-    sig = hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()
-    sig_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
-    return f"{header}.{body}.{sig_b64}"
+    return str(jwt.encode(payload, secret, algorithm="HS256"))
 
 
 def verify_impersonation_token(token: str) -> dict[str, Any]:
     """Validate a ShipX impersonation JWT and return its claims.
 
-    Raises ValueError on invalid/expired token.
+    Raises:
+        jwt.InvalidTokenError: when the token is malformed, signed with another key or algorithm, or expired.
+        SigningSecretNotConfiguredError: (503) on a deployed runtime without the signing secret.
     """
-    secret = _get_signing_secret()
-    try:
-        import jwt
+    import jwt
 
-        claims = jwt.decode(token, secret, algorithms=["HS256"])
-        return dict(claims)
-    except ImportError:
-        pass
-
-    import base64
-    import hashlib
-    import hmac
-
-    parts = token.split(".")
-    if len(parts) != 3:
-        raise ValueError("Invalid token format")
-
-    signing_input = f"{parts[0]}.{parts[1]}".encode()
-    expected_sig = hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()
-    padded_sig = parts[2] + "=" * (-len(parts[2]) % 4)
-    actual_sig = base64.urlsafe_b64decode(padded_sig)
-    if not hmac.compare_digest(expected_sig, actual_sig):
-        raise ValueError("Invalid token signature")
-
-    padded_body = parts[1] + "=" * (-len(parts[1]) % 4)
-    fallback_claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(padded_body))
-    if fallback_claims.get("exp", 0) < time.time():
-        raise ValueError("Token has expired")
-    return fallback_claims
+    return dict(jwt.decode(token, _get_signing_secret(), algorithms=["HS256"]))
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +212,7 @@ def start_impersonation(
     Raises:
         ResourceNotFoundError: if the tenant does not exist.
         BusinessRuleViolationError: if the tenant is not active, or has no active tenant_admin.
+        SigningSecretNotConfiguredError: (503) if no signing secret is configured; nothing is written.
     """
     tenant_status = _get_tenant_status(target_tenant_id)
     if not tenant_status:
@@ -276,27 +233,13 @@ def start_impersonation(
     session_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=_SESSION_TTL_MINUTES)
+    target_user_id = str(target_user["user_id"])
 
-    session = _create_session(
-        {
-            "id": session_id,
-            "platform_admin_id": platform_admin_id,
-            "target_tenant_id": target_tenant_id,
-            "target_user_id": str(target_user["user_id"]),
-            "target_role": "tenant_admin",
-            "read_only": True,
-            "started_at": now.isoformat(),
-            "expires_at": expires_at.isoformat(),
-            "reason": reason,
-            "ticket_ref": ticket_ref,
-            "platform_user_id": platform_user_id,
-        }
-    )
-    if not session:
-        raise RuntimeError("Failed to create impersonation session")
-
+    # Sign before anything is written (impersonation audit IM-02). Until 2026-12-07 the session row was inserted first,
+    # so a missing secret left an "active" session with no audit row behind every failed attempt. A missing secret now
+    # raises SigningSecretNotConfiguredError (503) here, with nothing written.
     payload: dict[str, Any] = {
-        "sub": str(target_user["user_id"]),
+        "sub": target_user_id,
         "tenant_id": target_tenant_id,
         "role": "tenant_admin",
         "impersonated_by": platform_admin_id,
@@ -305,8 +248,7 @@ def start_impersonation(
         "iat": int(now.timestamp()),
         "exp": int(expires_at.timestamp()),
     }
-    secret = _get_signing_secret()
-    token = _mint_token(payload, secret)
+    token = _mint_token(payload, _get_signing_secret())
 
     # Logged to platform_audit_log, not the tenant's own audit_log — this is
     # a platform-admin action performed *on* a tenant, not a tenant-side
@@ -321,19 +263,38 @@ def start_impersonation(
     # no such constraint.
     from .repository import insert_platform_audit
 
-    insert_platform_audit(
-        action="IMPERSONATION_START",
-        actor_id=platform_admin_id,
-        target_tenant_id=target_tenant_id,
-        details={
-            "session_id": session_id,
-            "target_user_id": str(target_user["user_id"]),
-            "expires_at": expires_at.isoformat(),
-            "reason": reason,
-            "ticket_ref": ticket_ref,
-        },
-        ip_address=ip_address,
-    )
+    # The session and its audit row commit together or not at all: a session never exists without its start record.
+    with tenant_transaction(PLATFORM_TENANT_ID):
+        session = _create_session(
+            {
+                "id": session_id,
+                "platform_admin_id": platform_admin_id,
+                "target_tenant_id": target_tenant_id,
+                "target_user_id": target_user_id,
+                "target_role": "tenant_admin",
+                "read_only": True,
+                "started_at": now.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "reason": reason,
+                "ticket_ref": ticket_ref,
+                "platform_user_id": platform_user_id,
+            }
+        )
+        if not session:
+            raise RuntimeError("Failed to create impersonation session")
+        insert_platform_audit(
+            action="IMPERSONATION_START",
+            actor_id=platform_admin_id,
+            target_tenant_id=target_tenant_id,
+            details={
+                "session_id": session_id,
+                "target_user_id": target_user_id,
+                "expires_at": expires_at.isoformat(),
+                "reason": reason,
+                "ticket_ref": ticket_ref,
+            },
+            ip_address=ip_address,
+        )
     from shared import security_events
 
     security_events.record(
@@ -348,7 +309,7 @@ def start_impersonation(
         "session_id": session_id,
         "token": token,
         "expires_at": expires_at.isoformat(),
-        "target_user_id": str(target_user["user_id"]),
+        "target_user_id": target_user_id,
         "target_tenant_id": target_tenant_id,
         "read_only": True,
     }
