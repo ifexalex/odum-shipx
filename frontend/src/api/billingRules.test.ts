@@ -31,6 +31,7 @@ function makeBilling(overrides: Partial<Billing> = {}): Billing {
     total_due_ngn: '174375',
     total_paid_ngn: '0',
     outstanding_ngn: '174375',
+    amount_due_ngn: '174375',
     payment_status: 'unpaid',
     released_with_outstanding: false,
     billed_at: null,
