@@ -278,7 +278,8 @@ def start_impersonation(
 
     ``reason`` (required) and ``ticket_ref`` are stored on the session and in the platform audit row.
 
-    Returns: {"session_id": ..., "token": ..., "expires_at": ..., "target_user_id": ...}
+    Returns: {"session_id", "token", "expires_at", "target_user_id", "target_tenant_id", "read_only", and for the
+    console's banner (impersonation audit IM-13) "tenant_name", "target_user_name" and "started_by_name"}.
 
     Raises:
         ResourceNotFoundError: if the tenant does not exist.
@@ -300,6 +301,8 @@ def start_impersonation(
             "Target tenant has no active tenant_admin user",
             rule_id="NO_TENANT_ADMIN",
         )
+
+    names = _banner_names(target_tenant_id, platform_user_id)
 
     session_id = str(uuid.uuid4())
     now = datetime.now(UTC)
@@ -383,7 +386,25 @@ def start_impersonation(
         "target_user_id": target_user_id,
         "target_tenant_id": target_tenant_id,
         "read_only": True,
+        "tenant_name": names.get("tenant_name"),
+        "target_user_name": target_user.get("full_name"),
+        "started_by_name": names.get("started_by_name"),
     }
+
+
+def _banner_names(target_tenant_id: str, platform_user_id: str | None) -> dict[str, Any]:
+    """The tenant's name and the starting admin's, for the console's banner. Before 2026-12-07 the banner printed the
+    starter's token subject, an id (IM-13)."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT t.company_name AS tenant_name, pu.name AS started_by_name
+        FROM tenant t LEFT JOIN platform_user pu ON pu.id = %(platform_user_id)s
+        WHERE t.id = %(tenant_id)s
+        """,
+        {"tenant_id": target_tenant_id, "platform_user_id": platform_user_id},
+    )
+    return rows[0] if rows else {}
 
 
 def end_impersonation(

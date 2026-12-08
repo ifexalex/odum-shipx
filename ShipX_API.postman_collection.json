@@ -163,6 +163,10 @@
     {
       "key": "subscription_invoice_id",
       "value": ""
+    },
+    {
+      "key": "impersonation_session_id",
+      "value": ""
     }
   ],
   "item": [
@@ -2870,7 +2874,7 @@
                 "impersonate"
               ]
             },
-            "description": "Start a 30-minute read-only support session as the tenant's Tenant Admin; returns the HS256 token, session_id and expires_at (201). Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. 503 when the signing secret is not configured."
+            "description": "Start a 30-minute read-only support session as the tenant's Tenant Admin; returns the HS256 token, session_id and expires_at (201). Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. 503 when the signing secret is not configured. Since 2026-12-07 (Phase 2) the response also carries tenant_name, target_user_name and started_by_name."
           },
           "response": []
         },
@@ -2911,6 +2915,82 @@
             },
             "description": "Phase 3c (C-23). Live support sessions across every tenant with reason and ticket; active=false for the latest 100. Needs read; any platform admin may end one with DELETE /v1/platform/impersonation/{id}."
           }
+        },
+        {
+          "name": "End support session",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation/{{impersonation_session_id}}?reason=manual",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation",
+                "{{impersonation_session_id}}"
+              ],
+              "query": [
+                {
+                  "key": "reason",
+                  "value": "manual",
+                  "description": "manual (default) or abandoned; anything else 422"
+                }
+              ]
+            },
+            "description": "End a support session; any platform admin may end anyone's (ended_by recorded) and the token is refused from its next request. reason=abandoned (2026-12-07, impersonation audit IM-13) is what the console sends for a session a reload left open. Non-UUID id 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Support session: pages opened",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation/{{impersonation_session_id}}/access",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation",
+                "{{impersonation_session_id}}",
+                "access"
+              ]
+            },
+            "description": "Impersonation audit Phase 2 (IM-09, 2026-12-07). What a support session opened, oldest first (500 at most): [{method, route, status, created_at}]; route is templated (ids become {id}, no query string). Needs read; non-UUID id 404."
+          },
+          "response": []
         },
         {
           "name": "Platform Lookup",

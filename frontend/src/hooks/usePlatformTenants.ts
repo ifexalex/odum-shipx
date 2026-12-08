@@ -131,6 +131,16 @@ export function usePlatformTenantContacts(tenantId: string) {
   })
 }
 
+/** What one support session opened, oldest first; fetched only when asked for (impersonation audit IM-09). */
+export function usePlatformSupportSessionAccess(sessionId: string | null) {
+  return useQuery({
+    queryKey: platformTenantKeys.supportSessionAccess(sessionId ?? ''),
+    queryFn: () => platformApi.supportSessionAccess(sessionId ?? ''),
+    enabled: !!sessionId,
+    staleTime: STALE_30S,
+  })
+}
+
 /** The tenant's support (impersonation) sessions, newest first (Support tab). */
 export function usePlatformImpersonationSessions(tenantId: string) {
   return useQuery({

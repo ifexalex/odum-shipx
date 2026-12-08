@@ -80,7 +80,9 @@ describe('ImpersonationBanner', () => {
     expect(exitImpersonation).toHaveBeenCalledTimes(1)
   })
 
-  it('auto-exits once the countdown actually reaches zero', () => {
+  // Impersonation audit IM-13: the provider owns expiry. When the banner also exited on its own clock, the second
+  // exit found no saved admin session and signed the admin out.
+  it('never exits on its own when the countdown reaches zero', () => {
     const session: Session = {
       userId: 'admin-1',
       email: 'admin@acme.test',
@@ -98,10 +100,35 @@ describe('ImpersonationBanner', () => {
     }
     const { exitImpersonation } = renderBanner(session)
 
-    expect(exitImpersonation).not.toHaveBeenCalled()
     act(() => {
       vi.advanceTimersByTime(2500)
     })
-    expect(exitImpersonation).toHaveBeenCalledTimes(1)
+    expect(exitImpersonation).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Ends in 00:00')
+  })
+
+  it('names the tenant, the admin it reads as and who started it, never the starter id', () => {
+    const session: Session = {
+      userId: 'admin-1',
+      name: null,
+      tenantId: 'tenant-1',
+      tenantName: 'Acme Cargo',
+      startedByName: 'Ada Nwachukwu',
+      targetUserName: 'Bola Ade',
+      role: 'tenant_admin',
+      roles: ['tenant_admin'],
+      isPlatformAdmin: false,
+      readOnly: true,
+      impersonatedBy: '00000000-0000-0000-0000-00000000000a',
+      sessionId: 'sess-123',
+      tokenType: 'impersonation',
+      expiresAt: Date.now() + 60_000,
+    }
+    renderBanner(session)
+
+    const banner = screen.getByRole('alert')
+    expect(banner).toHaveTextContent('Viewing Acme Cargo as Bola Ade (Tenant Admin)')
+    expect(banner).toHaveTextContent('Started by Ada Nwachukwu')
+    expect(banner).not.toHaveTextContent('00000000-0000-0000-0000-00000000000a')
   })
 })

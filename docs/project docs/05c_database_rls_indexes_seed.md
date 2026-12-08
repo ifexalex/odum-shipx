@@ -413,3 +413,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 ## Rate-limit counters (migration 104, 2026-12-07)
 
 `rate_limit_window` has no tenant column: `platform_only`, `FORCE`d; read and written in the `PLATFORM` scope by `shared/rate_limit._PostgresWindows` only. `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (a success clears its counter; the daily cleanup deletes ended windows), `TRUNCATE` revoked. Index `idx_rate_limit_window_ends (window_ends_at)` serves the purge; lookups use the primary key.
+
+## Support session access (migration 105, 2026-12-07)
+
+`support_session_access` has no tenant column: `platform_only`, `FORCE`d; written and read in the `PLATFORM` scope by `shared/support_session.record_access` / `list_access` only. `logistics_app`: `SELECT, INSERT` and the sequence's `USAGE`; `UPDATE`, `DELETE` and `TRUNCATE` revoked, so the record is append-only for the app (rows go only with their session, `ON DELETE CASCADE`). Index `idx_support_session_access_session (session_id, created_at)` serves the per-session list.

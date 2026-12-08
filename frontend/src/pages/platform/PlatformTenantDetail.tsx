@@ -572,7 +572,11 @@ export function PlatformTenantDetail(): JSX.Element {
     setImpersonating(true)
     try {
       const result = await platformApi.impersonate(tenant.id, { reason, ticket_ref: ticketRef })
-      startImpersonation(result.token, tenant.company_name)
+      startImpersonation(result.token, {
+        tenantName: result.tenant_name ?? tenant.company_name,
+        startedByName: result.started_by_name,
+        targetUserName: result.target_user_name,
+      })
       navigate('/dashboard')
     } catch (err) {
       setPageError(err instanceof ApiError ? err.message : 'Could not start impersonation.')

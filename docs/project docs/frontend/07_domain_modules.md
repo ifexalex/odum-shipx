@@ -338,6 +338,13 @@ Implementation notes / ground-truth gaps found:
 - **Tenant 360 Support tab**: the sessions table gains a Reason column (with the ticket).
 - **Sidebar**: the Support area shows (Support sessions, Lookup). **API client**: `platformApi.supportSessions(active)`, `platformApi.lookup(q)`, types `PlatformSupportSession`, `PlatformLookupMatch`; `ImpersonationSession` gains `reason`, `ticket_ref`, `ended_by_name`. Hook `usePlatformSupport.useSupportSessions`; keys `platformSupportKeys`.
 
+### Impersonation audit Phase 2 (2026-12-07): what a session opened, and the browser flow
+
+- **Banner** (`shell/ImpersonationBanner.tsx`): "Viewing {tenant} as {user} (Tenant Admin)", "Started by {admin name}" and the countdown; it no longer prints the `impersonated_by` id and no longer exits on its own (the session provider is the only expiry owner, so the two timers can no longer sign the admin out). `Session` gains `startedByName`, `targetUserName`; `startImpersonation(idToken, details?: ImpersonationDetails)` takes `{tenantName, startedByName, targetUserName}` from the start response (`tenant_name`, `target_user_name`, `started_by_name`, wire change).
+- **Exit** lands on that tenant's Tenant 360: `shell/SupportSessionExit.tsx`, mounted in `App.tsx` beside `StepUpHost` under both providers, navigates to `/platform/tenants/{id}` when the session leaves read-only.
+- **Reload** (`auth/supportSession.ts`): starting stores a `sessionStorage` marker `shipx.supportSession` (`{sessionId, tenantId}`); exit and sign-out remove it. On load, a marker left behind means a reload dropped the token, so `endAbandonedSupportSession()` ends that session with `DELETE /v1/platform/impersonation/{id}?reason=abandoned` (best effort) under the admin's restored session. Both `SessionProvider` and `LocalAuthProvider` do this; the local exit now also ends the server session (it only swapped tokens before).
+- **Tenant 360 → Support tab**: each session row opens "Pages opened in this session" (`SessionAccessModal`): time, `METHOD /route` and the result. API `platformApi.supportSessionAccess(id)` (type `SupportSessionAccess`), hook `usePlatformSupportSessionAccess`, key `platformTenantKeys.supportSessionAccess(id)`; `platformApi.endImpersonation(id, reason?)`.
+
 
 ### Platform admin audit Phase 4a (2026-12-01): plans, subscriptions, invoices, revenue
 

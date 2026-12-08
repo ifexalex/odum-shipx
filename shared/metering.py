@@ -66,6 +66,13 @@ def record_usage(
         # noisily and needlessly) every time.
         return
 
+    from shared import support_session
+
+    if support_session.current() is not None:
+        # A support session's requests are ShipX reading the tenant, not the tenant's own use: they must not show in
+        # its usage figures or count against its plan (impersonation audit IM-19).
+        return
+
     today = date.today()
 
     try:

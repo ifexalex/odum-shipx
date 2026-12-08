@@ -35,6 +35,7 @@ import {
 import { toast } from '../../../design/toast'
 import {
   usePlatformImpersonationSessions,
+  usePlatformSupportSessionAccess,
   usePlatformTenantContacts,
   usePlatformTenantNotes,
 } from '../../../hooks/usePlatformTenants'
@@ -393,8 +394,36 @@ function ContactsCard({ tenantId, canWrite }: { tenantId: string; canWrite: bool
 // Support sessions
 // ---------------------------------------------------------------------------
 
+/** Every request a support session made, oldest first: method, route (ids hidden), status (impersonation audit IM-09). */
+function SessionAccessModal({ sessionId, onClose }: { sessionId: string; onClose: () => void }): JSX.Element {
+  const { data: entries = [], isLoading, error } = usePlatformSupportSessionAccess(sessionId)
+  return (
+    <Modal open onClose={onClose} title="Pages opened in this session" size="lg">
+      {error && <Banner variant="error">{message(error, 'Could not load what the session opened.')}</Banner>}
+      <Table
+        columns={[{ title: 'Time', type: 'date' }, { title: 'Request' }, { title: 'Result', type: 'status' }]}
+        rows={entries.map((e) => ({
+          cells: [
+            <Mono key="t">{formatDateTime(e.created_at)}</Mono>,
+            <Mono key="r">
+              {e.method} {e.route}
+            </Mono>,
+            <Badge key="s" variant={e.status < 400 ? 'success' : 'warning'} size="sm">
+              {e.status}
+            </Badge>,
+          ],
+        }))}
+        emptyState={
+          isLoading ? <LinesSkeleton label="Loading pages" /> : <EmptyState compact title="Nothing was opened in this session" />
+        }
+      />
+    </Modal>
+  )
+}
+
 function SessionsCard({ tenantId }: { tenantId: string }): JSX.Element {
   const { data: sessions = [], isLoading, error } = usePlatformImpersonationSessions(tenantId)
+  const [viewing, setViewing] = useState<string | null>(null)
   return (
     <Card padding="none">
       <div className={styles.cardHeader}>
@@ -410,6 +439,9 @@ function SessionsCard({ tenantId }: { tenantId: string }): JSX.Element {
           { title: 'Status', type: 'status' },
         ]}
         rows={sessions.map((s) => ({
+          // Opening a session lists the pages it opened (impersonation audit IM-09).
+          onOpen: () => setViewing(s.id),
+          openLabel: `Show the pages opened in ${s.admin_name ?? 'this admin'}'s session`,
           cells: [
             <span key="a">{s.admin_name ?? 'Unknown admin'}</span>,
             <span key="r">
@@ -427,6 +459,7 @@ function SessionsCard({ tenantId }: { tenantId: string }): JSX.Element {
         }))}
         emptyState={isLoading ? <LinesSkeleton label="Loading sessions" /> : <EmptyState compact title="No support sessions" />}
       />
+      {viewing && <SessionAccessModal sessionId={viewing} onClose={() => setViewing(null)} />}
     </Card>
   )
 }

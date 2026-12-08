@@ -710,3 +710,18 @@ Rate-limit counters for `shared/rate_limit.py` when `RATE_LIMIT_BACKEND=postgres
 | `window_ends_at` | TIMESTAMPTZ NOT NULL | Indexed (`idx_rate_limit_window_ends`) for the purge. |
 
 One `INSERT … ON CONFLICT (key) DO UPDATE` counts an event and restarts a window that has ended. The daily `data_cleanup` job deletes ended rows (`_purge_rate_limit_windows`). Only the guessing policies are counted here (`RateLimit.postgres`). In `shared/tenant_data.NOT_TENANT_DATA` (no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT, UPDATE, DELETE`, `TRUNCATE` revoked (`05c`).
+
+## Migration 105 — `support_session_access` (2026-12-07)
+
+What a support (impersonation) session opened, one row per request (impersonation audit IM-09). Written by `shared/support_session.record_access` after each handler; read by `GET /v1/platform/impersonation/{id}/access`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGSERIAL PRIMARY KEY | Tie-break for rows in the same instant. |
+| `session_id` | UUID NOT NULL | FK → `impersonation_session(id)` `ON DELETE CASCADE`. |
+| `method` | TEXT NOT NULL | `CHECK` in `GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE`. |
+| `route` | TEXT NOT NULL | 1–300 characters; ids replaced by `{id}`, no query string, so no tracking code, phone or email is stored. |
+| `status` | SMALLINT NOT NULL | 100–599. |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
+
+Index `idx_support_session_access_session (session_id, created_at)`. In `shared/tenant_data.NOT_TENANT_DATA` (reached through the session, no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT` only (append-only: `UPDATE`, `DELETE`, `TRUNCATE` revoked) (`05c`).

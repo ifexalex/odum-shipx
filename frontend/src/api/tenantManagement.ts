@@ -1294,6 +1294,14 @@ export interface ImpersonationSession {
   active: boolean
 }
 
+/** One request a support session made: the route has its ids replaced by `{id}` (impersonation audit IM-09). */
+export interface SupportSessionAccess {
+  method: string
+  route: string
+  status: number
+  created_at: string
+}
+
 /** A support session as the console's Support area lists it, across every tenant (Phase 3c). */
 export interface PlatformSupportSession extends Omit<ImpersonationSession, 'target_role'> {
   target_tenant_id: string
@@ -1643,6 +1651,10 @@ export const platformApi = {
       target_user_id: string
       target_tenant_id: string
       read_only: boolean
+      /** For the support banner (impersonation audit IM-13, 2026-12-07). */
+      tenant_name: string | null
+      target_user_name: string | null
+      started_by_name: string | null
     }>({
       method: 'POST',
       path: `/v1/platform/tenants/${id}/impersonate`,
@@ -1662,12 +1674,20 @@ export const platformApi = {
       query: { q },
     }),
 
-  /** Revoke an active impersonation session server-side and record IMPERSONATION_END. */
-  endImpersonation: (sessionId: string) =>
+  /**
+   * Revoke an active impersonation session server-side and record IMPERSONATION_END. `abandoned` is for a session a
+   * page reload left open (IM-13); the default records an admin ending it.
+   */
+  endImpersonation: (sessionId: string, reason: 'manual' | 'abandoned' = 'manual') =>
     apiRequest<{ session_id: string; ended_at?: string }>({
       method: 'DELETE',
       path: `/v1/platform/impersonation/${sessionId}`,
+      ...(reason === 'abandoned' ? { query: { reason } } : {}),
     }),
+
+  /** What a support session opened: one entry per request, oldest first (impersonation audit IM-09). */
+  supportSessionAccess: (sessionId: string) =>
+    apiRequest<SupportSessionAccess[]>({ method: 'GET', path: `/v1/platform/impersonation/${sessionId}/access` }),
 
   /** KPIs, attention queue and 90-day trends for the Overview, in one call (platform audit Phase 2a). */
   overview: () => apiRequest<PlatformOverview>({ method: 'GET', path: '/v1/platform/overview' }),

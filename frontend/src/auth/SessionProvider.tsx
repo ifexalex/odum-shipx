@@ -14,9 +14,10 @@ import { sessionFromIdToken } from './jwt'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { SessionTimeoutModal } from './SessionTimeoutModal'
+import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
 import { useRegisterSessionActions } from './sessionBridge'
 import { clearActiveTokens, getActiveIdToken, getActiveTokenType, setActiveTokens } from './tokenStore'
-import type { Session, UserRole } from './types'
+import type { ImpersonationDetails, Session, UserRole } from './types'
 import { useIdleTimeout } from './useIdleTimeout'
 
 // Inactivity timeout: warn after this long idle, then hard-logout after the
@@ -191,6 +192,8 @@ export function SessionProvider({
       const restored = await restoreFromCookie()
       if (cancelled) return
       setStatus(restored ? 'authenticated' : 'unauthenticated')
+      // A reload drops a support session's in-memory token; end the server session it left open (IM-13).
+      if (restored) endAbandonedSupportSession()
     })()
     return () => {
       cancelled = true
@@ -294,6 +297,7 @@ export function SessionProvider({
       setActiveTokens({ idToken: previous.idToken, tokenType: 'cognito' })
       void platformApi.endImpersonation(activeSessionId).catch(() => {})
     }
+    forgetOpenSupportSession()
     cognitoSignOut()
     clearActiveTokens()
     previousRef.current = null
@@ -307,7 +311,7 @@ export function SessionProvider({
     void revokeServerSession(activeIdToken)
   }
 
-  function startImpersonation(idToken: string, tenantName?: string): void {
+  function startImpersonation(idToken: string, details: ImpersonationDetails = {}): void {
     if (!session) throw new Error('Cannot start impersonation without an active session')
     // Preserve the original platform admin session even if startImpersonation is called twice.
     if (!previousRef.current) {
@@ -318,7 +322,10 @@ export function SessionProvider({
     }
     clearTimers()
     const impSession = sessionFromIdToken(idToken)
-    if (tenantName) impSession.tenantName = tenantName
+    impSession.tenantName = details.tenantName ?? null
+    impSession.startedByName = details.startedByName ?? null
+    impSession.targetUserName = details.targetUserName ?? null
+    rememberOpenSupportSession(impSession.sessionId, impSession.tenantId)
     // Impersonation tokens never refresh — they hard-expire by design. The
     // platform admin's own httpOnly refresh-token cookie is untouched during
     // impersonation, so exitImpersonation needs no token bookkeeping of its
@@ -326,6 +333,8 @@ export function SessionProvider({
     setActiveTokens({ idToken, tokenType: 'impersonation' })
     applySession(impSession)
 
+    // The only expiry timer (IM-13): the banner shows the countdown but never exits on its own. With two owners, the
+    // second exit found no saved admin session and signed the admin out.
     const delay = impSession.expiresAt - Date.now()
     if (delay > 0) {
       expiryTimer.current = setTimeout(() => {
@@ -338,6 +347,7 @@ export function SessionProvider({
   function exitImpersonation(): void {
     const activeSessionId = session?.readOnly ? session.sessionId : undefined
     clearTimers()
+    forgetOpenSupportSession()
     const previous = previousRef.current
     previousRef.current = null
     if (!previous) {
