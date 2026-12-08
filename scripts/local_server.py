@@ -82,7 +82,19 @@ os.environ.setdefault("ALLOWED_ORIGINS", ",".join(_FRONTEND_ORIGINS))
 CORS(
     app,
     origins=_FRONTEND_ORIGINS,
-    allow_headers=["Content-Type", "X-Tenant-ID", "X-Role", "X-User-ID", "Idempotency-Key", "Authorization", "X-Step-Up-Token"],
+    allow_headers=[
+        "Content-Type",
+        "X-Tenant-ID",
+        "X-Role",
+        "X-User-ID",
+        "Idempotency-Key",
+        "Authorization",
+        "X-Step-Up-Token",
+        # The SPA marks a support session's token (frontend/src/auth/tokenStore.ts). Without it here the preflight
+        # refused every tenant request during a session; the container app echoes requested headers, so deployed stacks
+        # never saw this.
+        "X-Token-Type",
+    ],
     supports_credentials=True,
 )
 
