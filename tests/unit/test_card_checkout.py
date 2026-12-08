@@ -105,8 +105,8 @@ class TestQuote:
         assert q.total_ngn == paystack.gross_up_for_card_fee(D("102000.00"))
         assert q.odum_keeps_ngn == q.total_ngn - D("100000.00")
 
-    def test_s1_has_no_minimum_fee_on_a_small_invoice(self) -> None:
-        assert card_checkout.quote(S1, D("10000")).verification_fee_ngn == D("200.00")  # 2%, no ₦500 floor
+    def test_s1_minimum_fee_on_a_small_invoice(self) -> None:
+        assert card_checkout.quote(S1, D("10000")).verification_fee_ngn == D("500.00")
 
     def test_e1_charges_the_flat_split_fee(self) -> None:
         q = card_checkout.quote(E1, D("250000"))

@@ -514,7 +514,7 @@ Cost and monetization analysis gap 9. `services/payment_release/card_checkout.py
 
 **What the payer is charged.** `POST /v1/payments/{billing-id}/initialize` charges `invoice + verification_fee + card_fee`:
 - `invoice` is the outstanding balance. It is what the tenant receives, and the only part credited to the invoice.
-- `verification_fee` is the DVA fee: S1 2% of the subtotal, capped at ₦2,000, with no minimum (the ₦500 floor was dropped on the owner's word, 2026-12-08, journey audit Phase 0); E1 the flat split fee (`odum_flat_fee_ngn`, default ₦1,200), or 0 when the tenant's account has no ODUM split.
+- `verification_fee` is the DVA fee: S1 2% (₦500 to ₦2,000); E1 the flat split fee (`odum_flat_fee_ngn`, default ₦1,200), or 0 when the tenant's account has no ODUM split.
 - `card_fee` is Paystack's local fee (1.5% + ₦100, the ₦100 waived under ₦2,500, capped at ₦2,000), grossed up (`paystack.gross_up_for_card_fee`, the smallest charge that leaves the other two whole).
 
 The response adds `breakdown: {invoice_ngn, verification_fee_ngn, card_fee_ngn, total_ngn}`. `amount_ngn` is the total. The quote is also written to the transaction's metadata (`shipx_card_quote`).
@@ -638,8 +638,6 @@ Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
 - BYO-Paystack (E1) DVAs keep ODUM's standing split.
 
 **Wire format:** no route added. Invoice responses gain `carried_over_to` (`11_api_billing.md`).
-
-**Verification fee:** S1 is now 2% capped at ₦2,000 with no ₦500 minimum (owner, 2026-12-08). This applies to DVA quotes and card checkout alike (`paystack.calculate_verification_fee_ngn`).
 
 **Repair:** `scripts/reconcile_money_phase0.py` lists what the leaks left behind and changes nothing (`docs/runbook.md`).
 

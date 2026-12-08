@@ -22,9 +22,8 @@ from shared.exceptions import BusinessRuleViolationError, ExternalServiceError
 
 
 class TestDvaVerificationFeeCalculation:
-    def test_odum_managed_is_two_percent_capped_at_2000_with_no_minimum(self) -> None:
-        assert paystack.calculate_verification_fee_ngn(Decimal("1000"), mode="odum_managed") == Decimal("20.00")
-        assert paystack.calculate_verification_fee_ngn(Decimal("10000"), mode="odum_managed") == Decimal("200.00")
+    def test_odum_managed_clamps_to_min_500_and_cap_2000(self) -> None:
+        assert paystack.calculate_verification_fee_ngn(Decimal("10000"), mode="odum_managed") == Decimal("500.00")
         assert paystack.calculate_verification_fee_ngn(Decimal("25000"), mode="odum_managed") == Decimal("500.00")
         assert paystack.calculate_verification_fee_ngn(Decimal("50000"), mode="odum_managed") == Decimal("1000.00")
         assert paystack.calculate_verification_fee_ngn(Decimal("75000"), mode="odum_managed") == Decimal("1500.00")

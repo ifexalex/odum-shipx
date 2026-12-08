@@ -2711,7 +2711,7 @@ the log.
   - The share of an invoice that refuses is held, and the others are still credited.
   - Money left after invoices settled elsewhere is held.
   - BYO keeps ODUM's split; a failed reroute still records the payment.
-- **`tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`** (3): CU-08. A cancelled invoice (`BR-PAY-INIT-001`) and a carried-over one (`BR-PAY-INIT-006`) are refused before any checkout or quote. `test_s1_has_no_minimum_fee_on_a_small_invoice` and `test_paystack_dva.py::test_odum_managed_is_two_percent_capped_at_2000_with_no_minimum` cover the fee: 2% capped at ₦2,000, no ₦500 floor.
+- **`tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`** (3): CU-08. A cancelled invoice (`BR-PAY-INIT-001`) and a carried-over one (`BR-PAY-INIT-006`) are refused before any checkout or quote.
 - **`tests/unit/test_scheduled_jobs.py`** (2 new): storage grace counts from the chain's root.
 - **`tests/unit/test_money_reconciliation.py`** (2): the report's rows; a failing tenant becomes an `error` row.
 - **Real Postgres, as the application role:**

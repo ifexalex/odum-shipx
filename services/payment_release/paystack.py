@@ -59,6 +59,7 @@ SETTLEMENT_CURRENCY = "NGN"
 _KOBO_PER_NAIRA = Decimal("100")
 
 ODUM_DVA_FEE_RATE = Decimal("0.02")
+ODUM_DVA_FEE_MIN_NGN = Decimal("500.00")
 ODUM_DVA_FEE_CAP_NGN = Decimal("2000.00")
 ENTERPRISE_DEFAULT_FLAT_FEE_NGN = Decimal("1200.00")
 
@@ -79,7 +80,7 @@ def calculate_verification_fee_ngn(
 ) -> Decimal:
     """Calculate ODUM's importer-paid DVA verification fee.
 
-    - ``odum_managed`` (Option S1): 2% of invoice subtotal, capped at ₦2,000 (no minimum; owner, 2026-12-08).
+    - ``odum_managed`` (Option S1): 2% of invoice subtotal, clamped to [₦500, ₦2,000].
     - ``byo_paystack`` (Option E1): fixed flat fee (default ₦1,200 or env/override).
     """
     if mode == "byo_paystack":
@@ -94,7 +95,12 @@ def calculate_verification_fee_ngn(
         return ENTERPRISE_DEFAULT_FLAT_FEE_NGN
 
     subtotal = Decimal(str(invoice_subtotal_ngn))
-    return min(ODUM_DVA_FEE_CAP_NGN, (subtotal * ODUM_DVA_FEE_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    raw_fee = (subtotal * ODUM_DVA_FEE_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if raw_fee < ODUM_DVA_FEE_MIN_NGN:
+        return ODUM_DVA_FEE_MIN_NGN
+    if raw_fee > ODUM_DVA_FEE_CAP_NGN:
+        return ODUM_DVA_FEE_CAP_NGN
+    return raw_fee
 
 
 def card_fee_ngn(charge_ngn: Decimal) -> Decimal:
