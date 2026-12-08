@@ -28,17 +28,8 @@ resource "random_password" "pickup_code_pepper" {
 # One HMAC signing secret per purpose (shared/signing_secrets.py; impersonation audit IM-01, IM-16, IM-17), generated
 # once and kept in state, so no deploy needs a manual step. A deployed runtime without them answers 503 instead of
 # signing with a guessable value. Replacing one ends what it signed: step-up grants younger than five minutes, or
-# sign-ins mid-redirect (each is short-lived).
-#
-# RETIRED 2026-12-08 (impersonation audit Phase 3, IMD-4 (b)): nothing reads the impersonation secret any more, and no
-# container is given it. The container-app secret stays one more release only because the API app runs in Multiple
-# revision mode and Azure refuses to delete a secret an active older revision still references. Remove this resource
-# and its `impersonation-secret` entry below in the next infrastructure change.
-resource "random_password" "impersonation_secret" {
-  length  = 64
-  special = false
-}
-
+# sign-ins mid-redirect (each is short-lived). The impersonation secret is gone since 2026-12-08: support sessions sign
+# nothing (ADR-016).
 resource "random_password" "step_up_secret" {
   length  = 64
   special = false
@@ -188,11 +179,9 @@ locals {
       appinsights-connection = var.app_insights_connection_string
       # Keys the HMAC that hashes release-note pickup codes (shared/pickup_code.py).
       pickup-code-pepper = random_password.pickup_code_pepper.result
-      # Signing secrets: step-up tokens, the OAuth transaction cookie (shared/signing_secrets.py). impersonation-secret
-      # is retired and read by nothing; see the random_password above for why it stays one more release.
-      impersonation-secret = random_password.impersonation_secret.result
-      step-up-secret       = random_password.step_up_secret.result
-      auth-tx-secret       = random_password.auth_tx_secret.result
+      # Signing secrets: step-up tokens, the OAuth transaction cookie (shared/signing_secrets.py).
+      step-up-secret = random_password.step_up_secret.result
+      auth-tx-secret = random_password.auth_tx_secret.result
     },
     var.enable_redis ? { redis-password = var.redis_password } : {},
     # Graph provisioning app secret — gated on the NON-SENSITIVE client id (an

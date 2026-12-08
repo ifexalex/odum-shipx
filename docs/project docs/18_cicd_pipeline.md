@@ -938,6 +938,12 @@ The Azure analogue of `deploy.yml`, gated `vars.DEPLOY_CLOUD == 'azure'`. Same p
 `_deploy-azure-env.yml` per environment, in one job (so order is guaranteed and a failure stops
 everything after it):
 
+0. **Deactivate idle revisions** (2026-12-08, master plan 7.324): reads the RG and the API / Entra claims app names
+   from the existing state (`terraform output`, changes nothing; a first deploy skips), then deactivates every
+   active revision of those two Multiple-mode apps that takes 0% traffic, never the latest. Deploys without
+   Blue-Green (dev) never did this, so every past revision stayed active (dev had six per app), billed, and pinned the
+   secrets it referenced, which makes Azure refuse to remove a container-app secret and would fail the apply.
+   Deactivated revisions stay in history; `rollback-azure.yml` reactivates one. A failed deactivation is a warning.
 1. **`terraform apply`** (`init` + `apply -var-file=environments/<env>.tfvars -auto-approve`) —
    **always first**, reconciling infra + state before anything ships, and emitting the infra
    outputs (RG, ACR, migrate-job, api URL) the later steps consume. A no-op when nothing changed;
