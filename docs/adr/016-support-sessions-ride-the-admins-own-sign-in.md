@@ -46,8 +46,8 @@ could not be kept there.
 * A leaked session id is useless without the admin's own sign-in, MFA included. Disabling the admin, signing them out
   or ending the session stops it on the next request.
 * One fewer secret: `IMPERSONATION_SECRET` is gone from code, Terraform, `.env.example` and the smoke test. On Azure the
-  container secret stays one more release because the API container app runs in Multiple revision mode; the
-  follow-up removes it (00_MASTER_PLAN 7.324).
+  container secret stayed one more release because the API container app runs in Multiple revision mode; 7.324
+  removed it, with a deploy step that first deactivates revisions taking no traffic.
 * Code keyed by `ctx.user_id` sees an id with no `tenant_user` row during a session and must handle it.
 * AWS has no support sessions until it gains a shared dispatch that can record access.
 * A session cannot outlive its tab: a reload drops the in-memory id, and the tab ends the session as `abandoned`

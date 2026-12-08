@@ -1409,3 +1409,9 @@ AWS, in this order, so nobody is locked out:
 * **Start answers 422 `NO_PLATFORM_DIRECTORY_ENTRY`.** The caller is a platform admin in the identity provider but has no `platform_user` row; add them in Platform admins.
 * **Records made in a session show user `00000000-0000-4000-8000-00000000c0de`.** That is the support identity (IMD-5), not a tenant user; the platform audit log says which admin it was.
 
+## Azure revisions: only the live one stays active (2026-12-08, master plan 7.324)
+
+* **Each deploy deactivates the API and Entra claims revisions that take no traffic** before `terraform apply` (`_deploy-azure-env.yml`, "Deactivate idle revisions before Terraform"). Until then a dev deploy left every past revision active and billed. Expect one active revision per app; `az containerapp revision list -g <rg> -n <app> --all -o table` still lists the rest as inactive.
+* **Rolling back** with `rollback-azure.yml` reactivates an inactive revision as before. A revision from before PR #268 (2026-12-08) references the removed `impersonation-secret` and cannot be reactivated; redeploy an older tag instead.
+* **"Could not deactivate …" warning in the deploy log.** The deploy carried on. If the following `terraform apply` then fails on a secret still in use, deactivate the named revision with `az containerapp revision deactivate` once and re-run the deploy.
+
