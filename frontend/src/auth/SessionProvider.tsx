@@ -15,6 +15,7 @@ import { establishServerSession, revokeServerSession, silentRefresh } from './se
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { SessionTimeoutModal } from './SessionTimeoutModal'
 import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
+import { noteSupportSessionExit } from './supportSessionExit'
 import { useRegisterSessionActions } from './sessionBridge'
 import { clearActiveTokens, getActiveIdToken, getActiveTokenType, setActiveTokens } from './tokenStore'
 import type { ImpersonationDetails, Session, UserRole } from './types'
@@ -346,6 +347,7 @@ export function SessionProvider({
 
   function exitImpersonation(): void {
     const activeSessionId = session?.readOnly ? session.sessionId : undefined
+    if (session?.readOnly) noteSupportSessionExit(session.tenantId)
     clearTimers()
     forgetOpenSupportSession()
     const previous = previousRef.current

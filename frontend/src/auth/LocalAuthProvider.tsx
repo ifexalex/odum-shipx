@@ -13,6 +13,7 @@ import { establishServerSession, revokeServerSession, silentRefresh } from './se
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { useRegisterSessionActions } from './sessionBridge'
 import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
+import { noteSupportSessionExit } from './supportSessionExit'
 import { clearActiveTokens, setActiveLocalAuth, setActiveTokens } from './tokenStore'
 import { platformApi } from '../api/tenantManagement'
 import { queryClient } from '../lib/queryClient'
@@ -303,6 +304,7 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
     if (expiryTimer.current) clearTimeout(expiryTimer.current)
     expiryTimer.current = null
     const endingSessionId = impSessionRef.current?.sessionId ?? null
+    if (impSessionRef.current) noteSupportSessionExit(impSessionRef.current.tenantId)
     impSessionRef.current = null
     setImpSession(null)
     forgetOpenSupportSession()

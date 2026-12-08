@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { loginUrlFor } from './returnPath'
 import { homePathForRole } from './roleHome'
 import { SessionLoading } from './SessionLoading'
+import { supportSessionExitPath } from './supportSessionExit'
 import { useSession } from './SessionContext'
 import type { UserRole } from './types'
 
@@ -45,7 +46,8 @@ export function RoleGuard({ allow, children, unauthenticatedRedirectTo = '/login
   // multi-role user's roles must not bounce them just because the *other*
   // role is active for nav/display purposes.
   if (!allow.some((role) => session.roles.includes(role))) {
-    return <Navigate to={homePathForRole(session.role)} replace />
+    // Just after a support session ends, its Tenant 360, so this redirect and shell/SupportSessionExit agree (IM-13).
+    return <Navigate to={supportSessionExitPath() ?? homePathForRole(session.role)} replace />
   }
 
   return <>{children}</>
