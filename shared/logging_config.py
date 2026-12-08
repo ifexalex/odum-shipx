@@ -109,7 +109,8 @@ def bind_log_context(
 def bind_support_session(session_id: str | None, impersonated_by: str | None) -> None:
     """Bind the support session for this request, or clear it (``None``): unlike ``bind_log_context`` it always applies.
 
-    Every log line written while it is bound carries ``support_session_id`` (impersonation audit IM-09).
+    Every log line written while it is bound carries ``support_session_id`` and ``impersonated_by``, the starting
+    admin's identity subject (impersonation audit IM-09).
     """
     _support_session.set((session_id, impersonated_by) if session_id and impersonated_by else None)
 
@@ -163,6 +164,7 @@ class ContextFilter(logging.Filter):
         support = _support_session.get()
         if support is not None and getattr(record, "support_session_id", None) is None:
             record.support_session_id = support[0]
+            record.impersonated_by = support[1]
         return True
 
 

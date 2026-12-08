@@ -189,7 +189,9 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
                     )
         # One tenant's traffic must not be able to starve the others: API Gateway's throttle is shared by
         # all of them. Counted only for a request that got this far, so a revoked token costs the tenant nothing.
-        rate_limit.hit(rate_limit.TENANT, tenant_id)
+        # A support session's reading is not the tenant's traffic (impersonation audit IM-19).
+        if not impersonated_by:
+            rate_limit.hit(rate_limit.TENANT, tenant_id)
         # Tenant MFA policy enforcement (Phase 3, TC-13, D6) — active when TENANT_MFA_ENFORCEMENT=true.
         if not impersonated_by:
             from services.tenant_management.security import check_tenant_mfa_policy

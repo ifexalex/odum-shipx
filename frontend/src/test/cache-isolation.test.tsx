@@ -115,7 +115,7 @@ describe('Cross-tenant cache isolation', () => {
 
     // Start impersonating tenant A — session switches, cache must clear
     act(() => {
-      result.current.startImpersonation(fakeJwt(TENANT_A_CLAIMS, 1800), 'Acme Logistics')
+      result.current.startImpersonation(fakeJwt(TENANT_A_CLAIMS, 1800), { tenantName: 'Acme Logistics' })
     })
 
     expect(queryClient.getQueriesData({ queryKey: [] })).toHaveLength(0)
@@ -135,7 +135,7 @@ describe('Cross-tenant cache isolation', () => {
     })
 
     act(() => {
-      result.current.startImpersonation(fakeJwt(TENANT_A_CLAIMS, 1800), 'Acme Logistics')
+      result.current.startImpersonation(fakeJwt(TENANT_A_CLAIMS, 1800), { tenantName: 'Acme Logistics' })
     })
 
     // Impersonation session accumulates tenant A data in cache

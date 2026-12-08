@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from shared import feature_flags, rate_limit
+from shared import feature_flags, rate_limit, support_session
 from shared.auth import get_tenant_context
 from shared.client_ip import client_ip
 from shared.exceptions import BusinessRuleViolationError, LogisticsBaseError, ResourceNotFoundError, ValidationError
@@ -91,6 +91,7 @@ from .models import (
     CustomerRegistrationRequest,
     DataRequestQuery,
     DeliveryQuery,
+    EndImpersonationQuery,
     ExtendTrialRequest,
     GatewayTestRequest,
     ImpersonationListQuery,
@@ -927,12 +928,22 @@ def _platform_routes(
             list_query = parse_validated(ImpersonationListQuery, {k: v for k in ("active", "limit") if (v := _qp(event, k))})
             sessions = impersonation.list_sessions(active_only=list_query.active, limit=list_query.limit)
             return success(sessions, request_id=request_id)
-        # DELETE /v1/platform/impersonation/{session_id} — end a session; any platform admin may end anyone's
-        if session_id and method == "DELETE":
+        if session_id is not None:
+            try:
+                uuid.UUID(session_id)
+            except ValueError:
+                raise ResourceNotFoundError("impersonation_session", session_id) from None
+        # GET /v1/platform/impersonation/{session_id}/access — what the session opened (impersonation audit IM-09)
+        if session_id and len(parts) == 5 and parts[4] == "access" and method == "GET":
+            return success(support_session.list_access(session_id), request_id=request_id)
+        # DELETE /v1/platform/impersonation/{session_id}[?reason=abandoned] — end a session; any platform admin may end
+        # anyone's. The console sends reason=abandoned for one a page reload left open (IM-13).
+        if session_id and len(parts) == 4 and method == "DELETE":
+            end_query = parse_validated(EndImpersonationQuery, {k: v for k in ("reason",) if (v := _qp(event, k))})
             result = impersonation.end_impersonation(
                 session_id=session_id,
                 platform_admin_id=ctx.user_id,
-                end_reason="manual",
+                end_reason=end_query.reason,
                 ip_address=ip_address,
                 ended_by=ctx.platform_user_id,
             )

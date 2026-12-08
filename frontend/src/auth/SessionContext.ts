@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Session, UserRole } from './types'
+import type { ImpersonationDetails, Session, UserRole } from './types'
 
 export type SessionStatus = 'loading' | 'authenticated' | 'unauthenticated'
 
@@ -22,8 +22,11 @@ export interface SessionContextValue {
   /** Entra interactive login: completes on the /auth/callback route from the returned code + state. */
   completeLogin?: (code: string, state: string) => Promise<Session>
   logout: () => void
-  /** Swaps the active session to an impersonation token returned by POST /v1/platform/tenants/{id}/impersonate. */
-  startImpersonation: (idToken: string, tenantName?: string) => void
+  /**
+   * Swaps the active session to an impersonation token returned by POST /v1/platform/tenants/{id}/impersonate, with
+   * the names that call returned for the banner.
+   */
+  startImpersonation: (idToken: string, details?: ImpersonationDetails) => void
   /** Restores the platform admin's own session. Safe to call even if not impersonating. */
   exitImpersonation: () => void
   /** Forces an immediate silent refresh — used by the Task 05 API client on a 401. */

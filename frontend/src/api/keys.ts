@@ -262,6 +262,7 @@ export const platformTenantKeys = {
   notes: (id: string) => [...platformTenantKeys.all, 'notes', id] as const,
   contacts: (id: string) => [...platformTenantKeys.all, 'contacts', id] as const,
   impersonationSessions: (id: string) => [...platformTenantKeys.all, 'impersonation-sessions', id] as const,
+  supportSessionAccess: (sessionId: string) => [...platformTenantKeys.all, 'support-session-access', sessionId] as const,
   metric: (id: string, metric: string, days: number) => [...platformTenantKeys.all, 'metric', id, metric, days] as const,
 }
 

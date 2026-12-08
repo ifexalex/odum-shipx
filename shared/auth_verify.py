@@ -246,6 +246,17 @@ def _impersonation_claims_to_context(claims: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def impersonation_authorizer_claims(token: str) -> dict[str, Any] | None:
+    """Verify a support-session token and return its authorizer-context claims, or None if it does not verify.
+
+    The impersonation half of ``build_authorizer_claims``, for the local dev server, which has no OIDC verifier but
+    must check support tokens the way the cloud does (impersonation audit IM-15). Raises ``ServiceUnavailableError``
+    like ``verify_impersonation``.
+    """
+    claims = verify_impersonation(token)
+    return _impersonation_claims_to_context(claims) if claims else None
+
+
 def build_authorizer_claims(token: str) -> dict[str, Any] | None:
     """Verify a bearer token and return the authorizer-context claims, or None.
 

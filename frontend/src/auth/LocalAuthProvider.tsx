@@ -12,9 +12,12 @@ import { LocalRoleContext, type DevIdentityKey } from './LocalRoleContext'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { useRegisterSessionActions } from './sessionBridge'
+import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
+import { noteSupportSessionExit } from './supportSessionExit'
 import { clearActiveTokens, setActiveLocalAuth, setActiveTokens } from './tokenStore'
+import { platformApi } from '../api/tenantManagement'
 import { queryClient } from '../lib/queryClient'
-import type { Session, UserRole } from './types'
+import type { ImpersonationDetails, Session, UserRole } from './types'
 
 // Same 80%-of-lifetime refresh margin SessionProvider uses.
 const REFRESH_SAFETY_MARGIN = 0.8
@@ -119,6 +122,8 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
   // dev identity itself changes, since that's a different "user" logging in.
   const [activeRoleOverride, setActiveRoleOverride] = useState<UserRole | null>(null)
   const [impSession, setImpSession] = useState<Session | null>(null)
+  // The live support session for exitImpersonation, which the expiry timer calls from a closure older than the state.
+  const impSessionRef = useRef<Session | null>(null)
   // A real Cognito login (e.g. a customer who claimed their invite and signed
   // in with email + password on /login) against Moto — the dev-role switcher
   // below is a *shim for staff roles*, not a blanket replacement for real
@@ -229,6 +234,8 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
 
   useEffect(() => {
     void restoreCognitoFromCookie()
+    // End the support session a reload left open in this tab (IM-13). The dev header effect above has already run.
+    endAbandonedSupportSession()
     // Mount-only — a real login's cookie, if any, should be picked up once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -296,18 +303,29 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
   function exitImpersonation(): void {
     if (expiryTimer.current) clearTimeout(expiryTimer.current)
     expiryTimer.current = null
+    const endingSessionId = impSessionRef.current?.sessionId ?? null
+    if (impSessionRef.current) noteSupportSessionExit(impSessionRef.current.tenantId)
+    impSessionRef.current = null
     setImpSession(null)
+    forgetOpenSupportSession()
     setActiveLocalAuth({
       tenantId: identitySession.tenantId,
       role: identitySession.role,
       roles: identitySession.roles,
       userId: identitySession.userId,
     })
+    // As the cloud provider does: end the server session, back under the admin's own identity (IM-13). Until
+    // 2026-12-07 the local exit left it open until it expired.
+    if (endingSessionId) void platformApi.endImpersonation(endingSessionId).catch(() => {})
   }
 
-  function startImpersonation(idToken: string, tenantName?: string): void {
+  function startImpersonation(idToken: string, details: ImpersonationDetails = {}): void {
     const built = sessionFromIdToken(idToken)
-    if (tenantName) built.tenantName = tenantName
+    built.tenantName = details.tenantName ?? null
+    built.startedByName = details.startedByName ?? null
+    built.targetUserName = details.targetUserName ?? null
+    impSessionRef.current = built
+    rememberOpenSupportSession(built.sessionId, built.tenantId)
     setActiveTokens({ idToken, tokenType: 'impersonation' })
     setImpSession(built)
     setLoggedOut(false)

@@ -49,7 +49,9 @@ if PROJECT_ROOT not in sys.path:
 from flask import Flask, Response, request
 from flask_cors import CORS
 
+from shared.auth_verify import impersonation_authorizer_claims
 from shared.db import execute_with_tenant
+from shared.exceptions import ServiceUnavailableError
 from shared.http_routing import invoke_handler, resolve_service
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
@@ -80,7 +82,19 @@ os.environ.setdefault("ALLOWED_ORIGINS", ",".join(_FRONTEND_ORIGINS))
 CORS(
     app,
     origins=_FRONTEND_ORIGINS,
-    allow_headers=["Content-Type", "X-Tenant-ID", "X-Role", "X-User-ID", "Idempotency-Key", "Authorization", "X-Step-Up-Token"],
+    allow_headers=[
+        "Content-Type",
+        "X-Tenant-ID",
+        "X-Role",
+        "X-User-ID",
+        "Idempotency-Key",
+        "Authorization",
+        "X-Step-Up-Token",
+        # The SPA marks a support session's token (frontend/src/auth/tokenStore.ts). Without it here the preflight
+        # refused every tenant request during a session; the container app echoes requested headers, so deployed stacks
+        # never saw this.
+        "X-Token-Type",
+    ],
     supports_credentials=True,
 )
 
@@ -247,6 +261,10 @@ def _decode_jwt_claims(token: str) -> dict | None:
         return None
 
 
+class _Unauthorized(Exception):
+    """A bearer token that does not verify: the request is answered 401."""
+
+
 def _build_event() -> dict:
     auth_header = request.headers.get("Authorization", "")
     claims: dict | None = None
@@ -254,22 +272,15 @@ def _build_event() -> dict:
         claims = _decode_jwt_claims(auth_header.removeprefix("Bearer "))
 
     if claims is not None and "impersonated_by" in claims and "session_id" in claims:
-        # ShipX impersonation token (services/tenant_management/impersonation.py).
-        # Mirror the production REQUEST authorizer (services/authorizer/handler.py):
-        # its claims are tenant_id/role (not custom:tenant_id/cognito:groups), so
-        # synthesise the Cognito-shaped claims get_tenant_context() expects and
-        # pass the impersonation markers through for read-only enforcement.
-        # Signature is NOT verified — same bypass posture as the paths below.
-        imp_tenant_id = claims.get("tenant_id", DEFAULT_TENANT_ID)
-        imp_role = claims.get("role", "tenant_admin")
-        claims_out = {
-            "sub": claims.get("sub", DEFAULT_USER_ID),
-            "custom:tenant_id": imp_tenant_id,
-            "cognito:groups": f"{imp_tenant_id}:{imp_role}",
-            "impersonated_by": claims.get("impersonated_by", ""),
-            "session_id": claims.get("session_id", ""),
-            "read_only": "true",
-        }
+        # ShipX support-session token (services/tenant_management/impersonation.py). Verified exactly as the cloud
+        # verifies it (shared.auth_verify: the HS256 signature with the local signing secret, then the live session
+        # row), so local dev runs the same sign-and-verify code (impersonation audit IM-15). Until 2026-12-07 this
+        # read the claims without checking the signature, so a missing or wrong secret could never show up locally.
+        # A token that does not verify gets 401, never the default dev identity below.
+        verified = impersonation_authorizer_claims(auth_header.removeprefix("Bearer "))
+        if verified is None:
+            raise _Unauthorized()
+        claims_out = verified
     elif claims is not None:
         # Real Cognito-via-Moto login (frontend/src/auth/CognitoClient.ts).
         # A raw ID token's cognito:groups is a real JSON list — API Gateway's
@@ -433,7 +444,12 @@ def _to_flask_response(lambda_resp: dict) -> Response:
 @app.route("/v1/<path:path>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 def dispatch(path: str):
     full_path = f"/v1/{path}"
-    event = _build_event()
+    try:
+        event = _build_event()
+    except _Unauthorized:
+        return Response(json.dumps({"error": "Unauthorized"}), status=401, content_type="application/json")
+    except ServiceUnavailableError as exc:
+        return Response(json.dumps({"error": exc.message}), status=503, content_type="application/json")
 
     # Resolve the handling service via the shared route table (shared/http_routing.py),
     # the same mapping the container HTTP app and production API Gateway use.

@@ -29,10 +29,23 @@ export interface Session {
   /** Every role assigned to this user (multi-role staff support). Always includes `role`. */
   roles: UserRole[]
   isPlatformAdmin: boolean
+  /** The starting platform admin's identity subject (an id, not a name) during a support session. */
   impersonatedBy: string | null
+  /** During a support session, the starting admin's name and the tenant admin it reads as (start response, IM-13). */
+  startedByName?: string | null
+  targetUserName?: string | null
   sessionId: string | null
   readOnly: boolean
   /** From the JWT `exp` claim, in epoch milliseconds — drives auto-logout / countdown. */
   expiresAt: number
   tokenType: TokenType
+}
+
+/** Names the support-session start call returns, shown on the support banner (impersonation audit IM-13). */
+export interface ImpersonationDetails {
+  tenantName?: string | null
+  /** The platform admin who started the session. */
+  startedByName?: string | null
+  /** The tenant admin whose read access the session borrows. */
+  targetUserName?: string | null
 }

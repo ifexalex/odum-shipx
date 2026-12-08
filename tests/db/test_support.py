@@ -323,3 +323,54 @@ def test_the_cleanup_purges_ended_windows(admin, windows):
     with admin.cursor() as cur:
         cur.execute("SELECT key FROM rate_limit_window WHERE key LIKE %s", (f"{windows}%",))
         assert [r[0] for r in cur.fetchall()] == [f"{windows}:live"]
+
+
+# ---------------------------------------------------------------------------
+# Impersonation audit Phase 2 (2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+def test_each_session_request_is_recorded_and_listed(admin, tenant, deployed, starter):
+    from shared import support_session
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = _start(tenant, starter)
+    for path, status in (("/v1/customers", 200), (f"/v1/customers/{uuid.uuid4()}/export?q=ada", 422)):
+        event = {
+            "requestContext": {
+                "http": {"method": "GET", "path": path},
+                "authorizer": {"claims": {"impersonated_by": starter["subject"], "session_id": started["session_id"]}},
+            }
+        }
+        support_session.record_access(event, {"statusCode": status})
+    entries = support_session.list_access(started["session_id"])
+    assert [(e["method"], e["route"], e["status"]) for e in entries] == [
+        ("GET", "/v1/customers", 200),
+        ("GET", "/v1/customers/{id}/export", 422),
+    ]
+
+
+def test_the_access_record_goes_with_its_session(admin, tenant, deployed, starter):
+    from shared import support_session
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = _start(tenant, starter)
+    event = {
+        "requestContext": {
+            "http": {"method": "GET", "path": "/v1/billing"},
+            "authorizer": {"claims": {"impersonated_by": starter["subject"], "session_id": started["session_id"]}},
+        }
+    }
+    support_session.record_access(event, {"statusCode": 200})
+    with admin.cursor() as cur:
+        cur.execute("DELETE FROM impersonation_session WHERE id = %s", (started["session_id"],))
+        cur.execute("SELECT count(*) FROM support_session_access WHERE session_id = %s", (started["session_id"],))
+        assert cur.fetchone()[0] == 0
+
+
+def test_the_start_returns_the_banner_names(admin, tenant, deployed, starter):
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = _start(tenant, starter)
+    assert started["started_by_name"] == "Sam Support"
+    assert started["target_user_name"] == "Ada Admin"
+    assert started["tenant_name"]

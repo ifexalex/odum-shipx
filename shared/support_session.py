@@ -13,12 +13,22 @@ top of read-only (owner decisions IMD-1 and IMD-2, 2026-12-07):
 
 The session is bound per request by ``shared.auth.get_tenant_context`` (``shared.logging_config.bind_support_session``)
 and cleared with the rest of the request context, so these checks need nothing threaded through the services.
+
+**What a session opened** (impersonation audit IM-09, Phase 2): ``record_access`` writes one ``support_session_access``
+row per request made with a support token (method, route with ids replaced, status), called after the handler from
+``shared.http_routing.invoke_handler``. It reads the session from the request's verified claims, not the request
+context, which the handler has already cleared by then.
 """
 
+import logging
+import re
 from dataclasses import dataclass
+from typing import Any
 
 from shared.exceptions import BusinessRuleViolationError
 from shared.logging_config import current_support_session
+
+logger = logging.getLogger(__name__)
 
 _MASK = "••••"
 
@@ -76,3 +86,71 @@ def refuse_export(path: str) -> None:
             "Exports and downloads are not available in a support session.",
             rule_id="IMPERSONATION_EXPORT_BLOCKED",
         )
+
+
+# A path segment kept as typed: a lowercase resource or action name (``customers``, ``packing-lists``, ``export``).
+# Anything else (an id, a tracking code, an invoice number) becomes ``{id}``, so the record holds no reference a
+# tenant's customer could be found by.
+_STATIC_SEGMENT = re.compile(r"^[a-z][a-z-]{0,62}$")
+_MAX_ROUTE = 300
+
+
+def route_template(path: str) -> str:
+    """``path`` with every segment that is not a resource name replaced by ``{id}``, and no query string.
+
+    ``/v1/customers/3f0c…/export?x=1`` → ``/v1/customers/{id}/export``. The version segment is kept.
+    """
+    parts = path.split("?", 1)[0].strip("/").split("/")
+    kept = [p if (i == 0 and p.startswith("v")) or _STATIC_SEGMENT.match(p) else "{id}" for i, p in enumerate(parts) if p]
+    return ("/" + "/".join(kept))[:_MAX_ROUTE]
+
+
+def record_access(event: dict[str, Any], response: dict[str, Any]) -> None:
+    """Record one request made with a support token. Never raises: a lost record must not fail the response.
+
+    Does nothing for a request without a support session's claims.
+    """
+    claims = (event.get("requestContext") or {}).get("authorizer", {}).get("claims") or {}
+    session_id = claims.get("session_id") if claims.get("impersonated_by") else None
+    if not session_id:
+        return
+    http = (event.get("requestContext") or {}).get("http") or {}
+    try:
+        from shared.db import execute_write_with_tenant
+        from shared.tenant_context import PLATFORM_TENANT_ID
+
+        execute_write_with_tenant(
+            PLATFORM_TENANT_ID,
+            """
+            INSERT INTO support_session_access (session_id, method, route, status)
+            VALUES (%(session_id)s, %(method)s, %(route)s, %(status)s)
+            RETURNING id
+            """,
+            {
+                "session_id": str(session_id),
+                "method": str(http.get("method") or "GET").upper(),
+                "route": route_template(str(http.get("path") or "/")),
+                "status": int(response.get("statusCode") or 500),
+            },
+        )
+    except Exception as exc:
+        from shared.observability import record_failure
+
+        record_failure("audit_write")
+        logger.warning("Support session access record failed: %s", type(exc).__name__)
+
+
+def list_access(session_id: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    """What a session opened, oldest first (at most ``limit`` requests)."""
+    from shared.db import execute_with_tenant
+    from shared.tenant_context import PLATFORM_TENANT_ID
+
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT method, route, status, created_at FROM support_session_access
+        WHERE session_id = %(session_id)s ORDER BY created_at, id LIMIT %(limit)s
+        """,
+        {"session_id": session_id, "limit": limit},
+    )
+    return [{**r, "created_at": r["created_at"].isoformat() if r.get("created_at") else None} for r in rows]

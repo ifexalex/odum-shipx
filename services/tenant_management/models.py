@@ -1072,6 +1072,18 @@ class ImpersonationListQuery(BaseModel):
     limit: int = Field(default=100, ge=1, le=200)
 
 
+class EndImpersonationQuery(BaseModel):
+    """Query of ``DELETE /v1/platform/impersonation/{id}``.
+
+    ``reason=abandoned`` is what the console sends for a session a page reload left open (impersonation audit IM-13);
+    anything else is an admin ending a session by hand.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Literal["manual", "abandoned"] = "manual"
+
+
 class PlatformLookupQuery(BaseModel):
     """Query of ``GET /v1/platform/lookup``: an email, tracking code, invoice number or release-note reference."""
 
