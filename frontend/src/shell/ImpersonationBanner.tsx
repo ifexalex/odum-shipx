@@ -11,7 +11,8 @@ function formatCountdown(ms: number): string {
 }
 
 /**
- * The support-session banner: whose data, as whom, started by whom, and the time left (impersonation audit IM-13).
+ * The support-session banner: whose data, started by whom, and the time left (impersonation audit IM-13). Since Phase 3
+ * the session reads as a support identity, never one of the tenant's users (IMD-5 (b)).
  *
  * It only shows the countdown. The session provider owns the expiry (one timer): when the banner also exited on its
  * own clock, the second exit found no saved admin session and signed the admin out. Where the admin lands after exit
@@ -31,7 +32,6 @@ export function ImpersonationBanner(): JSX.Element | null {
   if (!session?.readOnly) return null
 
   const displayName = session.tenantName ?? 'this tenant'
-  const viewingAs = session.targetUserName ? `${session.targetUserName} (Tenant Admin)` : 'Tenant Admin'
   const countdownMs = Math.max(0, session.expiresAt - now)
 
   return (
@@ -41,7 +41,8 @@ export function ImpersonationBanner(): JSX.Element | null {
         Impersonating
       </span>
       <span className={styles.message}>
-        Viewing <strong>{displayName}</strong> as {viewingAs} · <strong>read-only</strong>. All editing is disabled.
+        Viewing <strong>{displayName}</strong> as support (Tenant Admin view) · <strong>read-only</strong>. All editing is
+        disabled.
         {session.startedByName ? (
           <>
             {' '}

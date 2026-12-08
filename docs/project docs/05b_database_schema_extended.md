@@ -654,7 +654,7 @@ CREATE INDEX idx_onboarding_request_email ON tenant_onboarding_request(lower(con
 - [x] rate_history table created with RLS (migration 025) — append-only audit trail of rate changes
 - [x] notification_log table created with RLS (migration 027) — persists every outbound notification; columns: id, tenant_id, event_type, channel (sms|email|whatsapp), recipient_masked, recipient_name, customer_id, status (queued|sent|delivered|read|failed|**suppressed** — added by migration 064), provider, provider_message_id, gateway_response JSONB, error_detail, retry_of (self-FK), template_data JSONB, created_at, updated_at; indexes on (tenant_id, created_at), status, channel, customer_id, provider_message_id
 - [x] `notification_log.locale` VARCHAR(5) added (migration 043). `get_log_for_fallback` had always selected this column so a fallback SMS renders in the recipient's language, but it was never created — every WhatsApp→SMS fallback raised `UndefinedColumn` and no SMS was ever queued. Nullable: rows written before the migration have no recorded locale and `trigger_sms_fallback` coalesces to `en`.
-- [x] impersonation_session table created (migration 028, platform-scoped, no RLS) — platform admin support sessions; columns: id, platform_admin_id, target_tenant_id FK, target_user_id, target_role, read_only, started_at, expires_at, ended_at, end_reason; indexes for active session lookup and by admin/tenant
+- [x] impersonation_session table created (migration 028, platform-scoped, no RLS) — platform admin support sessions; columns: id, platform_admin_id, target_tenant_id FK, target_user_id (nullable since migration 106), target_role, read_only, started_at, expires_at, ended_at, end_reason; indexes for active session lookup and by admin/tenant
 - [x] customer.locale added (migration 029, `VARCHAR(10) NOT NULL DEFAULT 'en'`) — BCP-47 locale forwarded by scheduled jobs (storage_reminders, release_expiry) to `enqueue_notification` so notification Lambdas select the correct template language
 
 - [x] Migration 064 (2026-11-15): `notification_log_status_check` now also allows `suppressed`, recording a message held back by the customer's notification preferences (`shared/notification_consent.py`), with the reason in `error_detail`. The downgrade refuses while any `suppressed` row exists rather than rewrite history. No other schema change in audit Phase 2: `customer.consent_given_at` already existed and now also means "preferences recorded".
@@ -725,3 +725,11 @@ What a support (impersonation) session opened, one row per request (impersonatio
 | `created_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
 
 Index `idx_support_session_access_session (session_id, created_at)`. In `shared/tenant_data.NOT_TENANT_DATA` (reached through the session, no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT` only (append-only: `UPDATE`, `DELETE`, `TRUNCATE` revoked) (`05c`).
+
+## Migration 106 — support sessions borrow no tenant user (2026-12-08)
+
+Impersonation audit Phase 3 (IMD-4 (b), IMD-5 (b), ADR-016). A session reads as a support identity, not one of the tenant's users, and has no token.
+
+- `impersonation_session.target_user_id` drops `NOT NULL`. New sessions leave it NULL; older rows keep the user they borrowed. `target_role` stays `tenant_admin`.
+- Data: every live session (`ended_at IS NULL AND expires_at > now()`) is ended with `end_reason = 'session_model_changed'`, and one `IMPERSONATION_END` row per session is written to `platform_audit_log` (`actor_id` NULL; `details` `{session_id, end_reason, started_by}`), because their tokens are no longer accepted.
+- Downgrade sets `''` where NULL, then restores `NOT NULL`. Ended sessions stay ended.

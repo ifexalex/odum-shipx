@@ -75,27 +75,20 @@ class TestH2AndH4OidcAndImpersonationBinding:
         ):
             assert auth_verify.verify_oidc_jwt("tok") is None
 
-    def test_verify_impersonation_rejects_claim_mismatch_against_db_session(self) -> None:
-        token_claims = {
-            "sub": "user-victim",
-            "tenant_id": "tenant-other",
-            "role": "tenant_admin",
-            "impersonated_by": "admin-1",
-            "session_id": "sess-1",
-        }
-        db_session = {
-            "id": "sess-1",
-            "target_tenant_id": "tenant-1",
-            "target_user_id": "user-1",
-            "platform_admin_id": "admin-1",
-            "target_role": "tenant_admin",
-            "read_only": True,
-        }
-        with (
-            patch("services.tenant_management.impersonation.verify_impersonation_token", return_value=token_claims),
-            patch("services.tenant_management.impersonation.get_active_session", return_value=db_session),
-        ):
-            assert auth_verify.verify_impersonation("tok") is None
+    def test_a_support_session_reads_only_the_tenant_its_row_names(self) -> None:
+        """H4 after impersonation audit Phase 3: nothing the caller sends picks the tenant; the session row does, and
+        only for the admin who started it (another admin's session id is refused)."""
+        import pytest
+
+        from shared.auth import get_tenant_context
+        from shared.exceptions import SupportSessionEndedError
+        from tests.support_sessions import live_session, support_event
+
+        claims = {"sub": "admin-1", "custom:tenant_id": "PLATFORM", "cognito:groups": "platform_admin", "tenant_id": "x"}
+        with live_session(tenant_id="tenant-1"):
+            assert get_tenant_context(support_event(claims=claims)).tenant_id == "tenant-1"
+        with live_session(tenant_id="tenant-1", platform_user_id="pu-someone-else"), pytest.raises(SupportSessionEndedError):
+            get_tenant_context(support_event(claims=claims))
 
 
 class TestM7M8M12AuthAndWebhookHardening:

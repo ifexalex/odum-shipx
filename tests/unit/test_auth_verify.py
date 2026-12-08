@@ -56,37 +56,11 @@ class TestBuildAuthorizerClaims:
         assert result["role"] == "tenant_admin"
         assert result["groups"] == ["7eec8dba-c70f-4043-b84d-5c3a82b86c37"]
 
-    def test_falls_through_to_impersonation_when_oidc_fails(self):
-        imp_claims = {
-            "sub": "admin-1",
-            "tenant_id": "tenant-xyz",
-            "role": "tenant_admin",
-            "impersonated_by": "platform-admin-1",
-            "session_id": "sess-1",
-        }
-        with (
-            patch.object(auth_verify, "verify_oidc_jwt", return_value=None),
-            patch.object(auth_verify, "verify_impersonation", return_value=imp_claims),
-        ):
-            result = auth_verify.build_authorizer_claims("tok")
-        assert result == {
-            "sub": "admin-1",
-            "oid": "admin-1",
-            "tenant_id": "tenant-xyz",
-            "role": "tenant_admin",
-            "custom:tenant_id": "tenant-xyz",
-            "cognito:groups": "tenant-xyz:tenant_admin",
-            "impersonated_by": "platform-admin-1",
-            "session_id": "sess-1",
-            "read_only": "true",
-        }
-
-    def test_returns_none_when_all_strategies_fail(self):
-        with (
-            patch.object(auth_verify, "verify_oidc_jwt", return_value=None),
-            patch.object(auth_verify, "verify_impersonation", return_value=None),
-        ):
+    def test_a_token_that_is_not_an_id_token_is_refused(self):
+        """No second strategy: support sessions have no token of their own since impersonation audit Phase 3."""
+        with patch.object(auth_verify, "verify_oidc_jwt", return_value=None):
             assert auth_verify.build_authorizer_claims("tok") is None
+        assert not hasattr(auth_verify, "verify_impersonation")
 
 
 class TestVerifyOidcJwt:

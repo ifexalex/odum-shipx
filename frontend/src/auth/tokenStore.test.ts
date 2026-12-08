@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearActiveTokens,
   getActiveIdToken,
-  getActiveTokenType,
   getAuthHeaders,
+  getSupportSessionId,
   setActiveLocalAuth,
   setActiveTokens,
+  setSupportSession,
 } from './tokenStore'
 
 describe('tokenStore', () => {
@@ -16,19 +17,21 @@ describe('tokenStore', () => {
   it('returns no headers when nothing is active', () => {
     expect(getAuthHeaders()).toEqual({})
     expect(getActiveIdToken()).toBeNull()
-    expect(getActiveTokenType()).toBeNull()
   })
 
   it('exposes a bearer header for a normal cognito session', () => {
     setActiveTokens({ idToken: 'id-1', tokenType: 'cognito' })
     expect(getAuthHeaders()).toEqual({ Authorization: 'Bearer id-1' })
     expect(getActiveIdToken()).toBe('id-1')
-    expect(getActiveTokenType()).toBe('cognito')
   })
 
-  it('adds X-Token-Type for an impersonation session', () => {
-    setActiveTokens({ idToken: 'id-imp', tokenType: 'impersonation' })
-    expect(getAuthHeaders()).toEqual({ Authorization: 'Bearer id-imp', 'X-Token-Type': 'impersonation' })
+  it('keeps the support session apart from the credentials, and forgets it with them', () => {
+    setActiveTokens({ idToken: 'id-1', tokenType: 'cognito' })
+    setSupportSession('sess-1')
+    expect(getAuthHeaders()).toEqual({ Authorization: 'Bearer id-1' })
+    expect(getSupportSessionId()).toBe('sess-1')
+    clearActiveTokens()
+    expect(getSupportSessionId()).toBeNull()
   })
 
   it('exposes the local dev header trio instead of a bearer token', () => {

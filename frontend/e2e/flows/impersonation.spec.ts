@@ -6,10 +6,11 @@
  * platform admin:
  *
  *   Tenant 360 → Impersonate → reason → step-up (STEP_UP_LOCAL_PASSWORD) → the banner names the tenant and the
- *   starter → the tenant's dashboard loads with the support token, which the local server verifies like the cloud →
- *   Exit lands back on that tenant's Tenant 360 → the Support tab shows the session ended and the pages it opened.
+ *   starter → the tenant's dashboard loads with the admin's own identity plus X-Support-Session, which the backend checks
+ *   against a live session this admin owns (Phase 3) → Exit lands back on that tenant's Tenant 360 → the Support tab
+ *   shows the session ended and the pages it opened.
  *
- * It fails if the session cannot be signed or verified, if step-up is not asked for, or if exit goes anywhere else.
+ * It fails if the session cannot be started or checked, if step-up is not asked for, or if exit goes anywhere else.
  * Read-only enforcement is covered by tests/db/test_support.py and the unit suites.
  */
 import { expect, test } from '@playwright/test'
@@ -37,10 +38,14 @@ test('a platform admin starts, uses and ends a real support session', async ({ p
       r.request().method() === 'POST' &&
       r.status() === 201,
   )
-  // The first tenant read made with the support token, answered 200: the local server verified the token's signature
-  // and its live session row (IM-15).
+  // The first tenant read made in the session, answered 200: the admin's own token plus X-Support-Session, which the
+  // backend checked against a live session this admin owns (impersonation audit Phase 3, IMD-4 (b)).
   const supportRead = page.waitForResponse(
-    (r) => r.url().includes('/v1/') && r.request().headers()['x-token-type'] === 'impersonation' && r.status() === 200,
+    (r) =>
+      r.url().includes('/v1/') &&
+      !r.url().includes('/v1/platform/') &&
+      Boolean(r.request().headers()['x-support-session']) &&
+      r.status() === 200,
   )
   await stepUp.getByRole('button', { name: 'Confirm' }).click()
   await started

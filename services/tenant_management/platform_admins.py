@@ -7,6 +7,7 @@ changes or disables their own account here, and the last active owner cannot be 
 import logging
 from typing import Any
 
+from shared import support_session
 from shared.exceptions import (
     BusinessRuleViolationError,
     DuplicateResourceError,
@@ -38,7 +39,12 @@ def get_me(ctx: TenantContext) -> dict[str, Any]:
     row = prepo.get_platform_user(ctx.platform_user_id)
     if row is None:
         raise ResourceNotFoundError("platform_user", ctx.platform_user_id)
-    return {**_public(row), "permissions": sorted(p.value for p in permissions_for(row["role"]))}
+    return {
+        **_public(row),
+        "permissions": sorted(p.value for p in permissions_for(row["role"])),
+        # Whether "Impersonate" is offered on this deployment (impersonation audit Phase 3, IMD-6 (a): not on AWS).
+        "support_sessions_available": support_session.available(),
+    }
 
 
 def list_admins() -> list[dict[str, Any]]:
@@ -167,8 +173,9 @@ def _cut_off(target: dict[str, Any]) -> None:
 def _end_support_sessions(target: dict[str, Any], ctx: TenantContext, ip_address: str | None) -> None:
     """End the support sessions a disabled admin left open (impersonation audit IM-05).
 
-    Best effort: a session's token is also refused on its next request once its starter is no longer active
-    (``shared.auth_verify.verify_impersonation``), so a failure here leaves nothing usable.
+    Best effort: a disabled admin's sign-in is refused on its next request, and so is the session, whose liveness also
+    requires an active starter (``shared.impersonation_sessions.LIVE_CONDITION``), so a failure here leaves nothing
+    usable.
     """
     from . import impersonation
 

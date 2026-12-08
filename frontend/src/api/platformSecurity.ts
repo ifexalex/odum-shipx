@@ -23,6 +23,8 @@ export interface PlatformAdmin {
 
 export interface PlatformMe extends PlatformAdmin {
   permissions: PlatformPermission[]
+  /** Whether "Impersonate" is offered on this deployment: false on AWS (impersonation audit Phase 3, IMD-6 (a)). */
+  support_sessions_available: boolean
 }
 
 export type ApprovalAction =

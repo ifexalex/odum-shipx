@@ -1,45 +1,23 @@
 """Platform Admin impersonation service.
 
-Platform admins may "impersonate" a tenant's Tenant Admin for support/debugging:
+Platform admins may open a support session on a tenant, to see what its Tenant Admin sees:
   - Read-only (GET/HEAD only)
   - Fully audited (IMPERSONATION_START / IMPERSONATION_END)
   - Auto-expiring after 30 minutes
   - Accountable (platform audit Phase 3c, C-23, decision D5): every session states a reason (and optionally a support
-    ticket), every platform admin sees the live sessions and any of them can end one, and an ended session's token is
+    ticket), every platform admin sees the live sessions and any of them can end one, and an ended session is
     refused on its next request (``shared.impersonation_sessions``, checked by ``shared.auth.get_tenant_context``).
     The tenant does not see sessions in its own activity log (decision 7.62, kept by D5); the terms of service say
     support may look.
 
-Token format: HS256 JWT signed with the impersonation secret (``shared.signing_secrets.IMPERSONATION``:
-``IMPERSONATION_SECRET``, generated per environment by Terraform, or a provider secret named by
-``IMPERSONATION_SECRET_ARN``). Step-up and the sign-in cookie have secrets of their own.
-
-The token carries:
-  {
-    "sub":            target_user_id,
-    "tenant_id":      target_tenant_id,
-    "role":           "tenant_admin",
-    "impersonated_by": platform_admin_id,
-    "session_id":     session_id,
-    "read_only":      true,
-    "exp":            unix_timestamp,
-    "iat":            unix_timestamp,
-  }
-
-Authorizer: The Lambda authorizer at services/authorizer/handler.py
-accepts both Cognito JWTs (validated against Cognito JWKS) and ShipX
-impersonation tokens (validated by this module). If it detects an
-impersonation token (header "X-Token-Type: impersonation"), it calls
-verify_impersonation_token() and checks that the session is still active.
-
-Terraform changes required (services/authorizer/ Lambda):
-  1. Remove the native JWT authorizer from api-gateway/main.tf
-  2. Add an aws_apigatewayv2_authorizer resource of type REQUEST pointing
-     to the authorizer Lambda ARN
-  3. Grant the authorizer Lambda IAM permission to call the DB (within VPC)
-  4. Pass IMPERSONATION_SECRET_ARN and COGNITO_JWKS_URL to the authorizer Lambda
-  5. All existing authenticated routes keep their authorizer_id pointing at
-     the new REQUEST authorizer
+How a session is proven (impersonation audit Phase 3, owner decisions IMD-4 (b), IMD-5 (b) and IMD-6 (a),
+2026-12-08): there is no session token. The console keeps the platform admin's own sign-in and names the session in the
+``X-Support-Session`` header; ``shared.auth.get_tenant_context`` checks that the caller is the active admin who started
+that live session, then reads the tenant as a support identity (``shared.support_session.SUPPORT_USER_ID``) with Tenant
+Admin read rights, never as one of the tenant's users. Until then a session borrowed the tenant's oldest active Tenant
+Admin and carried an HS256 token signed with its own secret; a tenant without an active admin could not be supported.
+Sessions are offered only where every request passes through the shared dispatch, which records it
+(``support_session.available``): not on AWS Lambda.
 """
 
 import logging
@@ -47,7 +25,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from shared import impersonation_sessions, signing_secrets
+from shared import impersonation_sessions, support_session
 from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError
 from shared.tenant_context import PLATFORM_TENANT_ID
@@ -58,60 +36,8 @@ _SESSION_TTL_MINUTES = 30
 
 
 # ---------------------------------------------------------------------------
-# Token signing helpers
-# ---------------------------------------------------------------------------
-
-
-def _get_signing_secret() -> str:
-    """Return the HS256 signing secret.
-
-    Raises:
-        SigningSecretNotConfiguredError: (503) on a deployed runtime without the secret.
-    """
-    return signing_secrets.get(signing_secrets.IMPERSONATION)
-
-
-def _mint_token(payload: dict[str, Any], secret: str) -> str:
-    """Produce a signed HS256 JWT."""
-    import jwt
-
-    return str(jwt.encode(payload, secret, algorithm="HS256"))
-
-
-def verify_impersonation_token(token: str) -> dict[str, Any]:
-    """Validate a ShipX impersonation JWT and return its claims.
-
-    Raises:
-        jwt.InvalidTokenError: when the token is malformed, signed with another key or algorithm, or expired.
-        SigningSecretNotConfiguredError: (503) on a deployed runtime without the signing secret.
-    """
-    import jwt
-
-    return dict(jwt.decode(token, _get_signing_secret(), algorithms=["HS256"]))
-
-
-# ---------------------------------------------------------------------------
 # DB helpers (platform-scoped — no RLS on impersonation_session)
 # ---------------------------------------------------------------------------
-
-
-def _get_tenant_admin(target_tenant_id: str) -> dict[str, Any] | None:
-    """Return an active tenant_admin user (primary or secondary role) for a given tenant, or None."""
-    rows = execute_with_tenant(
-        target_tenant_id,
-        """
-        SELECT tu.id AS user_id, tu.full_name
-        FROM tenant_user tu
-        LEFT JOIN tenant_user_role tur ON tur.tenant_user_id = tu.id AND tur.tenant_id = tu.tenant_id
-        WHERE tu.tenant_id = %s
-          AND tu.status = 'active'
-          AND (tu.role = 'tenant_admin' OR tur.role = 'tenant_admin')
-        ORDER BY (tu.role = 'tenant_admin') DESC, tu.created_at ASC
-        LIMIT 1
-        """,
-        (target_tenant_id,),
-    )
-    return rows[0] if rows else None
 
 
 def end_all_sessions_for_tenant(
@@ -176,7 +102,7 @@ def _end_matching(
     """End the live sessions matching ``clause``; one IMPERSONATION_END audit row and one eviction for each.
 
     The update and the audit rows share a transaction, so a session never ends without its record (IM-10). The
-    eviction runs after the commit: an eviction that failed would only leave the token usable until the session cache
+    eviction runs after the commit: an eviction that failed would only leave the session usable until the session cache
     entry expires, and the next lookup reads the ended row.
     """
     from shared.db import execute_write_with_tenant_many
@@ -225,12 +151,11 @@ def _create_session(data: dict[str, Any]) -> dict[str, Any] | None:
         PLATFORM_TENANT_ID,
         """
         INSERT INTO impersonation_session (
-            id, platform_admin_id, target_tenant_id, target_user_id,
-            target_role, read_only, started_at, expires_at, reason, ticket_ref, platform_user_id
+            id, platform_admin_id, target_tenant_id, target_role, read_only, started_at, expires_at, reason,
+            ticket_ref, platform_user_id
         ) VALUES (
-            %(id)s, %(platform_admin_id)s, %(target_tenant_id)s, %(target_user_id)s,
-            %(target_role)s, %(read_only)s, %(started_at)s, %(expires_at)s, %(reason)s, %(ticket_ref)s,
-            %(platform_user_id)s
+            %(id)s, %(platform_admin_id)s, %(target_tenant_id)s, %(target_role)s, %(read_only)s, %(started_at)s,
+            %(expires_at)s, %(reason)s, %(ticket_ref)s, %(platform_user_id)s
         ) RETURNING *
         """,
         data,
@@ -274,18 +199,30 @@ def start_impersonation(
     ticket_ref: str | None = None,
     platform_user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create an impersonation session and mint a short-lived HS256 token.
+    """Open a read-only support session on a tenant for the calling platform admin.
 
-    ``reason`` (required) and ``ticket_ref`` are stored on the session and in the platform audit row.
+    ``reason`` (required) and ``ticket_ref`` are stored on the session and in the platform audit row. The session is
+    used by sending its id in ``X-Support-Session`` with the admin's own sign-in; nothing is signed.
 
-    Returns: {"session_id", "token", "expires_at", "target_user_id", "target_tenant_id", "read_only", and for the
-    console's banner (impersonation audit IM-13) "tenant_name", "target_user_name" and "started_by_name"}.
+    Returns: {"session_id", "expires_at", "target_tenant_id", "read_only", and for the console's banner
+    (impersonation audit IM-13) "tenant_name" and "started_by_name"}.
 
     Raises:
         ResourceNotFoundError: if the tenant does not exist.
-        BusinessRuleViolationError: if the tenant is not active, or has no active tenant_admin.
-        SigningSecretNotConfiguredError: (503) if no signing secret is configured; nothing is written.
+        BusinessRuleViolationError: ``SUPPORT_SESSIONS_UNAVAILABLE`` on AWS Lambda (IMD-6 (a)), ``TENANT_NOT_ACTIVE``
+            if the tenant is not active, or ``NO_PLATFORM_DIRECTORY_ENTRY`` if the caller has no directory row (a
+            session is matched to its starter by directory id).
     """
+    if not support_session.available():
+        raise BusinessRuleViolationError(
+            "Support sessions are not available on this deployment.",
+            rule_id="SUPPORT_SESSIONS_UNAVAILABLE",
+        )
+    if not platform_user_id:
+        raise BusinessRuleViolationError(
+            "Your platform account has no directory entry, so a support session could not be tied to you.",
+            rule_id="NO_PLATFORM_DIRECTORY_ENTRY",
+        )
     tenant_status = _get_tenant_status(target_tenant_id)
     if not tenant_status:
         raise ResourceNotFoundError("tenant", target_tenant_id)
@@ -295,46 +232,14 @@ def start_impersonation(
             rule_id="TENANT_NOT_ACTIVE",
         )
 
-    target_user = _get_tenant_admin(target_tenant_id)
-    if not target_user:
-        raise BusinessRuleViolationError(
-            "Target tenant has no active tenant_admin user",
-            rule_id="NO_TENANT_ADMIN",
-        )
-
     names = _banner_names(target_tenant_id, platform_user_id)
-
     session_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=_SESSION_TTL_MINUTES)
-    target_user_id = str(target_user["user_id"])
 
-    # Sign before anything is written (impersonation audit IM-02). Until 2026-12-07 the session row was inserted first,
-    # so a missing secret left an "active" session with no audit row behind every failed attempt. A missing secret now
-    # raises SigningSecretNotConfiguredError (503) here, with nothing written.
-    payload: dict[str, Any] = {
-        "sub": target_user_id,
-        "tenant_id": target_tenant_id,
-        "role": "tenant_admin",
-        "impersonated_by": platform_admin_id,
-        "session_id": session_id,
-        "read_only": True,
-        "iat": int(now.timestamp()),
-        "exp": int(expires_at.timestamp()),
-    }
-    token = _mint_token(payload, _get_signing_secret())
-
-    # Logged to platform_audit_log, not the tenant's own audit_log — this is
-    # a platform-admin action performed *on* a tenant, not a tenant-side
-    # business event, and reported directly by the user as something a
-    # tenant admin should never see in their own activity log. Visible to
-    # platform admins only, via PlatformAuditLog.tsx. Also fixes a real bug
-    # found in the same pass: shared.audit.log_audit() writes to a table
-    # whose `action` column used to be CHECK-constrained to
-    # CREATE/UPDATE/DELETE/STATUS_CHANGE — "IMPERSONATION_START" isn't one
-    # of those, so every call here silently failed the insert since this
-    # code was written (see migration 045). platform_audit_log.action has
-    # no such constraint.
+    # Logged to platform_audit_log, not the tenant's own audit_log: a platform-admin action performed *on* a tenant,
+    # which a tenant admin should never see in their own activity log (decision 7.62, kept by D5 and IMD-1). Visible
+    # to platform admins only, via PlatformAuditLog.tsx (see migration 045 for why it once failed silently).
     from .repository import insert_platform_audit
 
     # The session and its audit row commit together or not at all: a session never exists without its start record.
@@ -344,7 +249,6 @@ def start_impersonation(
                 "id": session_id,
                 "platform_admin_id": platform_admin_id,
                 "target_tenant_id": target_tenant_id,
-                "target_user_id": target_user_id,
                 "target_role": "tenant_admin",
                 "read_only": True,
                 "started_at": now.isoformat(),
@@ -362,7 +266,6 @@ def start_impersonation(
             target_tenant_id=target_tenant_id,
             details={
                 "session_id": session_id,
-                "target_user_id": target_user_id,
                 "expires_at": expires_at.isoformat(),
                 "reason": reason,
                 "ticket_ref": ticket_ref,
@@ -381,13 +284,10 @@ def start_impersonation(
 
     return {
         "session_id": session_id,
-        "token": token,
         "expires_at": expires_at.isoformat(),
-        "target_user_id": target_user_id,
         "target_tenant_id": target_tenant_id,
         "read_only": True,
         "tenant_name": names.get("tenant_name"),
-        "target_user_name": target_user.get("full_name"),
         "started_by_name": names.get("started_by_name"),
     }
 
@@ -417,7 +317,7 @@ def end_impersonation(
 ) -> dict[str, Any]:
     """End an active impersonation session by session_id. Any platform admin may end anyone's (Phase 3c).
 
-    ``ended_by`` is the ending admin's directory id. The session's token is refused from the next request.
+    ``ended_by`` is the ending admin's directory id. The session is refused from its next request.
 
     Raises ResourceNotFoundError if the session doesn't exist or is already ended.
     """

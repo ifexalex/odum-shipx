@@ -1,18 +1,18 @@
 """One HMAC signing secret per purpose (impersonation audit IM-01, IM-16, IM-17).
 
-Three things are signed with a server-side secret: impersonation tokens, step-up tokens and the short-lived OAuth
-transaction cookie that carries the PKCE verifier across the sign-in redirect. Each has its own secret, so a leak or a
-rotation of one touches nothing else. Before 2026-12-07 step-up derived its key from the impersonation secret and the
-cookie fell back to it (and then to the public Entra client id), and no cloud environment set any of them: every
-impersonation start and every step-up failed with a 500.
+Two things are signed with a server-side secret: step-up tokens and the short-lived OAuth transaction cookie that
+carries the PKCE verifier across the sign-in redirect. Each has its own secret, so a leak or a rotation of one touches
+nothing else. Before 2026-12-07 step-up derived its key from the impersonation secret and the cookie fell back to it
+(and then to the public Entra client id), and no cloud environment set any of them: every impersonation start and every
+step-up failed with a 500. The impersonation secret itself retired on 2026-12-08 (impersonation audit Phase 3, IMD-4
+(b)): a support session is now the admin's own sign-in plus a session id, and nothing is signed for it.
 
-Terraform generates all three per environment (``random_password`` in the Azure ``container_app`` module and the AWS
+Terraform generates both per environment (``random_password`` in the Azure ``container_app`` module and the AWS
 ``lambda`` module), so a deploy needs no manual step. On a deployed runtime a missing or short secret is refused with
 ``SigningSecretNotConfiguredError`` (503) rather than replaced by a guessable value. Only a local process (no Container
 Apps or Lambda runtime variables) falls back to a fixed, per-purpose development value, which is not a secret.
 """
 
-import json
 import logging
 import os
 from dataclasses import dataclass
@@ -34,20 +34,16 @@ class SigningSecret:
     Attributes:
         env: Environment variable holding the secret itself.
         purpose: Short name, used in messages and in the local development value.
-        name_env: Optional environment variable naming the secret in the secrets provider instead (Secrets Manager ARN
-            on AWS, Key Vault secret name on Azure); its JSON value must hold the secret under ``"secret"``.
     """
 
     env: str
     purpose: str
-    name_env: str | None = None
 
 
-IMPERSONATION = SigningSecret("IMPERSONATION_SECRET", "impersonation", name_env="IMPERSONATION_SECRET_ARN")
 STEP_UP = SigningSecret("STEP_UP_SECRET", "step-up")
 AUTH_TX = SigningSecret("AUTH_TX_SECRET", "sign-in cookie")
 
-ALL = (IMPERSONATION, STEP_UP, AUTH_TX)
+ALL = (STEP_UP, AUTH_TX)
 
 
 class SigningSecretNotConfiguredError(ServiceUnavailableError):
@@ -70,11 +66,6 @@ def get(secret: SigningSecret) -> str:
         SigningSecretNotConfiguredError: on a deployed runtime when the secret is missing or shorter than
             ``MIN_SECRET_LENGTH``.
     """
-    if secret.name_env and (secret_name := os.environ.get(secret.name_env, "")):
-        from shared.providers import get_secrets_provider
-
-        return str(json.loads(get_secrets_provider().get_secret(secret_name))["secret"])
-
     value = os.environ.get(secret.env, "")
     if not running_deployed():
         return value or f"shipx-local-{secret.purpose}-not-a-secret"
@@ -95,8 +86,4 @@ def missing() -> list[str]:
     """
     if not running_deployed():
         return []
-    return [
-        secret.env
-        for secret in ALL
-        if not (secret.name_env and os.environ.get(secret.name_env)) and len(os.environ.get(secret.env, "")) < MIN_SECRET_LENGTH
-    ]
+    return [secret.env for secret in ALL if len(os.environ.get(secret.env, "")) < MIN_SECRET_LENGTH]

@@ -1015,10 +1015,10 @@ All fixes are covered by tests except the AWS-side behaviour (findings 2–7), w
    `ReportBatchItemFailures`, so a message a handler reported as failed was deleted with its batch, never retried and
    never sent to the DLQ; now set on the notification and metering mappings. After deploy, a failing send retries
    `max_receive_count` (3) times and then lands in `<project>-<channel>-dlq-<env>`.
-3. **Custom Lambda authorizer not adopted.** `services/authorizer/handler.py` (Cognito JWT *and* ShipX impersonation
-   tokens) is documented but not wired; API Gateway still uses the native JWT authorizer, which rejects HS256
-   impersonation tokens, so platform-admin impersonation cannot work in AWS. Requires the checklist at the top of
-   that file plus an `IMPERSONATION_SECRET` Secrets Manager secret (also needed by `tenant_management` to sign).
+3. **Custom Lambda authorizer not adopted.** `services/authorizer/handler.py` is documented but not wired; API Gateway
+   still uses the native JWT authorizer. ~~Platform-admin impersonation cannot work in AWS without it and an
+   `IMPERSONATION_SECRET`.~~ Since 2026-12-08 (ADR-016) there is no impersonation token or secret, and support sessions
+   are Azure-only by decision (IMD-6): AWS refuses them (422 `SUPPORT_SESSIONS_UNAVAILABLE`) and hides the button.
 4. **Provider credentials are unprovisioned.** `AFRICASTALKING_API_KEY|USERNAME|SENDER_ID`, `META_WHATSAPP_PHONE_ID|
    ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `SES_FROM_ADDRESS` are read from env vars no Terraform sets. Provision via
    Secrets Manager (per `00_CROSS_CUTTING_STANDARDS.md` §8.1) before go-live.
@@ -1381,13 +1381,13 @@ AWS, in this order, so nobody is locked out:
 
 ## Impersonation or step-up answers 503 "signing key is not configured" (2026-12-07)
 
-**What it means.** The deployed runtime lacks one of the three signing secrets (`shared/signing_secrets.py`): `IMPERSONATION_SECRET` (support sessions), `STEP_UP_SECRET` (re-authentication before offboarding, suspension, admin changes, approvals, settings) or `AUTH_TX_SECRET` (the cookie that carries a Microsoft sign-in across its redirect; without it nobody can sign in). Until 2026-12-07 none was set anywhere and these failed as 500s (impersonation audit IM-01, IM-16, IM-17).
+**What it means.** The deployed runtime lacks one of the signing secrets (`shared/signing_secrets.py`): ~~`IMPERSONATION_SECRET` (support sessions)~~ (retired 2026-12-08: support sessions sign nothing, ADR-016), `STEP_UP_SECRET` (re-authentication before offboarding, suspension, admin changes, approvals, settings) or `AUTH_TX_SECRET` (the cookie that carries a Microsoft sign-in across its redirect; without it nobody can sign in). Until 2026-12-07 none was set anywhere and these failed as 500s (impersonation audit IM-01, IM-16, IM-17).
 
 **Check.** `curl https://<api>/health` shows `"signing_secrets": "missing"`. The log names the variable: `ContainerAppConsoleLogs_CL | where Log_s contains "signing_secret_missing"` (Azure) or the same string in CloudWatch. The value is never logged.
 
-**Fix.** Terraform generates all three (`random_password` in `infrastructure/azure/modules/container_app` and `infrastructure/aws/modules/lambda`): re-run the deploy, or `terraform apply` for that environment. No portal step. A secret must be at least 32 characters.
+**Fix.** Terraform generates both (`random_password` in `infrastructure/azure/modules/container_app` and `infrastructure/aws/modules/lambda`): re-run the deploy, or `terraform apply` for that environment. No portal step. A secret must be at least 32 characters.
 
-**Rotating one** (`terraform apply -replace=module.container_app.random_password.step_up_secret`, or the AWS equivalent) ends what it signed: open support sessions, step-up grants under five minutes old, sign-ins mid-redirect. Users just repeat the step.
+**Rotating one** (`terraform apply -replace=module.container_app.random_password.step_up_secret`, or the AWS equivalent) ends what it signed: step-up grants under five minutes old, sign-ins mid-redirect. Users just repeat the step.
 
 **Failed starts left behind.** Before the fix each failed "Impersonate" click left an open `impersonation_session` row with no start audit row; migration 103 closes those as `start_failed`, which Support sessions and Tenant 360 show.
 
@@ -1400,4 +1400,12 @@ AWS, in this order, so nobody is locked out:
 * **What support did in a tenant** is in the platform audit log (`SUPPORT_SESSION_ACTIVITY`, filterable by tenant), not in the tenant's activity log, and every log line of the session carries `support_session_id`.
 * **What support opened** (since Phase 2, 2026-12-07): Tenant 360 → Support → a session row → "Pages opened in this session", or `GET /v1/platform/impersonation/{id}/access`; table `support_session_access`. Log lines also carry `impersonated_by`. A gap in the record while requests succeeded means the write failed: look for the warning `Support session access record failed` (and the `audit_write` failure metric) (the request itself is not failed for it). AWS records nothing yet (IM-12).
 * **A session ended with `end_reason = 'abandoned'`.** The admin reloaded or closed the tab mid-session; the console ended it on its next load. Expected, not an incident.
+
+## Support sessions since the session model changed (impersonation audit Phase 3, 2026-12-08)
+
+* **Every session open at the deploy ended with `end_reason = 'session_model_changed'`.** Migration 106 ends them, with one `IMPERSONATION_END` platform audit row each (`actor_id` NULL), because their tokens are no longer accepted. The admin starts a new one. Expected once.
+* **The console dropped out of a session with "This support session has ended."** A tenant request answered 401 `SUPPORT_SESSION_ENDED`: the session ended (see the `end_reason` above), expired, or the `X-Support-Session` id was not this admin's. Another admin's id also writes a `permission_refused` security event with reason `not_session_owner`; check Security events for that admin if it was not a stale tab.
+* **No "Impersonate" button on Tenant 360.** On AWS by design (IMD-6): `GET /v1/platform/me` returns `support_sessions_available: false`. On Azure, check the caller has the support permission and the tenant is active.
+* **Start answers 422 `NO_PLATFORM_DIRECTORY_ENTRY`.** The caller is a platform admin in the identity provider but has no `platform_user` row; add them in Platform admins.
+* **Records made in a session show user `00000000-0000-4000-8000-00000000c0de`.** That is the support identity (IMD-5), not a tenant user; the platform audit log says which admin it was.
 

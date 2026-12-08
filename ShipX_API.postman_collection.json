@@ -1165,7 +1165,7 @@
                 "me"
               ]
             },
-            "description": "The caller's platform_user row and the permissions its role grants (Phase 1)."
+            "description": "The caller's platform_user row and the permissions its role grants (Phase 1). Since 2026-12-08 also support_sessions_available (false on AWS, where support sessions are refused; the console hides Impersonate)."
           }
         },
         {
@@ -2874,7 +2874,7 @@
                 "impersonate"
               ]
             },
-            "description": "Start a 30-minute read-only support session as the tenant's Tenant Admin; returns the HS256 token, session_id and expires_at (201). Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. 503 when the signing secret is not configured. Since 2026-12-07 (Phase 2) the response also carries tenant_name, target_user_name and started_by_name."
+            "description": "Start a 30-minute read-only support session on the tenant, seen as a Tenant Admin would (201). Since 2026-12-08 (impersonation audit Phase 3, ADR-016) there is no token: returns {session_id, expires_at, target_tenant_id, read_only, tenant_name, started_by_name}; keep your own Authorization and send X-Support-Session: {{impersonation_session_id}} on tenant requests (401 SUPPORT_SESSION_ENDED once it ends or if it is not yours). 422 SUPPORT_SESSIONS_UNAVAILABLE on AWS, NO_PLATFORM_DIRECTORY_ENTRY, TENANT_NOT_ACTIVE. Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. Since 2026-12-07 (Phase 2) the response also carries tenant_name and started_by_name (target_user_name removed in Phase 3)."
           },
           "response": []
         },

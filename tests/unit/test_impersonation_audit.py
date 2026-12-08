@@ -34,20 +34,16 @@ class TestStartImpersonationAudit:
     def test_logs_to_platform_audit_not_tenant_audit_log(self):
         from services.tenant_management import impersonation
 
-        target_user = {"user_id": "admin-1", "full_name": "Chidi Okafor"}
         session_row = {"id": "sess-1"}
 
         with (
             patch.object(impersonation, "_get_tenant_status", return_value="active"),
-            patch.object(impersonation, "_get_tenant_admin", return_value=target_user),
             patch.object(impersonation, "_create_session", return_value=session_row),
-            patch.object(impersonation, "_get_signing_secret", return_value="test-secret"),
-            patch.object(impersonation, "_mint_token", return_value="signed.jwt.token"),
             patch("services.tenant_management.repository.insert_platform_audit") as mock_platform_audit,
         ):
-            result = impersonation.start_impersonation("platform-admin-1", TENANT_ID, reason="Ticket 12")
+            result = impersonation.start_impersonation("platform-admin-1", TENANT_ID, reason="Ticket 12", platform_user_id="pu-1")
 
-        assert result["token"] == "signed.jwt.token"
+        assert "token" not in result and result["read_only"] is True
         mock_platform_audit.assert_called_once()
         assert mock_platform_audit.call_args.kwargs["action"] == "IMPERSONATION_START"
         assert mock_platform_audit.call_args.kwargs["target_tenant_id"] == TENANT_ID

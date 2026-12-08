@@ -1,8 +1,10 @@
-"""Accountable impersonation and the platform lookup against a real database (platform audit Phase 3c, migration 087), and the start path with nothing mocked (impersonation audit Phase 0).
+"""Accountable support sessions and the platform lookup against a real database (platform audit Phase 3c, migration
+087), and the session path with nothing mocked (impersonation audit Phases 0-3).
 
 As the application role: a session stores its reason and ticket, the console lists it across tenants with names, ending
-it records who ended it and the auth check then refuses its token; the lookup's queries run on the real tables in the
-platform scope and return only the tenant and the kind of record.
+it records who ended it and the auth check then refuses it; since Phase 3 (IMD-4 (b), IMD-5 (b)) a session is the
+starter's own sign-in plus ``X-Support-Session`` and reads as the support identity. The lookup's queries run on the
+real tables in the platform scope and return only the tenant and the kind of record.
 """
 
 import uuid
@@ -10,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shared.exceptions import AuthenticationRequiredError
+from shared.exceptions import SupportSessionEndedError
 from shared.tenant_context import TenantContext, UserRole
 
 pytestmark = pytest.mark.db
@@ -48,33 +50,30 @@ def _platform() -> TenantContext:
     return TenantContext(tenant_id="PLATFORM", user_id=str(uuid.uuid4()), role=UserRole.PLATFORM_ADMIN, platform_role="support")
 
 
-def test_a_session_is_accountable_and_ending_it_revokes_its_token(admin, tenant):
+def test_a_session_is_accountable_and_ending_it_stops_it(admin, tenant, starter):
     from services.tenant_management import impersonation
     from shared import impersonation_sessions
+    from shared.auth import _live_support_session
 
-    with patch.object(impersonation, "_get_signing_secret", return_value="s" * 32):
-        started = impersonation.start_impersonation(
-            str(uuid.uuid4()), tenant["tenant"], reason="Invoice missing", ticket_ref="ZD-41"
-        )
+    started = impersonation.start_impersonation(
+        starter["subject"], tenant["tenant"], reason="Invoice missing", ticket_ref="ZD-41", platform_user_id=starter["id"]
+    )
     session_id = started["session_id"]
     live = [s for s in impersonation.list_sessions(active_only=True) if s["id"] == session_id]
     assert live and live[0]["reason"] == "Invoice missing" and live[0]["ticket_ref"] == "ZD-41"
     assert live[0]["tenant_slug"].startswith("money-")
-    assert impersonation_sessions.is_live(session_id) is True
+    assert impersonation_sessions.get_live(session_id) == impersonation_sessions.LiveSession(tenant["tenant"], starter["id"])
 
     impersonation.end_impersonation(session_id, str(uuid.uuid4()))
-    assert impersonation_sessions.is_live(session_id) is False
+    assert impersonation_sessions.get_live(session_id) is None
     with admin.cursor() as cur:
         cur.execute(
             "SELECT reason, ticket_ref, ended_at IS NOT NULL, end_reason FROM impersonation_session WHERE id = %s", (session_id,)
         )
         assert cur.fetchone() == ("Invoice missing", "ZD-41", True, "manual")
     assert all(s["id"] != session_id for s in impersonation.list_sessions(active_only=True))
-
-    from tests.unit.test_platform_admin_phase3c import real_check_impersonation_session
-
-    with pytest.raises(AuthenticationRequiredError):
-        real_check_impersonation_session(session_id)
+    with pytest.raises(SupportSessionEndedError):
+        _live_support_session(session_id, starter["id"])
 
 
 def test_the_lookup_finds_the_tenant_and_nothing_else(tenant):
@@ -88,87 +87,6 @@ def test_the_lookup_finds_the_tenant_and_nothing_else(tenant):
     assert by_customer["matches"][0]["record_types"] == ["customer"]
     assert set(by_customer["matches"][0]) == {"tenant_id", "company_name", "slug", "status", "record_types"}
     assert nothing == {"query_kind": "reference", "matches": []}
-
-
-# ---------------------------------------------------------------------------
-# Impersonation audit Phase 0 (2026-12-07): the real path, no signing or session check mocked (IM-01, IM-02, IM-07).
-# A deployed runtime (CONTAINER_APP_NAME set) with the secret from the environment, as Terraform now provisions it.
-# ---------------------------------------------------------------------------
-
-
-def _request(claims: dict, method: str) -> dict:
-    return {"requestContext": {"authorizer": {"claims": claims}, "http": {"method": method, "path": "/v1/packing-lists"}}}
-
-
-@pytest.fixture
-def deployed(monkeypatch):
-    monkeypatch.setenv("CONTAINER_APP_NAME", "shipx-test-api")
-    monkeypatch.delenv("IMPERSONATION_SECRET_ARN", raising=False)
-    monkeypatch.delenv("IMPERSONATION_SECRET", raising=False)
-    return monkeypatch
-
-
-def _sessions(admin, tenant_id: str) -> int:
-    with admin.cursor() as cur:
-        cur.execute("SELECT count(*) FROM impersonation_session WHERE target_tenant_id = %s", (tenant_id,))
-        return cur.fetchone()[0]
-
-
-def test_a_real_session_signs_verifies_reads_refuses_a_write_and_ends(admin, tenant, deployed):
-    from services.tenant_management import impersonation
-    from shared.auth import get_tenant_context
-    from shared.auth_verify import build_authorizer_claims
-    from shared.exceptions import BusinessRuleViolationError
-
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
-    started = impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="Round trip")
-    with admin.cursor() as cur:
-        cur.execute(
-            "SELECT count(*) FROM platform_audit_log WHERE action = 'IMPERSONATION_START' AND details ->> 'session_id' = %s",
-            (started["session_id"],),
-        )
-        assert cur.fetchone()[0] == 1
-
-    claims = build_authorizer_claims(started["token"])
-    assert claims is not None and claims["impersonated_by"]
-    ctx = get_tenant_context(_request(claims, "GET"))
-    assert (ctx.tenant_id, ctx.user_id, ctx.read_only, ctx.session_id) == (
-        tenant["tenant"],
-        tenant["admin"],
-        True,
-        started["session_id"],
-    )
-    with pytest.raises(BusinessRuleViolationError):
-        get_tenant_context(_request(claims, "POST"))
-
-    impersonation.end_impersonation(started["session_id"], str(uuid.uuid4()))
-    assert build_authorizer_claims(started["token"]) is None
-
-
-def test_a_start_without_a_secret_writes_nothing(admin, tenant, deployed):
-    from services.tenant_management import impersonation
-    from shared.signing_secrets import SigningSecretNotConfiguredError
-
-    with pytest.raises(SigningSecretNotConfiguredError):
-        impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="No secret")
-    assert _sessions(admin, tenant["tenant"]) == 0
-
-
-def test_a_failed_start_audit_rolls_the_session_back(admin, tenant, deployed):
-    from services.tenant_management import impersonation
-
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
-    with (
-        patch("services.tenant_management.repository.insert_platform_audit", side_effect=RuntimeError("audit down")),
-        pytest.raises(RuntimeError),
-    ):
-        impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="Audit down")
-    assert _sessions(admin, tenant["tenant"]) == 0
-
-
-# ---------------------------------------------------------------------------
-# Impersonation audit Phase 1 (2026-12-07)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -189,6 +107,96 @@ def starter(admin):
         cur.execute("DELETE FROM platform_user WHERE id = %s", (user_id,))
 
 
+# ---------------------------------------------------------------------------
+# The real path, nothing mocked (impersonation audit Phase 0, IM-01/IM-02/IM-07; Phase 3, IMD-4 (b)/IMD-5 (b)): the
+# starter's own claims plus X-Support-Session through get_tenant_context, the directory and the session row.
+# ---------------------------------------------------------------------------
+
+
+def _request(subject: str, session_id: str, method: str) -> dict:
+    return {
+        "headers": {"x-support-session": session_id},
+        "requestContext": {
+            "authorizer": {"claims": {"sub": subject, "custom:tenant_id": "PLATFORM", "cognito:groups": "platform_admin"}},
+            "http": {"method": method, "path": "/v1/packing-lists"},
+        },
+    }
+
+
+def _sessions(admin, tenant_id: str) -> int:
+    with admin.cursor() as cur:
+        cur.execute("SELECT count(*) FROM impersonation_session WHERE target_tenant_id = %s", (tenant_id,))
+        return cur.fetchone()[0]
+
+
+def test_a_real_session_reads_as_support_refuses_a_write_and_ends(admin, tenant, starter):
+    from services.tenant_management import impersonation
+    from shared import support_session
+    from shared.auth import get_tenant_context
+    from shared.exceptions import BusinessRuleViolationError
+
+    started = _start(tenant, starter)
+    assert "token" not in started
+    with admin.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM platform_audit_log WHERE action = 'IMPERSONATION_START' AND details ->> 'session_id' = %s",
+            (started["session_id"],),
+        )
+        assert cur.fetchone()[0] == 1
+        # No tenant user is borrowed (IMD-5 (b), migration 106).
+        cur.execute("SELECT target_user_id FROM impersonation_session WHERE id = %s", (started["session_id"],))
+        assert cur.fetchone() == (None,)
+
+    ctx = get_tenant_context(_request(starter["subject"], started["session_id"], "GET"))
+    assert (ctx.tenant_id, ctx.user_id, ctx.read_only, ctx.session_id, ctx.impersonated_by) == (
+        tenant["tenant"],
+        support_session.SUPPORT_USER_ID,
+        True,
+        started["session_id"],
+        starter["subject"],
+    )
+    with pytest.raises(BusinessRuleViolationError):
+        get_tenant_context(_request(starter["subject"], started["session_id"], "POST"))
+
+    impersonation.end_impersonation(started["session_id"], str(uuid.uuid4()))
+    with pytest.raises(SupportSessionEndedError):
+        get_tenant_context(_request(starter["subject"], started["session_id"], "GET"))
+
+
+def test_another_admins_session_is_refused(admin, tenant, starter):
+    from services.tenant_management import impersonation
+    from shared.auth import get_tenant_context
+
+    other_id, other_subject = str(uuid.uuid4()), str(uuid.uuid4())
+    with admin.cursor() as cur:
+        cur.execute(
+            "INSERT INTO platform_user (id, subject, email, name, role, status) VALUES (%s, %s, %s, 'Oli Other', 'support', 'active')",
+            (other_id, other_subject, f"oli-{other_id[:8]}@shipx.test"),
+        )
+    try:
+        started = _start(tenant, starter)
+        with pytest.raises(SupportSessionEndedError):
+            get_tenant_context(_request(other_subject, started["session_id"], "GET"))
+        impersonation.end_impersonation(started["session_id"], str(uuid.uuid4()))
+    finally:
+        with admin.cursor() as cur:
+            cur.execute("DELETE FROM platform_user WHERE id = %s", (other_id,))
+
+
+def test_a_failed_start_audit_rolls_the_session_back(admin, tenant, starter):
+    with (
+        patch("services.tenant_management.repository.insert_platform_audit", side_effect=RuntimeError("audit down")),
+        pytest.raises(RuntimeError),
+    ):
+        _start(tenant, starter)
+    assert _sessions(admin, tenant["tenant"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# Impersonation audit Phase 1 (2026-12-07)
+# ---------------------------------------------------------------------------
+
+
 def _start(tenant: dict, starter: dict) -> dict:
     from services.tenant_management import impersonation
 
@@ -206,24 +214,22 @@ def _end_audits(admin, session_id: str) -> int:
         return cur.fetchone()[0]
 
 
-def test_a_disabled_starter_s_session_stops_verifying(admin, tenant, deployed, starter):
+def test_a_disabled_starter_s_session_stops_verifying(admin, tenant, starter):
     from services.tenant_management import impersonation
     from shared import impersonation_sessions
 
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
     started = _start(tenant, starter)
     assert impersonation.get_active_session(started["session_id"]) is not None
     with admin.cursor() as cur:
         cur.execute("UPDATE platform_user SET status = 'disabled' WHERE id = %s", (starter["id"],))
     impersonation_sessions.evict(started["session_id"])
     assert impersonation.get_active_session(started["session_id"]) is None
-    assert impersonation_sessions.is_live(started["session_id"]) is False
+    assert impersonation_sessions.get_live(started["session_id"]) is None
 
 
-def test_disabling_the_starter_ends_and_audits_their_sessions(admin, tenant, deployed, starter):
+def test_disabling_the_starter_ends_and_audits_their_sessions(admin, tenant, starter):
     from services.tenant_management import impersonation
 
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
     started = _start(tenant, starter)
     assert impersonation.end_all_sessions_by_admin(starter["id"], starter["subject"], actor_id=str(uuid.uuid4())) == 1
     with admin.cursor() as cur:
@@ -232,17 +238,16 @@ def test_disabling_the_starter_ends_and_audits_their_sessions(admin, tenant, dep
     assert _end_audits(admin, started["session_id"]) == 1
 
 
-def test_suspending_the_tenant_audits_every_session_it_ends(admin, tenant, deployed, starter):
+def test_suspending_the_tenant_audits_every_session_it_ends(admin, tenant, starter):
     from services.tenant_management import impersonation
 
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
     first, second = _start(tenant, starter), _start(tenant, starter)
     assert impersonation.end_all_sessions_for_tenant(tenant["tenant"], end_reason="tenant_suspended") == 2
     assert _end_audits(admin, first["session_id"]) == _end_audits(admin, second["session_id"]) == 1
     assert impersonation.end_all_sessions_for_tenant(tenant["tenant"]) == 0  # nothing left to end
 
 
-def test_a_session_s_audit_goes_to_the_platform_log(admin, tenant, deployed, starter):
+def test_a_session_s_audit_goes_to_the_platform_log(admin, tenant, starter):
     from shared.audit import log_audit
     from shared.logging_config import bind_support_session
 
@@ -330,19 +335,15 @@ def test_the_cleanup_purges_ended_windows(admin, windows):
 # ---------------------------------------------------------------------------
 
 
-def test_each_session_request_is_recorded_and_listed(admin, tenant, deployed, starter):
+def test_each_session_request_is_recorded_and_listed(admin, tenant, starter):
     from shared import support_session
 
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
     started = _start(tenant, starter)
+    support_session.mark_verified(support_session.SupportSession(started["session_id"], starter["subject"]))
     for path, status in (("/v1/customers", 200), (f"/v1/customers/{uuid.uuid4()}/export?q=ada", 422)):
-        event = {
-            "requestContext": {
-                "http": {"method": "GET", "path": path},
-                "authorizer": {"claims": {"impersonated_by": starter["subject"], "session_id": started["session_id"]}},
-            }
-        }
+        event = {"requestContext": {"http": {"method": "GET", "path": path}}}
         support_session.record_access(event, {"statusCode": status})
+    support_session.begin_request()
     entries = support_session.list_access(started["session_id"])
     assert [(e["method"], e["route"], e["status"]) for e in entries] == [
         ("GET", "/v1/customers", 200),
@@ -350,27 +351,21 @@ def test_each_session_request_is_recorded_and_listed(admin, tenant, deployed, st
     ]
 
 
-def test_the_access_record_goes_with_its_session(admin, tenant, deployed, starter):
+def test_the_access_record_goes_with_its_session(admin, tenant, starter):
     from shared import support_session
 
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
     started = _start(tenant, starter)
-    event = {
-        "requestContext": {
-            "http": {"method": "GET", "path": "/v1/billing"},
-            "authorizer": {"claims": {"impersonated_by": starter["subject"], "session_id": started["session_id"]}},
-        }
-    }
-    support_session.record_access(event, {"statusCode": 200})
+    support_session.mark_verified(support_session.SupportSession(started["session_id"], starter["subject"]))
+    support_session.record_access({"requestContext": {"http": {"method": "GET", "path": "/v1/billing"}}}, {"statusCode": 200})
+    support_session.begin_request()
     with admin.cursor() as cur:
         cur.execute("DELETE FROM impersonation_session WHERE id = %s", (started["session_id"],))
         cur.execute("SELECT count(*) FROM support_session_access WHERE session_id = %s", (started["session_id"],))
         assert cur.fetchone()[0] == 0
 
 
-def test_the_start_returns_the_banner_names(admin, tenant, deployed, starter):
-    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+def test_the_start_returns_the_banner_names(admin, tenant, starter):
     started = _start(tenant, starter)
     assert started["started_by_name"] == "Sam Support"
-    assert started["target_user_name"] == "Ada Admin"
     assert started["tenant_name"]
+    assert "target_user_name" not in started

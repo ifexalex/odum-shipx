@@ -33,7 +33,9 @@ type Role =
 
 ### Impersonation
 
-When a platform admin starts an impersonation session (`POST /v1/platform/tenants/{id}/impersonate`), the backend issues a **separate HS256 JWT** (not a normal Cognito token), carrying:
+> **Since 2026-12-08 (impersonation audit Phase 3, ADR-016) there is no impersonation token.** The start returns `{session_id, expires_at, target_tenant_id, read_only, tenant_name, started_by_name}`. The admin's own token stays active and keeps refreshing; `tokenStore.setSupportSession(id)` holds the session id and `api/client.ts` sends `X-Support-Session: <id>` on every request outside `/v1/platform/`. The provider lays `supportSessionView(admin, start)` (tenant, read-only Tenant Admin, `impersonatedBy` = the admin's id) over the admin's session. A 401 `SUPPORT_SESSION_ENDED` exits the session; any other 401 refreshes the admin's token as usual. The text below describes the retired token model.
+
+~~When a platform admin starts an impersonation session (`POST /v1/platform/tenants/{id}/impersonate`), the backend issues a **separate HS256 JWT** (not a normal Cognito token), carrying:~~
 
 ```
 sub               → impersonated user_id
@@ -45,7 +47,7 @@ read_only          → true
 exp                → 30-minute TTL
 ```
 
-The frontend must send this token with header `X-Token-Type: impersonation` (the API Gateway authorizer uses this to route to HS256 verification instead of Cognito JWKS). Store it exactly like a normal session token but tag it in session state so the UI can render the read-only banner (Task 08) and disable every mutating control.
+~~The frontend must send this token with header `X-Token-Type: impersonation`~~ (retired 2026-12-08) (the API Gateway authorizer uses this to route to HS256 verification instead of Cognito JWKS). Store it exactly like a normal session token but tag it in session state so the UI can render the read-only banner (Task 08) and disable every mutating control.
 
 ### Session shape (frontend mirror of backend `TenantContext`)
 
@@ -143,7 +145,7 @@ aws --endpoint-url=http://localhost:5100 cognito-idp admin-set-user-password \
 - [x] Login screen authenticates directly against Cognito; no password ever sent to the backend API — `LoginScreen` calls `useSession().login()` → `CognitoClient.signIn()` → `amazon-cognito-identity-js` directly; the backend is never invoked during login.
 - [x] `Session` is parsed once from the JWT and exposed via a single `useSession()` hook; no component re-derives tenant/role from anywhere else — `jwt.ts#sessionFromIdToken`, consumed exclusively through `SessionContext`/`useSession()`.
 - [x] Silent token refresh keeps a normal session alive past the 1-hour token expiry without forcing re-login — `SessionProvider`'s `scheduleRefresh` fires at 80% of token lifetime; covered with fake-timer tests in `SessionProvider.test.tsx`.
-- [x] Impersonation tokens are tagged distinctly (`X-Token-Type: impersonation` header sent on every request while active) and never silently refreshed — `tokenStore.getAuthHeaders()` adds the header for `tokenType: 'impersonation'`; `scheduleRefresh` is a no-op while impersonating. Request-level proof (the header actually reaching `fetch`) lands with Task 05's API client.
+- [x] ~~Impersonation tokens are tagged distinctly (`X-Token-Type: impersonation` header sent on every request while active) and never silently refreshed~~ Superseded 2026-12-08 (Phase 3): no impersonation token; the admin's token keeps refreshing and tenant requests carry `X-Support-Session`. Original note: — `tokenStore.getAuthHeaders()` adds the header for `tokenType: 'impersonation'`; `scheduleRefresh` is a no-op while impersonating. Request-level proof (the header actually reaching `fetch`) lands with Task 05's API client.
 - [x] `RoleGuard` redirects (not crashes) when a role hits a route it shouldn't see, and this is documented as UX-only, not the security boundary — see the comment block in `RoleGuard.tsx`; covered by `RoleGuard.test.tsx`.
 - [x] Local dev shim works end-to-end against the Flask dev server using header-based auth, with a role switcher for fast manual testing — `LocalAuthProvider` + `RoleSwitcher` set the same `X-Tenant-ID`/`X-Role`/`X-User-ID` trio `scripts/local_server.py` expects via `tokenStore.setActiveLocalAuth()`; verified live at `/auth-preview` (role flips update the rendered `Session` instantly). Full request-level proof against the Flask server lands with Task 05's API client.
 - [x] Impersonation exit (manual or on 30-min expiry) always restores the platform admin's own session correctly, with no leaked tenant-scoped UI state (clear all tenant-scoped query cache on exit — see Task 09) — `exitImpersonation()` and the hard-expiry auto-exit both restore the saved platform-admin `Session`, covered in `SessionProvider.test.tsx`. The query-cache invalidation half is Task 09's responsibility once a query client exists.

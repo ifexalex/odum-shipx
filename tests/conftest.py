@@ -349,7 +349,6 @@ def _active_user_check_stubbed(request, monkeypatch):
     if "tests/db/" not in path:
         monkeypatch.setattr("shared.auth._check_user_active", lambda user_id, tenant_id: None)
         monkeypatch.setattr("shared.auth._check_maintenance_mode", lambda method="GET": None)
-        monkeypatch.setattr("shared.auth._check_impersonation_session", lambda session_id: None)
         # Every platform caller is an owner in the directory (platform audit Phase 1); the directory itself is
         # covered by tests/unit/test_platform_admin_phase1.py.
         monkeypatch.setattr("shared.auth._resolve_platform_caller", lambda subject, email, name: ("pu-test-owner", "owner"))

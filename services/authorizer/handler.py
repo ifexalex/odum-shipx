@@ -1,51 +1,20 @@
-"""Lambda Authorizer — accepts Cognito JWTs and ShipX impersonation tokens.
+"""Lambda Authorizer — verifies an identity provider's ID token (Cognito or Entra).
 
-This Lambda authorizer replaces the native JWT authorizer in API Gateway so
-that impersonation tokens can be accepted alongside real Cognito JWTs.
+A REQUEST authorizer that could replace API Gateway's native JWT authorizer. Verification lives in
+``shared/auth_verify.py`` so the same logic backs the Azure Container Apps in-process auth middleware
+(``services/http_app/app.py``). This handler is the AWS/API-Gateway adapter around it: it turns the verified claims into
+an IAM policy + context. Not wired in Terraform.
 
-Token-type detection and verification live in ``shared/auth_verify.py`` so the
-exact same logic backs the Azure Container Apps in-process auth middleware
-(``services/http_app/app.py``). This handler is the AWS/API-Gateway adapter
-around it: it turns the verified claims into an IAM policy + context.
+It was written so ShipX HS256 support-session tokens could pass alongside Cognito tokens. Those tokens are gone since
+2026-12-08 (impersonation audit Phase 3, IMD-4 (b): a support session is the admin's own token plus the
+``X-Support-Session`` header), and support sessions are not offered on AWS (IMD-6 (a)), so nothing needs this today.
 
-Token-type detection:
-  - If the Authorization header is a valid Cognito JWT (verified against the
-    Cognito JWKS endpoint at COGNITO_JWKS_URL), treat it as a normal user.
-  - If the JWT payload contains "impersonated_by" and "session_id", treat it
-    as a ShipX impersonation token (HS256, validated against IMPERSONATION_SECRET
-    or IMPERSONATION_SECRET_ARN). The session is also checked in the DB to ensure
-    it has not been ended or expired.
-
-On success, the authorizer returns an IAM policy + context dict with:
-  - principalId:   sub (user_id)
-  - context fields injected into requestContext.authorizer:
-      - sub
-      - custom:tenant_id
-      - cognito:groups  (synthesised from role)
-      - impersonated_by (impersonation only)
-      - session_id      (impersonation only)
-      - read_only       (impersonation only)
-
-Terraform changes required to adopt this authorizer:
-  1. In infrastructure/aws/modules/api-gateway/main.tf:
-     - Replace the existing `aws_apigatewayv2_authorizer.cognito` (type JWT)
-       with a new `aws_apigatewayv2_authorizer.custom` (type REQUEST) pointing
-       to this Lambda ARN with enableSimpleResponses = false.
-     - Add `aws_lambda_permission` to allow API GW to invoke the authorizer Lambda.
-  2. Create a new Lambda in infrastructure/aws/modules/lambda/main.tf:
-     - handler: services/authorizer/handler.lambda_handler
-     - env vars: COGNITO_JWKS_URL, COGNITO_AUDIENCE (user pool client ID),
-                 IMPERSONATION_SECRET_ARN
-     - VPC config: yes (needs DB access for session validation)
-     - IAM: secretsmanager:GetSecretValue on IMPERSONATION_SECRET_ARN
-  3. Update all authenticated aws_apigatewayv2_route resources to reference
-     the new authorizer_id instead of cognito.id.
+On success, the authorizer returns an IAM policy + context dict with ``principalId`` = sub and the verified claims
+injected into ``requestContext.authorizer``.
 
 Environment variables:
   COGNITO_JWKS_URL   — e.g. https://cognito-idp.eu-west-1.amazonaws.com/{pool_id}/.well-known/jwks.json
   COGNITO_AUDIENCE   — Cognito user pool client ID
-  IMPERSONATION_SECRET_ARN — Secrets Manager ARN for the HS256 signing secret
-  IMPERSONATION_SECRET     — fallback for local dev
 """
 
 import logging
@@ -95,11 +64,7 @@ def _build_policy(
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """API Gateway REQUEST authorizer.
 
-    Accepts:
-      - Cognito RS256 JWT (standard user session)
-      - ShipX HS256 impersonation JWT (platform admin impersonation)
-
-    Returns an IAM policy document with principal + context claims injected
+    Accepts an identity provider's RS256 ID token. Returns an IAM policy document with principal + context claims injected
     into the request so downstream Lambdas can call get_tenant_context() as-is.
     """
     clear_log_context()
@@ -123,5 +88,4 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         tenant_id=claims.get("custom:tenant_id") or None,
         user_id=sub or None,
     )
-    principal_fallback = "impersonated" if claims.get("impersonated_by") else "user"
-    return _build_policy(sub or principal_fallback, "Allow", method_arn, claims)
+    return _build_policy(sub or "user", "Allow", method_arn, claims)

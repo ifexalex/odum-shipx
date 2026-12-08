@@ -13,7 +13,8 @@ import { signIn } from './authClient'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { SessionContext, useSession, type SessionContextValue } from './SessionContext'
 import { SessionProvider } from './SessionProvider'
-import type { Session } from './types'
+import { supportSessionView } from './supportSession'
+import type { Session, SupportSessionStart } from './types'
 
 vi.mock('./authClient', () => ({ signIn: vi.fn(), signOut: vi.fn(), completeInteractiveLogin: vi.fn() }))
 vi.mock('./sessionApi', () => ({ establishServerSession: vi.fn(), silentRefresh: vi.fn(), revokeServerSession: vi.fn() }))
@@ -28,13 +29,10 @@ function fakeJwt(claims: Record<string, unknown>, expiresInSeconds: number): str
 }
 
 const PLATFORM_CLAIMS = { sub: 'platform-1', 'custom:tenant_id': 'PLATFORM', 'cognito:groups': 'platform_admin' }
-const SUPPORT_CLAIMS = {
-  sub: 'tenant-admin-1',
-  'custom:tenant_id': 'tenant-A',
-  'cognito:groups': 'tenant-A:tenant_admin',
-  impersonated_by: 'platform-1',
-  session_id: 'sess-1',
-  read_only: true,
+const SUPPORT_START: SupportSessionStart = {
+  sessionId: 'sess-1',
+  tenantId: 'tenant-A',
+  expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
 }
 
 async function signedInAsPlatformAdmin() {
@@ -64,16 +62,11 @@ describe('support session in the browser', () => {
   it('keeps the names the start call returned, and notes the open session for this tab', async () => {
     const { result } = await signedInAsPlatformAdmin()
     act(() => {
-      result.current.startImpersonation(fakeJwt(SUPPORT_CLAIMS, 1800), {
-        tenantName: 'Acme Cargo',
-        startedByName: 'Ada Nwachukwu',
-        targetUserName: 'Bola Ade',
-      })
+      result.current.startImpersonation({ ...SUPPORT_START, tenantName: 'Acme Cargo', startedByName: 'Ada Nwachukwu' })
     })
     expect(result.current.session).toMatchObject({
       tenantName: 'Acme Cargo',
       startedByName: 'Ada Nwachukwu',
-      targetUserName: 'Bola Ade',
       readOnly: true,
     })
     expect(JSON.parse(window.sessionStorage.getItem(MARKER) ?? '{}')).toEqual({ sessionId: 'sess-1', tenantId: 'tenant-A' })
@@ -82,7 +75,7 @@ describe('support session in the browser', () => {
   it('exit ends the server session once and forgets the note', async () => {
     const { result } = await signedInAsPlatformAdmin()
     act(() => {
-      result.current.startImpersonation(fakeJwt(SUPPORT_CLAIMS, 1800))
+      result.current.startImpersonation(SUPPORT_START)
     })
     act(() => {
       result.current.exitImpersonation()
@@ -107,6 +100,38 @@ describe('support session in the browser', () => {
     renderHook(() => useSession(), { wrapper: SessionProvider })
     await act(async () => {})
     expect(platformApi.endImpersonation).not.toHaveBeenCalled()
+  })
+})
+
+describe('supportSessionView', () => {
+  const admin = {
+    userId: 'platform-1',
+    tenantId: 'PLATFORM',
+    tenantName: null,
+    role: 'platform_admin',
+    roles: ['platform_admin'],
+    isPlatformAdmin: true,
+    impersonatedBy: null,
+    startedByName: null,
+    sessionId: null,
+    readOnly: false,
+    expiresAt: 0,
+    tokenType: 'cognito',
+  } as unknown as Session
+
+  it('shows the tenant as a read-only Tenant Admin, for the admin who started it', () => {
+    expect(supportSessionView(admin, { ...SUPPORT_START, tenantName: 'Acme Cargo' })).toMatchObject({
+      userId: 'platform-1',
+      tenantId: 'tenant-A',
+      tenantName: 'Acme Cargo',
+      role: 'tenant_admin',
+      roles: ['tenant_admin'],
+      isPlatformAdmin: false,
+      impersonatedBy: 'platform-1',
+      sessionId: 'sess-1',
+      readOnly: true,
+      expiresAt: Date.parse(SUPPORT_START.expiresAt),
+    })
   })
 })
 

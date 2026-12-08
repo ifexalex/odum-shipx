@@ -1641,19 +1641,15 @@ export const platformApi = {
     }),
 
   impersonate: (id: string, body: { reason: string; ticket_ref?: string }) =>
-    // Wire shape from services/tenant_management/impersonation.py — the
-    // signed JWT is in `token`, not `id_token` (previous mismatch meant the
-    // impersonation session was seeded with undefined and always crashed).
+    // Wire shape from services/tenant_management/impersonation.py. Since impersonation audit Phase 3 (2026-12-08) there
+    // is no token: tenant requests name `session_id` in X-Support-Session beside the admin's own sign-in.
     apiRequest<{
-      token: string
       session_id: string
       expires_at: string
-      target_user_id: string
       target_tenant_id: string
       read_only: boolean
       /** For the support banner (impersonation audit IM-13, 2026-12-07). */
       tenant_name: string | null
-      target_user_name: string | null
       started_by_name: string | null
     }>({
       method: 'POST',

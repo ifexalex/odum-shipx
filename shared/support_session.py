@@ -15,13 +15,23 @@ The session is bound per request by ``shared.auth.get_tenant_context`` (``shared
 and cleared with the rest of the request context, so these checks need nothing threaded through the services.
 
 **What a session opened** (impersonation audit IM-09, Phase 2): ``record_access`` writes one ``support_session_access``
-row per request made with a support token (method, route with ids replaced, status), called after the handler from
-``shared.http_routing.invoke_handler``. It reads the session from the request's verified claims, not the request
-context, which the handler has already cleared by then.
+row per request made in a session (method, route with ids replaced, status), called after the handler from
+``shared.http_routing.invoke_handler``. It reads the session ``get_tenant_context`` verified (``mark_verified``), not
+the log context, which the handler has already cleared by then.
+
+**How a session is proven** (Phase 3, owner decisions IMD-4 (b) and IMD-5 (b), 2026-12-08): the console keeps the
+platform admin's own sign-in and names the session in the ``X-Support-Session`` header. ``get_tenant_context`` checks
+both together: the caller must be the active platform admin who started that live session. The request then reads the
+tenant as ``SUPPORT_USER_ID``, a support identity with Tenant Admin read rights that is no tenant's user. There is no
+support token and no signing secret any more, a disabled admin's session stops on their next request, and the real
+admin is on every request. Sessions are offered only where every request passes through the shared dispatch, so each
+one is recorded: not on AWS Lambda (``available``, IMD-6 (a)).
 """
 
 import logging
+import os
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +41,12 @@ from shared.logging_config import current_support_session
 logger = logging.getLogger(__name__)
 
 _MASK = "••••"
+
+#: The request header naming the caller's support session (lower-cased as the dispatchers pass headers).
+HEADER = "X-Support-Session"
+#: The user a support session reads the tenant as: a support identity, never one of the tenant's users (IMD-5 (b)).
+#: Handlers that look the caller up in ``tenant_user`` find nobody, as for any read the tenant's own users would not see.
+SUPPORT_USER_ID = "00000000-0000-4000-8000-00000000c0de"
 
 # The final path segments that hand the caller a file.
 _EXPORT_SEGMENTS = frozenset({"export", "download"})
@@ -50,6 +66,36 @@ def current() -> SupportSession | None:
     """The support session behind the current request, or None outside one."""
     bound = current_support_session()
     return SupportSession(session_id=bound[0], impersonated_by=bound[1]) if bound else None
+
+
+# The session ``get_tenant_context`` verified for this request, for ``record_access``. Kept apart from the log context:
+# handlers clear that in ``finally``, before the dispatcher records the request. Reset by ``begin_request``.
+_verified: ContextVar[SupportSession | None] = ContextVar("support_session_verified", default=None)
+
+
+def available() -> bool:
+    """Whether support sessions are offered here: not on AWS Lambda, which records no session's requests (IMD-6 (a))."""
+    return not os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+
+
+def requested_session_id(event: dict[str, Any]) -> str | None:
+    """The session id the request names in ``X-Support-Session``, or None. Header names are matched in any case."""
+    headers = event.get("headers") or {}
+    wanted = HEADER.lower()
+    for name, value in headers.items():
+        if str(name).lower() == wanted and value:
+            return str(value).strip() or None
+    return None
+
+
+def begin_request() -> None:
+    """Forget the previous request's verified session (the dispatcher calls this before each handler)."""
+    _verified.set(None)
+
+
+def mark_verified(session: SupportSession) -> None:
+    """Note that this request was verified as part of ``session`` (``get_tenant_context``), so it is recorded."""
+    _verified.set(session)
 
 
 def mask(value: str | None, *, keep_last: int = 0) -> str | None:
@@ -106,14 +152,14 @@ def route_template(path: str) -> str:
 
 
 def record_access(event: dict[str, Any], response: dict[str, Any]) -> None:
-    """Record one request made with a support token. Never raises: a lost record must not fail the response.
+    """Record one request made in a support session. Never raises: a lost record must not fail the response.
 
-    Does nothing for a request without a support session's claims.
+    Does nothing unless ``get_tenant_context`` verified the request as part of a session (``mark_verified``).
     """
-    claims = (event.get("requestContext") or {}).get("authorizer", {}).get("claims") or {}
-    session_id = claims.get("session_id") if claims.get("impersonated_by") else None
-    if not session_id:
+    verified = _verified.get()
+    if verified is None:
         return
+    session_id = verified.session_id
     http = (event.get("requestContext") or {}).get("http") or {}
     try:
         from shared.db import execute_write_with_tenant

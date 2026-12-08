@@ -4,7 +4,8 @@ import { completeInteractiveLogin, signIn, signOut } from './authClient'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { useSession } from './SessionContext'
 import { SessionProvider } from './SessionProvider'
-import { getAuthHeaders } from './tokenStore'
+import { getAuthHeaders, getSupportSessionId } from './tokenStore'
+import type { SupportSessionStart } from './types'
 
 vi.mock('./authClient', () => ({
   signIn: vi.fn(),
@@ -33,6 +34,15 @@ function fakeJwt(claims: Record<string, unknown>, expiresInSeconds: number): str
 }
 
 const ADMIN_CLAIMS = { sub: 'admin-1', 'custom:tenant_id': 't1', 'cognito:groups': 't1:tenant_admin' }
+
+function supportStart(expiresInSeconds: number): SupportSessionStart {
+  return {
+    sessionId: 'sess-1',
+    tenantId: 'tenant-A',
+    expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+    tenantName: 'Acme',
+  }
+}
 
 // Every mount fires the silent-restore effect — settle it (default: no cookie,
 // so it resolves to 'unauthenticated', matching a fresh test environment)
@@ -220,7 +230,7 @@ describe('SessionProvider', () => {
     expect(getAuthHeaders()).toEqual({})
   })
 
-  it('tags the active token with X-Token-Type while impersonating, and never refreshes it', async () => {
+  it('keeps the admin token active during a support session and names the session in X-Support-Session', async () => {
     vi.useFakeTimers()
     const idToken = fakeJwt(ADMIN_CLAIMS, 3600)
     vi.mocked(signIn).mockResolvedValue({ idToken, accessToken: 'a', refreshToken: 'r1' })
@@ -229,57 +239,41 @@ describe('SessionProvider', () => {
       await result.current.login('admin@acme.com', 'pw')
     })
 
-    const impToken = fakeJwt(
-      {
-        sub: 'tenant-user-1',
-        'custom:tenant_id': 'tenant-A',
-        'cognito:groups': 'tenant-A:tenant_admin',
-        impersonated_by: 'admin-1',
-        session_id: 'sess-1',
-        read_only: 'true',
-      },
-      1800,
-    )
-
     act(() => {
-      result.current.startImpersonation(impToken)
+      result.current.startImpersonation(supportStart(1800))
     })
 
     expect(result.current.session?.readOnly).toBe(true)
     expect(result.current.session?.tenantId).toBe('tenant-A')
-    expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${impToken}`, 'X-Token-Type': 'impersonation' })
-
-    // Even past the 80%-of-lifetime mark, impersonation tokens must not refresh.
-    vi.mocked(silentRefresh).mockClear()
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1700_000)
-    })
-    expect(silentRefresh).not.toHaveBeenCalled()
+    expect(result.current.session?.role).toBe('tenant_admin')
+    expect(result.current.session?.impersonatedBy).toBe('admin-1')
+    expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${idToken}` })
+    expect(getSupportSessionId()).toBe('sess-1')
   })
 
-  it('ignores a manual refreshNow() call while impersonating (not just the scheduled timer)', async () => {
-    const idToken = fakeJwt(ADMIN_CLAIMS, 3600)
+  it('keeps refreshing the admin token during a support session, and the refresh keeps showing the tenant', async () => {
+    vi.useFakeTimers()
+    const idToken = fakeJwt(ADMIN_CLAIMS, 1000)
     vi.mocked(signIn).mockResolvedValue({ idToken, accessToken: 'a', refreshToken: 'r1' })
     const { result } = await renderSession()
     await act(async () => {
       await result.current.login('admin@acme.com', 'pw')
     })
-
-    const impToken = fakeJwt(
-      { sub: 'tenant-user-1', 'custom:tenant_id': 'tenant-A', 'cognito:groups': 'tenant-A:tenant_admin' },
-      1800,
-    )
     act(() => {
-      result.current.startImpersonation(impToken)
+      result.current.startImpersonation(supportStart(1800))
     })
 
-    vi.mocked(silentRefresh).mockClear()
+    const refreshedToken = fakeJwt(ADMIN_CLAIMS, 3600)
+    vi.mocked(silentRefresh).mockResolvedValue({ idToken: refreshedToken, expiresIn: 3600 })
     await act(async () => {
-      await result.current.refreshNow()
+      await vi.advanceTimersByTimeAsync(800_000)
     })
 
-    expect(silentRefresh).not.toHaveBeenCalled()
-    expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${impToken}`, 'X-Token-Type': 'impersonation' })
+    expect(silentRefresh).toHaveBeenCalled()
+    expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${refreshedToken}` })
+    expect(result.current.session?.tenantId).toBe('tenant-A')
+    expect(result.current.session?.readOnly).toBe(true)
+    expect(getSupportSessionId()).toBe('sess-1')
   })
 
   it('restores the platform admin session on manual exit, with no leaked tenant state', async () => {
@@ -290,12 +284,8 @@ describe('SessionProvider', () => {
       await result.current.login('admin@acme.com', 'pw')
     })
 
-    const impToken = fakeJwt(
-      { sub: 'tenant-user-1', 'custom:tenant_id': 'tenant-A', 'cognito:groups': 'tenant-A:tenant_admin' },
-      1800,
-    )
     act(() => {
-      result.current.startImpersonation(impToken)
+      result.current.startImpersonation(supportStart(1800))
     })
     expect(result.current.session?.tenantId).toBe('tenant-A')
 
@@ -305,10 +295,12 @@ describe('SessionProvider', () => {
 
     expect(result.current.session?.tenantId).toBe('t1')
     expect(result.current.session?.role).toBe('tenant_admin')
+    expect(result.current.session?.readOnly).toBe(false)
     expect(getAuthHeaders()).toEqual({ Authorization: `Bearer ${idToken}` })
+    expect(getSupportSessionId()).toBeNull()
   })
 
-  it('auto-exits and notifies on the 30-minute impersonation hard expiry', async () => {
+  it('auto-exits and notifies on the support session hard expiry', async () => {
     vi.useFakeTimers()
     const idToken = fakeJwt(ADMIN_CLAIMS, 3600)
     vi.mocked(signIn).mockResolvedValue({ idToken, accessToken: 'a', refreshToken: 'r1' })
@@ -324,12 +316,8 @@ describe('SessionProvider', () => {
       await result.current.login('admin@acme.com', 'pw')
     })
 
-    const impToken = fakeJwt(
-      { sub: 'tenant-user-1', 'custom:tenant_id': 'tenant-A', 'cognito:groups': 'tenant-A:tenant_admin' },
-      5,
-    )
     act(() => {
-      result.current.startImpersonation(impToken)
+      result.current.startImpersonation(supportStart(5))
     })
 
     await act(async () => {
@@ -338,6 +326,7 @@ describe('SessionProvider', () => {
 
     expect(onImpersonationExpire).toHaveBeenCalledOnce()
     expect(result.current.session?.tenantId).toBe('t1')
+    expect(getSupportSessionId()).toBeNull()
   })
 
   it('fires onSessionChange on every transition for query-cache invalidation (Task 09)', async () => {

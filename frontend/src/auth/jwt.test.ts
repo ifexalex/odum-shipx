@@ -79,37 +79,31 @@ describe('buildSession', () => {
     expect(session.role).toBe('customer')
   })
 
-  it('marks an impersonation session read-only and tags the token type', () => {
+  it('ignores impersonation claims: a support session is never read from a token (impersonation audit Phase 3)', () => {
     const session = buildSession({
-      sub: 'impersonated-user',
+      sub: 'some-user',
       'custom:tenant_id': tenantId,
       'cognito:groups': `${tenantId}:tenant_admin`,
       impersonated_by: 'platform-admin-1',
       session_id: 'sess-1',
       read_only: 'true',
     })
-    expect(session.readOnly).toBe(true)
-    expect(session.tokenType).toBe('impersonation')
-    expect(session.impersonatedBy).toBe('platform-admin-1')
-    expect(session.sessionId).toBe('sess-1')
+    expect(session.readOnly).toBe(false)
+    expect(session.tokenType).toBe('cognito')
+    expect(session.impersonatedBy).toBeNull()
+    expect(session.sessionId).toBeNull()
   })
 
-  it('parses a raw ShipX impersonation token (bare tenant_id + role, no groups)', () => {
-    // Shape minted by services/tenant_management/impersonation.py — what the
-    // frontend receives directly from POST /impersonate (no authorizer mapping).
+  it('parses bare tenant_id + role claims (no groups)', () => {
     const session = buildSession({
       sub: 'target-admin-1',
       tenant_id: tenantId,
       role: 'tenant_admin',
-      impersonated_by: 'platform-admin-1',
-      session_id: 'sess-2',
-      read_only: true,
       exp: Math.floor(Date.now() / 1000) + 1800,
     })
     expect(session.tenantId).toBe(tenantId)
     expect(session.role).toBe('tenant_admin')
-    expect(session.readOnly).toBe(true)
-    expect(session.tokenType).toBe('impersonation')
+    expect(session.readOnly).toBe(false)
   })
 
   it('throws when required claims are missing', () => {
