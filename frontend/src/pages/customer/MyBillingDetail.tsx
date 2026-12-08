@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import {
@@ -244,7 +244,9 @@ export function MyBillingDetail(): JSX.Element {
 
   const outstanding = Number(billing.outstanding_ngn)
   const isPaid = billing.payment_status === 'paid' || billing.payment_status === 'overpaid'
-  const needsPayment = outstanding > 0 && !isPaid
+  // A carried-over invoice still shows its balance, but the debt now sits on another invoice (CU-08).
+  const movedTo = billing.carried_over_to ?? null
+  const needsPayment = outstanding > 0 && !isPaid && movedTo === null
   const pendingClaim = claims.find((c) => c.status === 'pending') ?? null
   const latestClaim = claims[0] ?? null
 
@@ -316,6 +318,15 @@ export function MyBillingDetail(): JSX.Element {
             {payError && (
               <Banner variant="error" title="Couldn't start the payment">
                 {payError}
+              </Banner>
+            )}
+            {movedTo && (
+              <Banner variant="info" title="This balance was moved">
+                What you owed on this invoice was added to{' '}
+                <Link to={`/my-billing/${movedTo.billing_id}`}>
+                  {movedTo.invoice_number ? `invoice ${movedTo.invoice_number}` : 'a newer invoice'}
+                </Link>
+                . Pay it there.
               </Banner>
             )}
             {(disputeFiled || billing._active_disputes.length > 0) && (

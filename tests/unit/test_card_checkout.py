@@ -105,8 +105,8 @@ class TestQuote:
         assert q.total_ngn == paystack.gross_up_for_card_fee(D("102000.00"))
         assert q.odum_keeps_ngn == q.total_ngn - D("100000.00")
 
-    def test_s1_minimum_fee_on_a_small_invoice(self) -> None:
-        assert card_checkout.quote(S1, D("10000")).verification_fee_ngn == D("500.00")
+    def test_s1_has_no_minimum_fee_on_a_small_invoice(self) -> None:
+        assert card_checkout.quote(S1, D("10000")).verification_fee_ngn == D("200.00")  # 2%, no ₦500 floor
 
     def test_e1_charges_the_flat_split_fee(self) -> None:
         q = card_checkout.quote(E1, D("250000"))
@@ -320,3 +320,63 @@ class TestWebhook:
                 {"headers": {"x-paystack-signature": signature}, "body": body}, ["v1", "webhooks", "payment"], "POST", "r"
             )
         process.assert_not_called()
+
+
+class TestRefuseUnpayableInvoice:
+    """A checkout or transfer quote is refused before any money moves (journey audit CU-08)."""
+
+    _MOVED = {"billing_id": "b2", "invoice_number": "INV-0002"}
+
+    def _billing(self, status: str = "released_with_outstanding") -> dict:
+        return {
+            "id": "b1",
+            "invoice_number": "INV-0001",
+            "customer_id": "c1",
+            "status": status,
+            "balance_ngn": D("100000"),
+        }
+
+    def _ctx(self):
+        from shared.tenant_context import TenantContext, UserRole
+
+        return TenantContext(tenant_id="t1", user_id="u1", role=UserRole.CUSTOMER)
+
+    def test_checkout_is_refused_on_an_invoice_whose_debt_was_carried_over(self) -> None:
+        from services.payment_release import service
+        from shared.exceptions import BusinessRuleViolationError
+
+        with (
+            patch.object(service.repo, "get_billing_by_id", return_value=self._billing()),
+            patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "c1"}),
+            patch.object(service.repo, "get_carryover_target", return_value=self._MOVED),
+            patch.object(paystack, "initialize_transaction") as init,
+        ):
+            with pytest.raises(BusinessRuleViolationError, match="moved to INV-0002") as exc:
+                service.initialize_online_payment("t1", "b1", self._ctx(), None)
+        assert exc.value.rule_id == "BR-PAY-INIT-006"
+        init.assert_not_called()
+
+    def test_a_transfer_quote_is_refused_on_an_invoice_whose_debt_was_carried_over(self) -> None:
+        from services.payment_release import service
+        from shared.exceptions import BusinessRuleViolationError
+
+        with (
+            patch.object(service.repo, "get_billing_by_id", return_value=self._billing()),
+            patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "c1"}),
+            patch.object(service.repo, "get_carryover_target", return_value=self._MOVED),
+            patch.object(service.repo, "update_customer_dva_quote") as save_quote,
+        ):
+            with pytest.raises(BusinessRuleViolationError, match="moved to INV-0002"):
+                service.create_dva_quote("t1", ["b1"], ctx=self._ctx())
+        save_quote.assert_not_called()
+
+    def test_a_cancelled_invoice_is_named_by_number_not_id(self) -> None:
+        from services.payment_release import service
+        from shared.exceptions import BusinessRuleViolationError
+
+        with (
+            patch.object(service.repo, "get_billing_by_id", return_value=self._billing("cancelled")),
+            patch.object(service.repo, "get_customer_by_user_id", return_value={"id": "c1"}),
+        ):
+            with pytest.raises(BusinessRuleViolationError, match=r"^INV-0001 is cancelled"):
+                service.create_dva_quote("t1", ["b1"], ctx=self._ctx())

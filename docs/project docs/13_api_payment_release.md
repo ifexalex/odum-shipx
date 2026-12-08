@@ -381,6 +381,7 @@ Re-issues an expired release note with a fresh 14-day validity window.
 - Sets `parent_release_note_id = original note id` and `valid_until = today + 14 days`.
 - The original expired note is preserved for audit purposes.
 - Publishes `ReleaseNoteReissued` event.
+- A note that was already re-issued is refused (422): "This expired release note has already been re-issued. Re-issue the newer note instead." A re-issue child is a non-cancelled child created after the parent's `valid_until` (`repository.has_reissue_child`); a split child, made while the parent was active, does not count.
 
 Response: the new release note (same shape as `GET /v1/release-notes/{id}`).
 
@@ -513,7 +514,7 @@ Cost and monetization analysis gap 9. `services/payment_release/card_checkout.py
 
 **What the payer is charged.** `POST /v1/payments/{billing-id}/initialize` charges `invoice + verification_fee + card_fee`:
 - `invoice` is the outstanding balance. It is what the tenant receives, and the only part credited to the invoice.
-- `verification_fee` is the DVA fee: S1 2% (₦500 to ₦2,000); E1 the flat split fee (`odum_flat_fee_ngn`, default ₦1,200), or 0 when the tenant's account has no ODUM split.
+- `verification_fee` is the DVA fee: S1 2% of the subtotal, capped at ₦2,000, with no minimum (the ₦500 floor was dropped on the owner's word, 2026-12-08, journey audit Phase 0); E1 the flat split fee (`odum_flat_fee_ngn`, default ₦1,200), or 0 when the tenant's account has no ODUM split.
 - `card_fee` is Paystack's local fee (1.5% + ₦100, the ₦100 waived under ₦2,500, capped at ₦2,000), grossed up (`paystack.gross_up_for_card_fee`, the smallest charge that leaves the other two whole).
 
 The response adds `breakdown: {invoice_ngn, verification_fee_ngn, card_fee_ngn, total_ngn}`. `amount_ngn` is the total. The quote is also written to the transaction's metadata (`shipx_card_quote`).
@@ -596,3 +597,50 @@ With single-tag multi-quantity packing-list items (`08_api_packing_list.md`), on
   - `GET /v1/release-notes/credit-requests` (`nigeria_office_staff`, `tenant_admin`): Lists credit release requests (filterable by `status` and `billing_id`).
   - `POST /v1/release-notes/credit-requests/{id}/approve` (`tenant_admin`): Generates the credit release note under the approving admin's identity, links `release_note_id`, marks the request `approved`, audits (noting `self_approved` when requester == approver), and notifies staff.
   - `POST /v1/release-notes/credit-requests/{id}/reject` (`tenant_admin`): Requires `decision_notes` (reason), marks the request `rejected`, audits, and notifies staff.
+
+## Journey audit Phase 0: no lost transfers, no double storage fees, no paying a moved debt (migration 107, 2026-12-08)
+
+Journey audit CU-01, CU-02 and CU-08. Branch `fix/journey-audit-phase0`.
+
+**Ground-truth gaps found (2026-12-08).**
+1. **CU-01: a DVA transfer with no pending quote vanished.** It wrote a `platform_fee_ledger` row and returned, so there was no payment and no alert, and the invoice still showed as owed. Two ways in: a customer reusing the saved account number, and the second half of a partial payment, because a partial transfer cleared the quote.
+2. **CU-01: a quote's flat split stayed on the DVA after the quote settled.** Checked in Paystack test mode on 2026-12-08: a flat split with a ₦5,000 subaccount share on an ₦8,000 charge gave the subaccount exactly ₦5,000 and the integration ₦3,000, less ₦220 in fees. Paystack refused a ₦3,000 charge under that split: "The minimum payment amount for this transaction is NGN 5,000". So a later transfer to the same DVA sent everything above the stale share to ODUM, not the tenant. Test-mode dedicated NUBAN is not enabled on the business, so the DVA endpoint itself (`/dedicated_account/split`) was not exercised live; the reroute is covered by unit tests.
+3. **CU-08: a carried-over invoice still offered payment.** Card checkout and the DVA quote both accepted an invoice whose debt a carryover had moved elsewhere. `record_payment` then refused the gateway's money (`carryover_already_applied`) after the customer had paid.
+4. **CU-02** (storage fees on re-issued notes): see `16_scheduled_jobs.md`. The re-issue guard had two faults:
+   - It refused when the note had any `active` or `picked_up` child. A split child made while the note was active counted, so a split note that later expired could not be re-issued.
+   - A re-issue that had itself expired did not count, so the original could be re-issued a second time and its cartons billed on two notes.
+   `repository.has_reissue_child` replaces it.
+
+**Refusing an unpayable invoice up front** (`service._refuse_unpayable_invoice`). It is checked before any money moves, in `POST /v1/payments/{billing-id}/initialize` and for each invoice in a DVA quote:
+
+| Rule | When | Message |
+|---|---|---|
+| `BR-PAY-INIT-001` | The invoice is `cancelled` or `waived` | "{invoice} is {status} and cannot take a payment." |
+| `BR-PAY-INIT-006` | An applied carryover moved its debt (`repository.get_carryover_target`) | "The balance on {invoice} was moved to {target}. Pay that invoice instead." |
+
+Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
+
+**Every DVA transfer ends as a payment or a held receipt** (`process_dva_webhook_payment`):
+- **No pending quote:** the transfer is held in `dva_unapplied_receipt` with reason `no_quote`.
+- **An invoice in the quote refuses the payment:** for example it was cancelled or carried over since the quote. Its share is held with reason `invoice_not_payable`, and the other invoices are still credited.
+- **Money left after the quoted invoices are paid:** the quoted invoices were settled some other way meanwhile. The rest is held with reason `invoices_settled`.
+- **Alert:** each new held receipt alerts `nigeria_office_staff` and `tenant_admin` once (`webhook_payment_unapplied`, "Bank transfer received but not applied"). Log lines carry only ids and amounts.
+- **Redelivery:** a redelivered webhook is a no-op. `dva_transfer_seen` checks `payment_record` (by transaction id) and the receipts, and the insert is `ON CONFLICT DO NOTHING`.
+- **Applying a held receipt:** a person does it today. Automatic allocation waits on owner decision JD-1.
+
+**The quote after a transfer** (`_settle_dva_quote`):
+- **Full transfer** (₦1 or less left): the quote is cleared.
+- **Partial transfer:** it is credited in full and the quote is kept for what the quoted invoices still owe. The fee is 0, because it was taken on the first part. The customer's next transfer to the same account finds that quote.
+
+**Split routing after a quote** (`_route_dva_to_tenant`, ODUM-managed only):
+- Once a quote settles or is partly paid, the DVA is pointed back at the tenant's subaccount (`paystack.attach_dva_split(subaccount=…)`) and `customer_virtual_account.active_split_code` is cleared. A later transfer then reaches the tenant whole.
+- If Paystack refuses, it is logged and the payment still stands.
+- BYO-Paystack (E1) DVAs keep ODUM's standing split.
+
+**Wire format:** no route added. Invoice responses gain `carried_over_to` (`11_api_billing.md`).
+
+**Verification fee:** S1 is now 2% capped at ₦2,000 with no ₦500 minimum (owner, 2026-12-08). This applies to DVA quotes and card checkout alike (`paystack.calculate_verification_fee_ngn`).
+
+**Repair:** `scripts/reconcile_money_phase0.py` lists what the leaks left behind and changes nothing (`docs/runbook.md`).
+
+Covered by `tests/unit/test_dva_unapplied.py`, `tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`, `tests/db/test_dva_unapplied.py`, `tests/unit/test_money_reconciliation.py` and `tests/db/test_money_reconciliation.py`.

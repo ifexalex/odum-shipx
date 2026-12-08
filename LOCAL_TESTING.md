@@ -1382,3 +1382,10 @@ With the same two servers running: `cd frontend && node scripts/text-breaks.mjs`
 
 - **Migration 095** (`make migrate`).
 - Platform → Settings → Message templates sets ShipX's defaults; a tenant admin on a Business or Enterprise plan sees every message under Notification templates with its source. Sends read the platform defaults once a minute per process, so allow a minute (or restart the local server) before a test send.
+
+## Phase 0 money reconciliation in local dev (journey audit, 2026-12-08)
+
+- **Migration 107** (`make migrate`) adds `dva_unapplied_receipt`.
+- `uv run python scripts/reconcile_money_phase0.py --out /tmp/phase0.csv` lists gateway receipts with no payment and storage fees charged on re-issued notes. It is read-only; see `docs/runbook.md` for what each row means.
+- To see a held transfer: send a DVA `charge.success` webhook for an account with no pending quote. A `dva_unapplied_receipt` row and one staff notification appear, and resending the webhook adds nothing.
+- **DB tests without Docker:** any Postgres 17 works. Create a superuser `test_user`, run `scripts/migrate.py` with `APP_DB_PASSWORD` set, then `pytest tests/db` with the CI job's `DATABASE_*` variables (`DATABASE_USER=logistics_app`, `DATABASE_ADMIN_USER=test_user`).

@@ -62,6 +62,13 @@ describe('canRecordPayment', () => {
   it('allows recording what is still owed after release (a direct transfer to the tenant, 2026-12-06)', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'released_with_outstanding' }), 'nigeria_office_staff')).toBe(true)
   })
+  it('blocks recording on an invoice whose debt a carryover moved: the backend refuses it (CU-08)', () => {
+    const moved = makeBilling({
+      payment_status: 'released_with_outstanding',
+      carried_over_to: { billing_id: 'b2', invoice_number: 'INV-2' },
+    })
+    expect(canRecordPayment(moved, 'nigeria_office_staff')).toBe(false)
+  })
   it('blocks nigeria on paid billing', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'paid' }), 'nigeria_office_staff')).toBe(false)
   })

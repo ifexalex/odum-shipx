@@ -44,6 +44,19 @@ class TestStorageFeeAccrual:
             result = _accrue_for_note(TENANT_ID, note, _GRACE_PERIOD, _DAILY_RATE, date.today())
             assert result is False
 
+    def test_grace_period_runs_from_the_chain_start_not_the_reissue(self):
+        """A note reissued 5 days ago whose chain began 20 days ago is past a 14-day grace period (CU-02)."""
+        from services.scheduled.storage_fee import _storage_start
+
+        note = {**self._note(created_days_ago=5), "storage_started_at": datetime.now(UTC) - timedelta(days=20)}
+        assert (date.today() - _storage_start(note)).days == 20
+
+    def test_grace_period_falls_back_to_the_note_date(self):
+        from services.scheduled.storage_fee import _storage_start
+
+        note = self._note(created_days_ago=5)
+        assert (date.today() - _storage_start(note)).days == 5
+
     def test_all_cartons_picked_no_fee(self):
         from services.scheduled.storage_fee import _accrue_for_note
 

@@ -360,3 +360,11 @@ Unbilled invoices (no `billed_at`) now sort last in both directions, and paging 
 ### Invoice PDF (FD-39, 2026-11-21)
 
 `GET /v1/billing/{id}/pdf` (excel service; nigeria_office_staff, tenant_admin, customer own only → 404 otherwise) returns `{filename, download_url, expires_in_seconds: 300, ...}`: the branded invoice (line items, totals, how to pay). It replaces `GET /v1/billing/{id}/export?format=pdf`, a landscape table of column names; `?format=pdf` on the export is now 422. See `19_excel_import_export.md` "PDF documents".
+
+## Implementation notes — an invoice says where its carried-over debt went (journey audit CU-08, 2026-12-08)
+
+**Wire format.** `GET /v1/billing/{billing-id}/detail`, `GET /v1/billing` and `GET /v1/billing/{customer-id}` gain `carried_over_to: {billing_id, invoice_number} | null`. It names the invoice an applied carryover moved this one's debt to; when several apply, the newest wins. `services/billing/repository._BILLING_ROW_SELECT` reads it with a `LEFT JOIN LATERAL` on `carryover_ledger`. `get_billing_by_id`, `list_billing_all` and `list_billing_for_customer` all use that select. `GET /v1/billing/{customer-id}` used to have its own query. It now also fills `customer_name`, `customer_phone`, `customer_email` and `pending_payment_claims_count`, which that route returned as null or 0, so it matches the single read.
+
+**Ground-truth gap.** `balance_ngn` is generated, so the source invoice of a carryover keeps showing its balance after the debt moves. It looked payable, but `record_payment` refuses it (`carryover_already_applied`). Online payment and DVA quotes now refuse it up front (`BR-PAY-INIT-006`, `13_api_payment_release.md`). The frontend hides payment on it and links to the target (`frontend/07_domain_modules.md`).
+
+**Still open (Phase 1, CU-03):** customer totals still count the source invoice's balance.

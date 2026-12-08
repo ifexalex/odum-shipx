@@ -285,6 +285,91 @@ def clear_customer_dva_quote(tenant_id: str, dva_id: str) -> None:
     )
 
 
+def keep_customer_dva_quote_remaining(
+    tenant_id: str,
+    dva_id: str,
+    billing_ids: list[str],
+    remaining_ngn: Decimal,
+) -> None:
+    """Keep a partly paid quote open for what its invoices still owe, with no verification fee.
+
+    A partial transfer is credited in full (no fee stripped), so the rest of the quote is invoice money only. Before
+    journey audit CU-01 the quote was cleared after the first transfer and the rest of the money was then dropped.
+    """
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET pending_billing_ids = %s::jsonb,
+            pending_invoice_subtotal_ngn = %s,
+            pending_verification_fee_ngn = 0,
+            pending_total_ngn = %s,
+            updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (json.dumps(billing_ids), remaining_ngn, remaining_ngn, tenant_id, dva_id),
+    )
+
+
+def clear_customer_dva_split(tenant_id: str, dva_id: str) -> None:
+    """Forget the quote's split once the account is routed back to the tenant (so the next quote attaches a new one)."""
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET active_split_code = NULL, updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (tenant_id, dva_id),
+    )
+
+
+def dva_transfer_seen(tenant_id: str, gateway_transaction_id: str) -> bool:
+    """Whether a DVA transfer was already handled: paid onto an invoice (in whole or part) or held as unapplied.
+
+    The webhook pays a multi-invoice transfer as ``<id>``, ``<id>:1``, ``<id>:2``…, so the payment check matches on the
+    part before the colon.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1 FROM payment_record
+        WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
+        UNION ALL
+        SELECT 1 FROM dva_unapplied_receipt
+        WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
+        LIMIT 1
+        """,
+        {"tenant_id": tenant_id, "tx": gateway_transaction_id},
+    )
+    return bool(rows)
+
+
+def insert_dva_unapplied_receipt(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Hold a DVA transfer (or the part of one) that could not go on an invoice.
+
+    Returns:
+        The new row, or None when this transfer is already held (a redelivered webhook).
+    """
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO dva_unapplied_receipt (
+            tenant_id, customer_id, virtual_account_id, gateway_transaction_id,
+            payment_reference, amount_ngn, reason, detail
+        ) VALUES (
+            %(tenant_id)s, %(customer_id)s, %(virtual_account_id)s, %(gateway_transaction_id)s,
+            %(payment_reference)s, %(amount_ngn)s, %(reason)s, %(detail)s
+        )
+        ON CONFLICT (tenant_id, gateway_transaction_id) DO NOTHING
+        RETURNING id, amount_ngn, reason
+        """,
+        {"tenant_id": tenant_id, **data},
+    )
+
+
 def insert_platform_audit_alert(action: str, target_tenant_id: str, details: dict[str, Any]) -> None:
     """Write a PLATFORM-scoped security/audit alert to ``platform_audit_log``."""
     from shared.platform_audit import insert_platform_audit
@@ -758,6 +843,30 @@ def mark_billing_released_with_outstanding(tenant_id: str, billing_id: str) -> d
 # ---------------------------------------------------------------------------
 # Carryover ledger — tenant RLS scope
 # ---------------------------------------------------------------------------
+
+
+def get_carryover_target(tenant_id: str, source_billing_id: str) -> dict[str, Any] | None:
+    """The invoice an applied carryover moved this invoice's debt onto, or None.
+
+    Returns ``{"billing_id", "invoice_number"}``. `record_payment` refuses a payment on the
+    source invoice once this exists, so a checkout or transfer quote must be refused before
+    any money moves (journey audit CU-08).
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT co.target_billing_id AS billing_id, tb.invoice_number
+        FROM carryover_ledger co
+        LEFT JOIN billing tb ON tb.id = co.target_billing_id AND tb.tenant_id = co.tenant_id
+        WHERE co.tenant_id = %s AND co.source_billing_id = %s AND co.status = 'applied'
+        ORDER BY co.applied_at DESC NULLS LAST
+        LIMIT 1
+        """,
+        (tenant_id, source_billing_id),
+    )
+    if not rows:
+        return None
+    return {"billing_id": str(rows[0]["billing_id"]), "invoice_number": rows[0].get("invoice_number")}
 
 
 def has_active_carryover_for_billing(tenant_id: str, source_billing_id: str) -> bool:
@@ -1259,15 +1368,26 @@ def update_parent_release_note_after_split(
     )
 
 
-def has_active_child_release_note(tenant_id: str, parent_note_id: str) -> bool:
-    """Return True if an active or picked_up child note already exists for parent_note_id."""
+def has_reissue_child(tenant_id: str, parent_note_id: str) -> bool:
+    """Return True if parent_note_id has already been reissued (any reissue that was not cancelled).
+
+    A reissue is a child created after the parent's ``valid_until``; a split child is
+    created on or before it (split needs an unexpired parent), so split children do
+    not count. An expired reissue counts too: that reissue is what gets reissued next,
+    never the original again, or the storage job would bill the same cartons on two
+    live notes (journey audit CU-02).
+    """
     rows = execute_with_tenant(
         tenant_id,
         """
-        SELECT 1 FROM release_note
-        WHERE tenant_id = %s
-          AND parent_release_note_id = %s
-          AND status IN ('active', 'picked_up')
+        SELECT 1
+        FROM release_note child
+        JOIN release_note parent
+          ON parent.id = child.parent_release_note_id AND parent.tenant_id = child.tenant_id
+        WHERE child.tenant_id = %s
+          AND child.parent_release_note_id = %s
+          AND child.status <> 'cancelled'
+          AND (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
         LIMIT 1
         """,
         (tenant_id, parent_note_id),

@@ -2340,3 +2340,13 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 - **Plans** (`revenue/PlatformPlans.tsx`): version rows and the card subtitle show `priceText(v)` (USD with naira beside it when set); **Edit plan** has a "Naira price (NGN)" field (blank keeps the current one) and counts a change to it as a price change.
 - **Tenant Plan & billing** (`TenantPlan.tsx`): no code path change; `monthly_price_ngn` now comes from the plan versions, so the tenant's own plan shows its naira price too (it was always `null`). When a version has no USD price the bracketed figure falls back to the version's own currency instead of "$0.00".
 - Wire: `PlanVersion.price_ngn_minor`, `PlanVersionInput.price_ngn_minor`; `PlanPricing` gains `version`, and its prices may be `null`.
+
+## Implementation notes — a carried-over invoice offers no payment (journey audit CU-08, 2026-12-08)
+
+**Wire field.** `Billing.carried_over_to?: { billing_id; invoice_number | null } | null` (`api/billing.ts`) is set when an applied carryover moved the invoice's debt to another invoice (`11_api_billing.md`).
+
+**`api/billingRules.ts`.** `isCarriedOver(billing)` is new. `canRecordPayment` is now false on a carried-over invoice, so staff `BillingDetail` hides **Record payment**. The backend would refuse it (`carryover_already_applied`).
+
+**`pages/customer/MyBillingDetail.tsx`.** A carried-over invoice shows no Pay button. It shows an info banner instead: "This balance was moved", naming the target invoice with a link to `/my-billing/{id}`. **Ground-truth gap:** before, the page offered Pay on the source invoice. The backend now refuses that up front (`BR-PAY-INIT-006`); before, it took the money first and then refused to apply it.
+
+**Still open (Phase 1, CU-03):** list totals still count a carried-over invoice's balance.

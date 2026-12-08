@@ -504,6 +504,33 @@ def has_resolved_dispute(tenant_id: str, billing_id: str) -> bool:
     return bool(rows)
 
 
+#: The invoice row every read returns: the invoice, its container and customer, the pending
+#: payment claims, and where its debt went if a carryover moved it to another invoice. Once a
+#: carryover is applied the source invoice still shows its balance (a generated column) but can
+#: no longer take a payment, so readers use ``carried_over_to_*`` to show it as moved and refuse
+#: to start a checkout on it (journey audit CU-08). Static SQL: no caller input reaches it.
+_BILLING_ROW_SELECT = """
+        SELECT b.*, c.container_number,
+               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
+               (
+                   SELECT COUNT(*)::int FROM payment_claim pc
+                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
+               ) AS pending_payment_claims_count,
+               moved.target_billing_id AS carried_over_to_billing_id,
+               moved.invoice_number AS carried_over_to_invoice_number
+        FROM billing b
+        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
+        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        LEFT JOIN LATERAL (
+            SELECT co.target_billing_id, tb.invoice_number
+            FROM carryover_ledger co
+            LEFT JOIN billing tb ON tb.id = co.target_billing_id AND tb.tenant_id = co.tenant_id
+            WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id AND co.status = 'applied'
+            ORDER BY co.applied_at DESC NULLS LAST
+            LIMIT 1
+        ) moved ON TRUE"""
+
+
 def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     """Fetch one billing row by its own id, joined the same way as list_billing_all.
 
@@ -514,16 +541,8 @@ def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     """
     rows = execute_with_tenant(
         tenant_id,
-        """
-        SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
-               (
-                   SELECT COUNT(*)::int FROM payment_claim pc
-                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
-               ) AS pending_payment_claims_count
-        FROM billing b
-        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
-        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        f"""
+        {_BILLING_ROW_SELECT}
         WHERE b.tenant_id = %s AND b.id = %s
         LIMIT 1
         """,
@@ -553,15 +572,7 @@ def list_billing_all(
     where_clause, extra = billing_filter(tenant_id, filters)
 
     base = f"""
-        SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
-               (
-                   SELECT COUNT(*)::int FROM payment_claim pc
-                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
-               ) AS pending_payment_claims_count
-        FROM billing b
-        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
-        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        {_BILLING_ROW_SELECT}
         WHERE {where_clause}
     """
     query, params = build_paginated_query(base, cursor, limit, sort_field=f"b.{sort_field}", sort_direction=sort_direction)
@@ -841,31 +852,17 @@ def list_billing_for_customer(
     customer_id: str,
     container_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    if container_id:
-        return execute_with_tenant(
-            tenant_id,
-            """
-            SELECT b.*, c.container_number
-            FROM billing b
-            LEFT JOIN container c ON c.id = b.container_id AND c.tenant_id = b.tenant_id
-            WHERE b.tenant_id    = %s
-              AND b.customer_id  = %s
-              AND b.container_id = %s
-            ORDER BY b.created_at DESC
-            """,
-            (tenant_id, customer_id, container_id),
-        )
+    """A customer's invoices, newest first, joined the same way as ``get_billing_by_id`` (so ``carried_over_to`` is set)."""
+    container_filter = "AND b.container_id = %s" if container_id else ""
+    params: tuple[str, ...] = (tenant_id, customer_id, container_id) if container_id else (tenant_id, customer_id)
     return execute_with_tenant(
         tenant_id,
-        """
-        SELECT b.*, c.container_number
-        FROM billing b
-        LEFT JOIN container c ON c.id = b.container_id AND c.tenant_id = b.tenant_id
-        WHERE b.tenant_id   = %s
-          AND b.customer_id = %s
+        f"""
+        {_BILLING_ROW_SELECT}
+        WHERE b.tenant_id = %s AND b.customer_id = %s {container_filter}
         ORDER BY b.created_at DESC
         """,
-        (tenant_id, customer_id),
+        params,
     )
 
 

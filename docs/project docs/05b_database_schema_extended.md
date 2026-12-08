@@ -733,3 +733,24 @@ Impersonation audit Phase 3 (IMD-4 (b), IMD-5 (b), ADR-016). A session reads as 
 - `impersonation_session.target_user_id` drops `NOT NULL`. New sessions leave it NULL; older rows keep the user they borrowed. `target_role` stays `tenant_admin`.
 - Data: every live session (`ended_at IS NULL AND expires_at > now()`) is ended with `end_reason = 'session_model_changed'`, and one `IMPERSONATION_END` row per session is written to `platform_audit_log` (`actor_id` NULL; `details` `{session_id, end_reason, started_by}`), because their tokens are no longer accepted.
 - Downgrade sets `''` where NULL, then restores `NOT NULL`. Ended sessions stay ended.
+
+## Migration 107 — `dva_unapplied_receipt` (2026-12-08)
+
+Journey audit CU-01 (Phase 0). There is one row per inbound transfer to a customer's DVA that the webhook could not put on an invoice, or for the part of one it could not. Written by `services/payment_release/repository.insert_dva_unapplied_receipt` from `process_dva_webhook_payment` (`13_api_payment_release.md`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PRIMARY KEY | `gen_random_uuid()`. |
+| `tenant_id` | UUID NOT NULL | FK → `tenant(id)` `ON DELETE CASCADE`. |
+| `customer_id` | UUID NOT NULL | FK → `customer(id)` `ON DELETE CASCADE`. |
+| `virtual_account_id` | UUID | FK → `customer_virtual_account(id)` `ON DELETE SET NULL`. |
+| `gateway_transaction_id` | TEXT NOT NULL | 1–200 characters; the Paystack transaction id. |
+| `payment_reference` | TEXT | Paystack reference. |
+| `amount_ngn` | NUMERIC(14,2) NOT NULL | `> 0`; what was not applied. |
+| `reason` | TEXT NOT NULL | `no_quote`, `invoices_settled` or `invoice_not_payable`. |
+| `detail` | TEXT | Non-PII note (e.g. which invoice refused). |
+| `status` | TEXT NOT NULL | `open` (default) or `resolved`; `CHECK (status = 'open' OR resolved_at IS NOT NULL)`. |
+| `resolved_at`, `resolved_by`, `resolution_note` | | Set by whoever applied or returned the money. |
+| `created_at`, `updated_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
+
+`UNIQUE (tenant_id, gateway_transaction_id)`: a redelivered webhook holds nothing twice. Index `idx_dva_unapplied_receipt_open (tenant_id, status, created_at)`. In `shared/tenant_data.TENANT_TABLES` (exported and deleted with the tenant). RLS in `05c`.

@@ -609,6 +609,16 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "pending_payment_claims_count": int(row.get("pending_payment_claims_count") or 0),
         "has_resolved_dispute": bool(resolved_dispute),
         "released_with_outstanding": row.get("released_with_outstanding", False),
+        # Set once a carryover moved this invoice's debt onto another invoice: the balance above
+        # stays (a generated column) but this invoice can no longer take a payment (CU-08).
+        "carried_over_to": (
+            {
+                "billing_id": str(row["carried_over_to_billing_id"]),
+                "invoice_number": row.get("carried_over_to_invoice_number"),
+            }
+            if row.get("carried_over_to_billing_id")
+            else None
+        ),
         "billed_at": row.get("billed_at"),
         "payments": [
             {

@@ -42,11 +42,11 @@ const BILLING = {
   billed_at: null, payments: [], carryovers: [], _active_disputes: [],
 }
 
-function renderPage() {
+function renderPage(billing: Record<string, unknown> = BILLING) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[{ pathname: '/my-billing/b1', state: { billing: BILLING } }]}>
+      <MemoryRouter initialEntries={[{ pathname: '/my-billing/b1', state: { billing } }]}>
         <Routes>
           <Route path="/my-billing/:id" element={<MyBillingDetail />} />
         </Routes>
@@ -227,6 +227,29 @@ describe('MyBillingDetail — download invoice', () => {
 
     expect(await screen.findByText("Couldn't prepare your invoice")).toBeInTheDocument()
     expect(screen.getByText(/couldn't find that/i)).toBeInTheDocument()
+  })
+})
+
+// Journey audit CU-08: once a carryover moves the debt to another invoice, this one keeps its balance (a generated
+// column) but can no longer take a payment. Offering Pay let the gateway take money the backend then refused.
+describe('MyBillingDetail — carried-over invoice', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
+    vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'odum_managed' } } as never)
+  })
+
+  it('offers no way to pay and points to the invoice that now holds the debt', async () => {
+    renderPage({
+      ...BILLING,
+      payment_status: 'released_with_outstanding',
+      carried_over_to: { billing_id: 'b2', invoice_number: 'BL-2' },
+    })
+
+    expect(await screen.findByText('This balance was moved')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'invoice BL-2' })).toHaveAttribute('href', '/my-billing/b2')
+    expect(screen.queryByRole('button', { name: /pay ₦50,656/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /get instant transfer account/i })).toBeNull()
   })
 })
 
