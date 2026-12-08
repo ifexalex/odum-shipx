@@ -108,6 +108,9 @@ GET    /v1/refunds                         → refunds Lambda
 GET    /v1/refunds/{id}                    → refunds Lambda
 PATCH  /v1/refunds/{id}/review             → refunds Lambda
 PATCH  /v1/refunds/{id}/approve            → refunds Lambda
+PATCH  /v1/refunds/{id}/process            → refunds Lambda
+PATCH  /v1/refunds/{id}/reject             → refunds Lambda
+PATCH  /v1/refunds/{id}/customer-choice    → refunds Lambda   (journey audit Phase 1c, 2026-12-08)
 
 POST   /v1/uploads/presigned-url           → claims Lambda
 

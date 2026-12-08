@@ -78,6 +78,17 @@ _SMS_TEMPLATES: dict[str, str] = {
         "{company_name}: Release note {reference_number} expired on {valid_until}. "
         "Please contact us to reissue your release note."
     ),
+    # Refunds (journey audit CU-05 / CU-09): one message per decision, and a check on the bank account named.
+    "refund_bank_details_received": (
+        "{company_name}: Your refund of NGN {amount_ngn} will be paid to your {bank_name} account ending "
+        "{account_ending} once approved. If you did not give these details, contact us now."
+    ),
+    "refund_approved": (
+        "{company_name}: Your refund of NGN {amount_ngn} was approved. We will tell you when it is paid to your bank."
+    ),
+    "refund_credited": "{company_name}: NGN {amount_ngn} is now credit on your account and will come off your next invoice.",
+    "refund_paid": "{company_name}: Your refund of NGN {amount_ngn} was paid. Transfer reference: {payout_reference}.",
+    "refund_rejected": "{company_name}: Your refund of NGN {amount_ngn} was not approved. Reason: {reason}",
 }
 
 _DEFAULT_SMS_TEMPLATE = "{company_name}: You have a new notification."
@@ -109,6 +120,14 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
         "{company_name}: 最后提醒：提货单 {reference_number}（共 {carton_count} 件）免费仓储明日结束，明日起将产生仓储费。"
     ),
     "release_note_expired": "{company_name}: 提货单 {reference_number} 已于 {valid_until} 过期，请联系我们重新签发。",
+    "refund_bank_details_received": (
+        "{company_name}: 您的退款 NGN {amount_ngn} 获批后将转入您尾号 {account_ending} 的 {bank_name} 账户。"
+        "如非您本人提供，请立即联系我们。"
+    ),
+    "refund_approved": "{company_name}: 您的退款 NGN {amount_ngn} 已获批准，转账完成后我们会通知您。",
+    "refund_credited": "{company_name}: NGN {amount_ngn} 已作为余额存入您的账户，将从您的下一张账单中扣除。",
+    "refund_paid": "{company_name}: 您的退款 NGN {amount_ngn} 已转出。转账参考号：{payout_reference}。",
+    "refund_rejected": "{company_name}: 您的退款 NGN {amount_ngn} 未获批准。原因：{reason}",
 }
 _DEFAULT_SMS_TEMPLATE_ZH = "{company_name}: 您有一条新通知。"
 
@@ -130,6 +149,11 @@ WA_TEMPLATE_MAP_ZH: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder_zh",
     "storage_final_reminder": "storage_final_reminder_zh",
     "release_note_expired": "release_note_expired_zh",
+    "refund_bank_details_received": "refund_bank_details_received_zh",
+    "refund_approved": "refund_approved_zh",
+    "refund_credited": "refund_credited_zh",
+    "refund_paid": "refund_paid_zh",
+    "refund_rejected": "refund_rejected_zh",
     "loading_receipt_image": "loading_receipt_image_zh",
     "loading_receipt_pdf": "loading_receipt_pdf_zh",
     "packing_list_image": "packing_list_image_zh",
@@ -357,6 +381,11 @@ WA_TEMPLATE_MAP: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder",
     "storage_final_reminder": "storage_final_reminder",
     "release_note_expired": "release_note_expired",
+    "refund_bank_details_received": "refund_bank_details_received",
+    "refund_approved": "refund_approved",
+    "refund_credited": "refund_credited",
+    "refund_paid": "refund_paid",
+    "refund_rejected": "refund_rejected",
     "loading_receipt_image": "loading_receipt_image",
     "loading_receipt_pdf": "loading_receipt_pdf",
     "packing_list_image": "packing_list_image",
@@ -394,6 +423,11 @@ WA_TEMPLATE_PARAMS: dict[str, tuple[str, ...]] = {
     "storage_first_reminder": ("reference_number", "carton_count", "days_remaining"),
     "storage_final_reminder": ("reference_number", "carton_count"),
     "release_note_expired": ("reference_number", "valid_until"),
+    "refund_bank_details_received": ("amount_ngn", "bank_name", "account_ending"),
+    "refund_approved": ("amount_ngn",),
+    "refund_credited": ("amount_ngn",),
+    "refund_paid": ("amount_ngn", "payout_reference"),
+    "refund_rejected": ("amount_ngn", "reason"),
     "loading_receipt_image": ("reference", "container_number"),
     "loading_receipt_pdf": ("reference", "container_number"),
     "packing_list_image": ("reference", "container_number"),
@@ -578,6 +612,11 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "storage_first_reminder": "Reminder: Goods ready for pickup",
     "storage_final_reminder": "Final reminder: Storage fees begin tomorrow",
     "release_note_expired": "Release note expired",
+    "refund_bank_details_received": "Check the account for your refund",
+    "refund_approved": "Your refund was approved",
+    "refund_credited": "Your refund is now credit on your account",
+    "refund_paid": "Your refund has been paid",
+    "refund_rejected": "Your refund was not approved",
 }
 
 _DEFAULT_EMAIL_SUBJECT = "Notification from your logistics provider"
@@ -602,6 +641,11 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "storage_first_reminder": "提货提醒：免费仓储即将到期",
     "storage_final_reminder": "最后提醒：明日起将产生仓储费",
     "release_note_expired": "提货单已过期",
+    "refund_bank_details_received": "请核对您的退款账户",
+    "refund_approved": "您的退款已获批准",
+    "refund_credited": "您的退款已存为账户余额",
+    "refund_paid": "您的退款已转出",
+    "refund_rejected": "您的退款未获批准",
 }
 _DEFAULT_EMAIL_SUBJECT_ZH = "来自您的物流服务商的通知"
 
@@ -688,6 +732,22 @@ _EMAIL_BODIES: dict[str, str] = {
     "release_note_expired": (
         "Your release note with {company_name} has expired. Please contact us to have it reissued before collecting your goods."
     ),
+    "refund_bank_details_received": (
+        "We have the bank account your refund from {company_name} will be paid into, shown below. If you did not give "
+        "us these details, contact {company_name} now: the refund is not paid until it has been reviewed."
+    ),
+    "refund_approved": (
+        "{company_name} has approved your refund. It will be transferred to the bank account you gave us, and we will "
+        "tell you when it has been sent."
+    ),
+    "refund_credited": (
+        "{company_name} has added your refund to your account as credit. It will be taken off your next invoice, and "
+        "anything left over stays as credit for the one after."
+    ),
+    "refund_paid": "{company_name} has paid your refund. The amount and the transfer reference are below.",
+    "refund_rejected": (
+        "{company_name} did not approve your refund. The reason is below. Please get in touch if you have questions."
+    ),
 }
 _DEFAULT_EMAIL_BODY = "You have a new notification from {company_name}. The details are below."
 
@@ -727,6 +787,14 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "storage_first_reminder": "您在 {company_name} 的货物已可提货，请在免费仓储期结束前前往提取。",
     "storage_final_reminder": "您在 {company_name} 的免费仓储期今日结束，未提取货物自明日起将按日计收仓储费。",
     "release_note_expired": "您在 {company_name} 的提货单已过期，提货前请联系我们重新签发。",
+    "refund_bank_details_received": (
+        "我们已收到您在 {company_name} 的退款收款账户，详情如下。"
+        "如非您本人提供，请立即联系 {company_name}：退款须经审核后才会支付。"
+    ),
+    "refund_approved": "{company_name} 已批准您的退款，将转入您提供的银行账户，转账完成后我们会通知您。",
+    "refund_credited": "{company_name} 已将您的退款存为账户余额，将从您的下一张账单中扣除，余额将继续用于之后的账单。",
+    "refund_paid": "{company_name} 已支付您的退款，金额与转账参考号如下。",
+    "refund_rejected": "{company_name} 未批准您的退款，原因如下。如有疑问，请与我们联系。",
 }
 _DEFAULT_EMAIL_BODY_ZH = "您有一条来自 {company_name} 的新通知，详情如下。"
 
@@ -735,7 +803,11 @@ _DEFAULT_EMAIL_BODY_ZH = "您有一条来自 {company_name} 的新通知，详�
 _HIDDEN_EMAIL_FIELDS = frozenset({"name", "company_name"})
 
 # Row labels clearer than the key's own words.
-_FIELD_LABELS: dict[str, str] = {"admin_email": "Administrator's email"}
+_FIELD_LABELS: dict[str, str] = {
+    "admin_email": "Administrator's email",
+    "account_ending": "Account ending",
+    "payout_reference": "Transfer reference",
+}
 
 _LINK_LABELS: dict[str, str] = {
     "activation_link": "Set your password",

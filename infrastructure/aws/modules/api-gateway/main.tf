@@ -146,14 +146,15 @@ locals {
     "POST /v1/release-notes/{id}/reissue"                 = "payment_release"
     "POST /v1/release-notes/{id}/pickup-code"             = "payment_release"
 
-    # --- Refunds (7 routes) -------------------------------------------------
-    "POST /v1/refunds"               = "refunds"
-    "GET /v1/refunds"                = "refunds"
-    "GET /v1/refunds/{id}"           = "refunds"
-    "PATCH /v1/refunds/{id}/review"  = "refunds"
-    "PATCH /v1/refunds/{id}/approve" = "refunds"
-    "PATCH /v1/refunds/{id}/process" = "refunds"
-    "PATCH /v1/refunds/{id}/reject"  = "refunds"
+    # --- Refunds (8 routes) -------------------------------------------------
+    "POST /v1/refunds"                       = "refunds"
+    "GET /v1/refunds"                        = "refunds"
+    "GET /v1/refunds/{id}"                   = "refunds"
+    "PATCH /v1/refunds/{id}/review"          = "refunds"
+    "PATCH /v1/refunds/{id}/approve"         = "refunds"
+    "PATCH /v1/refunds/{id}/process"         = "refunds"
+    "PATCH /v1/refunds/{id}/reject"          = "refunds"
+    "PATCH /v1/refunds/{id}/customer-choice" = "refunds"
 
     # --- Uploads (1 route) --------------------------------------------------
     "POST /v1/uploads/presigned-url" = "claims"

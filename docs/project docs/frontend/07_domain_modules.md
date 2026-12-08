@@ -199,7 +199,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 ### 7.8 Implementation notes / ground-truth gaps found
 
-**All 12 customer portal routes are now wired:** `MyShipments`, `MyShipmentDetail`, `MyBilling`, `MyBillingDetail`, `PaymentSuccess`, `PaymentFailed`, `RefundRequest`, `MyClaims`, `MyClaimsNew`, `Account`, `PublicTrack` (`/track` + `/track/:code`). All customer routes use `CustomerLayout` (horizontal top-nav, no staff sidebar). Public tracking routes have `layout: 'none'` and `allow: 'public'` — no `RoleGuard`, no auth headers.
+**All 12 customer portal routes are now wired:** `MyShipments`, `MyShipmentDetail`, `MyBilling`, `MyBillingDetail`, `PaymentSuccess`, `PaymentFailed`, `RefundRequest` (replaced by `MyRefund` at `/my-refunds/:id`, 2026-12-08), `MyClaims`, `MyClaimsNew`, `Account`, `PublicTrack` (`/track` + `/track/:code`). All customer routes use `CustomerLayout` (horizontal top-nav, no staff sidebar). Public tracking routes have `layout: 'none'` and `allow: 'public'` — no `RoleGuard`, no auth headers.
 
 **`publicTrackingApi.lookup(code, phone)` in `customer.ts`** calls `GET /v1/track/{code}?phone={phone}`. The `apiRequest` wrapper sends auth headers if a token exists, but the server doesn't require them — it validates ownership via phone match. For authenticated customers (`MyShipmentDetail`), the phone isn't available in the JWT session, so the endpoint is called with an empty phone. If the server rejects this, a clear error is shown.
 
@@ -217,7 +217,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 **Activity log window (2026-12-06):** `ActivityLog.tsx` reads `audit_log_days` from `useQuota()` and shows an info banner with the plan's window. The server enforces the window; older records are kept.
 
-**Customer refund filing** (`RefundRequest`) uses `refundsApi.create()` with `refund_type: 'overpayment'` and `customer_choice` (immediate_refund / credit_next_shipment). `customer_id` is sent as an empty string — the backend derives it from the JWT `user_id` for the customer role (per `create_refund()` in `service.py`'s customer path). Account number / account name fields are omitted from the form — those are captured by the accounts team during review.
+**Customer refund filing** (`RefundRequest`; ~~superseded~~: removed 2026-12-08, see "the customer answers a refund opened for them" below) uses `refundsApi.create()` with `refund_type: 'overpayment'` and `customer_choice` (immediate_refund / credit_next_shipment). `customer_id` is sent as an empty string — the backend derives it from the JWT `user_id` for the customer role (per `create_refund()` in `service.py`'s customer path). Account number / account name fields are omitted from the form — those are captured by the accounts team during review.
 
 **Claim filing wizard** (`MyClaimsNew`) is 3 steps: Details (container ID + description + carton tags) → Evidence (EvidenceUploader, same component as staff `ClaimDetail`) → Review. The claim is created after step 1 so the `claim_id` is available for S3 presigned upload in step 2. The customer can skip evidence upload and add it later.
 
@@ -2373,3 +2373,46 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 - `pages/shared/InvoiceBreakdown.tsx` (staff and customer): Outstanding is ₦0 on a cancelled, waived or carried-over invoice. An overpaid invoice keeps its negative balance.
 
 **Tests.** `MyBilling.test.tsx` (totals from the summary past the first page; cancelled and carried-over cards), `MyShipments.test.tsx` (a cancelled invoice is not owed; the live invoice wins), `MyBillingDetail.test.tsx` (cancelled invoice), `InvoiceBreakdown.test.tsx`, `billingRules.test.ts` (`liveInvoiceByContainer`).
+
+## Implementation notes — the customer answers a refund opened for them (journey audit CU-05 / CU-09, Phase 1c, 2026-12-08)
+
+**Ground-truth gap (CU-05).** `/my-billing/:id/refund-request` asked for any amount and posted `POST /v1/refunds`. Recording an overpayment already opens an overpayment refund for the whole amount, so every customer request failed with `REFUND_EXCEEDS_OVERPAYMENT`. Nothing asked the customer for credit or a bank account. **CU-09:** the customer could not see any refund, including compensation from a claim.
+
+**Owner decision JD-3 (A):** the customer completes the refund opened for them, choosing credit or bank (with bank details), once.
+
+**Wire fields** (`api/refunds.ts`, `14_api_refunds.md`):
+
+- `Refund.customer_choice_at` (ISO or null) and `Refund.awaiting_customer` (bool) on every refund read.
+- `RefundListParams.billing_id`; a customer's `GET /v1/refunds` is scoped to them by the server.
+- `refundsApi.choose(id, CustomerRefundChoiceInput)` → `PATCH /v1/refunds/{id}/customer-choice`.
+- Hooks: `useMyRefunds(billingId?)` (`refundKeys.list({mine: true, …})`, limit 50) and `useChooseRefund(id)` (refreshes `refundKeys.all`).
+- `refundAmount(refund)` in `api/refundsRules.ts`: the approved amount once set, the opened amount before.
+- The header comment's state machine now matches the backend (`pending_review → pending_approval | rejected`, …).
+
+**Pages and components.**
+
+- `pages/customer/MyRefund.tsx` (route `/my-refunds/:id`, git-moved from `RefundRequest.tsx`; parent `/my-billing`, crumb "Refund"). It is keyed by refund, not invoice, because claim compensation has no invoice.
+  - Shows the amount, the invoice or claim it is for (linked), how the customer gets it (masked account), the transfer reference, the paid date, and the rejection reason.
+  - While `awaiting_customer`: a form with a RadioGroup (credit, the default, or bank). Bank fields are validated by `bankDetailsProblem`, protected by `UnsavedChangesGuard`, and followed by a toast. A 409 (already answered) shows inline.
+- `pages/customer/RefundList.tsx`:
+  - `RefundList` renders the cards: amount, type, source, opened date, and a status badge or "Answer needed". Waiting refunds come first.
+  - `RefundWaitingBanner` links to the first waiting refund.
+- `MyBillingDetail.tsx`:
+  - Lists the invoice's refunds under the breakdown and shows the waiting banner.
+  - The overflow item "Request a refund" (shown whenever anything was paid) is now "Choose how to get your refund", shown only while a refund waits.
+  - The "Overpayment: a refund or credit will be arranged" note shows only when no refund exists yet.
+- `MyBilling.tsx`: the waiting banner, and every refund under the invoices, claim compensation included.
+- Staff `pages/nigeria/RefundDetail.tsx`: an info banner "Waiting for the customer's choice". The Settlement method row says whether it is the default (waiting) or when the customer chose.
+- Removed: the unused `.contextCard` and `.contextAction` styles.
+
+**Tests.**
+- `MyRefund.test.tsx` (7): credit with no bank fields; bank details sent; a 10-digit guard; a server refusal; a paid refund masked with its reference and no form; the rejection reason; a claim link.
+- `RefundList.test.tsx` (6).
+- `MyBillingDetail.test.tsx`: no refund action without a waiting refund; the banner, list and menu item with one.
+- `MyBilling.test.tsx`: all refunds, waiting first.
+- `RefundDetail.test.tsx` (+2).
+- `breadcrumbs.test.tsx`: the route.
+- e2e `customer-refund-request.spec.ts` is rewritten for the new flow, with a seeded waiting refund for Ngozi on INV-A-001.
+
+**Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
+

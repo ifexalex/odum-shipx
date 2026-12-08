@@ -5,9 +5,11 @@
  *  - amount_requested_ngn / amount_approved_ngn arrive as JSON strings (Decimal).
  *  - State machine (actual backend flow — not the spec diagram):
  *      pending_review → pending_approval (debt_check_passed=true) | rejected
- *      pending_approval → processed | applied_as_credit | rejected
- *  - "approved" and "accounts_reviewed" exist in the DB enum but are not reached
- *    by the current service path — approve() skips straight to processed/applied_as_credit.
+ *      pending_approval → approved (bank refund) | applied_as_credit (credit) | rejected
+ *      approved → processed (payout recorded) | rejected
+ *  - "accounts_reviewed" exists in the DB enum but is not reached by the current service path.
+ *  - Every refund opens on its own (an overpayment, a CBM correction, a claim's compensation) and waits for the
+ *    customer's choice while `awaiting_customer` is true (owner decision JD-3): see `refundsApi.choose`.
  *  - approval_level: "manager" (overpayment / small damage_or_loss) or
  *    "head_of_finance" (cbm_correction / large damage_or_loss). tenant_admin
  *    covers both; nigeria_office_staff is capped by refund_threshold_usd config.
@@ -78,10 +80,14 @@ export interface Refund {
   /** For a refund taken as credit: how much of it invoices have used so far. The rest is still the customer's. */
   credit_applied_ngn?: string
   customer_choice: CustomerChoice | null
+  /** When the customer chose credit or a bank refund (JD-3). Null while the refund waits for them, or staff decided. */
+  customer_choice_at?: string | null
+  /** Unreviewed and still without the customer's choice: the customer can answer it once (journey audit CU-05). */
+  awaiting_customer?: boolean
   customer_id: string | null
   billing_id: string | null
   damage_claim_id: string | null
-  /** What the three ids above are called (FD-17). Sent on the detail read only; absent on list rows. */
+  /** What the three ids above are called (FD-17). On the detail read and on list rows. */
   customer_name?: string | null
   invoice_number?: string | null
   claim_reference?: string | null
@@ -112,7 +118,9 @@ export interface Refund {
 
 export interface RefundListParams {
   status?: RefundStatus
+  /** Staff only: a customer always gets their own refunds, whatever they pass. */
   customer_id?: string
+  billing_id?: string
   cursor?: string
   limit?: number
 }
@@ -130,6 +138,14 @@ export interface CreateRefundInput {
   customer_choice?: CustomerChoice
   notes?: string
   /** Required for `immediate_refund`, refused for a credit. `account_number` is a 10-digit NUBAN. */
+  bank_name?: string
+  account_number?: string
+  account_name?: string
+}
+
+/** The customer's answer to a refund opened for them: credit, or their bank account (10-digit NUBAN). PII: never log. */
+export interface CustomerRefundChoiceInput {
+  customer_choice: CustomerChoice
   bank_name?: string
   account_number?: string
   account_name?: string
@@ -168,6 +184,10 @@ export const refundsApi = {
 
   create: (body: CreateRefundInput, idempotencyKey: string) =>
     apiRequest<Refund>({ method: 'POST', path: '/v1/refunds', body, idempotencyKey }),
+
+  /** Customer only, once, while `awaiting_customer` (JD-3). */
+  choose: (id: string, body: CustomerRefundChoiceInput) =>
+    apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/customer-choice`, body }),
 
   review: (id: string, body: AccountsReviewInput) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/review`, body }),

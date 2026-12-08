@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from shared.audit import log_audit
+from shared.customer_notifications import notify_customer
 from shared.events import publish_event
 from shared.exceptions import (
     ApprovalThresholdExceededError,
@@ -22,6 +23,7 @@ from shared.exceptions import (
     ServiceUnavailableError,
 )
 from shared.fx_rate import get_effective_dollar_rate
+from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 
 from . import repository as repo
@@ -204,6 +206,10 @@ def create_refund(
             "reason": req.notes or "",
             "status": "pending_review",
             "customer_choice": customer_choice,
+            # The choice is recorded when the customer files their own refund, or when staff file one with the choice
+            # (and, for a bank refund, the account) the customer gave them. Otherwise the refund waits for the customer's
+            # answer (JD-3). Without this, a staff-entered account could be replaced by a later customer answer.
+            "customer_choice_at": datetime.now(UTC) if is_customer or customer_choice is not None else None,
             "requested_by": actor_id,
             "bank_name": req.bank_name,
             "account_number": req.account_number,
@@ -244,7 +250,25 @@ def list_refunds(
     limit: int,
     cursor: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """List refunds, newest first. A customer sees only their own, as a customer may read them (CU-09).
+
+    A customer's ``customer_id`` filter is overridden with their own, never merely checked, so no value they pass reaches
+    another customer's refunds. Includes every refund opened for them: automatic overpayment and CBM-correction ones,
+    and compensation from a claim, a missing item or a seized item.
+    """
+    customer_view = ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+    if customer_view:
+        customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
+        if not customer:
+            return [], None, False
+        filters = {**filters, "customer_id": str(customer["id"])}
     rows, next_cursor, has_more = repo.list_refund_requests(tenant_id, filters, limit, cursor)
+    if customer_view:
+        return (
+            [_customer_view(_fmt_refund(r), wrote_the_reason=str(r.get("requested_by") or "") == ctx.user_id) for r in rows],
+            next_cursor,
+            has_more,
+        )
     return [_fmt_refund(r) for r in rows], next_cursor, has_more
 
 
@@ -295,6 +319,191 @@ def get_refund(tenant_id: str, refund_id: str, ctx: Any) -> dict[str, Any]:
             logger.warning("Could not load debt summary for refund %s: %s", refund_id, exc)
             result["debt_summary"] = None
     return result
+
+
+# ---------------------------------------------------------------------------
+# The customer completes a refund opened for them (owner decision JD-3)
+# ---------------------------------------------------------------------------
+
+
+def choose_refund(
+    tenant_id: str,
+    refund_id: str,
+    req: Any,
+    ctx: Any,
+    request_id: str = "",
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Record how the customer wants a refund opened for them: credit on the next invoice, or their bank account.
+
+    Journey audit CU-05: every refund opens on its own (an overpayment, a CBM correction, a claim's compensation) with
+    no way to pay it out, and the customer's own refund form always failed because the automatic refund already used
+    the whole overpayment. The customer now answers the refund that exists, once, while staff have not reviewed it.
+    Changing it afterwards goes through staff, so a hijacked session cannot redirect a payout unnoticed; the customer
+    is also told on their own channels which account was named.
+
+    Raises:
+        ResourceNotFoundError: The refund is not this customer's (404, so ids cannot be probed).
+        IllegalTransitionError: The refund no longer waits for the customer (chosen already, or reviewed).
+    """
+    customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
+    refund = repo.get_refund_request_by_id(tenant_id, refund_id)
+    if not customer or not refund or str(refund["customer_id"]) != str(customer["id"]):
+        raise ResourceNotFoundError("refund_request", refund_id)
+    if not _awaits_customer(refund):
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state=refund["status"] if refund["status"] != "pending_review" else "choice_made",
+            requested_state="choice_made",
+            allowed=["pending_review"],
+        )
+
+    choice = req.customer_choice.value if hasattr(req.customer_choice, "value") else str(req.customer_choice)
+    to_bank = choice == "immediate_refund"
+    updated = repo.record_customer_choice(
+        tenant_id,
+        refund_id,
+        {
+            "customer_choice": choice,
+            "bank_name": req.bank_name if to_bank else None,
+            "account_number": req.account_number if to_bank else None,
+            "account_name": req.account_name if to_bank else None,
+        },
+    )
+    if not updated:
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state="changed by another request",
+            requested_state="choice_made",
+            allowed=["pending_review"],
+        )
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="refund_request",
+        entity_id=refund_id,
+        action="CUSTOMER_CHOICE",
+        actor_id=ctx.user_id,
+        actor_role=str(ctx.role),
+        before_state={"customer_choice": refund.get("customer_choice")},
+        after_state={
+            "customer_choice": choice,
+            # Masked: the audit log never holds bank details (CLAUDE.md).
+            **({"bank_name": req.bank_name, "account_number": "***", "account_name": "***"} if to_bank else {}),
+        },
+        ip_address=ip_address,
+    )
+
+    amount = _naira(refund["amount_ngn"])
+    reference = _refund_label(refund)
+    if to_bank:
+        ending = str(req.account_number)[-4:]
+        notify_customer(
+            tenant_id,
+            str(customer["id"]),
+            "refund_bank_details_received",
+            request_id,
+            {"amount_ngn": amount, "bank_name": req.bank_name, "account_ending": ending},
+            bell_title="Refund details received",
+            bell_body=(
+                f"NGN {amount} will be paid to your {req.bank_name} account ending {ending} once approved. "
+                "If you did not give these details, contact us now."
+            ),
+            entity_type="refund_request",
+            entity_id=refund_id,
+        )
+    notify_staff(
+        tenant_id=tenant_id,
+        event_type="refund_choice_received",
+        entity_type="refund_request",
+        entity_id=refund_id,
+        title="Refund ready for review",
+        body=(
+            f"The customer chose {'a bank transfer' if to_bank else 'credit on their next invoice'} "
+            f"for the NGN {amount} refund on {reference}."
+        ),
+        target_role="nigeria_office_staff",
+    )
+    return _customer_view(
+        _fmt_refund(_with_joined_refs(refund, updated)),
+        wrote_the_reason=str(refund.get("requested_by") or "") == ctx.user_id,
+    )
+
+
+def _awaits_customer(refund: dict[str, Any]) -> bool:
+    """Whether the refund still waits for the customer's choice: not reviewed yet, and not chosen yet."""
+    return refund.get("status") == "pending_review" and refund.get("customer_choice_at") is None
+
+
+def _naira(value: Any) -> str:
+    return f"{Decimal(str(value or 0)):,.2f}"
+
+
+def _refund_label(refund: dict[str, Any]) -> str:
+    """What the refund is about, in words a customer recognises: its invoice, its claim, or just "your refund"."""
+    if refund.get("invoice_number"):
+        return f"invoice {refund['invoice_number']}"
+    if refund.get("claim_reference"):
+        return f"claim {refund['claim_reference']}"
+    return "your refund"
+
+
+def _notify_refund_outcome(tenant_id: str, refund: dict[str, Any], updated: dict[str, Any], request_id: str = "") -> None:
+    """Tell the customer what happened to their refund (journey audit CU-09): one message per decision.
+
+    ``refund_approved`` (to be paid to the bank), ``refund_credited`` (credit on the next invoice), ``refund_paid``
+    (with the payout reference) and ``refund_rejected`` (with the reason). Never raises.
+    """
+    status = updated.get("status")
+    customer_id = str(refund.get("customer_id") or "")
+    if not customer_id:
+        return
+    amount = _naira(updated.get("amount_approved_ngn") or refund.get("amount_ngn"))
+    about = _refund_label(refund)
+    if status == "approved":
+        event, data, title, body = (
+            "refund_approved",
+            {"amount_ngn": amount},
+            "Refund approved",
+            f"Your refund of NGN {amount} ({about}) was approved. We will tell you when it is paid.",
+        )
+    elif status == "applied_as_credit":
+        event, data, title, body = (
+            "refund_credited",
+            {"amount_ngn": amount},
+            "Refund added as credit",
+            f"NGN {amount} ({about}) is now credit on your account and will come off your next invoice.",
+        )
+    elif status == "processed":
+        payout = str(updated.get("payout_reference") or "")
+        event, data, title, body = (
+            "refund_paid",
+            {"amount_ngn": amount, "payout_reference": payout},
+            "Refund paid",
+            f"Your refund of NGN {amount} ({about}) was paid. Transfer reference: {payout}.",
+        )
+    elif status == "rejected":
+        reason = str(updated.get("rejection_reason") or refund.get("rejection_reason") or "")
+        amount = _naira(refund.get("amount_ngn"))
+        event, data, title, body = (
+            "refund_rejected",
+            {"amount_ngn": amount, "reason": reason},
+            "Refund not approved",
+            f"Your refund of NGN {amount} ({about}) was not approved. Reason: {reason}",
+        )
+    else:
+        return
+    notify_customer(
+        tenant_id,
+        customer_id,
+        event,
+        request_id,
+        data,
+        bell_title=title,
+        bell_body=body,
+        entity_type="refund_request",
+        entity_id=str(refund["id"]),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +588,8 @@ def accounts_review(
         after_state={"status": new_status, "debt_check_passed": req.debt_check_passed},
         ip_address=ip_address,
     )
+    if new_status == "rejected":
+        _notify_refund_outcome(tenant_id, refund, updated)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -518,6 +729,7 @@ def approve_refund(
         },
         request_id=request_id,
     )
+    _notify_refund_outcome(tenant_id, refund, updated, request_id)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -597,6 +809,7 @@ def process_refund(
         },
         request_id=request_id,
     )
+    _notify_refund_outcome(tenant_id, refund, updated, request_id)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -666,6 +879,7 @@ def reject_refund(
         after_state={"status": "rejected"},
         ip_address=ip_address,
     )
+    _notify_refund_outcome(tenant_id, refund, updated)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -721,6 +935,9 @@ def _fmt_refund(row: dict[str, Any]) -> dict[str, Any]:
         # For a refund taken as credit: how much of it invoices have used so far (the rest is still the customer's).
         "credit_applied_ngn": Decimal(str(row.get("credit_applied_ngn") or 0)),
         "customer_choice": row.get("customer_choice"),
+        # When the customer chose credit or bank (JD-3); null while the refund still waits for them, or staff decided.
+        "customer_choice_at": row.get("customer_choice_at"),
+        "awaiting_customer": _awaits_customer(row),
         "customer_id": str(row["customer_id"]) if row.get("customer_id") else None,
         "billing_id": str(row["billing_id"]) if row.get("billing_id") else None,
         "damage_claim_id": str(row["damage_claim_id"]) if row.get("damage_claim_id") else None,

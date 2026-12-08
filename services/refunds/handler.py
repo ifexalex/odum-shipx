@@ -1,13 +1,14 @@
 """Refunds Lambda handler.
 
 Routes:
-  POST  /v1/refunds                      — nigeria_office_staff
-  GET   /v1/refunds                      — tenant_admin, nigeria_office_staff
-  GET   /v1/refunds/{id}                 — tenant_admin, nigeria_office_staff, customer (own)
-  PATCH /v1/refunds/{id}/review          — nigeria_office_staff
-  PATCH /v1/refunds/{id}/approve         — tenant_admin, nigeria_office_staff
-  PATCH /v1/refunds/{id}/process         — tenant_admin, nigeria_office_staff
-  PATCH /v1/refunds/{id}/reject          — tenant_admin, nigeria_office_staff
+  POST  /v1/refunds                          — tenant_admin, nigeria_office_staff, customer (own invoice)
+  GET   /v1/refunds                          — tenant_admin, nigeria_office_staff, customer (own refunds only)
+  GET   /v1/refunds/{id}                     — tenant_admin, nigeria_office_staff, customer (own)
+  PATCH /v1/refunds/{id}/customer-choice     — customer (own, once, while the refund waits for them)
+  PATCH /v1/refunds/{id}/review              — tenant_admin, nigeria_office_staff
+  PATCH /v1/refunds/{id}/approve             — tenant_admin, nigeria_office_staff
+  PATCH /v1/refunds/{id}/process             — tenant_admin, nigeria_office_staff
+  PATCH /v1/refunds/{id}/reject              — tenant_admin, nigeria_office_staff
 """
 
 import json
@@ -29,7 +30,13 @@ from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
 from . import service
-from .models import AccountsReviewRequest, ApproveRefundRequest, CreateRefundRequest, ProcessRefundRequest
+from .models import (
+    AccountsReviewRequest,
+    ApproveRefundRequest,
+    CreateRefundRequest,
+    CustomerRefundChoiceRequest,
+    ProcessRefundRequest,
+)
 
 # Module-level init (runs once on cold start)
 setup_logging()
@@ -43,7 +50,10 @@ logger = logging.getLogger(__name__)
 # docstring in services/refunds/service.py for the full account, including
 # the customer_id-derivation bug that would have hit next.
 _CREATE_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN, UserRole.CUSTOMER)
-_LIST_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+# CUSTOMER sees only their own (force-scoped in service.list_refunds, journey audit CU-09).
+_LIST_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
+# The customer answers a refund opened for them (owner decision JD-3); staff decide it in review instead.
+_CHOICE_ROLES = (UserRole.CUSTOMER,)
 _READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
 _REVIEW_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
 _APPROVE_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
@@ -178,6 +188,8 @@ def _dispatch(
                 filters["status"] = _qp(event, "status")
             if _qp(event, "customer_id"):
                 filters["customer_id"] = _qp(event, "customer_id")
+            if _qp(event, "billing_id"):
+                filters["billing_id"] = _qp(event, "billing_id")
             cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
             page, next_cursor, has_more = service.list_refunds(ctx.tenant_id, ctx, filters, limit, cursor)
             return paginated(page, next_cursor, has_more, request_id=request_id)
@@ -191,6 +203,15 @@ def _dispatch(
                 return success(result, request_id=request_id)
 
         else:
+            # PATCH /v1/refunds/{id}/customer-choice — the customer's credit-or-bank answer (JD-3)
+            if action == "customer-choice" and method == "PATCH":
+                ctx.assert_role(*_CHOICE_ROLES)
+                req = parse_validated(CustomerRefundChoiceRequest, _parse_body(event))
+                result = service.choose_refund(
+                    ctx.tenant_id, refund_id, req, ctx=ctx, request_id=request_id, ip_address=ip_address
+                )
+                return success(result, request_id=request_id)
+
             # PATCH /v1/refunds/{id}/review
             if action == "review" and method == "PATCH":
                 ctx.assert_role(*_REVIEW_ROLES)

@@ -2784,3 +2784,40 @@ the log.
   - `MyBillingDetail.test.tsx`: a cancelled invoice has a banner and no Pay; the carried-over fixture carries `amount_due_ngn: '0'`.
   - `InvoiceBreakdown.test.tsx`: Outstanding is ₦0 on cancelled, waived and carried-over invoices; an overpaid invoice keeps its negative balance.
   - `billingRules.test.ts`: `liveInvoiceByContainer`.
+
+## Journey audit Phase 1c: the customer completes their refund (CU-05 / JD-3, CU-09, 2026-12-08)
+
+- **`tests/unit/test_refund_customer_choice.py`** (29):
+  - `choose_refund`:
+    - Credit: no bank fields.
+    - Bank: stored through the repository. The audit masks the bank fields, the confirmation carries only the last four digits, and the returned view is masked.
+    - Another customer's refund → 404. A reviewed, already answered or rejected refund → 409. A lost race → 409.
+    - The route is customer-only (staff → 403). Staff calling the service directly get 404 and nothing is recorded.
+    - Model validation: bank details required for a bank refund, refused for credit, and 10 digits.
+  - The customer list is forced to the caller's own `customer_id`, has no bank details and passes `billing_id`. A customer with no profile gets an empty list.
+  - `awaiting_customer` across states.
+  - `customer_choice_at` is stamped when a customer files, and when staff file with a choice. A staff refund with no choice waits.
+  - Outcome notifications:
+    - approve as bank → `refund_approved`;
+    - approve as credit → `refund_credited`;
+    - process → `refund_paid` with `payout_reference`;
+    - reject → `refund_rejected` with the reason;
+    - a failed debt check at review → `refund_rejected`; a passed one sends nothing.
+  - The debt check reads `customer_credit_exposure`.
+- **`tests/db/test_refund_customer_choice.py`** (4, real Postgres as the application role):
+  - The choice is stored once, with the account columns encrypted.
+  - A reviewed refund refuses a choice.
+  - The list filters by `billing_id` and customer.
+  - The debt check equals the credit exposure (₦40,000 with a carried-over invoice counted once).
+- **Notifications:** `tests/unit/test_notification_consent.py` covers the five new events (every event in the template maps is classified). `scripts/create_wa_templates.py` checks each body's placeholders against `WA_TEMPLATE_PARAMS` when it runs; it passed for the five new bodies.
+- **Coverage floor:** `services/refunds` rises from 40.7 % to 73.9 % (`pyproject.toml`).
+- **Frontend:**
+  - `MyRefund.test.tsx` (7);
+  - `RefundList.test.tsx` (6);
+  - `MyBillingDetail.test.tsx`: a refund action only while one waits; the banner and list;
+  - `MyBilling.test.tsx`: all refunds, waiting first;
+  - `RefundDetail.test.tsx` (+2);
+  - `breadcrumbs.test.tsx`.
+- **e2e:** `customer-refund-request.spec.ts` now answers the seeded waiting refund (Ngozi, INV-A-001, ₦5,000; `scripts/seed.py`) with bank details. Not run in this change (needs `make stack`).
+- **Typecheck fix:** four staff-side `Billing` fixtures gained `amount_due_ngn` (Phase 1b left `tsc -b` failing; vitest does not typecheck).
+

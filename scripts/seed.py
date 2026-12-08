@@ -689,6 +689,25 @@ def seed_tenant_a(cur) -> dict:
         "Overpaid on invoice INV-A-002 — seeded fixture for the refund review flow",
     )
 
+    # A refund WAITING FOR THE CUSTOMER (journey audit Phase 1c, JD-3) for the
+    # e2e customer identity (cust1, Ngozi), on their invoice INV-A-001.
+    # `customer-refund-request.spec.ts` answers it (credit or bank, once).
+    # `customer_choice_at` stays NULL, which is what "waiting" means. Dated a day
+    # earlier so `claims-and-refunds.spec.ts`, which runs first and takes the
+    # newest pending_review rows, reaches it last.
+    waiting = create_refund_request(
+        cur,
+        tid,
+        str(cust1["id"]),
+        str(b1["id"]),
+        5000.00,
+        "Overpaid on invoice INV-A-001 — seeded fixture for the customer's refund choice",
+    )
+    cur.execute(
+        "UPDATE refund_request SET created_at = created_at - INTERVAL '1 day' WHERE id = %s RETURNING id",
+        (waiting["id"],),
+    )
+
     # An ACTIVE release note with TWO carton tags — `release-note-split.spec.ts`
     # needs both: `active` because a picked-up note cannot be split, and two
     # tags because splitting moves one tag out, so a single-tag note shows no

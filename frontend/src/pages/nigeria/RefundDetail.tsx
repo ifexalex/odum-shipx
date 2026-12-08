@@ -663,6 +663,16 @@ export function RefundDetail(): JSX.Element {
         </div>
       )}
 
+      {/* The refund opened on its own and the customer has not said how to receive it yet (JD-3). */}
+      {refund.awaiting_customer && (
+        <div className={styles.section}>
+          <Banner variant="info" title="Waiting for the customer's choice">
+            The customer has been asked to choose credit or a bank transfer, and to give their bank details. You can
+            still review it; settling it before they answer uses the method you pick.
+          </Banner>
+        </div>
+      )}
+
       {/* Debt check result — skip duplicate alert when debt-offset rejection already shows the exact same text */}
       {refund.debt_check_notes &&
         !(refund.status === 'rejected' && refund.rejection_reason === refund.debt_check_notes) && (
@@ -746,9 +756,16 @@ export function RefundDetail(): JSX.Element {
             }
           />
         )}
+        {/* Who set the method (JD-3): the customer answers once; until then it is only the default. */}
         <Kvp
           label="Settlement method"
-          value={customerChoiceLabel(refund.customer_choice)}
+          value={
+            refund.awaiting_customer
+              ? `${customerChoiceLabel(refund.customer_choice)} (default; waiting for the customer's choice)`
+              : refund.customer_choice_at
+                ? `${customerChoiceLabel(refund.customer_choice)} (chosen by the customer ${formatDate(refund.customer_choice_at)})`
+                : customerChoiceLabel(refund.customer_choice)
+          }
           divider={Boolean(refund.bank_details || refund.payout_reference || refund.processed_at)}
         />
         {refund.payout_reference && (

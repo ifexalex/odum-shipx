@@ -96,6 +96,28 @@ BODIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "Your {{1}} account has been suspended. Reason: {{2}}. Contact support to restore access.",
         ("ShipX", "unpaid subscription invoice"),
     ),
+    # Refunds (journey audit CU-05 / CU-09, 2026-12-08). Until Meta approves these, the send fails and SMS carries it.
+    "refund_bank_details_received": (
+        "Your refund of NGN {{2}} from {{1}} will be paid to your {{3}} account ending {{4}} once approved. "
+        "If you did not give these details, contact us now.",
+        ("Acme Shipping Ltd", "12,500.00", "Zenith Bank", "6789"),
+    ),
+    "refund_approved": (
+        "Your refund of NGN {{2}} from {{1}} was approved. We will tell you when it is paid to your bank.",
+        ("Acme Shipping Ltd", "12,500.00"),
+    ),
+    "refund_credited": (
+        "Your refund of NGN {{2}} from {{1}} is now credit on your account and will come off your next invoice.",
+        ("Acme Shipping Ltd", "12,500.00"),
+    ),
+    "refund_paid": (
+        "Your refund of NGN {{2}} from {{1}} was paid. Transfer reference: {{3}}. Thank you.",
+        ("Acme Shipping Ltd", "12,500.00", "FT26120812345"),
+    ),
+    "refund_rejected": (
+        "Your refund of NGN {{2}} from {{1}} was not approved. Reason: {{3}}. Contact us if you have questions.",
+        ("Acme Shipping Ltd", "12,500.00", "the overpayment was used on a newer invoice"),
+    ),
 }
 
 

@@ -97,6 +97,23 @@ describe('RefundDetail bank details', () => {
   })
 })
 
+describe("RefundDetail customer's choice (JD-3)", () => {
+  it('says the refund waits for the customer, and that the method shown is only the default', async () => {
+    renderPage({ ...REFUND, status: 'pending_review', customer_choice: 'immediate_refund', awaiting_customer: true, customer_choice_at: null })
+    expect(await screen.findByText("Waiting for the customer's choice")).toBeInTheDocument()
+    expect(screen.getByText(/\(default; waiting for the customer's choice\)/)).toBeInTheDocument()
+  })
+
+  it('says when the customer chose', async () => {
+    renderPage({
+      ...REFUND, status: 'pending_review', customer_choice: 'credit_next_shipment',
+      awaiting_customer: false, customer_choice_at: '2026-12-03T10:00:00Z',
+    })
+    expect(await screen.findByText(/chosen by the customer/)).toBeInTheDocument()
+    expect(screen.queryByText("Waiting for the customer's choice")).toBeNull()
+  })
+})
+
 describe('RefundDetail', () => {
   it('renders refund type in hero', async () => {
     renderPage()

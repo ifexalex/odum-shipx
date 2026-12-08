@@ -10,6 +10,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { billingApi, paymentClaimApi } from '../../api/billing'
+import { refundsApi, type Refund } from '../../api/refunds'
 import { configApi } from '../../api/tenantManagement'
 import { MyBillingDetail } from './MyBillingDetail'
 
@@ -29,6 +30,18 @@ vi.mock('../../api/billing', async (importOriginal) => {
 vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
   return { ...original, configApi: { ...original.configApi, getConfig: vi.fn() } }
+})
+
+// The invoice's refunds (CU-09). None by default; a test that needs one says so.
+vi.mock('../../api/refunds', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/refunds')>()
+  return {
+    ...original,
+    refundsApi: {
+      ...original.refundsApi,
+      list: vi.fn(async () => ({ data: [], meta: { pagination: { next_cursor: null, has_more: false } } })),
+    },
+  }
 })
 
 const BILLING = {
@@ -267,14 +280,45 @@ describe('MyBillingDetail — carried-over invoice', () => {
 })
 
 describe('MyBillingDetail next step (FD-22)', () => {
-  it('leads with paying what is owed; a refund (part is paid) is only in the overflow menu', async () => {
+  it('leads with paying what is owed, and offers no refund when none waits for the customer (CU-05)', async () => {
     vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'odum_managed' } } as never)
     renderPage()
     const header = (await screen.findByRole('heading', { level: 1 })).closest('[data-page-start]') as HTMLElement
     expect(await within(header).findByRole('button', { name: 'Pay ₦50,656' })).toBeInTheDocument()
     expect(within(header).queryByRole('button', { name: /refund/i })).toBeNull()
+    expect(within(header).queryByRole('button', { name: 'More invoice actions' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Refunds' })).toBeNull()
+  })
+
+  it("sends the customer to a refund waiting for their answer, and lists the invoice's refunds (JD-3, CU-09)", async () => {
+    vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'odum_managed' } } as never)
+    const refund = (overrides: Partial<Refund>): Refund => ({
+      id: 'r1', status: 'pending_review', refund_type: 'overpayment', amount_requested_ngn: '5000.00',
+      amount_approved_ngn: null, customer_choice: 'immediate_refund', customer_choice_at: null, awaiting_customer: true,
+      customer_id: 'c1', billing_id: 'b1', damage_claim_id: null, reason: null, rejection_reason: null,
+      approval_level: null, debt_check_passed: null, debt_check_notes: null, created_at: '2026-12-01T10:00:00Z',
+      ...overrides,
+    })
+    vi.mocked(refundsApi.list).mockResolvedValue({
+      data: [
+        refund({ id: 'r0', status: 'processed', awaiting_customer: false, amount_approved_ngn: '2000.00' }),
+        refund({}),
+      ],
+      meta: { pagination: { next_cursor: null, has_more: false } },
+    } as never)
+    renderPage({ ...BILLING, payment_status: 'overpaid', outstanding_ngn: '-5000', amount_due_ngn: '0' })
+
+    expect(await screen.findByText('A refund is waiting for your answer')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose how to get it back' })).toHaveAttribute('href', '/my-refunds/r1')
+    // The team-arranges-it notice gives way to the refund itself.
+    expect(screen.queryByText('Overpayment')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Refunds' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /of ₦2,000/ })).toHaveAttribute('href', '/my-refunds/r0')
+    expect(refundsApi.list).toHaveBeenCalledWith(expect.objectContaining({ billing_id: 'b1' }))
+
+    const header = screen.getByRole('heading', { level: 1 }).closest('[data-page-start]') as HTMLElement
     await userEvent.click(within(header).getByRole('button', { name: 'More invoice actions' }))
-    expect(screen.getByRole('menuitem', { name: 'Request a refund' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Choose how to get your refund' })).toBeInTheDocument()
   })
 
   it('pays by instant bank transfer first: the lead button gets the transfer account, not card checkout', async () => {
