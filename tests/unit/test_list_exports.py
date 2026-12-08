@@ -24,6 +24,7 @@ from services.excel._tables import Column, build_csv, build_xlsx
 from services.excel.export_lists import BILLING_LIST_COLUMNS, CONTAINER_LIST_COLUMNS
 from services.excel.models import ContainerListExportQuery, ListExportQuery
 from services.tracking import repository as tracking_repo
+from shared.credit_exposure import debt_moved_sql
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError, ValidationError
 from shared.http_routing import resolve_service
 from shared.list_filters import billing_filter, container_filter, overdue_condition
@@ -82,7 +83,13 @@ class TestSharedFilters:
         assert params == {"tenant_id": "t1"}
         assert overdue_condition("b") == (
             "b.status NOT IN ('paid', 'waived', 'cancelled') AND b.balance_ngn > 0 AND b.billed_at < now() - interval '30 days'"
+            f" AND NOT {debt_moved_sql('b')}"
         )
+
+    def test_overdue_leaves_out_debt_a_carryover_moved(self):
+        """A carried-over invoice is not overdue: its debt is owed on the invoice it moved to (CU-03)."""
+        assert "moved_co.source_billing_id = b.id AND moved_co.status = 'applied'" in overdue_condition("b")
+        assert "moved_co.source_billing_id = billing.id" in overdue_condition()
         assert billing_filter("t1", {"overdue": False})[0] == "b.tenant_id = %(tenant_id)s"
 
     def test_container_filter_with_nothing_set_is_only_the_tenant(self):

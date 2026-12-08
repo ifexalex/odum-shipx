@@ -2349,8 +2349,27 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 
 **`pages/customer/MyBillingDetail.tsx`.** A carried-over invoice shows no Pay button. It shows an info banner instead: "This balance was moved", naming the target invoice with a link to `/my-billing/{id}`. **Ground-truth gap:** before, the page offered Pay on the source invoice. The backend now refuses that up front (`BR-PAY-INIT-006`); before, it took the money first and then refused to apply it.
 
-**Still open (Phase 1, CU-03):** list totals still count a carried-over invoice's balance.
+~~**Still open (Phase 1, CU-03):** list totals still count a carried-over invoice's balance.~~ Closed by Phase 1b, below.
 
 ## Implementation notes — the DVA panel explains later transfers (journey audit Phase 1a, 2026-12-08)
 
 `pages/customer/MyBillingDetail.tsx`: under the transfer details, "This account number stays yours. A transfer made without a new quote pays your oldest unpaid invoices first, less the verification fee; anything left over becomes credit." (owner decision JD-1). The panel's promise of automatic release-note delivery is now true for card and DVA payments (JD-2; `13_api_payment_release.md`). Test: `MyBillingDetail.test.tsx` (the DVA panel test).
+
+## Implementation notes — customer totals come from the server (journey audit CU-03, Phase 1b, 2026-12-08)
+
+**Ground-truth gap.** My billing and My shipments added up `outstanding_ngn` (the raw balance) over the first page of `GET /v1/billing`. A cancelled, waived or carried-over invoice counted as owed, nothing past the 50th invoice counted, and My shipments showed each container's *oldest* invoice (a `Map.set` over a newest-first list), often a cancelled one that a reissue replaced. The cancelled invoice page showed its old balance as outstanding.
+
+**Wire fields** (`api/billing.ts`, `11_api_billing.md`):
+
+- `Billing.amount_due_ngn`: what can still be paid on the invoice; `"0"` when cancelled, waived, settled or carried over. Use it for anything "owed" and to decide whether to offer payment. `outstanding_ngn` stays the raw balance.
+- `CustomerBillingSummary` from `billingApi.summary(customerId?)` (`GET /v1/billing/summary`), via `useCustomerBillingSummary()` (`hooks/useBilling.ts`), key `billingKeys.summary(customerId)`. It sits under `billingKeys.all`, so every billing and payment write refreshes it.
+
+**Pages.**
+
+- `pages/customer/MyBilling.tsx`: the three stat cards and the chip counts come from the summary. The Unpaid and Settled filters use `amount_due_ngn`. A cancelled invoice is under All only, and its card reads "Cancelled: nothing to pay". A carried-over card names the invoice its balance moved to.
+- `pages/customer/MyShipments.tsx`: the header and Balance due figures come from the summary. Each container shows its live invoice (`liveInvoiceByContainer` in `api/billingRules.ts`: the newest that is not cancelled, else the newest cancelled). The owed figure is `amount_due_ngn`, and a cancelled invoice shows no cost.
+- `pages/customer/MyShipmentDetail.tsx`: the owed figure and **Pay outstanding** use `amount_due_ngn`.
+- `pages/customer/MyBillingDetail.tsx`: Pay shows only when `amount_due_ngn > 0`. A cancelled invoice gets the banner "This invoice was cancelled. Nothing is due on it." and reads "Cancelled" in the summary. The overpayment note still reads the raw balance.
+- `pages/shared/InvoiceBreakdown.tsx` (staff and customer): Outstanding is ₦0 on a cancelled, waived or carried-over invoice. An overpaid invoice keeps its negative balance.
+
+**Tests.** `MyBilling.test.tsx` (totals from the summary past the first page; cancelled and carried-over cards), `MyShipments.test.tsx` (a cancelled invoice is not owed; the live invoice wins), `MyBillingDetail.test.tsx` (cancelled invoice), `InvoiceBreakdown.test.tsx`, `billingRules.test.ts` (`liveInvoiceByContainer`).

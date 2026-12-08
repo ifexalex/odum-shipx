@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from shared.credit_exposure import debt_moved_sql
 from shared.db import execute_with_tenant
 from shared.fx_rate import get_effective_dollar_rate
 
@@ -29,6 +30,9 @@ from . import platform as platform_service
 from . import tenant_approvals
 
 logger = logging.getLogger(__name__)
+
+# Debt an applied carryover moved onto another invoice is owed there, not on its source (CU-03).
+_DEBT_MOVED = debt_moved_sql("")
 
 
 def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
@@ -41,23 +45,25 @@ def get_admin_dashboard(tenant_id: str, *, actor_id: str) -> dict[str, Any]:
     # 1. Billing KPIs
     billing_rows = execute_with_tenant(
         tenant_id,
-        """
+        f"""
         SELECT
             COALESCE(SUM(total_ngn) FILTER (
                 WHERE status NOT IN ('cancelled', 'waived') AND created_at >= %s
             ), 0) AS billed_this_month_ngn,
             COALESCE(SUM(GREATEST(balance_ngn, 0)) FILTER (
-                WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
+                WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid') AND NOT {_DEBT_MOVED}
             ), 0) AS outstanding_ngn,
             COALESCE(SUM(GREATEST(balance_ngn, 0)) FILTER (
                 WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
                   AND balance_ngn > 0.01
                   AND created_at < NOW() - INTERVAL '30 days'
+                  AND NOT {_DEBT_MOVED}
             ), 0) AS overdue_30d_ngn,
             COUNT(*) FILTER (
                 WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
                   AND balance_ngn > 0.01
                   AND created_at < NOW() - INTERVAL '30 days'
+                  AND NOT {_DEBT_MOVED}
             ) AS overdue_30d_count
         FROM billing
         WHERE tenant_id = %s

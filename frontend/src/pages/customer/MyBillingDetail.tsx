@@ -242,11 +242,14 @@ export function MyBillingDetail(): JSX.Element {
   )
   if (!billing) return <></>
 
-  const outstanding = Number(billing.outstanding_ngn)
+  // What can still be paid here, from the server (CU-03): 0 when cancelled, waived, settled, or carried over to
+  // another invoice (CU-08). The raw balance (`outstanding_ngn`) stays on those, so it only feeds the overpayment note.
+  const outstanding = Number(billing.amount_due_ngn ?? 0)
+  const balance = Number(billing.outstanding_ngn)
   const isPaid = billing.payment_status === 'paid' || billing.payment_status === 'overpaid'
-  // A carried-over invoice still shows its balance, but the debt now sits on another invoice (CU-08).
+  const isCancelled = billing.payment_status === 'cancelled'
   const movedTo = billing.carried_over_to ?? null
-  const needsPayment = outstanding > 0 && !isPaid && movedTo === null
+  const needsPayment = outstanding > 0
   const pendingClaim = claims.find((c) => c.status === 'pending') ?? null
   const latestClaim = claims[0] ?? null
 
@@ -320,6 +323,11 @@ export function MyBillingDetail(): JSX.Element {
                 {payError}
               </Banner>
             )}
+            {isCancelled && (
+              <Banner variant="info" title="This invoice was cancelled">
+                Nothing is due on it.
+              </Banner>
+            )}
             {movedTo && (
               <Banner variant="info" title="This balance was moved">
                 What you owed on this invoice was added to{' '}
@@ -335,9 +343,9 @@ export function MyBillingDetail(): JSX.Element {
                 You&apos;ll be notified of the outcome.
               </Banner>
             )}
-            {isPaid && billing.outstanding_ngn !== '0' && Number(billing.outstanding_ngn) < 0 && (
+            {isPaid && balance < 0 && (
               <Banner variant="info" title="Overpayment">
-                You have overpaid by {formatNgn(Math.abs(outstanding))}. A refund or credit will be
+                You have overpaid by {formatNgn(Math.abs(balance))}. A refund or credit will be
                 arranged by our team.
               </Banner>
             )}
@@ -351,9 +359,13 @@ export function MyBillingDetail(): JSX.Element {
             <Kvp
               label="Outstanding"
               value={
-                <Mono color={outstanding > 0 ? 'var(--color-error)' : 'var(--color-success)'}>
-                  {formatNgn(outstanding)}
-                </Mono>
+                isCancelled ? (
+                  'Cancelled'
+                ) : (
+                  <Mono color={outstanding > 0 ? 'var(--color-error)' : 'var(--color-success)'}>
+                    {formatNgn(outstanding)}
+                  </Mono>
+                )
               }
             />
           </Section>

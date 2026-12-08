@@ -53,6 +53,7 @@ export const billingKeys = {
   all: ['billing'] as const,
   list: (params?: Record<string, unknown>) => [...billingKeys.all, 'list', params ?? {}] as const,
   stats: () => [...billingKeys.all, 'stats'] as const,
+  summary: (customerId?: string) => [...billingKeys.all, 'summary', customerId ?? 'me'] as const,
   unbilled: () => [...billingKeys.all, 'unbilled'] as const,
   report: (params?: Record<string, unknown>) => [...billingKeys.all, 'report', params ?? {}] as const,
   receivables: () => [...billingKeys.all, 'receivables'] as const,

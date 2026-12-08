@@ -84,8 +84,9 @@ locals {
     "GET /v1/billing/{billing-id}/detail" = "billing"
     "POST /v1/billing/{id}/dispute"       = "billing"
 
-    # --- Billing extension (7 routes) ---------------------------------------
+    # --- Billing extension ---------------------------------------------------
     "GET /v1/billing/stats"                        = "billing"
+    "GET /v1/billing/summary"                      = "billing"
     "GET /v1/billing/unbilled"                     = "billing"
     "GET /v1/billing/report"                       = "billing"
     "GET /v1/billing/receivables"                  = "billing"

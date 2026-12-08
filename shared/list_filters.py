@@ -9,6 +9,8 @@ of the queries they belong to (`b`, `cu`, `c`), which the caller's FROM clause m
 
 from typing import Any
 
+from shared.credit_exposure import debt_moved_sql
+
 
 def _status_list(filters: dict[str, Any]) -> list[str]:
     """`status` as a list: it is one string or several (the Filters panel's multi-select)."""
@@ -21,6 +23,7 @@ def overdue_condition(alias: str = "") -> str:
 
     The one definition, shared by the billing stats ("Overdue (30+ days)") and the invoice list's `overdue` filter
     that the stat opens (FD-18), so the number and the list it leads to cannot disagree. A fixed fragment, no input.
+    An invoice whose debt a carryover moved onto another is not overdue: the debt is owed on the other invoice.
 
     Args:
         alias: The billing table's alias in the caller's query (`"b"`), or empty for an unaliased query.
@@ -30,6 +33,7 @@ def overdue_condition(alias: str = "") -> str:
         f"{col}status NOT IN ('paid', 'waived', 'cancelled')"
         f" AND {col}balance_ngn > 0"
         f" AND {col}billed_at < now() - interval '30 days'"
+        f" AND NOT {debt_moved_sql(alias)}"
     )
 
 

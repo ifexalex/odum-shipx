@@ -33,7 +33,7 @@ const BILLING = {
   total_cbm: '0.56', cbm_rate_usd: '45', dollar_rate: '1550',
   subtotal_usd: '25.2', subtotal_ngn: '39060', misc_fees: [], misc_fees_ngn: 0,
   adjustments_ngn: '0', carryover_ngn: 0, storage_fees_ngn: 0,
-  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656',
+  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656', amount_due_ngn: '50656',
   payment_status: 'partially_paid', released_with_outstanding: false,
   billed_at: null, payments: [], carryovers: [], _active_disputes: [],
 }

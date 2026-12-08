@@ -8105,6 +8105,45 @@
             },
             "description": "Customers on a cleared container who have CBM to bill and no live invoice (tenant_admin, nigeria_office_staff). Feeds the dashboard queue; complete with POST /v1/billing { container_id }."
           }
+        },
+        {
+          "name": "Billing — customer totals (summary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "{{role}}"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/billing/summary?customer_id={{customer_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "billing",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "customer_id",
+                  "value": "{{customer_id}}",
+                  "description": "Staff only (required). A customer always gets their own totals."
+                }
+              ]
+            },
+            "description": "One customer's totals over all their invoices (journey audit CU-03): {invoice_count, open_invoice_count, total_billed_ngn, total_paid_ngn, amount_due_ngn}. Cancelled and waived invoices bill nothing; a carried-over debt counts once. Roles: tenant_admin, nigeria_office_staff (customer_id required), customer (own)."
+          }
         }
       ]
     },

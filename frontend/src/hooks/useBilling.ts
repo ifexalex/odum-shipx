@@ -25,6 +25,14 @@ export function useBillingForCustomer(customerId: string) {
   })
 }
 
+/** A customer's billing totals over all their invoices (GET /v1/billing/summary, CU-03). Customers get their own. */
+export function useCustomerBillingSummary(customerId?: string) {
+  return useQuery({
+    queryKey: billingKeys.summary(customerId),
+    queryFn: () => billingApi.summary(customerId),
+  })
+}
+
 export function useRecordPayment(billingId: string) {
   const qc = useQueryClient()
   return useMutation({

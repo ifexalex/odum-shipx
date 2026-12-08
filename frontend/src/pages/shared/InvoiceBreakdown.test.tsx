@@ -45,4 +45,18 @@ describe('InvoiceBreakdown (FD-19)', () => {
     render(<InvoiceBreakdown billing={{ ...BILLING, exchange_rate_source: 'last_known' } as Billing} />)
     expect(screen.getByRole('note')).toHaveTextContent('Last known market rate')
   })
+
+  it.each([
+    ['cancelled', { payment_status: 'cancelled' }],
+    ['waived', { payment_status: 'waived' }],
+    ['carried over', { payment_status: 'released_with_outstanding', carried_over_to: { billing_id: 'b2', invoice_number: 'BL-2' } }],
+  ])('shows nothing outstanding on a %s invoice, whatever balance it keeps (CU-03)', (_name, overrides) => {
+    render(<InvoiceBreakdown billing={{ ...BILLING, ...overrides } as Billing} />)
+    expect(row('Outstanding')).toHaveTextContent('₦0')
+  })
+
+  it('keeps the negative balance of an overpaid invoice', () => {
+    render(<InvoiceBreakdown billing={{ ...BILLING, payment_status: 'overpaid', outstanding_ngn: '-5000' } as Billing} />)
+    expect(row('Outstanding')).toHaveTextContent('-₦5,000')
+  })
 })

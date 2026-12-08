@@ -169,7 +169,14 @@ export interface Billing {
   storage_fees_ngn: string | number
   total_due_ngn: string
   total_paid_ngn: string
+  /** The raw balance (total − paid). Stays on a cancelled, waived or carried-over invoice: not what is owed. */
   outstanding_ngn: string
+  /**
+   * What the customer can still pay on this invoice (journey audit CU-03): the balance while it is owed, else "0" —
+   * cancelled, waived, paid, overpaid, or carried over to another invoice. Use this, not `outstanding_ngn`, for
+   * "owed" figures and to decide whether to offer payment.
+   */
+  amount_due_ngn: string
   payment_status: PaymentStatus
   pending_payment_claims_count?: number
   has_resolved_dispute?: boolean
@@ -293,6 +300,22 @@ export interface TenantReport {
     cbm_rate_usd: string
     dollar_rate: string
   }>
+}
+
+/**
+ * One customer's totals over all their invoices, from GET /v1/billing/summary (journey audit CU-03). SQL-computed, so
+ * it is right past the first page of invoices. Cancelled and waived invoices bill nothing; a carried-over debt counts
+ * once, on the invoice it moved to.
+ */
+export interface CustomerBillingSummary {
+  /** Invoices that were not cancelled. */
+  invoice_count: number
+  /** Invoices with something still due. */
+  open_invoice_count: number
+  total_billed_ngn: string
+  total_paid_ngn: string
+  /** Owed now: the sum of every invoice's `amount_due_ngn`. */
+  amount_due_ngn: string
 }
 
 /** Tenant-wide billing aggregates from GET /v1/billing/stats (SQL-computed). */
@@ -424,6 +447,15 @@ export const billingApi = {
   /** Tenant-wide aggregates for the list stats row + status chips — staff only,
    *  SQL-computed so it stays correct as billing grows past a single page. */
   stats: () => apiRequest<BillingStats>({ method: 'GET', path: '/v1/billing/stats' }),
+
+  /** One customer's billing totals over all their invoices (CU-03). A customer always gets their own; staff pass
+   *  `customerId`. */
+  summary: (customerId?: string) =>
+    apiRequest<CustomerBillingSummary>({
+      method: 'GET',
+      path: '/v1/billing/summary',
+      query: customerId ? { customer_id: customerId } : undefined,
+    }),
 
   /** Period report aggregates for the TenantReports page — tenant-admin only,
    *  SQL-computed (revenue, CBM, by-status, top customers, per-container). */

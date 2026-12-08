@@ -8,6 +8,7 @@
  */
 import type { JSX } from 'react'
 import type { Billing } from '../../api/billing'
+import { isCarriedOver } from '../../api/billingRules'
 import { Mono } from '../../design/components'
 import { formatCbm, formatDateTime, formatNgn, formatUsd } from '../../lib/format'
 import styles from './InvoiceBreakdown.module.css'
@@ -30,7 +31,11 @@ function Row({ label, value, tone, total = false, indent = false }: {
 export function InvoiceBreakdown({ billing }: { billing: Billing }): JSX.Element {
   const perPackage = billing.cbm_rate_mode === 'per_package_type' && billing.cbm_breakdown
   const rateMoney = billing.cbm_rate_currency === 'NGN' ? formatNgn : formatUsd
-  const outstanding = Number(billing.outstanding_ngn)
+  // Nothing is owed on a cancelled, waived or carried-over invoice, whatever balance it keeps (CU-03). An overpaid
+  // invoice keeps its negative balance: that is what is owed back.
+  const nothingOwed =
+    billing.payment_status === 'cancelled' || billing.payment_status === 'waived' || isCarriedOver(billing)
+  const outstanding = nothingOwed ? 0 : Number(billing.outstanding_ngn)
   const packingLists = billing.packing_lists ?? []
   return (
     <div className={styles.breakdown}>
@@ -99,7 +104,7 @@ export function InvoiceBreakdown({ billing }: { billing: Billing }): JSX.Element
       )}
       <Row label="Total due" total value={formatNgn(billing.total_due_ngn)} />
       <Row label="Paid" tone="paid" value={`−${formatNgn(billing.total_paid_ngn)}`} />
-      <Row label="Outstanding" total tone={outstanding > 0 ? 'owed' : undefined} value={formatNgn(billing.outstanding_ngn)} />
+      <Row label="Outstanding" total tone={outstanding > 0 ? 'owed' : undefined} value={formatNgn(outstanding)} />
     </div>
   )
 }

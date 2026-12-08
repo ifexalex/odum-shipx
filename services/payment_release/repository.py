@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from shared.credit_exposure import customer_credit_exposure
+from shared.credit_exposure import OWED_INVOICE_SQL, customer_credit_exposure
 from shared.db import (
     execute_transaction,
     execute_with_tenant,
@@ -391,17 +391,12 @@ def list_payable_invoices_oldest_first(tenant_id: str, customer_id: str) -> list
     """
     return execute_with_tenant(
         tenant_id,
-        """
+        f"""
         SELECT b.id::text AS id, b.invoice_number, b.balance_ngn
         FROM billing b
         WHERE b.tenant_id = %(tenant_id)s
           AND b.customer_id = %(customer_id)s
-          AND b.status IN ('unpaid', 'partially_paid', 'released_with_outstanding')
-          AND b.balance_ngn > 0
-          AND NOT EXISTS (
-              SELECT 1 FROM carryover_ledger co
-              WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id AND co.status = 'applied'
-          )
+          AND {OWED_INVOICE_SQL}
           AND NOT EXISTS (
               SELECT 1 FROM cbm_dispute d
               WHERE d.tenant_id = b.tenant_id AND d.billing_id = b.id

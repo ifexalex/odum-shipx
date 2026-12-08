@@ -122,7 +122,8 @@ export function MyShipmentDetail(): JSX.Element {
 
   const status = pl.container_status ?? 'loading'
   const totalCbm = Number(pl.total_cbm)
-  const outstanding = shipmentBilling ? Number(shipmentBilling.outstanding_ngn) : 0
+  // What can still be paid on it: 0 once settled, waived or carried over to a newer invoice (CU-03).
+  const outstanding = shipmentBilling ? Number(shipmentBilling.amount_due_ngn ?? 0) : 0
   const shipDate = pl.ship_date ?? pl.container_ship_date ?? null
   const etaDate = pl.estimated_arrival_date ?? pl.container_eta ?? null
   // Expected, delayed or arrived, by the container's real stage (FD-27).

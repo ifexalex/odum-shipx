@@ -12,21 +12,47 @@ a released-on-credit invoice counted twice, and an Approvals request could be fl
 within it.
 
 Used by the credit-release request (``services/payment_release``) and the customer's credit summary
-(``services/tenant_management``).
+(``services/tenant_management``). The SQL fragments below are shared by every query that sums what is owed (billing
+stats, receivables, the customer billing summary, DVA allocation), so they all agree on which invoice owes what.
 """
 
 from decimal import Decimal
+from typing import Final
 
 from shared.db import execute_with_tenant
 
-_EXPOSURE_SQL = """
+OWED_STATUSES_SQL: Final = "('unpaid', 'partially_paid', 'released_with_outstanding')"
+"""Invoice statuses that can still be owed: every status except cancelled, waived, paid and overpaid."""
+
+
+def debt_moved_sql(alias: str = "b") -> str:
+    """SQL condition: an applied carryover moved this invoice's debt onto another invoice, whose total now carries it.
+
+    That invoice keeps its balance (a generated column) but owes nothing and takes no payment (CU-08). A fixed
+    fragment, no input.
+
+    Args:
+        alias: The billing table's alias in the caller's query, or empty for an unaliased ``billing``.
+    """
+    table = alias or "billing"
+    return (
+        "EXISTS (SELECT 1 FROM carryover_ledger moved_co"
+        f" WHERE moved_co.tenant_id = {table}.tenant_id AND moved_co.source_billing_id = {table}.id"
+        " AND moved_co.status = 'applied')"
+    )
+
+
+OWED_INVOICE_SQL: Final = f"(b.status IN {OWED_STATUSES_SQL} AND b.balance_ngn > 0 AND NOT {debt_moved_sql('b')})"
+"""True when invoice ``b`` is owed in its own right: its balance is what the customer still has to pay on it."""
+
+_EXPOSURE_SQL = f"""
     SELECT
         COALESCE((
             SELECT SUM(GREATEST(b.balance_ngn, 0))
             FROM billing b
             WHERE b.tenant_id = %(tenant_id)s
               AND b.customer_id = %(customer_id)s
-              AND b.status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
+              AND b.status IN {OWED_STATUSES_SQL}
               AND NOT EXISTS (
                   SELECT 1 FROM carryover_ledger co
                   WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id

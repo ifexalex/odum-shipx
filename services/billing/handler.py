@@ -278,6 +278,17 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
             return success(service.get_billing_stats(ctx.tenant_id), request_id=request_id)
         raise ResourceNotFoundError("route", path)
 
+    # GET /v1/billing/summary[?customer_id=] — one customer's totals over all their invoices (journey audit CU-03).
+    # A customer always gets their own; staff name the customer.
+    if segment == "summary":
+        if method == "GET":
+            ctx.assert_role(*_BILLING_READ_ROLES)
+            return success(
+                service.get_customer_billing_summary(ctx.tenant_id, ctx, _qp(event, "customer_id") or None),
+                request_id=request_id,
+            )
+        raise ResourceNotFoundError("route", path)
+
     # GET /v1/billing/unbilled — customers on cleared containers with CBM to bill and no
     # invoice (dashboard queue). Staff only; completed by POST /v1/billing {container_id}.
     if segment == "unbilled":

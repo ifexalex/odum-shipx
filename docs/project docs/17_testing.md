@@ -2766,3 +2766,21 @@ the log.
   - `close_dva_fees` charges November's two billed fees once (not December's, not a collected one).
   - NS-03: a released-on-credit debt counts once, before and after its carryover is applied.
 - **Migration 108:** downgrade and upgrade tested on the scratch Postgres 17.
+
+## Journey audit Phase 1b: what a customer owes, counted once (CU-03, 2026-12-08)
+
+- **`tests/unit/test_customer_billing_summary.py`** (15):
+  - `amount_due_ngn`: the balance on an owed invoice; 0 on a cancelled, waived, paid, overpaid or carried-over one, and on a negative balance.
+  - `GET /v1/billing/summary`: a customer gets their own totals whatever `customer_id` they pass; a customer with no profile gets zeroes; staff name the customer, and without one get `422`; the route serves it.
+  - Receivables: an invoice released on credit counts once against the credit limit (₦5,000, not ₦10,000, under an ₦8,000 limit).
+- **`tests/unit/test_list_exports.py`:** the overdue fragment now leaves out an invoice whose debt moved (aliased and unaliased).
+- **`tests/db/test_customer_billing_summary.py`** (8, real Postgres as the application role). One customer has an open invoice that took a ₦5,000 carryover, a part-paid invoice, a cancelled one, a waived one with a payment, and the carried-over source. Every figure agrees on ₦21,000 owed:
+  - The summary: 4 invoices, 2 open, ₦25,000 billed, ₦5,000 paid, ₦21,000 due.
+  - Each invoice's `amount_due_ngn` adds up to the summary; a cancelled invoice keeps its raw `outstanding_ngn`.
+  - Billing stats `outstanding_ngn`, the overdue filter and count, receivables buckets and debtor, the admin dashboard's outstanding and overdue KPIs, and the receivables report's open balance and top debtor.
+- **Frontend:**
+  - `MyBilling.test.tsx`: totals from the summary past the first page; a cancelled card reads "Cancelled: nothing to pay"; a carried-over card names its target.
+  - `MyShipments.test.tsx`: a cancelled invoice on the page is not owed; the live invoice wins over an older cancelled one.
+  - `MyBillingDetail.test.tsx`: a cancelled invoice has a banner and no Pay; the carried-over fixture carries `amount_due_ngn: '0'`.
+  - `InvoiceBreakdown.test.tsx`: Outstanding is ₦0 on cancelled, waived and carried-over invoices; an overpaid invoice keeps its negative balance.
+  - `billingRules.test.ts`: `liveInvoiceByContainer`.

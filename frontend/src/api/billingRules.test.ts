@@ -9,6 +9,7 @@ import {
   canResolveDispute,
   groupUnbilledByContainer,
   isTerminalDisputeStatus,
+  liveInvoiceByContainer,
 } from './billingRules'
 import type { Billing, CBMDispute, UnbilledCustomer } from './billing'
 
@@ -175,5 +176,28 @@ describe('groupUnbilledByContainer', () => {
     expect(groups).toEqual([
       { containerId: 'k1', containerNumber: 'ACME001', customers: [{ id: 'c1', name: 'Customer', cbm: 0 }], totalCbm: 0 },
     ])
+  })
+})
+
+describe('liveInvoiceByContainer (CU-03)', () => {
+  it("takes each container's newest invoice that is not cancelled, from a newest-first list", () => {
+    const reissue = makeBilling({ id: 'new', container_id: 'k1', payment_status: 'unpaid' })
+    const cancelled = makeBilling({ id: 'old', container_id: 'k1', payment_status: 'cancelled' })
+    const other = makeBilling({ id: 'k2-only', container_id: 'k2', payment_status: 'paid' })
+    const map = liveInvoiceByContainer([reissue, cancelled, other])
+    expect(map.get('k1')?.id).toBe('new')
+    expect(map.get('k2')?.id).toBe('k2-only')
+  })
+
+  it('prefers a live invoice even when a cancelled one is newer', () => {
+    const cancelled = makeBilling({ id: 'cancelled', container_id: 'k1', payment_status: 'cancelled' })
+    const live = makeBilling({ id: 'live', container_id: 'k1', payment_status: 'partially_paid' })
+    expect(liveInvoiceByContainer([cancelled, live]).get('k1')?.id).toBe('live')
+  })
+
+  it('falls back to the newest cancelled invoice when the container has nothing else', () => {
+    const newer = makeBilling({ id: 'newer', container_id: 'k1', payment_status: 'cancelled' })
+    const older = makeBilling({ id: 'older', container_id: 'k1', payment_status: 'cancelled' })
+    expect(liveInvoiceByContainer([newer, older]).get('k1')?.id).toBe('newer')
   })
 })
