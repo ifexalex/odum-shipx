@@ -119,21 +119,96 @@ def end_all_sessions_for_tenant(
     reason: str = "tenant_suspended",
     *,
     end_reason: str | None = None,
-) -> None:
-    """Immediately terminate all active impersonation sessions for a suspended/offboarded tenant."""
+    actor_id: str | None = None,
+    ip_address: str | None = None,
+) -> int:
+    """End every live session in a tenant that is being suspended or offboarded. Returns how many ended.
+
+    ``actor_id`` is the platform admin (token subject) behind the suspension, or ``None`` for a platform job.
+    """
+    return _end_matching(
+        "target_tenant_id = %(match)s",
+        target_tenant_id,
+        end_reason=end_reason or reason,
+        actor_id=actor_id,
+        ip_address=ip_address,
+    )
+
+
+def end_all_sessions_by_admin(
+    platform_user_id: str,
+    subject: str | None,
+    *,
+    end_reason: str = "admin_disabled",
+    actor_id: str | None = None,
+    ended_by: str | None = None,
+    ip_address: str | None = None,
+) -> int:
+    """End every live session a platform admin started, when that admin is disabled (impersonation audit IM-05).
+
+    A session started before the platform directory existed (migration 076) has no ``platform_user_id``, only the
+    starter's token subject, so both are matched. Returns how many ended.
+    """
+    clause = "platform_user_id = %(match)s"
+    if subject:
+        clause = "(platform_user_id = %(match)s OR platform_admin_id = %(subject)s)"
+    return _end_matching(
+        clause,
+        platform_user_id,
+        end_reason=end_reason,
+        actor_id=actor_id,
+        ended_by=ended_by,
+        ip_address=ip_address,
+        extra={"subject": subject},
+    )
+
+
+def _end_matching(
+    clause: str,
+    match: str,
+    *,
+    end_reason: str,
+    actor_id: str | None,
+    ip_address: str | None,
+    ended_by: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> int:
+    """End the live sessions matching ``clause``; one IMPERSONATION_END audit row and one eviction for each.
+
+    The update and the audit rows share a transaction, so a session never ends without its record (IM-10). The
+    eviction runs after the commit: an eviction that failed would only leave the token usable until the session cache
+    entry expires, and the next lookup reads the ended row.
+    """
     from shared.db import execute_write_with_tenant_many
 
-    effective_reason = end_reason or reason
-    execute_write_with_tenant_many(
-        PLATFORM_TENANT_ID,
-        """
-        UPDATE impersonation_session
-        SET ended_at = NOW(), end_reason = %(reason)s
-        WHERE target_tenant_id = %(tenant_id)s AND ended_at IS NULL
-        RETURNING id
-        """,
-        {"tenant_id": target_tenant_id, "reason": effective_reason},
-    )
+    from .repository import insert_platform_audit
+
+    with tenant_transaction(PLATFORM_TENANT_ID):
+        ended = execute_write_with_tenant_many(
+            PLATFORM_TENANT_ID,
+            f"""
+            UPDATE impersonation_session
+            SET ended_at = NOW(), end_reason = %(reason)s, ended_by = %(ended_by)s
+            WHERE {clause} AND ended_at IS NULL
+            RETURNING id, target_tenant_id, platform_admin_id
+            """,
+            {"match": match, "reason": end_reason, "ended_by": ended_by, **(extra or {})},
+        )
+        for row in ended:
+            insert_platform_audit(
+                action="IMPERSONATION_END",
+                actor_id=actor_id,
+                target_tenant_id=str(row["target_tenant_id"]),
+                details={
+                    "session_id": str(row["id"]),
+                    "end_reason": end_reason,
+                    "started_by": str(row.get("platform_admin_id") or ""),
+                },
+                ip_address=ip_address,
+            )
+    for row in ended:
+        impersonation_sessions.evict(str(row["id"]))
+    return len(ended)
 
 
 def _get_tenant_status(target_tenant_id: str) -> str | None:
@@ -176,14 +251,10 @@ def _end_session(session_id: str, reason: str, ended_by: str | None = None) -> d
 
 
 def get_active_session(session_id: str) -> dict[str, Any] | None:
-    """Return an impersonation_session row if it's active (not ended, not expired)."""
+    """Return an impersonation_session row if it's live: not ended, not expired, and its starter still active."""
     rows = execute_with_tenant(
         PLATFORM_TENANT_ID,
-        """
-        SELECT * FROM impersonation_session
-        WHERE id = %s AND ended_at IS NULL AND expires_at > NOW()
-        LIMIT 1
-        """,
+        f"SELECT s.* FROM impersonation_session s WHERE s.id = %s AND {impersonation_sessions.LIVE_CONDITION} LIMIT 1",
         (session_id,),
     )
     return rows[0] if rows else None

@@ -409,3 +409,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 ## Default notification templates (migration 095, 2026-12-01)
 
 `platform_notification_template` has no tenant column: `platform_only`, `FORCE`d; read in the `PLATFORM` scope by the sender (`shared/notifications`) and the editors. `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (deleting a row resets a default to the built-in text), `TRUNCATE` revoked.
+
+## Rate-limit counters (migration 104, 2026-12-07)
+
+`rate_limit_window` has no tenant column: `platform_only`, `FORCE`d; read and written in the `PLATFORM` scope by `shared/rate_limit._PostgresWindows` only. `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (a success clears its counter; the daily cleanup deletes ended windows), `TRUNCATE` revoked. Index `idx_rate_limit_window_ends (window_ends_at)` serves the purge; lookups use the primary key.

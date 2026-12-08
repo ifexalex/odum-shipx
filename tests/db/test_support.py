@@ -164,3 +164,162 @@ def test_a_failed_start_audit_rolls_the_session_back(admin, tenant, deployed):
     ):
         impersonation.start_impersonation(str(uuid.uuid4()), tenant["tenant"], reason="Audit down")
     assert _sessions(admin, tenant["tenant"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# Impersonation audit Phase 1 (2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def starter(admin):
+    """An active platform admin in the directory, removed afterwards."""
+    user_id, subject = str(uuid.uuid4()), str(uuid.uuid4())
+    with admin.cursor() as cur:
+        cur.execute(
+            "INSERT INTO platform_user (id, subject, email, name, role, status) VALUES (%s, %s, %s, 'Sam Support', 'support', 'active')",
+            (user_id, subject, f"sam-{user_id[:8]}@shipx.test"),
+        )
+    yield {"id": user_id, "subject": subject}
+    with admin.cursor() as cur:
+        cur.execute(
+            "UPDATE impersonation_session SET platform_user_id = NULL, ended_by = NULL WHERE platform_user_id = %s OR ended_by = %s",
+            (user_id, user_id),
+        )
+        cur.execute("DELETE FROM platform_user WHERE id = %s", (user_id,))
+
+
+def _start(tenant: dict, starter: dict) -> dict:
+    from services.tenant_management import impersonation
+
+    return impersonation.start_impersonation(
+        starter["subject"], tenant["tenant"], reason="Phase 1", platform_user_id=starter["id"]
+    )
+
+
+def _end_audits(admin, session_id: str) -> int:
+    with admin.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM platform_audit_log WHERE action = 'IMPERSONATION_END' AND details ->> 'session_id' = %s",
+            (session_id,),
+        )
+        return cur.fetchone()[0]
+
+
+def test_a_disabled_starter_s_session_stops_verifying(admin, tenant, deployed, starter):
+    from services.tenant_management import impersonation
+    from shared import impersonation_sessions
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = _start(tenant, starter)
+    assert impersonation.get_active_session(started["session_id"]) is not None
+    with admin.cursor() as cur:
+        cur.execute("UPDATE platform_user SET status = 'disabled' WHERE id = %s", (starter["id"],))
+    impersonation_sessions.evict(started["session_id"])
+    assert impersonation.get_active_session(started["session_id"]) is None
+    assert impersonation_sessions.is_live(started["session_id"]) is False
+
+
+def test_disabling_the_starter_ends_and_audits_their_sessions(admin, tenant, deployed, starter):
+    from services.tenant_management import impersonation
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    started = _start(tenant, starter)
+    assert impersonation.end_all_sessions_by_admin(starter["id"], starter["subject"], actor_id=str(uuid.uuid4())) == 1
+    with admin.cursor() as cur:
+        cur.execute("SELECT end_reason FROM impersonation_session WHERE id = %s", (started["session_id"],))
+        assert cur.fetchone() == ("admin_disabled",)
+    assert _end_audits(admin, started["session_id"]) == 1
+
+
+def test_suspending_the_tenant_audits_every_session_it_ends(admin, tenant, deployed, starter):
+    from services.tenant_management import impersonation
+
+    deployed.setenv("IMPERSONATION_SECRET", "i" * 64)
+    first, second = _start(tenant, starter), _start(tenant, starter)
+    assert impersonation.end_all_sessions_for_tenant(tenant["tenant"], end_reason="tenant_suspended") == 2
+    assert _end_audits(admin, first["session_id"]) == _end_audits(admin, second["session_id"]) == 1
+    assert impersonation.end_all_sessions_for_tenant(tenant["tenant"]) == 0  # nothing left to end
+
+
+def test_a_session_s_audit_goes_to_the_platform_log(admin, tenant, deployed, starter):
+    from shared.audit import log_audit
+    from shared.logging_config import bind_support_session
+
+    entity_id = str(uuid.uuid4())
+    bind_support_session("sess-db", starter["subject"])
+    try:
+        log_audit(tenant["tenant"], "customer", entity_id, "UPDATE", tenant["admin"], "tenant_admin")
+    finally:
+        bind_support_session(None, None)
+    with admin.cursor() as cur:
+        cur.execute("SELECT count(*) FROM audit_log WHERE entity_id = %s", (entity_id,))
+        assert cur.fetchone()[0] == 0
+        cur.execute(
+            "SELECT actor_id, details ->> 'session_id' FROM platform_audit_log "
+            "WHERE action = 'SUPPORT_SESSION_ACTIVITY' AND details ->> 'entity_id' = %s",
+            (entity_id,),
+        )
+        assert cur.fetchone() == (starter["subject"], "sess-db")
+
+
+@pytest.fixture
+def windows(admin):
+    """The rate_limit_window table (migration 104), with this test's keys removed afterwards."""
+    with admin.cursor() as cur:
+        cur.execute("SELECT to_regclass('rate_limit_window')")
+        if cur.fetchone()[0] is None:
+            pytest.skip("database is not migrated to 104 (rate_limit_window missing)")
+    prefix = f"test-{uuid.uuid4().hex[:8]}"
+    yield prefix
+    with admin.cursor() as cur:
+        cur.execute("DELETE FROM rate_limit_window WHERE key LIKE %s", (f"{prefix}%",))
+
+
+def test_the_postgres_window_counts_reads_resets_and_forgets(admin, windows):
+    from shared.rate_limit import _PostgresWindows
+
+    store, key = _PostgresWindows(), f"{windows}:login"
+    assert store.window_state(key) == (0, 0)
+    assert store.incr_window(key, 60)[0] == 1
+    count, seconds_left = store.incr_window(key, 60)
+    assert count == 2 and 1 <= seconds_left <= 60
+    assert store.window_state(key)[0] == 2
+
+    with admin.cursor() as cur:
+        cur.execute("UPDATE rate_limit_window SET window_ends_at = NOW() - interval '1 second' WHERE key = %s", (key,))
+    assert store.window_state(key) == (0, 0)
+    assert store.incr_window(key, 60)[0] == 1  # an ended window starts again
+
+    store.delete(key)
+    assert store.window_state(key) == (0, 0)
+
+
+def test_the_postgres_limiter_refuses_past_the_limit(windows, monkeypatch):
+    from shared import rate_limit
+    from shared.exceptions import RateLimitExceededError
+
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("RATE_LIMIT_BACKEND", "postgres")
+    monkeypatch.setenv("RATE_LIMIT_LOGIN_IP", "2/60")
+    address = f"{windows}-10.0.0.1"
+    rate_limit.hit(rate_limit.LOGIN_IP, address)
+    rate_limit.hit(rate_limit.LOGIN_IP, address)
+    with patch("shared.security_events.record"), pytest.raises(RateLimitExceededError):
+        rate_limit.hit(rate_limit.LOGIN_IP, address)
+    rate_limit.clear(rate_limit.LOGIN_IP, address)
+
+
+def test_the_cleanup_purges_ended_windows(admin, windows):
+    from services.scheduled.data_cleanup import _purge_rate_limit_windows
+
+    with admin.cursor() as cur:
+        cur.execute(
+            "INSERT INTO rate_limit_window (key, count, window_ends_at) VALUES (%s, 3, NOW() - interval '1 minute'), "
+            "(%s, 1, NOW() + interval '1 minute')",
+            (f"{windows}:old", f"{windows}:live"),
+        )
+    assert _purge_rate_limit_windows()["rate_limit_windows_purged"] >= 1
+    with admin.cursor() as cur:
+        cur.execute("SELECT key FROM rate_limit_window WHERE key LIKE %s", (f"{windows}%",))
+        assert [r[0] for r in cur.fetchall()] == [f"{windows}:live"]

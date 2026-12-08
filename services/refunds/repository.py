@@ -15,6 +15,7 @@ import logging
 from decimal import Decimal
 from typing import Any
 
+from shared import support_session
 from shared.billing_money import settle_overpayment_refund
 from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.encryption import decrypt_field, encrypt_field
@@ -34,11 +35,13 @@ def _decrypt_refund_row(row: dict[str, Any]) -> dict[str, Any]:
     account_number / account_name are written through encrypt_field() by
     create_refund_request (the customer refund form, 2026-11-19); bank_name is
     not sensitive and is stored as typed.
+
+    During a support session both are masked, the account number to its last four (impersonation audit IM-06).
     """
     return {
         **row,
-        "account_number": decrypt_field(row.get("account_number")),
-        "account_name": decrypt_field(row.get("account_name")),
+        "account_number": support_session.mask(decrypt_field(row.get("account_number")), keep_last=4),
+        "account_name": support_session.mask(decrypt_field(row.get("account_name"))),
     }
 
 

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from shared import providers, rate_limit
+from shared import providers, rate_limit, support_session
 from shared.distributed_cache import DistributedCache
 from shared.exceptions import (
     AuthenticationRequiredError,
@@ -19,7 +19,7 @@ from shared.exceptions import (
     TenantOffboardedError,
     TenantSuspendedError,
 )
-from shared.logging_config import bind_log_context
+from shared.logging_config import bind_log_context, bind_support_session
 from shared.platform_identity import is_platform_pool_token, token_shows_mfa
 from shared.platform_identity import mfa_required as platform_mfa_required
 from shared.providers import get_claims_mapper
@@ -235,6 +235,8 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
     # handler entry point, which also calls clear_log_context() first so a
     # reused Lambda execution environment cannot leak the previous request.
     bind_log_context(tenant_id=ctx.tenant_id, user_id=ctx.user_id)
+    # Always bound, so a request outside a session never inherits one from a reused execution context.
+    bind_support_session(ctx.session_id if ctx.impersonated_by else None, ctx.impersonated_by)
 
     # Central read-only enforcement for impersonation sessions.
     # Checked here — the single chokepoint — so individual write handlers never
@@ -242,8 +244,10 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
     # EventBridge/SQS events have no requestContext.http.method and never carry
     # impersonation tokens, so ctx.read_only is always False for those paths.
     if ctx.read_only:
-        http_method = event.get("requestContext", {}).get("http", {}).get("method", "") or event.get("httpMethod", "")
-        assert_not_read_only(ctx, http_method)
+        http = event.get("requestContext", {}).get("http", {})
+        assert_not_read_only(ctx, http.get("method", "") or event.get("httpMethod", ""))
+        # Nor may a session take the tenant's data away as a file (impersonation audit IM-06, IMD-2).
+        support_session.refuse_export(str(http.get("path") or event.get("rawPath") or event.get("path") or ""))
 
     return ctx
 

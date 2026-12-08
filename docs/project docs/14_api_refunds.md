@@ -196,7 +196,7 @@ Each use of a credit is recorded in `billing_credit_application` (migration 070)
 
 - `POST /v1/refunds` body gains `bank_name` (2–100), `account_number` (10 digits, NUBAN), `account_name` (2–255); whitespace is stripped. With `customer_choice: immediate_refund` all three are required; with any other choice they are refused (not stored for no purpose). Either violation → 422.
 - `account_number` and `account_name` are stored encrypted (`shared.encryption.encrypt_field`); the audit entry masks all three (`***`). Never logged.
-- Responses carry `bank_details: {bank_name, account_number, account_name} | null`. Staff get it whole; a customer gets `account_number` masked (`******6789`).
+- Responses carry `bank_details: {bank_name, account_number, account_name} | null`. Staff get it whole; a customer gets `account_number` masked (`******6789`). Since 2026-12-07 a platform admin in a support session (acting as the Tenant Admin) gets `account_number` as `••••6789` and `account_name` as `••••`: masked in `repository._decrypt_refund_row` through `shared/support_session.mask` (impersonation audit IM-06, owner decision IMD-2).
 - Refunds created from a claim decision still carry no account (`customer_choice` null); staff arrange those directly.
 - Migration 071 widened `account_number`/`account_name` to TEXT: an encrypted value is ~260+ characters and the old VARCHAR(50)/(255) would have refused every write once encryption was on.
 - Verified live on :3010: missing details, 9 digits and a credit with details → 422; valid → 201; staff read the account; audit masked.

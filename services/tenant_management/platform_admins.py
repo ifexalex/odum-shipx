@@ -115,6 +115,8 @@ def update_admin(
     if updated is None:
         raise ResourceNotFoundError("platform admin", platform_user_id)
     evict_platform_caller(target.get("subject"))
+    if changes.get("status") == "disabled":
+        _end_support_sessions(target, ctx, ip_address)
 
     before = {k: target[k] for k in changes}
     if "role" in changes:
@@ -160,6 +162,26 @@ def _cut_off(target: dict[str, Any]) -> None:
     """
     _for_each_provider(target, "disable_user")
     _for_each_provider(target, "global_sign_out")
+
+
+def _end_support_sessions(target: dict[str, Any], ctx: TenantContext, ip_address: str | None) -> None:
+    """End the support sessions a disabled admin left open (impersonation audit IM-05).
+
+    Best effort: a session's token is also refused on its next request once its starter is no longer active
+    (``shared.auth_verify.verify_impersonation``), so a failure here leaves nothing usable.
+    """
+    from . import impersonation
+
+    try:
+        impersonation.end_all_sessions_by_admin(
+            str(target["id"]),
+            target.get("subject"),
+            actor_id=ctx.user_id,
+            ended_by=ctx.platform_user_id,
+            ip_address=ip_address,
+        )
+    except Exception as exc:
+        logger.warning("Ending a disabled admin's support sessions failed: %s", type(exc).__name__)
 
 
 def _providers() -> list[Any]:

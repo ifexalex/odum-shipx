@@ -5,12 +5,23 @@ An impersonation token is a signed claim that a session was open when it was min
 on every impersonated request. The answer is cached for ``CACHE_SECONDS`` per session and evicted when a session is
 ended (``evict``), so an ended session stops working at once on the instance that ended it and within that many seconds
 elsewhere. This is a security check: a lookup failure raises, and the caller refuses the request.
+
+A session is live only while the admin who started it is still active in the platform directory (impersonation audit
+IM-05): disabling an admin stops their support sessions even if ending them failed.
 """
 
 from shared.distributed_cache import DistributedCache
 
 CACHE_SECONDS = 10
 _cache = DistributedCache(default_ttl=CACHE_SECONDS, key_prefix="imp_live:")
+
+# What makes a session row live, for a query that aliases ``impersonation_session`` as ``s``. A session from before the
+# platform directory (migration 076) has no ``platform_user_id``; those expired long ago but are not refused for it.
+LIVE_CONDITION = """
+    s.ended_at IS NULL AND s.expires_at > NOW()
+    AND (s.platform_user_id IS NULL
+         OR EXISTS (SELECT 1 FROM platform_user pu WHERE pu.id = s.platform_user_id AND pu.status = 'active'))
+"""
 
 
 def is_live(session_id: str) -> bool:
@@ -23,7 +34,7 @@ def is_live(session_id: str) -> bool:
         return cached == "1"
     rows = execute_with_tenant(
         PLATFORM_TENANT_ID,
-        "SELECT 1 AS live FROM impersonation_session WHERE id = %s AND ended_at IS NULL AND expires_at > NOW() LIMIT 1",
+        f"SELECT 1 AS live FROM impersonation_session s WHERE s.id = %s AND {LIVE_CONDITION} LIMIT 1",
         (session_id,),
     )
     live = bool(rows)

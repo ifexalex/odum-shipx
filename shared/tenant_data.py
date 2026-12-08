@@ -139,6 +139,7 @@ NOT_TENANT_DATA: dict[str, str] = {
     "onboarding_request_stage": "the platform's stage history of a company onboarding lead; no tenant column",
     "onboarding_request_note": "platform admins' notes on a company onboarding lead; no tenant column",
     "platform_notification_template": "ShipX's default message wording, which tenants inherit; no tenant column",
+    "rate_limit_window": "the platform's rate-limit counters (hashed keys, minutes to hours long); no tenant column",
     "notification_delivery_daily": "derived daily delivery counts for the platform console; cascades with the tenant",
     "platform_announcement_read": "which admin read a platform notice; the platform's record, cascades with the tenant",
     "tenant_health": "the platform's derived health score; cascades with the tenant",

@@ -47,6 +47,8 @@ class PlatformAuditAction(StrEnum):
     TENANT_EXPORT_LINK_ISSUED = "TENANT_EXPORT_LINK_ISSUED"
     IMPERSONATION_START = "IMPERSONATION_START"
     IMPERSONATION_END = "IMPERSONATION_END"
+    # A tenant audit event written during a support session, kept out of the tenant's log (impersonation IM-08, IMD-1).
+    SUPPORT_SESSION_ACTIVITY = "SUPPORT_SESSION_ACTIVITY"
     QUOTA_OVERRIDE_SET = "QUOTA_OVERRIDE_SET"
     QUOTA_OVERRIDE_CLEARED = "QUOTA_OVERRIDE_CLEARED"
     # Overrides register and feature flags (Phase 4c, C-15, C-16)

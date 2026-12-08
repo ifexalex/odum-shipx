@@ -510,6 +510,9 @@ Four controls, each at a chokepoint rather than in every handler. ADR-006 and AD
   per tenant (in `get_tenant_context`, platform admin exempt). Override with `RATE_LIMIT_<POLICY>=limit/window`
   (or `off`); `RATE_LIMIT_ENABLED=false` switches it all off. Terraform disables it on the non-VPC `auth`
   Lambda, which cannot reach Redis; those routes get API Gateway per-route throttles.
+  Where Redis is not deployed (Azure, `RATE_LIMIT_BACKEND=postgres`; ADR-015, 2026-12-07) the guessing limits
+  (login, wrong passwords, register, onboarding, wrong-phone guesses, platform lookup, gateway test) are counted in
+  Postgres (`rate_limit_window`) and the flood limits are off.
 - **The client address is trustworthy (SEC-03).** `shared/client_ip.py` reads `requestContext.http.sourceIp`
   (HTTP API) then `identity.sourceIp`, which fixes audit logs that recorded no address in production. On the
   Azure container app (2026-11-17) a request stamped with this deployment's Front Door id (`X-Azure-FDID` equal to
@@ -691,3 +694,4 @@ Rule: a `try/except` that logs and carries on (so a request or a job survives) m
 - **Maintenance fails open, announcements stay scoped (Phase 3b).** The maintenance lookup is availability, not security: if it cannot be read, requests go through (tenant status and auth checks still fail closed). Scheduling a window is a two-person action with step-up; making ShipX less restricted (cancel, end now) is not. Tenants read platform notices filtered to their own tenant and plan, never the targeting lists, and reads are recorded in the reader's own tenant scope. The public status route returns no ids or tenant data and is rate-limited per address.
 
 - **Impersonation is accountable and revocable (Phase 3c).** Every session states a reason; every platform admin can see the live sessions and end any; an ended or expired session's token is refused on its next request, and the check fails closed. The platform lookup answers only which tenant holds an exact value and what kind of record, never the record, is limited to support staff, rate-limited and audited with the value masked.
+- **A support session is narrower than read-only (impersonation audit Phase 1, 2026-12-07).** Starting one needs step-up. In a session, refund bank details are masked (`shared/support_session.mask`), every export and download is refused (422 `IMPERSONATION_EXPORT_BLOCKED`), and an audited action is written to the platform audit log as `SUPPORT_SESSION_ACTIVITY` under the platform admin, never to the tenant's log as its Tenant Admin. A session stops verifying once its starter is not `active`; disabling an admin ends their sessions. New code that decrypts a secret for display must pass it through `support_session.mask`.

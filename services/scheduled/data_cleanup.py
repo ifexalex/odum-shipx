@@ -87,6 +87,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             errors += 1
 
     purged = _purge_security_events()
+    purged.update(_purge_rate_limit_windows())
     logger.info("Data cleanup job done: deleted=%d errors=%d refused=%d", deleted, errors, refused)
     return {"deleted": deleted, "errors": errors, "refused": refused, **purged}
 
@@ -110,6 +111,23 @@ def _purge_security_events() -> dict[str, int]:
         record_failure("scheduled_job_step")
         return {"security_events_purged": 0, "security_event_purge_failures": 1}
     return {"security_events_purged": int(rows[0]["removed"] or 0) if rows else 0}
+
+
+def _purge_rate_limit_windows() -> dict[str, int]:
+    """Delete rate-limit counters whose window has ended (migration 104). A failure is logged and counted, never fatal.
+
+    An ended row would be reset by the key's next event anyway; this only stops one-off keys (a client address seen
+    once) from accumulating.
+    """
+    try:
+        rows = execute_write_with_tenant_many(
+            PLATFORM_TENANT_ID, "DELETE FROM rate_limit_window WHERE window_ends_at <= NOW() RETURNING 1", None
+        )
+    except Exception:
+        logger.exception("Rate-limit counter purge failed")
+        record_failure("scheduled_job_step")
+        return {"rate_limit_windows_purged": 0, "rate_limit_window_purge_failures": 1}
+    return {"rate_limit_windows_purged": len(rows)}
 
 
 # ---------------------------------------------------------------------------
