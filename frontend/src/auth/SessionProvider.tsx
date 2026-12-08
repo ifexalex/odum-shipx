@@ -20,6 +20,7 @@ import {
   rememberOpenSupportSession,
   supportSessionView,
 } from './supportSession'
+import { noteSupportSessionExit } from './supportSessionExit'
 import { useRegisterSessionActions } from './sessionBridge'
 import { clearActiveTokens, getActiveIdToken, setActiveTokens, setSupportSession } from './tokenStore'
 import type { Session, SupportSessionStart, UserRole } from './types'
@@ -353,6 +354,7 @@ export function SessionProvider({
 
   function exitImpersonation(): void {
     const endingSessionId = supportRef.current?.sessionId
+    if (supportRef.current) noteSupportSessionExit(supportRef.current.tenantId)
     const admin = dropSupportSession()
     if (!admin) return
     applySession(admin)
