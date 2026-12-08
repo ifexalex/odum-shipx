@@ -172,3 +172,43 @@ class TestNothingHeldBack:
         suppressed.assert_not_called()
         destinations = [c.kwargs.get("destination") for c in provider.return_value.send.call_args_list]
         assert "https://queue/whatsapp" in destinations
+
+
+class TestDvaFees:
+    """Verification fees on unquoted DVA transfers, billed to the tenant (journey audit Phase 1a, JD-1)."""
+
+    def test_a_months_fees_become_one_invoice_line(self) -> None:
+        line = usage_billing.charge_line(
+            {
+                "id": "u1",
+                "kind": "dva_fee",
+                "month": date(2026, 12, 1),
+                "quantity": 3,
+                "unit_price_minor": 0,
+                "amount_minor": 350000,
+            }
+        )
+        assert line["description"] == "Verification fees on 3 bank transfers received without a quote in Dec 2026"
+        assert (line["kind"], line["amount_minor"], line["quantity"]) == ("dva_fee", 350000, 3)
+
+    def test_one_transfer_reads_in_the_singular(self) -> None:
+        line = usage_billing.charge_line(
+            {
+                "id": "u1",
+                "kind": "dva_fee",
+                "month": date(2026, 12, 1),
+                "quantity": 1,
+                "unit_price_minor": 0,
+                "amount_minor": 50000,
+            }
+        )
+        assert "on 1 bank transfer received" in line["description"]
+
+    def test_the_month_closes_from_the_second(self) -> None:
+        with patch.object(usage_billing, "execute_write_with_tenant_many", return_value=[{"tenant_id": "t1"}]) as write:
+            assert usage_billing.close_dva_fees(date(2027, 1, 1)) == 0
+            write.assert_not_called()
+            assert usage_billing.close_dva_fees(date(2027, 1, 2)) == 1
+        params = write.call_args.args[2]
+        assert params["month"] == date(2026, 12, 1)
+        assert (params["start"].date(), params["next_start"].date()) == (date(2026, 12, 1), date(2027, 1, 1))

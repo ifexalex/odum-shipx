@@ -466,6 +466,12 @@ Covered by `tests/unit/test_audit_retention_by_plan.py`, `tests/db/test_audit_re
 
 **Invoicing the charges.** The next period invoice takes every pending charge as a line item (`kind: message_overage`), in the same statement that issues it. A subscription not billed monthly gets its own `source = 'usage'` invoice when charges are pending, so an annual plan doesn't carry overage for a year.
 
+**DVA verification fees billed to the tenant** (migration 108, journey audit Phase 1a, owner decision JD-1, 2026-12-08):
+- A customer's bank transfer to an ODUM-managed DVA with no quote settles wholly to the tenant's subaccount, so ODUM's verification fee could not come out through Paystack. The webhook records it on `platform_fee_ledger` as `billed_to_tenant` (`13_api_payment_release.md`).
+- From the 2nd of the next month, `usage_billing.close_dva_fees` turns a month's such fees into one `dva_fee` usage charge per tenant (`quantity` = transfers, `unit_price_minor` 0), in one statement. Unique per tenant and month, so a rerun is a no-op.
+- It is invoiced like overage: the line reads "Verification fees on N bank transfers received without a quote in Mon YYYY".
+- Trials are included, because the fee is the customer's and not a plan charge, so it waits for the tenant's first invoice. Offboarded tenants are skipped.
+
 **Credit packs.**
 
 | Method | Path | Body | Who | Result |
@@ -1529,6 +1535,7 @@ Tests: no assertion changed; only patch targets moved. A collaborator held by on
 
 - **Effective-dated policies (`GET /v1/tenant/policies`, `PUT /v1/tenant/policies`, `tenant_admin`):** Edits `storage_fee`, `refund_threshold_usd`, `credit_defaults`, `dispute_escalation`, and `reminder_days` with an `effective_date` (defaulting to tomorrow UTC; backdating refused with `422`). Every save writes an append-only row to `tenant_policy_history` (migration `079`) and an audit entry. `shared/tenant_policies.py::resolve_policy_for_date` resolves the policy in force on any given date so historical storage-fee accrual days are never repriced.
 - **Approvals inbox (`GET /v1/tenant/approvals`, `tenant_admin`):** Read model aggregating pending `credit_release_request` rows, `refund_request` rows exceeding staff authority, open `damage_claim` rows above the staff USD limit, and pending `announcement_request` rows. Supports `?type=` and `?counts_only=true` (used by the sidebar waiting-count badge).
+- **Exposure counts each debt once (journey audit NS-03, 2026-12-08):** `current_exposure_ngn` = `unpaid_billing_ngn` + `active_carryover_ngn` from `shared/credit_exposure.py`. An invoice whose debt a carryover carries (`outstanding` or `applied`) is no longer also in `unpaid_billing_ngn`, so a released-on-credit invoice counted twice before. Same wire fields.
 - **Customer credit limits (`PATCH /v1/customers/{id}/credit`, `tenant_admin`):** Sets or clears (`null`) per-customer `credit_limit_ngn` and `credit_terms_days` (falling back to the tenant's `credit_defaults` policy). `GET /v1/customers/{id}` enriches staff responses with `credit_summary` (effective limit, terms, exposure, available credit, `over_limit`). Audited with before/after states.
 - **Server-served permissions (`GET /v1/tenant/permissions`, staff/admin):** Returns the canonical role-to-capability map from `shared/role_permissions.py` consumed by the Staff Detail page. `tests/unit/test_role_permissions_parity.py` enforces parity with every domain handler's role tuple in CI.
 

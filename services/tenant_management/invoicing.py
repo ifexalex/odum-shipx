@@ -301,12 +301,13 @@ def issue_due(today: date | None = None, *, tenant_ids: list[str] | None = None)
 
 
 def run() -> dict[str, int]:
-    """The subscription billing job's invoicing step: close last month's message usage, then issue the period invoices
-    (with any overage), then usage invoices for subscriptions not billed monthly (migration 100)."""
+    """The subscription billing job's invoicing step: close last month's message usage and billed-to-tenant DVA fees,
+    then issue the period invoices (with those charges), then usage invoices for subscriptions not billed monthly."""
     closed = usage_billing.close_month()
     return {
         "addons_ended": addons.end_lapsed(),
         **closed,
+        "dva_fee_months_closed": usage_billing.close_dva_fees(),
         "invoices_issued": issue_due(),
         "usage_invoices_issued": usage_billing.issue_usage_invoices(),
     }

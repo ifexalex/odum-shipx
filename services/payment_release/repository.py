@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from shared.credit_exposure import customer_credit_exposure
 from shared.db import (
     execute_transaction,
     execute_with_tenant,
@@ -233,24 +234,37 @@ def record_platform_fee_ledger(data: dict[str, Any]) -> dict[str, Any] | None:
     ``channel`` defaults to ``dva`` and ``card_fee_ngn`` to 0 (migration 098). Returns the row, or None when the
     gateway transaction was already recorded.
     """
-    params = {"channel": "dva", "card_fee_ngn": 0, **data}
+    params = {"channel": "dva", "card_fee_ngn": 0, "customer_credit_ngn": None, **data}
     return execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
         INSERT INTO platform_fee_ledger (
             tenant_id, billing_id, gateway_transaction_id, provider_mode, channel,
             invoice_amount_ngn, expected_fee_ngn, collected_fee_ngn, card_fee_ngn,
-            paystack_subaccount_code, status, notes
+            paystack_subaccount_code, status, notes, customer_credit_ngn
         ) VALUES (
             %(tenant_id)s, %(billing_id)s, %(gateway_transaction_id)s, %(provider_mode)s, %(channel)s,
             %(invoice_amount_ngn)s, %(expected_fee_ngn)s, %(collected_fee_ngn)s, %(card_fee_ngn)s,
-            %(paystack_subaccount_code)s, %(status)s, %(notes)s
+            %(paystack_subaccount_code)s, %(status)s, %(notes)s, %(customer_credit_ngn)s
         )
         ON CONFLICT (gateway_transaction_id) DO NOTHING
         RETURNING *
         """,
         params,
     )
+
+
+def get_fee_ledger_for_transfer(gateway_transaction_id: str) -> dict[str, Any] | None:
+    """The platform fee ledger row for a gateway transaction (PLATFORM scope), or None if none was written."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT tenant_id, expected_fee_ngn, collected_fee_ngn, status, customer_credit_ngn
+        FROM platform_fee_ledger WHERE gateway_transaction_id = %s
+        """,
+        (gateway_transaction_id,),
+    )
+    return rows[0] if rows else None
 
 
 def get_tenant_company_name(tenant_id: str) -> str | None:
@@ -351,28 +365,52 @@ def dva_transfer_seen(tenant_id: str, gateway_transaction_id: str) -> bool:
 
 
 def dva_transfer_recorded_ngn(tenant_id: str, gateway_transaction_id: str) -> Decimal:
-    """Total naira already recorded for this DVA transfer across payments and held receipts.
-
-    Used on webhook redelivery after a mid-loop crash so the retry only applies or holds what was not yet saved.
-    """
+    """How much of a DVA transfer is already accounted for: paid onto invoices (every ``<id>[:part]``) or held."""
     rows = execute_with_tenant(
         tenant_id,
         """
-        SELECT COALESCE(
-            (
-                SELECT SUM(amount_ngn) FROM payment_record
-                WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
-            ), 0
-        ) + COALESCE(
-            (
-                SELECT SUM(amount_ngn) FROM dva_unapplied_receipt
-                WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
-            ), 0
-        ) AS total_ngn
+        SELECT COALESCE((
+                   SELECT SUM(amount_ngn) FROM payment_record
+                   WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
+               ), 0)
+             + COALESCE((
+                   SELECT SUM(amount_ngn) FROM dva_unapplied_receipt
+                   WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
+               ), 0) AS recorded_ngn
         """,
         {"tenant_id": tenant_id, "tx": gateway_transaction_id},
     )
-    return Decimal(str(rows[0]["total_ngn"])) if rows else Decimal("0.00")
+    return Decimal(str(rows[0]["recorded_ngn"])) if rows else Decimal("0.00")
+
+
+def list_payable_invoices_oldest_first(tenant_id: str, customer_id: str) -> list[dict[str, Any]]:
+    """The customer's invoices a transfer can pay, oldest first (owner decision JD-1).
+
+    Left out: anything not owed (cancelled, waived, paid, overpaid, or no balance), an invoice whose debt a carryover
+    moved onto another (the target is listed instead), and one under an open CBM dispute (its amount may change).
+    """
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT b.id::text AS id, b.invoice_number, b.balance_ngn
+        FROM billing b
+        WHERE b.tenant_id = %(tenant_id)s
+          AND b.customer_id = %(customer_id)s
+          AND b.status IN ('unpaid', 'partially_paid', 'released_with_outstanding')
+          AND b.balance_ngn > 0
+          AND NOT EXISTS (
+              SELECT 1 FROM carryover_ledger co
+              WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id AND co.status = 'applied'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM cbm_dispute d
+              WHERE d.tenant_id = b.tenant_id AND d.billing_id = b.id
+                AND d.status NOT IN ('closed', 'resolved_adjusted', 'resolved_no_change', 'rejected')
+          )
+        ORDER BY COALESCE(b.billed_at, b.created_at), b.created_at, b.id
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id},
+    )
 
 
 def insert_dva_unapplied_receipt(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -672,6 +710,7 @@ def record_payment(
     tolerance: Decimal,
     receipt_prefix: str | None = None,
     gateway_transaction_id: str | None = None,
+    overpayment_choice: str | None = None,
 ) -> RecordedPayment | None:
     """Record one payment against an invoice, atomically.
 
@@ -692,6 +731,9 @@ def record_payment(
             next receipt number. ``None`` for a gateway payment, which has none.
         gateway_transaction_id: Set for gateway payments; a repeat delivery of
             the same id is ignored.
+        overpayment_choice: ``customer_choice`` for the overpayment refund this
+            payment opens, if any (``credit_next_shipment`` for what is left of
+            an unquoted DVA transfer, owner decision JD-1). None leaves it open.
 
     Returns:
         The result, or ``None`` when ``gateway_transaction_id`` was already
@@ -826,11 +868,11 @@ def record_payment(
             cur.execute(
                 """
                 INSERT INTO refund_request (
-                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status
+                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status, customer_choice
                 )
                 VALUES (
                     %(tenant_id)s, %(customer_id)s, %(billing_id)s, 'overpayment',
-                    %(amount)s, %(reason)s, 'pending_review'
+                    %(amount)s, %(reason)s, 'pending_review', %(choice)s
                 )
                 """,
                 {
@@ -839,6 +881,7 @@ def record_payment(
                     "billing_id": billing_id,
                     "amount": overpayment,
                     "reason": f"Overpayment on invoice {billing_row.get('invoice_number') or billing_id}",
+                    "choice": overpayment_choice,
                 },
             )
         else:
@@ -1780,7 +1823,7 @@ def update_shipment_tracking_for_customer(
 
 
 def get_customer_credit_snapshot(tenant_id: str, customer_id: str) -> dict[str, Any]:
-    """Return customer's per-customer credit limit/terms plus current exposure."""
+    """The customer's credit limit and terms, and their exposure (``shared.credit_exposure``, each debt once)."""
     cust_rows = execute_with_tenant(
         tenant_id,
         """
@@ -1792,34 +1835,11 @@ def get_customer_credit_snapshot(tenant_id: str, customer_id: str) -> dict[str, 
         (tenant_id, customer_id),
     )
     cust = cust_rows[0] if cust_rows else {}
-    billing_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(GREATEST(balance_ngn, 0)), 0) AS unpaid_billing_ngn
-        FROM billing
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
-        """,
-        (tenant_id, customer_id),
-    )
-    carryover_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(carryover_amount_ngn), 0) AS active_carryover_ngn
-        FROM carryover_ledger
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status = 'outstanding'
-        """,
-        (tenant_id, customer_id),
-    )
     return {
         "customer_name": cust.get("name"),
         "credit_limit_ngn": cust.get("credit_limit_ngn"),
         "credit_terms_days": cust.get("credit_terms_days"),
-        "unpaid_billing_ngn": (billing_rows[0]["unpaid_billing_ngn"] if billing_rows else 0) or 0,
-        "active_carryover_ngn": (carryover_rows[0]["active_carryover_ngn"] if carryover_rows else 0) or 0,
+        **customer_credit_exposure(tenant_id, customer_id),
     }
 
 

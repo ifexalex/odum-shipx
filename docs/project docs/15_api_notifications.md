@@ -862,3 +862,14 @@ When credit covers an invoice in full, no `payment_due` SMS/WhatsApp/email is en
   underscores), and the editors say so; the old WhatsApp preview showed that name as if it were the message and is gone.
 - A Starter tenant (no `custom_notification_templates`, #221) cannot save its own wording, so its customers always get
   ShipX's defaults or the built-in text.
+
+## Online payment receipts and staff notices (journey audit Phase 1a, 2026-12-08)
+
+- **Customer receipt** for every card or DVA payment. It reuses `payment_claim_confirmed` (SMS "Your payment of NGN {amount_ngn} has been confirmed"; the WhatsApp template is already approved), so no new Meta template is needed.
+  - The email details carry `invoices` and, for a transfer with no quote, `verification_fee_ngn`.
+  - One receipt per DVA transfer, however many invoices it paid.
+  - Customers with a portal account also get "Payment received" in their bell (entity `billing`).
+- **Staff bell events** (`notify_staff`, target `nigeria_office_staff`):
+  - `online_payment_received`: every gateway payment.
+  - `release_note_needs_staff`: an online payment paid the invoice, but the release note could not be issued automatically.
+  - `dva_transfer_credit`: an unquoted transfer paid every unpaid invoice, and the surplus became an overpayment refund set to credit.

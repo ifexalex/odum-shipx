@@ -754,3 +754,11 @@ Journey audit CU-01 (Phase 0). There is one row per inbound transfer to a custom
 | `created_at`, `updated_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
 
 `UNIQUE (tenant_id, gateway_transaction_id)`: a redelivered webhook holds nothing twice. Index `idx_dva_unapplied_receipt_open (tenant_id, status, created_at)`. In `shared/tenant_data.TENANT_TABLES` (exported and deleted with the tenant). RLS in `05c`.
+
+## Migration 108 — unquoted DVA transfers (2026-12-08)
+
+Journey audit Phase 1a, owner decision JD-1.
+- `platform_fee_ledger.customer_credit_ngn NUMERIC(14,2)` (NULL or ≥ 0): what the transfer was worth to the customer's invoices, which is the transfer less the fee it carried. It is written at the first delivery, and a redelivery resumes from it. NULL on earlier rows.
+- `usage_charge.kind` adds `dva_fee`: one row per tenant and month for that month's `billed_to_tenant` fees (`quantity` = transfers, `unit_price_minor` 0, `amount_minor` = the fees in kobo).
+- `dva_unapplied_receipt.reason` adds `no_open_invoice` and `below_fee`. The Phase 0 reasons stay valid for existing rows.
+- Downgrade: deletes `dva_fee` charges (invoices keep their line-item copy), maps the new reasons to `no_quote`, and drops the column.

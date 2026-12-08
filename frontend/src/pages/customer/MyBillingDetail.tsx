@@ -451,6 +451,10 @@ export function MyBillingDetail(): JSX.Element {
                           >
                             Copy total
                           </Button>
+                          <p className={styles.fieldHint}>
+                            This account number stays yours. A transfer made without a new quote pays your oldest
+                            unpaid invoices first, less the verification fee; anything left over becomes credit.
+                          </p>
                         </div>
                       ) : (
                         <Button variant="primary" loading={dvaLoading} onClick={() => void handleGetDvaQuote()}>

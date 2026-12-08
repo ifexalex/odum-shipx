@@ -14,6 +14,12 @@ A tenant's WhatsApp and SMS are never held back for its quota (``messages_per_mo
   That is a ``purchase`` invoice paid like any other; the credits are granted when it is paid (``grant_purchased_credits``,
   once per invoice).
 
+* **DVA verification fees billed to the tenant** (``close_dva_fees``, migration 108; owner decision JD-1): a bank
+  transfer to an ODUM-managed DVA with no quote settles wholly to the tenant's subaccount, so ODUM's fee could not come
+  out through Paystack; the webhook records it as ``billed_to_tenant`` on the fee ledger. From the 2nd of the next month
+  a month's such fees become one ``dva_fee`` usage charge per tenant, invoiced like overage. Trials included: the fee is
+  the customer's, not a plan charge, so it waits for the tenant's first invoice.
+
 Rates are kobo per message: ``DEFAULT_OVERAGE_RATE_MINOR`` (₦25 Starter, ₦20 Business, ₦20 Enterprise), overridable per
 tier by the ``message_overage_rates`` platform setting (an agreed Enterprise rate).
 """
@@ -25,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from shared.db import execute_with_tenant, execute_write_with_tenant
+from shared.db import execute_with_tenant, execute_write_with_tenant, execute_write_with_tenant_many
 from shared.exceptions import BusinessRuleViolationError
 from shared.platform_audit import PlatformAuditAction, insert_platform_audit
 from shared.tenant_context import PLATFORM_TENANT_ID
@@ -152,6 +158,44 @@ def close_month(today: date | None = None, *, tenant_ids: list[str] | None = Non
     return {"overage_months_closed": closed, "overage_charged_messages": charged_messages}
 
 
+# One charge per tenant for the month's billed-to-tenant fees, in one statement; the unique (tenant, kind, month) key
+# makes a second run a no-op.
+_CLOSE_DVA_FEES_SQL = """
+    INSERT INTO usage_charge (tenant_id, kind, month, quantity, unit_price_minor, amount_minor)
+    SELECT l.tenant_id, 'dva_fee', %(month)s, COUNT(*), 0, SUM(ROUND(l.expected_fee_ngn * 100))::bigint
+    FROM platform_fee_ledger l
+    JOIN tenant t ON t.id = l.tenant_id
+    WHERE l.status = 'billed_to_tenant' AND l.expected_fee_ngn > 0 AND t.status <> 'offboarded'
+      AND l.created_at >= %(start)s AND l.created_at < %(next_start)s
+    GROUP BY l.tenant_id
+    ON CONFLICT (tenant_id, kind, month) DO NOTHING
+    RETURNING tenant_id
+"""
+
+
+def close_dva_fees(today: date | None = None) -> int:
+    """Turn last month's billed-to-tenant DVA fees into one ``dva_fee`` usage charge per tenant (from the 2nd).
+
+    Returns:
+        How many tenants were charged by this run.
+    """
+    today = today or datetime.now(UTC).date()
+    if today.day < 2:
+        return 0
+    month = previous_month(today)
+    next_start = (month + timedelta(days=32)).replace(day=1)
+    rows = execute_write_with_tenant_many(
+        PLATFORM_TENANT_ID,
+        _CLOSE_DVA_FEES_SQL,
+        {
+            "month": month,
+            "start": datetime(month.year, month.month, 1, tzinfo=UTC),
+            "next_start": datetime(next_start.year, next_start.month, 1, tzinfo=UTC),
+        },
+    )
+    return len(rows)
+
+
 def pending_charges(tenant_id: str) -> list[dict[str, Any]]:
     """The tenant's usage charges not yet on an invoice, oldest first."""
     return execute_with_tenant(
@@ -166,10 +210,18 @@ def pending_charges(tenant_id: str) -> list[dict[str, Any]]:
 
 def charge_line(charge: dict[str, Any]) -> dict[str, Any]:
     """An invoice line item for a usage charge."""
-    rate = Decimal(int(charge["unit_price_minor"])) / 100
+    if charge["kind"] == "dva_fee":
+        transfers = int(charge["quantity"])
+        description = (
+            f"Verification fees on {transfers:,} bank transfer{'s' if transfers != 1 else ''} received without a quote "
+            f"in {charge['month']:%b %Y}"
+        )
+    else:
+        rate = Decimal(int(charge["unit_price_minor"])) / 100
+        description = f"Messages over the quota in {charge['month']:%b %Y}: {charge['quantity']:,} at ₦{rate:,.2f}"
     return {
         "kind": charge["kind"],
-        "description": f"Messages over the quota in {charge['month']:%b %Y}: {charge['quantity']:,} at ₦{rate:,.2f}",
+        "description": description,
         "quantity": int(charge["quantity"]),
         "amount_minor": int(charge["amount_minor"]),
         "usage_charge_id": charge["id"],

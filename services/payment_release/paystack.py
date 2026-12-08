@@ -103,6 +103,40 @@ def calculate_verification_fee_ngn(
     return raw_fee
 
 
+def split_unquoted_transfer(
+    amount_ngn: Decimal,
+    *,
+    mode: str = "odum_managed",
+    flat_fee_override: Decimal | None = None,
+) -> tuple[Decimal, Decimal] | None:
+    """Split a DVA transfer that matched no quote into ``(credit, fee)``, as if it had been quoted (owner decision JD-1).
+
+    A quote charges ``subtotal + calculate_verification_fee_ngn(subtotal)``. For a transfer of ``amount`` with no quote
+    the credit is the largest subtotal that transfer would have paid, and the fee is the rest, so ``credit + fee ==
+    amount`` to the kobo. ``s + fee(s)`` only grows with ``s``, so a binary search over kobo finds it in any fee mode.
+
+    Returns:
+        ``(credit_ngn, fee_ngn)``, or None when the transfer is no larger than the fee on nothing (it pays no invoice).
+    """
+    amount = Decimal(str(amount_ngn)).quantize(_CENT, rounding=ROUND_DOWN)
+
+    def covers(kobo: int) -> bool:
+        subtotal = Decimal(kobo) / 100
+        return subtotal + calculate_verification_fee_ngn(subtotal, mode=mode, flat_fee_override=flat_fee_override) <= amount
+
+    low, high = 0, int(amount * 100)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if covers(mid):
+            low = mid
+        else:
+            high = mid - 1
+    if low <= 0:
+        return None
+    credit = Decimal(low) / 100
+    return credit.quantize(_CENT), (amount - credit).quantize(_CENT)
+
+
 def card_fee_ngn(charge_ngn: Decimal) -> Decimal:
     """Paystack's local fee on a charge of ``charge_ngn``: 1.5% + ₦100 (₦100 waived under ₦2,500), at most ₦2,000."""
     charge = Decimal(str(charge_ngn))

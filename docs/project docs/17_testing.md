@@ -2727,3 +2727,42 @@ the log.
 - **Teardown:** `tests/db/conftest.py` deletes `pickup_record` before `release_note`.
 - **Frontend:** `billingRules.test.ts` (no recording on a carried-over invoice) and `MyBillingDetail.test.tsx` ("This balance was moved" with a link, no Pay).
 - **Run locally:** all `tests/db` and `tests/tenant_isolation` (355 passed, 11 skipped) were run against a scratch Postgres 17 migrated to 107 with the CI job's environment.
+
+## Journey audit Phase 1a: unquoted DVA transfers, release notes on online payments, credit exposure (2026-12-08)
+
+- **`tests/unit/test_dva_unapplied.py`** (rewritten, 23 tests). The repository is an in-memory book of invoices, payments by gateway id, held receipts and fee ledger rows, so redelivery and crash recovery run for real.
+  - **Unquoted:**
+    - The fee is taken and billed to the tenant; the oldest invoice is paid first.
+    - One receipt names every invoice and the fee.
+    - The surplus becomes credit and staff are told.
+    - With nothing to pay, the whole transfer is held with no fee; a transfer below the fee is held.
+    - An invoice cancelled after it was listed is skipped.
+    - The E1 flat fee is taken by ODUM's standing split.
+  - **Redelivery:**
+    - A redelivery does nothing.
+    - A redelivery after a crash finishes with the first credit.
+    - A held transfer is held once.
+    - A pre-108 ledger row is left alone once seen.
+  - **Quoted:**
+    - Full, partial, and the rest of a partial.
+    - A bundle pays each invoice under `<tx>` / `<tx>:1`.
+    - Change under ₦1 rides on the last quoted invoice.
+    - What the quote cannot use goes to the oldest other invoice, or is held.
+    - A refused quoted invoice does not strand the others.
+    - E1 keeps its split; a tampered E1 split holds the release.
+- **`tests/unit/test_gateway_payment_release.py`** (17): JD-2 and CU-04.
+  - A paid invoice issues its release note as `SYSTEM_ACTOR`; part payments and tampered splits issue nothing.
+  - Staff are asked only when issuing failed.
+  - The receipt and the staff notice are sent; a DVA part sends none of its own; a duplicate delivery does nothing.
+  - `overpayment_choice` reaches `record_payment`.
+  - `_auto_issue_release_note` reports each reason.
+- **`tests/unit/test_paystack_dva.py`:** `split_unquoted_transfer` at the ₦500 minimum, at 2% (with the rounding kobo), and at the ₦2,000 cap. A transfer below the fee pays nothing; E1 takes its flat fee. The DVA ledger, bundle and tamper tests moved to `test_dva_unapplied.py`. `test_process_webhook_payment_honors_suppress_auto_release` also checks that no note is issued.
+- **`tests/unit/test_message_overage.py::TestDvaFees`** (3): the `dva_fee` line text, singular and plural; the month closes from the 2nd.
+- **`tests/db/test_dva_allocation.py`** (7, real Postgres as the application role):
+  - Payable invoices: oldest first, leaving out cancelled, paid, carried-over and disputed invoices, and other customers'.
+  - The amount already recorded for a transfer, across parts and held receipts.
+  - The credit stored on the fee ledger; an overpayment refund defaulting to credit.
+  - **End to end:** an unquoted ₦51,000 pays ₦20,000 + ₦30,000 to two invoices with a `billed_to_tenant` ₦1,000 fee, and a redelivery changes nothing.
+  - `close_dva_fees` charges November's two billed fees once (not December's, not a collected one).
+  - NS-03: a released-on-credit debt counts once, before and after its carryover is applied.
+- **Migration 108:** downgrade and upgrade tested on the scratch Postgres 17.

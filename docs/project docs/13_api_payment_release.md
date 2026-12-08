@@ -621,12 +621,12 @@ Journey audit CU-01, CU-02 and CU-08. Branch `fix/journey-audit-phase0`.
 Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
 
 **Every DVA transfer ends as a payment or a held receipt** (`process_dva_webhook_payment`):
-- **No pending quote:** the transfer is held in `dva_unapplied_receipt` with reason `no_quote`.
-- **An invoice in the quote refuses the payment:** for example it was cancelled or carried over since the quote. Its share is held with reason `invoice_not_payable`, and the other invoices are still credited.
-- **Money left after the quoted invoices are paid:** the quoted invoices were settled some other way meanwhile. The rest is held with reason `invoices_settled`.
+- ~~**No pending quote:** the transfer is held in `dva_unapplied_receipt` with reason `no_quote`.~~ Superseded by Phase 1a (JD-1, below): it pays the oldest unpaid invoices.
+- **An invoice in the quote refuses the payment:** for example it was cancelled or carried over since the quote. The other invoices are still credited. ~~Its share is held with reason `invoice_not_payable`.~~ Since Phase 1a its share goes to the oldest unpaid invoices, and is held as `invoice_not_payable` only when they refuse too.
+- ~~**Money left after the quoted invoices are paid:** the rest is held with reason `invoices_settled`.~~ Since Phase 1a it goes to the oldest unpaid invoices, and is held as `no_open_invoice` only when there are none.
 - **Alert:** each new held receipt alerts `nigeria_office_staff` and `tenant_admin` once (`webhook_payment_unapplied`, "Bank transfer received but not applied"). Log lines carry only ids and amounts.
 - **Redelivery:** a redelivered webhook is a no-op. `dva_transfer_seen` checks `payment_record` (by transaction id) and the receipts, and the insert is `ON CONFLICT DO NOTHING`.
-- **Applying a held receipt:** a person does it today. Automatic allocation waits on owner decision JD-1.
+- **Applying a held receipt:** a person does it. Since Phase 1a (JD-1) money is held only when nothing can take it: `no_open_invoice`, `below_fee`, or `invoice_not_payable`.
 
 **The quote after a transfer** (`_settle_dva_quote`):
 - Always runs whenever a quoted transfer arrives (even if all quoted invoices were already settled elsewhere or refused), so stale quotes and flat splits never stay pinned on the DVA.
@@ -643,3 +643,52 @@ Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
 **Repair:** `scripts/reconcile_money_phase0.py` lists what the leaks left behind and changes nothing (`docs/runbook.md`).
 
 Covered by `tests/unit/test_dva_unapplied.py`, `tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`, `tests/db/test_dva_unapplied.py`, `tests/unit/test_money_reconciliation.py` and `tests/db/test_money_reconciliation.py`.
+
+## Journey audit Phase 1a: unquoted transfers, release notes and receipts on online payments (migration 108, 2026-12-08)
+
+Owner decisions JD-1 (A, with the fee billed to the tenant) and JD-2 (A), 2026-12-08. Fixes the rest of CU-01, CU-04 and NS-03. Branch `fix/journey-audit-phase1a`.
+
+**A DVA transfer with no quote** (`process_dva_webhook_payment`, JD-1):
+- **Fee:** the standard verification fee is taken as if the transfer had been quoted. `paystack.split_unquoted_transfer` finds the largest subtotal the transfer would have paid, so credit + fee = transfer to the kobo. For example, ₦51,000 is ₦50,000 credit plus a ₦1,000 fee.
+- **ODUM-managed:** the whole transfer settled to the tenant's subaccount, so ODUM's fee could not come out through Paystack. The fee ledger row is `billed_to_tenant` (`collected_fee_ngn` 0). The month's fees become one `dva_fee` usage charge on the tenant's next ShipX invoice (`07_api_tenant_management.md`).
+- **BYO-Paystack (E1):** ODUM's standing split takes its flat fee. It is verified as for a quote, and a mismatch is `split_tampered` (the release waits and the platform is alerted).
+- **Where the credit goes:** to the customer's oldest unpaid invoices (`repository.list_payable_invoices_oldest_first`), by `billed_at`, then `created_at`. Left out are cancelled, waived, paid and overpaid invoices, invoices whose debt a carryover moved, and invoices under an open CBM dispute.
+- **Leftover:** the last invoice takes whatever remains. The surplus becomes its overpayment refund with `customer_choice = 'credit_next_shipment'`, and Nigeria staff get `dva_transfer_credit`.
+- **Held, no fee:**
+  - `no_open_invoice`: nothing is owed.
+  - `below_fee`: the transfer is no larger than the fee (₦500 S1, ₦1,200 E1).
+  - `invoice_not_payable`: every invoice refused.
+
+**What a quote cannot use** goes the same way, with no second fee: money left after the quoted invoices were settled elsewhere, and the share of a quoted invoice that refuses. Change of ₦1 or less rides on the last quoted invoice.
+
+**Redelivery and crash recovery:**
+- `platform_fee_ledger.customer_credit_ngn` (migration 108) stores the transfer's credit at the first delivery.
+- Each delivery applies only `credit − dva_transfer_recorded_ngn` (payments under `<tx>[:part]` plus held receipts). So a redelivery after a crash finishes the job with the same credit and no second fee, and one after success does nothing.
+- Payment ids:
+  - Quoted invoices: `<tx>` and `<tx>:<n>`, as before.
+  - Oldest-first payments: `<tx>:<billing id>`, one per invoice per transfer.
+- A ledger row written before 108 (no credit stored) keeps the Phase 0 rule: once seen, done.
+
+**Release note on a gateway payment** (`process_webhook_payment`, JD-2, CU-04):
+- A card or DVA payment that leaves the invoice `paid` or `overpaid` issues the release note the way a staff-confirmed payment does (`_auto_issue_release_note`: the default warehouse, and the pickup code is sent).
+- The actor is `SYSTEM_ACTOR`: audit `actor_role = "system"`, `issued_by` NULL. It can never authorise a release on credit.
+- Skips that need no one are silent: `not_at_warehouse` (goods not there yet), `nothing_to_release`, `not_paid`. When issuing fails, Nigeria staff get `release_note_needs_staff` ("Paid online: issue the release note for INV-…").
+- A split that did not settle (`suppress_auto_release`) issues nothing. The split guard has already alerted.
+
+**Receipt and staff notice** (CU-04):
+- Every gateway payment sends the customer a receipt. It reuses `payment_claim_confirmed` ("Your payment of NGN … has been confirmed"), whose WhatsApp template is already approved.
+- The email details carry `invoices` and, for an unquoted transfer, `verification_fee_ngn`. Customers with a portal account also get "Payment received" in their bell.
+- Nigeria staff get `online_payment_received`.
+- A DVA transfer spread over several invoices sends one receipt for all of them (`process_webhook_payment(notify=False)` per part).
+- `payment_claim_confirmed` is an operational event (`shared/notification_consent.py`), so the receipt goes whatever the customer's message preferences, as other payment messages do.
+
+**Customer page copy.** The DVA panel now says the account number stays the customer's, and that a transfer made without a new quote pays the oldest invoices first, less the fee, with any surplus becoming credit.
+
+**Credit exposure counted each debt once** (NS-03, `shared/credit_exposure.py`):
+- **Before:** the credit-release request and the customer credit summary added every open invoice's balance to every outstanding carryover. A released-on-credit invoice's balance is the same debt as its carryover, so it counted twice.
+- **The flag:** the Approvals inbox could therefore flag "exceeds credit limit" on a request within it.
+- **Now:** open invoices whose debt a carryover carries (`outstanding` or `applied`) are left out of the invoice sum. That debt is counted once, as the carryover or on the target invoice. Both readers use the one query.
+
+**Wire format:** no route added. `process_webhook_payment`'s internal result gains `invoice_number`, `overpayment_ngn` and `auto_release_note`.
+
+Covered by `tests/unit/test_dva_unapplied.py` (rewritten: in-memory books, so redelivery and crash recovery run for real), `tests/unit/test_gateway_payment_release.py`, `tests/unit/test_paystack_dva.py` (fee split), `tests/unit/test_message_overage.py::TestDvaFees` and `tests/db/test_dva_allocation.py`.
