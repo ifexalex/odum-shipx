@@ -119,7 +119,7 @@ def _json_response(status: int, payload: dict[str, Any]) -> Response:
 def health() -> Response:
     """Container liveness/readiness probe — unauthenticated, no DB dependency.
 
-    ``signing_secrets`` says whether the impersonation, step-up and sign-in cookie secrets are set (impersonation audit
+    ``signing_secrets`` says whether the step-up and sign-in cookie secrets are set (impersonation audit
     IM-01): the post-deploy smoke check requires ``configured``. Only the word is public, never which one is missing;
     the first request that needs it logs ``signing_secret_missing`` with the name. The status stays 200 either way, so
     a missing secret fails the deploy, not the running app.

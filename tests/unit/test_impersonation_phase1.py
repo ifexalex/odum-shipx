@@ -17,6 +17,7 @@ from shared import rate_limit, support_session
 from shared.exceptions import BusinessRuleViolationError, RateLimitExceededError, StepUpRequiredError
 from shared.logging_config import ContextFilter, bind_support_session
 from shared.tenant_context import TenantContext, UserRole
+from tests.support_sessions import ADMIN_SUBJECT, live_session, support_event
 
 TENANT_ID = "11111111-1111-1111-1111-111111111111"
 SUBJECT = "00000000-0000-0000-0000-00000000000a"
@@ -236,7 +237,7 @@ class TestASessionNeedsAnActiveStarter:
             patch.object(impersonation_sessions, "_cache", cache),
             patch("shared.db.execute_with_tenant", return_value=[]) as cached_read,
         ):
-            assert impersonation_sessions.is_live(SESSION_ID) is False
+            assert impersonation_sessions.get_live(SESSION_ID) is None
         with patch.object(impersonation, "execute_with_tenant", return_value=[]) as verify_read:
             assert impersonation.get_active_session(SESSION_ID) is None
         for read in (cached_read, verify_read):
@@ -304,20 +305,6 @@ class TestExports:
         assert exc_info.value.rule_id == "IMPERSONATION_EXPORT_BLOCKED"
 
 
-_IMP_CLAIMS = {
-    "sub": "tenant-user-1",
-    "custom:tenant_id": TENANT_ID,
-    "cognito:groups": f"{TENANT_ID}:tenant_admin",
-    "impersonated_by": SUBJECT,
-    "session_id": SESSION_ID,
-    "read_only": "true",
-}
-
-
-def _claims_event(claims: dict, path: str) -> dict:
-    return {"requestContext": {"authorizer": {"claims": claims}, "http": {"method": "GET", "path": path}}}
-
-
 class TestTheRequestContext:
     @pytest.fixture(autouse=True)
     def _tenant_active(self, monkeypatch):
@@ -326,23 +313,23 @@ class TestTheRequestContext:
     def test_a_session_request_binds_the_session(self):
         from shared.auth import get_tenant_context
 
-        get_tenant_context(_claims_event(_IMP_CLAIMS, "/v1/customers"))
+        with live_session():
+            get_tenant_context(support_event("GET", "/v1/customers"))
         session = support_session.current()
         assert session is not None
-        assert (session.session_id, session.impersonated_by) == (SESSION_ID, SUBJECT)
+        assert (session.session_id, session.impersonated_by) == (SESSION_ID, ADMIN_SUBJECT)
 
     def test_a_normal_request_clears_a_session_left_by_an_earlier_one(self, in_session):
         from shared.auth import get_tenant_context
 
-        claims = {k: v for k, v in _IMP_CLAIMS.items() if k not in ("impersonated_by", "session_id", "read_only")}
-        get_tenant_context(_claims_event(claims, "/v1/customers"))
+        get_tenant_context(support_event("GET", "/v1/customers", session_id=None))
         assert support_session.current() is None
 
     def test_an_export_in_a_session_is_refused_before_any_handler_runs(self):
         from shared.auth import get_tenant_context
 
-        with pytest.raises(BusinessRuleViolationError) as exc_info:
-            get_tenant_context(_claims_event(_IMP_CLAIMS, "/v1/billing/receivables/export"))
+        with live_session(), pytest.raises(BusinessRuleViolationError) as exc_info:
+            get_tenant_context(support_event("GET", "/v1/billing/receivables/export"))
         assert exc_info.value.rule_id == "IMPERSONATION_EXPORT_BLOCKED"
 
     def test_every_log_line_in_a_session_carries_it(self, in_session):

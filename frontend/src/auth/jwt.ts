@@ -178,9 +178,9 @@ export function buildSession(claims: Record<string, unknown>, server?: ServerCon
   // On Entra, normalize the provider-specific claim shapes (GUID group ids, no
   // tenant_id claim for platform admins) into ShipX's canonical tenant_id +
   // groups first — mirroring EntraClaimsMapper. On Cognito these are carried
-  // verbatim. Impersonation tokens carry a bare `tenant_id` + `role` on either.
+  // verbatim.
   const entra = isEntraProvider() ? normalizeEntraClaims(claims) : null
-  // Cognito: custom:tenant_id; Entra: derived above; impersonation: bare tenant_id.
+  // Cognito: custom:tenant_id; Entra: derived above.
   // Falls back to the backend-resolved context when the token carries no tenant
   // claim at all (see ServerContext).
   const tenantId =
@@ -197,14 +197,9 @@ export function buildSession(claims: Record<string, unknown>, server?: ServerCon
     )
   }
 
-  const impersonatedBy = (claims.impersonated_by as string | undefined) || null
-  const sessionId = (claims.session_id as string | undefined) || null
-  // Fail closed: any impersonation token is strictly read-only in the SPA.
-  const readOnly = impersonatedBy != null
-
   // Role groups in canonical `{tenant_id}:{role}` / `platform_admin` form:
-  // Cognito `cognito:groups`; Entra normalized above. Impersonation tokens have
-  // neither — they carry the target role directly in a `role` claim (single role).
+  // Cognito `cognito:groups`; Entra normalized above. A token with neither may
+  // carry its role directly in a `role` claim (single role).
   let groups = entra ? entra.groups : parseGroups(claims['cognito:groups'] ?? claims.groups)
   const serverRoles = Array.isArray(server?.roles)
     ? server.roles.filter((r): r is UserRole => VALID_ROLES.has(r))
@@ -214,13 +209,13 @@ export function buildSession(claims: Record<string, unknown>, server?: ServerCon
   }
   const directRole = typeof claims.role === 'string' && VALID_ROLES.has(claims.role) ? (claims.role as UserRole) : null
   const roles: UserRole[] =
-    !impersonatedBy && serverRoles.length > 0
+    serverRoles.length > 0
       ? serverRoles
       : groups.length > 0
         ? parseRoles(groups, tenantId)
         : [directRole ?? 'customer']
   const primaryClaims =
-    !impersonatedBy && server?.role && VALID_ROLES.has(server.role)
+    server?.role && VALID_ROLES.has(server.role)
       ? { ...claims, role: claims.role ?? server.role }
       : claims
   const role = parsePrimaryRole(primaryClaims, roles)
@@ -238,12 +233,13 @@ export function buildSession(claims: Record<string, unknown>, server?: ServerCon
     email,
     role,
     roles,
-    isPlatformAdmin: tenantId === PLATFORM_TENANT_ID && roles.includes('platform_admin') && impersonatedBy == null,
-    impersonatedBy,
-    sessionId,
-    readOnly,
+    isPlatformAdmin: tenantId === PLATFORM_TENANT_ID && roles.includes('platform_admin'),
+    // A support session is not a token (impersonation audit Phase 3): the session provider lays it over this one.
+    impersonatedBy: null,
+    sessionId: null,
+    readOnly: false,
     expiresAt: expSeconds * 1000,
-    tokenType: impersonatedBy ? 'impersonation' : 'cognito',
+    tokenType: 'cognito',
   }
 }
 

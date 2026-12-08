@@ -1,8 +1,9 @@
 """Impersonation audit Phase 2 (2026-12-07): record what support did, and local dev runs the real verification.
 
 Covers IM-09 (one access record per session request, listed per session; the starter on every log line), the backend
-half of IM-13 (names for the banner, ``reason=abandoned`` for a session a reload left open), IM-15 (the local server
-verifies support tokens) and IM-19 (session requests are not the tenant's usage or traffic). The SQL runs against a
+half of IM-13 (names for the banner, ``reason=abandoned`` for a session a reload left open), IM-15 (local dev runs the
+cloud's session check) and IM-19 (session requests are not the tenant's usage or traffic). Updated for Phase 3
+(2026-12-08, IMD-4 (b)): a session is the admin's sign-in plus ``X-Support-Session``, with no token to verify. The SQL runs against a
 real database in ``tests/db/test_support.py``; the browser half is in the frontend suites and
 ``frontend/e2e/flows/impersonation.spec.ts``.
 """
@@ -11,16 +12,15 @@ import importlib.util
 import json
 import logging
 import sys
-import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import jwt
 import pytest
 
 from shared import support_session
 from shared.logging_config import ContextFilter, bind_support_session
 from shared.tenant_context import TenantContext, UserRole
+from tests.support_sessions import live_session, support_event
 
 TENANT_ID = "11111111-1111-1111-1111-111111111111"
 SUBJECT = "00000000-0000-0000-0000-00000000000a"
@@ -29,12 +29,15 @@ SESSION_ID = "66666666-6666-6666-6666-666666666666"
 
 
 def _support_event(path: str = "/v1/customers", method: str = "GET") -> dict:
-    return {
-        "requestContext": {
-            "http": {"method": method, "path": path},
-            "authorizer": {"claims": {"sub": "admin-1", "impersonated_by": SUBJECT, "session_id": SESSION_ID}},
-        }
-    }
+    return {"requestContext": {"http": {"method": method, "path": path}, "authorizer": {"claims": {"sub": "admin-1"}}}}
+
+
+@pytest.fixture
+def verified():
+    """The request was verified as part of the session (what ``get_tenant_context`` notes for the dispatcher)."""
+    support_session.mark_verified(support_session.SupportSession(session_id=SESSION_ID, impersonated_by=SUBJECT))
+    yield
+    support_session.begin_request()
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +62,7 @@ class TestRouteTemplate:
 
 
 class TestRecordingAccess:
-    def test_a_session_request_is_recorded(self):
+    def test_a_session_request_is_recorded(self, verified):
         with patch("shared.db.execute_write_with_tenant") as write:
             support_session.record_access(_support_event("/v1/billing/INV-1"), {"statusCode": 200})
         params = write.call_args.args[2]
@@ -68,13 +71,49 @@ class TestRecordingAccess:
         assert params == {"session_id": SESSION_ID, "method": "GET", "route": "/v1/billing/{id}", "status": 200}
 
     def test_a_normal_request_is_not(self):
-        event = {"requestContext": {"http": {"method": "GET", "path": "/v1/x"}, "authorizer": {"claims": {"sub": "u"}}}}
+        support_session.begin_request()
         with patch("shared.db.execute_write_with_tenant") as write:
-            support_session.record_access(event, {"statusCode": 200})
+            support_session.record_access(_support_event(), {"statusCode": 200})
             support_session.record_access({}, {"statusCode": 200})
         write.assert_not_called()
 
-    def test_a_failed_write_never_fails_the_response(self, caplog):
+    def test_a_request_only_naming_a_session_is_not(self):
+        """Recording follows verification, never the header: a refused request is not on the session."""
+        support_session.begin_request()
+        event = support_event("GET", "/v1/customers")
+        with patch("shared.db.execute_write_with_tenant") as write:
+            support_session.record_access(event, {"statusCode": 401})
+        write.assert_not_called()
+
+    def test_a_verified_session_request_is_recorded_through_the_real_dispatch(self):
+        from shared import http_routing
+        from shared.auth import get_tenant_context
+
+        def handler(event, _context):
+            get_tenant_context(event)
+            return {"statusCode": 200}
+
+        module = MagicMock(lambda_handler=handler)
+        with (
+            live_session(),
+            patch.object(http_routing, "_get_handler_module", return_value=module),
+            patch("shared.db.execute_write_with_tenant") as write,
+        ):
+            http_routing.invoke_handler("billing", support_event("GET", "/v1/billing/INV-9"))
+        assert write.call_args.args[2] == {"session_id": SESSION_ID, "method": "GET", "route": "/v1/billing/{id}", "status": 200}
+
+    def test_the_dispatch_forgets_the_previous_requests_session(self, verified):
+        from shared import http_routing
+
+        module = MagicMock(lambda_handler=MagicMock(return_value={"statusCode": 200}))
+        with (
+            patch.object(http_routing, "_get_handler_module", return_value=module),
+            patch("shared.db.execute_write_with_tenant") as write,
+        ):
+            http_routing.invoke_handler("billing", _support_event("/v1/billing/x"))
+        write.assert_not_called()
+
+    def test_a_failed_write_never_fails_the_response(self, verified, caplog):
         with (
             patch("shared.db.execute_write_with_tenant", side_effect=RuntimeError("db down")),
             caplog.at_level(logging.WARNING),
@@ -182,17 +221,13 @@ class TestStartReturnsNames:
         names = {"tenant_name": "Acme Cargo", "started_by_name": "Ada Nwachukwu"}
         with (
             patch.object(impersonation, "_get_tenant_status", return_value="active"),
-            patch.object(impersonation, "_get_tenant_admin", return_value={"user_id": "admin-1", "full_name": "Bola Ade"}),
             patch.object(impersonation, "execute_with_tenant", return_value=[names]) as read,
             patch.object(impersonation, "_create_session", return_value={"id": "s"}),
             patch("services.tenant_management.repository.insert_platform_audit"),
         ):
             result = impersonation.start_impersonation(SUBJECT, TENANT_ID, reason="x", platform_user_id=PLATFORM_USER)
-        assert (result["tenant_name"], result["target_user_name"], result["started_by_name"]) == (
-            "Acme Cargo",
-            "Bola Ade",
-            "Ada Nwachukwu",
-        )
+        assert (result["tenant_name"], result["started_by_name"]) == ("Acme Cargo", "Ada Nwachukwu")
+        assert "target_user_name" not in result  # no tenant user is borrowed (IMD-5 (b))
         assert read.call_args.args[2] == {"tenant_id": TENANT_ID, "platform_user_id": PLATFORM_USER}
 
 
@@ -210,19 +245,11 @@ class TestNotTheTenantsUsage:
             metering.record_usage(TENANT_ID, "api_calls", request_id="r")
         write.assert_not_called()
 
-    def test_a_session_request_skips_the_tenant_traffic_limit(self, monkeypatch):
+    def test_a_session_request_skips_the_tenant_traffic_limit(self):
         from shared.auth import get_tenant_context
 
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        claims = {
-            "sub": "tenant-user-1",
-            "custom:tenant_id": TENANT_ID,
-            "cognito:groups": f"{TENANT_ID}:tenant_admin",
-            "impersonated_by": SUBJECT,
-            "session_id": SESSION_ID,
-        }
-        with patch("shared.rate_limit.hit") as hit:
-            get_tenant_context({"requestContext": {"authorizer": {"claims": claims}, "http": {"method": "GET", "path": "/v1/x"}}})
+        with live_session(), patch("shared.rate_limit.hit") as hit:
+            get_tenant_context(support_event("GET", "/v1/x"))
         assert all(c.args[0].name != "tenant" for c in hit.call_args_list)
 
     def test_a_normal_request_still_counts(self, monkeypatch):
@@ -236,7 +263,7 @@ class TestNotTheTenantsUsage:
 
 
 # ---------------------------------------------------------------------------
-# IM-15: the local server verifies support tokens
+# IM-15: local dev runs the cloud's session check
 # ---------------------------------------------------------------------------
 
 
@@ -251,43 +278,27 @@ def local_server():
     sys.modules.pop("local_server_under_test", None)
 
 
-def _support_token(secret: str) -> str:
-    claims = {
-        "sub": "admin-1",
-        "tenant_id": TENANT_ID,
-        "role": "tenant_admin",
-        "impersonated_by": SUBJECT,
-        "session_id": SESSION_ID,
-        "read_only": True,
-        "exp": int(time.time()) + 600,
-    }
-    return jwt.encode(claims, secret, algorithm="HS256")
-
-
-class TestLocalServerVerifies:
-    def test_a_forged_support_token_is_401_not_the_default_identity(self, local_server):
+class TestLocalServer:
+    def test_the_session_header_reaches_the_shared_check(self, local_server):
+        """The local server builds the admin's identity and passes X-Support-Session on; get_tenant_context decides."""
         client = local_server.app.test_client()
-        with patch.object(local_server, "invoke_handler") as invoke:
-            resp = client.get("/v1/customers", headers={"Authorization": f"Bearer {_support_token('f' * 40)}"})
-        assert resp.status_code == 401
-        invoke.assert_not_called()
-
-    def test_a_verified_token_reaches_the_handler_with_the_verified_claims(self, local_server):
-        verified = {"sub": "admin-1", "custom:tenant_id": TENANT_ID, "impersonated_by": SUBJECT, "session_id": SESSION_ID}
-        client = local_server.app.test_client()
-        with (
-            patch.object(local_server, "impersonation_authorizer_claims", return_value=verified) as verify,
-            patch.object(local_server, "invoke_handler", return_value={"statusCode": 200, "body": "{}"}) as invoke,
-        ):
-            resp = client.get("/v1/customers", headers={"Authorization": f"Bearer {_support_token('f' * 40)}"})
+        with patch.object(local_server, "invoke_handler", return_value={"statusCode": 200, "body": "{}"}) as invoke:
+            resp = client.get(
+                "/v1/customers",
+                headers={"X-Tenant-ID": "PLATFORM", "X-Role": "platform_admin", "X-Support-Session": SESSION_ID},
+            )
         assert resp.status_code == 200
-        verify.assert_called_once()
-        assert invoke.call_args.args[1]["requestContext"]["authorizer"]["claims"] == verified
+        event = invoke.call_args.args[1]
+        assert support_session.requested_session_id(event) == SESSION_ID
 
-    def test_a_session_lookup_failure_is_503(self, local_server):
-        from shared.exceptions import ServiceUnavailableError
-
+    def test_a_browser_may_send_the_session_header(self, local_server):
         client = local_server.app.test_client()
-        with patch.object(local_server, "impersonation_authorizer_claims", side_effect=ServiceUnavailableError("down")):
-            resp = client.get("/v1/customers", headers={"Authorization": f"Bearer {_support_token('f' * 40)}"})
-        assert resp.status_code == 503
+        resp = client.options(
+            "/v1/customers",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Support-Session",
+            },
+        )
+        assert "x-support-session" in resp.headers.get("Access-Control-Allow-Headers", "").lower()

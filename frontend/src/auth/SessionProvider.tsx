@@ -14,11 +14,16 @@ import { sessionFromIdToken } from './jwt'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { SessionTimeoutModal } from './SessionTimeoutModal'
-import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
+import {
+  endAbandonedSupportSession,
+  forgetOpenSupportSession,
+  rememberOpenSupportSession,
+  supportSessionView,
+} from './supportSession'
 import { noteSupportSessionExit } from './supportSessionExit'
 import { useRegisterSessionActions } from './sessionBridge'
-import { clearActiveTokens, getActiveIdToken, getActiveTokenType, setActiveTokens } from './tokenStore'
-import type { ImpersonationDetails, Session, UserRole } from './types'
+import { clearActiveTokens, getActiveIdToken, setActiveTokens, setSupportSession } from './tokenStore'
+import type { Session, SupportSessionStart, UserRole } from './types'
 import { useIdleTimeout } from './useIdleTimeout'
 
 // Inactivity timeout: warn after this long idle, then hard-logout after the
@@ -38,11 +43,6 @@ export interface SessionProviderProps {
   onImpersonationExpire?: () => void
 }
 
-interface SavedSession {
-  session: Session
-  idToken: string
-}
-
 // Refresh ahead of the actual expiry so a request never races a just-expired
 // token — 80% of the token's remaining lifetime from the moment it was issued.
 const REFRESH_SAFETY_MARGIN = 0.8
@@ -60,9 +60,13 @@ export function SessionProvider({
   // Epoch-ms hard-logout deadline while the inactivity warning is showing; null hides it.
   const [idleDeadline, setIdleDeadline] = useState<number | null>(null)
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const expiryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Saved only while impersonating — the platform admin's own session/idToken, restored on exit.
-  const previousRef = useRef<SavedSession | null>(null)
+  // The support session's hard end (its only expiry owner, IM-13).
+  const supportTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // During a support session: the session, and the platform admin's own session under it, restored on exit. Refs, not
+  // state, so the expiry timer's and the API client's calls see the current values (impersonation audit Phase 3: the
+  // admin's token stays active and keeps refreshing throughout).
+  const supportRef = useRef<SupportSessionStart | null>(null)
+  const adminRef = useRef<Session | null>(null)
   // Single-flight deduplication so concurrent 401 recoveries share one /v1/auth/refresh call.
   const inFlightRefreshRef = useRef<Promise<void> | null>(null)
   // Track the last identity tuple so routine token refreshes do not wipe React Query cache.
@@ -71,9 +75,24 @@ export function SessionProvider({
 
   function clearTimers(): void {
     if (refreshTimer.current) clearTimeout(refreshTimer.current)
-    if (expiryTimer.current) clearTimeout(expiryTimer.current)
     refreshTimer.current = null
-    expiryTimer.current = null
+    clearSupportTimer()
+  }
+
+  function clearSupportTimer(): void {
+    if (supportTimer.current) clearTimeout(supportTimer.current)
+    supportTimer.current = null
+  }
+
+  /** Forget the support session in this tab (not on the server). Returns the admin's session it was laid over. */
+  function dropSupportSession(): Session | null {
+    clearSupportTimer()
+    forgetOpenSupportSession()
+    setSupportSession(null)
+    const admin = adminRef.current
+    supportRef.current = null
+    adminRef.current = null
+    return admin
   }
 
   function applySession(next: Session | null): void {
@@ -127,16 +146,19 @@ export function SessionProvider({
       return false
     }
     setActiveTokens({ idToken: tokens.idToken, tokenType: 'cognito' })
-    applySession(next)
+    // A refresh during a support session renews the admin's sign-in under it and keeps showing the tenant.
+    const support = supportRef.current
+    if (support) {
+      adminRef.current = next
+      applySession(supportSessionView(next, support))
+    } else {
+      applySession(next)
+    }
     scheduleRefresh(next)
     return true
   }
 
   async function refreshNow(): Promise<void> {
-    // Impersonation tokens hard-expire by design and must never be silently
-    // refreshed (04_auth_and_session.md) — guard here too, not just in the
-    // scheduler, since the Task 05 API client calls this directly on a 401.
-    if (getActiveTokenType() === 'impersonation') return
     if (inFlightRefreshRef.current) {
       return inFlightRefreshRef.current
     }
@@ -168,8 +190,8 @@ export function SessionProvider({
     channel.onmessage = (event: MessageEvent) => {
       if (event.data === 'logout') {
         clearTimers()
+        dropSupportSession()
         clearActiveTokens()
-        previousRef.current = null
         applySession(null)
         setStatus('unauthenticated')
       }
@@ -288,20 +310,15 @@ export function SessionProvider({
   }
 
   function logout(): void {
-    const activeSessionId = session?.readOnly ? session.sessionId : undefined
-    const previous = previousRef.current
-    const activeIdToken = previous?.idToken ?? getActiveIdToken()
+    const activeSessionId = supportRef.current?.sessionId
+    const activeIdToken = getActiveIdToken()
     clearTimers()
-    // Best-effort server-side impersonation revocation before clearing tokens so the
-    // 30-min HS256 token cannot outlive logout and IMPERSONATION_END is audited.
-    if (activeSessionId && previous?.idToken) {
-      setActiveTokens({ idToken: previous.idToken, tokenType: 'cognito' })
-      void platformApi.endImpersonation(activeSessionId).catch(() => {})
-    }
-    forgetOpenSupportSession()
+    dropSupportSession()
+    // End the support session on the server while the admin's token is still set (the request takes its headers
+    // before the first await), so IMPERSONATION_END is audited rather than the session left to expire.
+    if (activeSessionId) void platformApi.endImpersonation(activeSessionId).catch(() => {})
     cognitoSignOut()
     clearActiveTokens()
-    previousRef.current = null
     applySession(null)
     setStatus('unauthenticated')
     try {
@@ -312,33 +329,23 @@ export function SessionProvider({
     void revokeServerSession(activeIdToken)
   }
 
-  function startImpersonation(idToken: string, details: ImpersonationDetails = {}): void {
-    if (!session) throw new Error('Cannot start impersonation without an active session')
-    // Preserve the original platform admin session even if startImpersonation is called twice.
-    if (!previousRef.current) {
-      previousRef.current = {
-        session,
-        idToken: getActiveIdToken() ?? '',
-      }
-    }
-    clearTimers()
-    const impSession = sessionFromIdToken(idToken)
-    impSession.tenantName = details.tenantName ?? null
-    impSession.startedByName = details.startedByName ?? null
-    impSession.targetUserName = details.targetUserName ?? null
-    rememberOpenSupportSession(impSession.sessionId, impSession.tenantId)
-    // Impersonation tokens never refresh — they hard-expire by design. The
-    // platform admin's own httpOnly refresh-token cookie is untouched during
-    // impersonation, so exitImpersonation needs no token bookkeeping of its
-    // own beyond the idToken already saved above.
-    setActiveTokens({ idToken, tokenType: 'impersonation' })
-    applySession(impSession)
+  function startImpersonation(start: SupportSessionStart): void {
+    const admin = adminRef.current ?? session
+    if (!admin) throw new Error('Cannot start a support session without an active session')
+    // No token swap (impersonation audit Phase 3, IMD-4 (b)): the admin's own sign-in stays active and keeps refreshing;
+    // tenant requests name the session in X-Support-Session.
+    adminRef.current = admin
+    supportRef.current = start
+    setSupportSession(start.sessionId)
+    rememberOpenSupportSession(start.sessionId, start.tenantId)
+    const view = supportSessionView(admin, start)
+    applySession(view)
 
-    // The only expiry timer (IM-13): the banner shows the countdown but never exits on its own. With two owners, the
-    // second exit found no saved admin session and signed the admin out.
-    const delay = impSession.expiresAt - Date.now()
+    // The only expiry timer (IM-13): the banner shows the countdown but never exits on its own.
+    clearSupportTimer()
+    const delay = view.expiresAt - Date.now()
     if (delay > 0) {
-      expiryTimer.current = setTimeout(() => {
+      supportTimer.current = setTimeout(() => {
         exitImpersonation()
         onImpersonationExpire?.()
       }, delay)
@@ -346,28 +353,13 @@ export function SessionProvider({
   }
 
   function exitImpersonation(): void {
-    const activeSessionId = session?.readOnly ? session.sessionId : undefined
-    if (session?.readOnly) noteSupportSessionExit(session.tenantId)
-    clearTimers()
-    forgetOpenSupportSession()
-    const previous = previousRef.current
-    previousRef.current = null
-    if (!previous) {
-      clearActiveTokens()
-      applySession(null)
-      setStatus('unauthenticated')
-      return
-    }
-    setActiveTokens({ idToken: previous.idToken, tokenType: 'cognito' })
-    applySession(previous.session)
-    if (activeSessionId) {
-      void platformApi.endImpersonation(activeSessionId).catch(() => {})
-    }
-    if (previous.session.expiresAt <= Date.now()) {
-      void refreshNow().catch(() => {})
-    } else {
-      scheduleRefresh(previous.session)
-    }
+    const endingSessionId = supportRef.current?.sessionId
+    if (supportRef.current) noteSupportSessionExit(supportRef.current.tenantId)
+    const admin = dropSupportSession()
+    if (!admin) return
+    applySession(admin)
+    if (endingSessionId) void platformApi.endImpersonation(endingSessionId).catch(() => {})
+    if (admin.expiresAt <= Date.now()) void refreshNow().catch(() => {})
   }
 
   // Client-side-only active-role toggle — never touches the token or fires a
@@ -379,10 +371,10 @@ export function SessionProvider({
 
   useRegisterSessionActions({ refreshNow, logout, exitImpersonation })
 
-  // Inactivity timeout. Armed only for a normal authenticated session —
-  // impersonation already hard-expires on its own timer (startImpersonation),
-  // so it must not also be idle-logged-out mid-task.
-  const idleEnabled = status === 'authenticated' && getActiveTokenType() !== 'impersonation'
+  // Inactivity timeout. Armed only outside a support session — that already
+  // hard-expires on its own timer (startImpersonation), so it must not also be
+  // idle-logged-out mid-task.
+  const idleEnabled = status === 'authenticated' && !session?.readOnly
   const idle = useIdleTimeout({
     idleMs: IDLE_MS,
     warningMs: WARNING_MS,

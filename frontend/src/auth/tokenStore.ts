@@ -15,6 +15,9 @@ type ActiveAuth =
 // HttpOnly cookie instead) — there is structurally nowhere for it to be
 // stored here, not just a convention of always passing null.
 let active: ActiveAuth | null = null
+// The support session this tab is in, if any (impersonation audit Phase 3, IMD-4 (b)): its id rides on tenant requests
+// as X-Support-Session beside the platform admin's own credentials. Never a credential by itself.
+let supportSessionId: string | null = null
 
 export function setActiveTokens(auth: { idToken: string; tokenType: TokenType }): void {
   active = { kind: 'jwt', ...auth }
@@ -31,6 +34,7 @@ export function setActiveLocalAuth(auth: { tenantId: string; role: UserRole; rol
 
 export function clearActiveTokens(): void {
   active = null
+  supportSessionId = null
   // A step-up grant belongs to the session it was earned in.
   clearStepUp()
 }
@@ -39,14 +43,17 @@ export function getActiveIdToken(): string | null {
   return active?.kind === 'jwt' ? active.idToken : null
 }
 
-export function getActiveTokenType(): TokenType | null {
-  return active?.kind === 'jwt' ? active.tokenType : null
+export function setSupportSession(sessionId: string | null): void {
+  supportSessionId = sessionId
 }
 
-// For the Task 05 API client: either Authorization + X-Token-Type (JWT mode,
-// the latter only while impersonating — the API Gateway authorizer uses it to
-// route to HS256 verification instead of Cognito JWKS), or the local dev
-// header trio (local mode, see scripts/local_server.py).
+export function getSupportSessionId(): string | null {
+  return supportSessionId
+}
+
+// For the Task 05 API client: either Authorization (JWT mode) or the local dev
+// header trio (local mode, see scripts/local_server.py). The support-session
+// header is path-dependent, so the client adds it (api/client.ts).
 export function getAuthHeaders(): Record<string, string> {
   if (!active) return {}
   if (active.kind === 'local') {
@@ -58,7 +65,5 @@ export function getAuthHeaders(): Record<string, string> {
     if (active.roles.length > 1) headers['X-Roles'] = active.roles.join(',')
     return headers
   }
-  const headers: Record<string, string> = { Authorization: `Bearer ${active.idToken}` }
-  if (active.tokenType === 'impersonation') headers['X-Token-Type'] = 'impersonation'
-  return headers
+  return { Authorization: `Bearer ${active.idToken}` }
 }

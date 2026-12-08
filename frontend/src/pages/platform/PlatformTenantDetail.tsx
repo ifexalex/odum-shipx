@@ -5,7 +5,7 @@ import { ApiError } from '../../api/client'
 import { platformApi, type SubscriptionTier, type Tenant } from '../../api/tenantManagement'
 import { platformTenantKeys } from '../../api/keys'
 import { describeOutcome } from '../../api/platformSecurity'
-import { useCanPlatform } from '../../hooks/usePlatformSecurity'
+import { useCanPlatform, usePlatformMe } from '../../hooks/usePlatformSecurity'
 import { STALE_30S } from '../../lib/queryClient'
 import { useSession } from '../../auth/useSession'
 import { Badge, Banner, Button, Card, ConfirmDialog, Field, Kvp, Modal, Mono, Select, StatusBadge, Table, LinesSkeleton, PageSkeleton, EmptyState } from '../../design/components'
@@ -552,6 +552,8 @@ export function PlatformTenantDetail(): JSX.Element {
   // What the caller's platform role allows (Phase 1); the API enforces the same, this only hides what would be refused.
   const canLifecycle = useCanPlatform('tenant_lifecycle')
   const canSupport = useCanPlatform('support')
+  // Not offered on AWS (impersonation audit IMD-6 (a)); the API says where it is.
+  const supportSessionsAvailable = usePlatformMe().data?.support_sessions_available ?? false
 
   const error =
     pageError ??
@@ -572,10 +574,12 @@ export function PlatformTenantDetail(): JSX.Element {
     setImpersonating(true)
     try {
       const result = await platformApi.impersonate(tenant.id, { reason, ticket_ref: ticketRef })
-      startImpersonation(result.token, {
+      startImpersonation({
+        sessionId: result.session_id,
+        tenantId: result.target_tenant_id,
+        expiresAt: result.expires_at,
         tenantName: result.tenant_name ?? tenant.company_name,
         startedByName: result.started_by_name,
-        targetUserName: result.target_user_name,
       })
       navigate('/dashboard')
     } catch (err) {
@@ -662,7 +666,7 @@ export function PlatformTenantDetail(): JSX.Element {
             ) : undefined
           }
           actions={
-            tenant.status === 'active' && canSupport && (
+            tenant.status === 'active' && canSupport && supportSessionsAvailable && (
               <Button variant="secondary" icon="eye" loading={impersonating} onClick={() => setAskingReason(true)}>
                 Impersonate
               </Button>

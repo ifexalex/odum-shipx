@@ -12,12 +12,17 @@ import { LocalRoleContext, type DevIdentityKey } from './LocalRoleContext'
 import { establishServerSession, revokeServerSession, silentRefresh } from './sessionApi'
 import { SessionContext, type SessionStatus } from './SessionContext'
 import { useRegisterSessionActions } from './sessionBridge'
-import { endAbandonedSupportSession, forgetOpenSupportSession, rememberOpenSupportSession } from './supportSession'
+import {
+  endAbandonedSupportSession,
+  forgetOpenSupportSession,
+  rememberOpenSupportSession,
+  supportSessionView,
+} from './supportSession'
 import { noteSupportSessionExit } from './supportSessionExit'
-import { clearActiveTokens, setActiveLocalAuth, setActiveTokens } from './tokenStore'
+import { clearActiveTokens, setActiveLocalAuth, setActiveTokens, setSupportSession } from './tokenStore'
 import { platformApi } from '../api/tenantManagement'
 import { queryClient } from '../lib/queryClient'
-import type { ImpersonationDetails, Session, UserRole } from './types'
+import type { Session, SupportSessionStart, UserRole } from './types'
 
 // Same 80%-of-lifetime refresh margin SessionProvider uses.
 const REFRESH_SAFETY_MARGIN = 0.8
@@ -101,10 +106,9 @@ function sessionForIdentity(identity: DevIdentityKey): Session {
 // it's running against the shim. Gate this behind import.meta.env.DEV at the
 // call site — never ship it in the production bundle.
 //
-// Impersonation is supported: the backend impersonate endpoint mints a real
-// HS256 token even under header auth, and local_server.py maps its claims the
-// same way the production REQUEST authorizer does — so "View as tenant" on
-// the platform tenant detail works identically in both auth modes.
+// Support sessions work as in the cloud (impersonation audit Phase 3): the dev
+// identity's headers stay as they are and tenant requests add X-Support-Session,
+// which shared/auth.get_tenant_context checks the same way in both.
 export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: LocalAuthProviderProps): JSX.Element {
   // Ground-truth gap found live: "when i am on tab e.g customer or any other
   // tab and i refresh, it goes to the dashboard." A reload previously always
@@ -191,7 +195,7 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
     // (re-)establish the local dev header trio — the first two because the
     // Bearer token owns auth, the third because re-sending headers here is
     // exactly what silently resurrected a session immediately after logout().
-    if (impSession || cognitoSession || loggedOut) return
+    if (cognitoSession || loggedOut) return
     // Always the identity's true primary role/roles — never the display-only
     // activeRoleOverride, so the toggle has zero effect on what the backend sees.
     setActiveLocalAuth({
@@ -203,7 +207,7 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
     // identitySession is fully determined by `identity` — depend on that
     // directly rather than the freshly-allocated object/array each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [impSession, cognitoSession, loggedOut, identity])
+  }, [cognitoSession, loggedOut, identity])
 
   function scheduleCognitoRefresh(next: Session): void {
     if (refreshTimer.current) clearTimeout(refreshTimer.current)
@@ -307,33 +311,24 @@ export function LocalAuthProvider({ children, initialRole = 'platform_admin' }: 
     if (impSessionRef.current) noteSupportSessionExit(impSessionRef.current.tenantId)
     impSessionRef.current = null
     setImpSession(null)
+    setSupportSession(null)
     forgetOpenSupportSession()
-    setActiveLocalAuth({
-      tenantId: identitySession.tenantId,
-      role: identitySession.role,
-      roles: identitySession.roles,
-      userId: identitySession.userId,
-    })
-    // As the cloud provider does: end the server session, back under the admin's own identity (IM-13). Until
-    // 2026-12-07 the local exit left it open until it expired.
+    // As the cloud provider does: end the server session, under the admin's own identity (IM-13).
     if (endingSessionId) void platformApi.endImpersonation(endingSessionId).catch(() => {})
   }
 
-  function startImpersonation(idToken: string, details: ImpersonationDetails = {}): void {
-    const built = sessionFromIdToken(idToken)
-    built.tenantName = details.tenantName ?? null
-    built.startedByName = details.startedByName ?? null
-    built.targetUserName = details.targetUserName ?? null
-    impSessionRef.current = built
-    rememberOpenSupportSession(built.sessionId, built.tenantId)
-    setActiveTokens({ idToken, tokenType: 'impersonation' })
-    setImpSession(built)
+  function startImpersonation(start: SupportSessionStart): void {
+    const admin = cognitoSession ?? roleSession
+    const view = supportSessionView(admin, start)
+    impSessionRef.current = view
+    rememberOpenSupportSession(start.sessionId, start.tenantId)
+    setSupportSession(start.sessionId)
+    setImpSession(view)
     setLoggedOut(false)
     clearExplicitDevLogout()
 
-    // Impersonation tokens hard-expire (30 min server-side) — drop back to
-    // the role-switcher session when that happens rather than 401-looping.
-    const delay = built.expiresAt - Date.now()
+    // The session hard-expires (30 min server-side) — drop back to the admin's session then rather than 401-looping.
+    const delay = view.expiresAt - Date.now()
     if (expiryTimer.current) clearTimeout(expiryTimer.current)
     if (delay > 0) expiryTimer.current = setTimeout(exitImpersonation, delay)
   }

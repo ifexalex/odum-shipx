@@ -66,7 +66,7 @@ describe('Action — read-only impersonation enforcement', () => {
   it('is a disabled button during read-only impersonation, and says why', () => {
     renderWithSession(
       <Action variant="primary" onClick={vi.fn()}>Approve</Action>,
-      baseSession({ readOnly: true, impersonatedBy: 'platform@shipx.co', tokenType: 'impersonation' }),
+      baseSession({ readOnly: true, impersonatedBy: 'platform@shipx.co', tokenType: 'cognito' }),
     )
     const button = screen.getByRole('button', { name: /approve/i })
     expect(button).toBeDisabled()

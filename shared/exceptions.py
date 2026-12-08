@@ -24,6 +24,22 @@ class AuthenticationRequiredError(LogisticsBaseError):
         )
 
 
+class SupportSessionEndedError(AuthenticationRequiredError):
+    """401: the support session named by ``X-Support-Session`` has ended, expired or is not the caller's.
+
+    Its own error code, so the console leaves the session instead of treating the 401 as an expired sign-in
+    (impersonation audit Phase 3, IMD-4).
+    """
+
+    def __init__(self) -> None:
+        LogisticsBaseError.__init__(
+            self,
+            message="This support session has ended.",
+            error_code="SUPPORT_SESSION_ENDED",
+            status_code=401,
+        )
+
+
 class TenantSuspendedError(LogisticsBaseError):
     def __init__(self, tenant_id: str) -> None:
         super().__init__(

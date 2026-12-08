@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '../lib/queryClient'
 import { registerSessionActions } from '../auth/sessionBridge'
 import { clearTenantBlocked, getTenantBlocked } from '../auth/tenantGate'
-import { clearActiveTokens, setActiveLocalAuth, setActiveTokens } from '../auth/tokenStore'
+import { clearActiveTokens, setActiveLocalAuth, setActiveTokens, setSupportSession } from '../auth/tokenStore'
 import { ApiError, AuthExpiredError, apiDownloadFile, apiRequest, plainErrorMessage } from './client'
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
@@ -170,17 +170,47 @@ describe('apiRequest', () => {
     expect(apiErr.errorCode).toBe('NETWORK_ERROR')
   })
 
-  it('on 401 while impersonating: exits impersonation instead of refreshing, and never calls refreshNow', async () => {
-    setActiveTokens({ idToken: 'imp-token', tokenType: 'impersonation' })
+  it('on 401 SUPPORT_SESSION_ENDED: leaves the support session instead of refreshing, and never calls refreshNow', async () => {
+    setActiveTokens({ idToken: 'admin-token', tokenType: 'cognito' })
+    setSupportSession('sess-1')
     const refreshNow = vi.fn()
     const exitImpersonation = vi.fn()
     registerSessionActions({ refreshNow, logout: vi.fn(), exitImpersonation })
-    fetchMock.mockResolvedValue(problemResponse(401, { error_code: 'AUTHENTICATION_REQUIRED' }))
+    fetchMock.mockResolvedValue(problemResponse(401, { error_code: 'SUPPORT_SESSION_ENDED' }))
 
     await expect(apiRequest({ method: 'GET', path: '/v1/containers' })).rejects.toBeInstanceOf(AuthExpiredError)
     expect(exitImpersonation).toHaveBeenCalledOnce()
     expect(refreshNow).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("on any other 401 in a support session: refreshes the admin's own sign-in and replays", async () => {
+    setActiveTokens({ idToken: 'admin-token', tokenType: 'cognito' })
+    setSupportSession('sess-1')
+    const refreshNow = vi.fn().mockResolvedValue(undefined)
+    const exitImpersonation = vi.fn()
+    registerSessionActions({ refreshNow, logout: vi.fn(), exitImpersonation })
+    fetchMock
+      .mockResolvedValueOnce(problemResponse(401, { error_code: 'AUTHENTICATION_REQUIRED' }))
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+
+    await apiRequest({ method: 'GET', path: '/v1/containers' })
+    expect(refreshNow).toHaveBeenCalledOnce()
+    expect(exitImpersonation).not.toHaveBeenCalled()
+  })
+
+  it('names the support session on tenant requests only, beside the admin token', async () => {
+    setActiveTokens({ idToken: 'admin-token', tokenType: 'cognito' })
+    setSupportSession('sess-1')
+    fetchMock.mockImplementation(async () => jsonResponse({ data: {} }))
+
+    await apiRequest({ method: 'GET', path: '/v1/containers' })
+    await apiRequest({ method: 'DELETE', path: '/v1/platform/impersonation/sess-1' })
+    const tenant = capturedRequest(fetchMock, 0).init.headers
+    const platform = capturedRequest(fetchMock, 1).init.headers
+    expect(tenant).toMatchObject({ Authorization: 'Bearer admin-token', 'X-Support-Session': 'sess-1' })
+    expect(platform['X-Support-Session']).toBeUndefined()
+    expect(platform.Authorization).toBe('Bearer admin-token')
   })
 })
 

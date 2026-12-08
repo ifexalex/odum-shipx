@@ -1213,6 +1213,8 @@ reaches a deployed environment.
 
 Every Azure deploy passed its smoke step while no environment had the impersonation, step-up or sign-in cookie secret: impersonation and every step-up answered 500 (impersonation audit IM-01, IM-07). `.github/actions/smoke-test` gains the input `require-signing-secrets` (default `"false"`; `"true"` on both Azure API calls in `_deploy-azure-env.yml`). When on, it requires `GET /health` to report `"signing_secrets": "configured"` and sends a support-session token signed with a random key to `/v1/packing-lists`, which must get 401: a 503 means the API could not load the impersonation secret. Needs no credentials. AWS health has no such field, so AWS runs leave it off. A real start-and-end session check needs a platform admin token, which CI does not hold; `tests/db/test_support.py` covers that path.
 
+**Since 2026-12-08 (impersonation audit Phase 3, ADR-016)** support sessions have no token and no secret, so the forged-token check is gone; the step is now "Signing secrets — set" and checks only that `/health` reports `"signing_secrets": "configured"` (step-up and sign-in cookie secrets).
+
 ## Smoke tests could not see a broken database credential (2026-11-09)
 
 Both smoke suites — `_smoke-test.yml` (AWS) and the smoke step in

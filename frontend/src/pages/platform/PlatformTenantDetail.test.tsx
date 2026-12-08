@@ -15,9 +15,11 @@ import { PlatformTenantDetail } from './PlatformTenantDetail'
 vi.mock('../../auth/useSession')
 // The caller's platform role (Phase 1): an owner unless a test says otherwise.
 const canPlatform = vi.hoisted(() => ({ value: true }))
+// Whether this deployment offers support sessions (impersonation audit Phase 3, IMD-6: Azure only).
+const supportAvailable = vi.hoisted(() => ({ value: true }))
 vi.mock('../../hooks/usePlatformSecurity', () => ({
   useCanPlatform: () => canPlatform.value,
-  usePlatformMe: () => ({ data: { id: 'me', role: 'owner' } }),
+  usePlatformMe: () => ({ data: { id: 'me', role: 'owner', support_sessions_available: supportAvailable.value } }),
 }))
 vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
@@ -137,6 +139,7 @@ const assign = vi.fn()
 beforeEach(() => {
   vi.clearAllMocks()
   canPlatform.value = true
+  supportAvailable.value = true
   vi.mocked(useSession).mockReturnValue({ startImpersonation: vi.fn() } as unknown as ReturnType<typeof useSession>)
   vi.stubGlobal('location', { ...window.location, assign })
   vi.mocked(platformApi.metricSeries).mockResolvedValue({ metric: 'api_calls', tenant_id: TENANT.id, points: [] })
@@ -301,6 +304,22 @@ describe('PlatformTenantDetail offboarding through two-person approval (Phase 1)
     renderPage(active)
     expect(await screen.findByText('Acme Logistics')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More tenant actions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Impersonate' })).toBeNull()
+  })
+})
+
+describe('Impersonate on Tenant 360 (impersonation audit Phase 3, IMD-6)', () => {
+  const active = { ...TENANT, status: 'active' as const, offboarded_at: null }
+
+  it('offers a support session where the deployment supports one', async () => {
+    renderPage(active)
+    expect(await screen.findByRole('button', { name: 'Impersonate' })).toBeInTheDocument()
+  })
+
+  it('hides it where the deployment does not (AWS)', async () => {
+    supportAvailable.value = false
+    renderPage(active)
+    expect(await screen.findByText('Acme Logistics')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Impersonate' })).toBeNull()
   })
 })

@@ -3,7 +3,7 @@
 Returns the raw secret string so callers that store JSON parse it themselves
 (parity with the Secrets Manager adapter). `secret_id` is a Key Vault secret name
 (on AWS the same port parameter is a Secrets Manager ARN) — the per-secret env
-vars (`DB_SECRET_ARN`, `IMPERSONATION_SECRET_ARN`) hold secret names on Azure.
+vars (e.g. `DB_SECRET_ARN`) hold secret names on Azure.
 The vault is `AZURE_KEY_VAULT_URL`; auth is `DefaultAzureCredential`.
 """
 

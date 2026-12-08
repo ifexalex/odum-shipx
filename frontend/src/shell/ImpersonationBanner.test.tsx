@@ -48,7 +48,7 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 30 * 60 * 1000,
     }
     const { exitImpersonation } = renderBanner(session)
@@ -71,7 +71,7 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 5 * 60 * 1000,
     }
     const { exitImpersonation } = renderBanner(session)
@@ -95,7 +95,7 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 2000,
     }
     const { exitImpersonation } = renderBanner(session)
@@ -107,27 +107,26 @@ describe('ImpersonationBanner', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Ends in 00:00')
   })
 
-  it('names the tenant, the admin it reads as and who started it, never the starter id', () => {
+  it('names the tenant and who started it, reads as support, never the starter id', () => {
     const session: Session = {
       userId: 'admin-1',
       name: null,
       tenantId: 'tenant-1',
       tenantName: 'Acme Cargo',
       startedByName: 'Ada Nwachukwu',
-      targetUserName: 'Bola Ade',
       role: 'tenant_admin',
       roles: ['tenant_admin'],
       isPlatformAdmin: false,
       readOnly: true,
       impersonatedBy: '00000000-0000-0000-0000-00000000000a',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 60_000,
     }
     renderBanner(session)
 
     const banner = screen.getByRole('alert')
-    expect(banner).toHaveTextContent('Viewing Acme Cargo as Bola Ade (Tenant Admin)')
+    expect(banner).toHaveTextContent('Viewing Acme Cargo as support (Tenant Admin view)')
     expect(banner).toHaveTextContent('Started by Ada Nwachukwu')
     expect(banner).not.toHaveTextContent('00000000-0000-0000-0000-00000000000a')
   })
