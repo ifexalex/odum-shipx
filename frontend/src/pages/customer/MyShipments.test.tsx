@@ -19,7 +19,7 @@ vi.mock('../../api/packingList', async (importOriginal) => {
 })
 vi.mock('../../api/billing', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/billing')>()
-  return { ...original, billingApi: { ...original.billingApi, list: vi.fn(), listForCustomer: vi.fn() } }
+  return { ...original, billingApi: { ...original.billingApi, list: vi.fn(), listForCustomer: vi.fn(), summary: vi.fn() } }
 })
 vi.mock('../../auth/useSession')
 
@@ -58,6 +58,13 @@ describe('MyShipments — all active shipments render, not just the latest', () 
       data: [],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } },
     } as never)
+    vi.mocked(billingApi.summary).mockResolvedValue({
+      invoice_count: 0,
+      open_invoice_count: 0,
+      total_billed_ngn: '0',
+      total_paid_ngn: '0',
+      amount_due_ngn: '0',
+    })
   })
 
   // Regression guard for the 7.150 find: the billing half called
@@ -72,9 +79,16 @@ describe('MyShipments — all active shipments render, not just the latest', () 
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
     vi.mocked(billingApi.list).mockResolvedValue({
-      data: [{ container_id: 'cont-pl1', outstanding_ngn: '50656' }],
+      data: [{ container_id: 'cont-pl1', outstanding_ngn: '50656', amount_due_ngn: '50656' }],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
+    vi.mocked(billingApi.summary).mockResolvedValue({
+      invoice_count: 1,
+      open_invoice_count: 1,
+      total_billed_ngn: '50656',
+      total_paid_ngn: '0',
+      amount_due_ngn: '50656',
+    })
 
     renderPage()
 
@@ -175,12 +189,34 @@ describe('MyShipments wording and emphasis (FD-27)', () => {
 
   it('sets the total in ink and only an amount owed in red', async () => {
     withShipments([shipment('pl1', 'PL-001', 'in_transit')], [
-      { container_id: 'cont-pl1', total_due_ngn: '100000', outstanding_ngn: '40000' },
+      { container_id: 'cont-pl1', total_due_ngn: '100000', outstanding_ngn: '40000', amount_due_ngn: '40000' },
     ])
     renderPage()
     const owed = await screen.findByText('₦40,000')
     // jsdom does not resolve custom properties, so read the inline colour as written.
     expect(owed.getAttribute('style')).toContain('var(--color-error)')
     expect(screen.getByText('₦100,000').getAttribute('style')).toContain('var(--color-ink)')
+  })
+
+  it('takes what is owed from the server summary: a cancelled invoice on the page is not owed (CU-03)', async () => {
+    withShipments([shipment('pl1', 'PL-001', 'in_transit')], [
+      { container_id: 'cont-pl1', total_due_ngn: '90000', outstanding_ngn: '90000', amount_due_ngn: '0', payment_status: 'cancelled' },
+    ])
+    renderPage()
+    await screen.findByRole('link', { name: 'PL-001' })
+    expect(billingApi.summary).toHaveBeenCalled()
+    expect(screen.queryByText(/outstanding/)).not.toBeInTheDocument()
+    expect(screen.queryByText('₦90,000')).not.toBeInTheDocument()
+  })
+
+  it("shows the container's live invoice, not an older cancelled one (CU-03)", async () => {
+    // Newest first, as the API lists them: the reissue, then the invoice it replaced.
+    withShipments([shipment('pl1', 'PL-001', 'in_transit')], [
+      { container_id: 'cont-pl1', total_due_ngn: '120000', outstanding_ngn: '120000', amount_due_ngn: '120000', payment_status: 'unpaid' },
+      { container_id: 'cont-pl1', total_due_ngn: '90000', outstanding_ngn: '90000', amount_due_ngn: '0', payment_status: 'cancelled' },
+    ])
+    renderPage()
+    expect(await screen.findAllByText('₦120,000')).toHaveLength(2) // the cost, and what is owed
+    expect(screen.queryByText('₦90,000')).not.toBeInTheDocument()
   })
 })

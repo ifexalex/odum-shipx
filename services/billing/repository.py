@@ -24,6 +24,7 @@ from shared.billing_money import (
     adjust_billing_and_refund_overpayment,
     lock_billing,
 )
+from shared.credit_exposure import OWED_INVOICE_SQL, debt_moved_sql
 from shared.db import (
     execute_with_tenant,
     execute_write_with_tenant,
@@ -36,6 +37,8 @@ from shared.tenant_context import PLATFORM_TENANT_ID
 
 # Owed for over 30 days: a fixed SQL fragment (no input), shared with the invoice list's `overdue` filter.
 _OVERDUE = overdue_condition()
+# Debt an applied carryover moved onto another invoice: counted there, so left out of the unaliased stats sum.
+_DEBT_MOVED = debt_moved_sql("")
 
 logger = logging.getLogger(__name__)
 
@@ -625,7 +628,8 @@ def get_container_billing(
             COALESCE(SUM(b.total_ngn), 0)                      AS billed,
             COALESCE(SUM(b.amount_paid_ngn), 0)                AS collected,
             COALESCE(SUM(GREATEST(b.balance_ngn, 0)) FILTER (
-                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')), 0) AS outstanding,
+                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')
+                  AND NOT {debt_moved_sql("b")}), 0) AS outstanding,
             -- Averages kept at the columns' own 4 places, not AVG's 16.
             COALESCE(ROUND(AVG(NULLIF(b.cbm_rate_usd, 0)), 4), 0)      AS cbm_rate_usd,
             COALESCE(ROUND(AVG(NULLIF(b.exchange_rate_ngn, 0)), 4), 0) AS dollar_rate
@@ -801,13 +805,17 @@ def get_billing_stats(tenant_id: str) -> dict[str, Any]:
     Computed in SQL over the whole table (not a fetched page) so the figures
     stay correct as billing grows to tens of thousands — the frontend used to
     sum a capped `limit: 500` sample, which silently under-reported past 500.
+    ``outstanding_ngn`` leaves out an invoice whose debt a carryover moved onto
+    another: that debt is in the other invoice's balance (journey audit CU-03).
     """
     rows = execute_with_tenant(
         tenant_id,
         """
         SELECT
             COALESCE(SUM(GREATEST(balance_ngn, 0)) FILTER (
-                WHERE status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')), 0) AS outstanding_ngn,
+                WHERE status NOT IN ('paid', 'overpaid', 'waived', 'cancelled') AND NOT """
+        + _DEBT_MOVED
+        + """), 0) AS outstanding_ngn,
             COALESCE(SUM(amount_paid_ngn) FILTER (
                 WHERE status <> 'cancelled' AND billed_at >= date_trunc('month', now())), 0) AS paid_this_month_ngn,
             COUNT(*) FILTER (WHERE """
@@ -845,6 +853,38 @@ def get_billing_stats(tenant_id: str) -> dict[str, Any]:
     result["outstanding_ngn"] = str(row.get("outstanding_ngn") or 0)
     result["paid_this_month_ngn"] = str(row.get("paid_this_month_ngn") or 0)
     return result
+
+
+_CUSTOMER_SUMMARY_SQL = f"""
+    SELECT
+        COUNT(*) FILTER (WHERE b.status <> 'cancelled')                                    AS invoice_count,
+        COUNT(*) FILTER (WHERE {OWED_INVOICE_SQL})                                         AS open_invoice_count,
+        COUNT(*) FILTER (WHERE b.status IN ('paid', 'overpaid', 'waived'))                 AS settled_invoice_count,
+        COALESCE(SUM(b.total_ngn - COALESCE(moved_in.amount_ngn, 0))
+                 FILTER (WHERE b.status NOT IN ('cancelled', 'waived')), 0)                AS total_billed_ngn,
+        COALESCE(SUM(b.amount_paid_ngn) FILTER (WHERE b.status <> 'cancelled'), 0)         AS total_paid_ngn,
+        COALESCE(SUM(b.balance_ngn) FILTER (WHERE {OWED_INVOICE_SQL}), 0)                  AS amount_due_ngn
+    FROM billing b
+    LEFT JOIN LATERAL (
+        SELECT SUM(co.carryover_amount_ngn) AS amount_ngn
+        FROM carryover_ledger co
+        WHERE co.tenant_id = b.tenant_id AND co.target_billing_id = b.id AND co.status = 'applied'
+    ) moved_in ON TRUE
+    WHERE b.tenant_id = %(tenant_id)s AND b.customer_id = %(customer_id)s
+"""
+
+
+def get_customer_billing_summary(tenant_id: str, customer_id: str) -> dict[str, Any]:
+    """One customer's billing totals over all their invoices, each naira counted once (journey audit CU-03).
+
+    * ``total_billed_ngn``: what was billed on live invoices (not cancelled or waived). Debt a carryover moved onto
+      a newer invoice is in both invoices' totals, so the moved amount is taken off the newer one.
+    * ``total_paid_ngn``: paid on invoices that were not cancelled.
+    * ``amount_due_ngn`` / ``open_invoice_count``: what is still owed, on invoices that can take a payment
+      (``shared.credit_exposure.OWED_INVOICE_SQL``).
+    """
+    rows = execute_with_tenant(tenant_id, _CUSTOMER_SUMMARY_SQL, {"tenant_id": tenant_id, "customer_id": customer_id})
+    return rows[0] if rows else {}
 
 
 def list_billing_for_customer(

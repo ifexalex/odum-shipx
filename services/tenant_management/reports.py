@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from shared.audit import log_audit
+from shared.credit_exposure import debt_moved_sql
 from shared.db import execute_with_tenant, execute_write_with_tenant
 from shared.exceptions import ResourceNotFoundError, ValidationError
 from shared.tenant_admins import active_tenant_admins
@@ -86,11 +87,11 @@ def _receivables_report(
     def _window(start: datetime, end: datetime) -> dict[str, Decimal]:
         b_rows = execute_with_tenant(
             tenant_id,
-            """
+            f"""
             SELECT
                 COALESCE(SUM(total_ngn), 0) AS billed,
                 COALESCE(SUM(GREATEST(balance_ngn, 0)) FILTER (
-                    WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
+                    WHERE status NOT IN ('cancelled', 'waived', 'paid', 'overpaid') AND NOT {debt_moved_sql("")}
                 ), 0) AS open_balance
             FROM billing
             WHERE tenant_id = %s
@@ -142,7 +143,7 @@ def _receivables_report(
 
     top_open = execute_with_tenant(
         tenant_id,
-        """
+        f"""
         SELECT c.id AS customer_id,
                c.name AS customer_name,
                COUNT(b.id) AS invoice_count,
@@ -152,6 +153,7 @@ def _receivables_report(
         WHERE b.tenant_id = %s
           AND b.status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
           AND b.balance_ngn > 0.01
+          AND NOT {debt_moved_sql("b")}
         GROUP BY c.id, c.name
         ORDER BY open_ngn DESC
         LIMIT 25

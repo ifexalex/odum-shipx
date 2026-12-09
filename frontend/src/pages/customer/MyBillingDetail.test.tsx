@@ -37,7 +37,7 @@ const BILLING = {
   total_cbm: '0.56', cbm_rate_usd: '45', dollar_rate: '1550',
   subtotal_usd: '25.2', subtotal_ngn: '39060', misc_fees: [], misc_fees_ngn: 0,
   adjustments_ngn: '0', carryover_ngn: 0, storage_fees_ngn: 0,
-  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656',
+  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656', amount_due_ngn: '50656',
   payment_status: 'partially_paid', released_with_outstanding: false,
   billed_at: null, payments: [], carryovers: [], _active_disputes: [],
 }
@@ -245,12 +245,23 @@ describe('MyBillingDetail — carried-over invoice', () => {
     renderPage({
       ...BILLING,
       payment_status: 'released_with_outstanding',
+      // The balance stays on the invoice; the server says nothing is due on it (CU-03).
+      amount_due_ngn: '0',
       carried_over_to: { billing_id: 'b2', invoice_number: 'BL-2' },
     })
 
     expect(await screen.findByText('This balance was moved')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'invoice BL-2' })).toHaveAttribute('href', '/my-billing/b2')
     expect(screen.queryByRole('button', { name: /pay ₦50,656/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /get instant transfer account/i })).toBeNull()
+  })
+
+  it('shows a cancelled invoice as cancelled, with nothing due and no way to pay (CU-03)', async () => {
+    renderPage({ ...BILLING, payment_status: 'cancelled', amount_due_ngn: '0' })
+
+    expect(await screen.findByText('This invoice was cancelled')).toBeInTheDocument()
+    expect(screen.queryByText('₦50,656')).toBeNull()
+    expect(screen.queryByRole('button', { name: /pay ₦/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /get instant transfer account/i })).toBeNull()
   })
 })

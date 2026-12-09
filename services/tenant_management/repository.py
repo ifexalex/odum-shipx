@@ -13,7 +13,7 @@ import logging
 from datetime import date
 from typing import Any
 
-from shared.credit_exposure import customer_credit_exposure
+from shared.credit_exposure import customer_credit_exposure, debt_moved_sql
 from shared.db import execute_transaction, execute_with_tenant, execute_write_with_tenant
 from shared.platform_audit import (
     insert_platform_audit as insert_platform_audit,  # re-exported: callers use repo.insert_platform_audit
@@ -830,15 +830,16 @@ def update_customer(
 
 
 def customer_has_unpaid_balance(tenant_id: str, customer_id: str) -> bool:
-    """True when the customer still owes money on a non-cancelled/non-waived invoice."""
+    """True when the customer still owes money on a non-cancelled/non-waived invoice not moved by carryover."""
     rows = execute_with_tenant(
         tenant_id,
-        """
+        f"""
         SELECT 1 FROM billing
         WHERE tenant_id = %s
           AND customer_id = %s
           AND status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
           AND balance_ngn > 0.01
+          AND NOT {debt_moved_sql("")}
         LIMIT 1
         """,
         (tenant_id, customer_id),

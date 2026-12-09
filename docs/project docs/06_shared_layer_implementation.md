@@ -498,3 +498,4 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — journey audit Phase 1a (2026-12-08)
 
 - **`shared/credit_exposure.py`** (new): `customer_credit_exposure(tenant_id, customer_id) -> {unpaid_billing_ngn, active_carryover_ngn}`, with each debt counted once (NS-03). An invoice whose debt a carryover carries (`outstanding` or `applied`) is left out of the invoice sum. It replaces the two copies in `services/payment_release/repository.get_customer_credit_snapshot` and `services/tenant_management/repository.get_customer_credit_exposure`, which now call it.
+- **`shared/credit_exposure.py`** (journey audit CU-03, Phase 1b): adds `OWED_STATUSES_SQL`, `debt_moved_sql(alias)` and `OWED_INVOICE_SQL`, fixed SQL fragments (no input) that define an owed invoice once. `shared/list_filters.overdue_condition` now leaves out an invoice whose debt moved, so the overdue stat and filter agree with it.

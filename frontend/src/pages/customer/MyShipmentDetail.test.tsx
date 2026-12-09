@@ -57,7 +57,7 @@ const BILLING = {
   total_cbm: '0.051', cbm_rate_usd: '45', dollar_rate: '1550',
   subtotal_usd: '47.5', subtotal_ngn: '73656', misc_fees: [], misc_fees_ngn: 23500,
   adjustments_ngn: '0', carryover_ngn: 0, storage_fees_ngn: 0,
-  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656',
+  total_due_ngn: '100008', total_paid_ngn: '49352', outstanding_ngn: '50656', amount_due_ngn: '50656',
   payment_status: 'partially_paid', released_with_outstanding: false,
   billed_at: null, payments: [], carryovers: [], _active_disputes: [],
 }
@@ -122,7 +122,7 @@ describe('MyShipmentDetail — zones (A3)', () => {
 
   it('hides the pay CTA when nothing is outstanding', async () => {
     vi.mocked(billingApi.list).mockResolvedValue({
-      data: [{ ...BILLING, outstanding_ngn: '0', total_paid_ngn: '100008', payment_status: 'paid' }],
+      data: [{ ...BILLING, outstanding_ngn: '0', amount_due_ngn: '0', total_paid_ngn: '100008', payment_status: 'paid' }],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
     renderPage()
