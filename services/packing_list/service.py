@@ -266,9 +266,37 @@ _CUSTOMER_PACKING_LIST_ITEM_FIELDS = frozenset(
 )
 
 
+# Container statuses before the goods reach the warehouse: loading in China, at sea, at the port or in customs.
+_EN_ROUTE_CONTAINER_STATUSES = frozenset({"loading", "sealed", "in_transit", "arrived", "customs_clearance", "cleared"})
+
+
+def customer_stage(pl: dict[str, Any]) -> str | None:
+    """Where this customer's goods are, in their terms (journey audit CU-11).
+
+    The container's status alone said "ready for pickup" to every customer once it reached the warehouse, unpaid or
+    not, and kept saying it to a customer who had already collected. The customer's own records decide instead:
+
+    * ``complete``: they collected every carton (``collected``), or the container's journey is over.
+    * ``ready_for_pickup``: at the warehouse and they hold a release note.
+    * ``awaiting_payment``: at the warehouse with no release note yet.
+    * ``in_transit``: still on its way.
+
+    None for a status that fits none of these.
+    """
+    container_status = pl.get("container_status")
+    if pl.get("collected") or container_status in ("fully_released", "cancelled"):
+        return "complete"
+    if container_status == "at_warehouse":
+        return "ready_for_pickup" if pl.get("release_note_issued") else "awaiting_payment"
+    if container_status in _EN_ROUTE_CONTAINER_STATUSES:
+        return "in_transit"
+    return None
+
+
 def customer_packing_list(pl: dict[str, Any]) -> dict[str, Any]:
-    """The customer's version of a packing list (list row or detail): only the allowlisted fields."""
+    """The customer's version of a packing list (list row or detail): only the allowlisted fields, plus their stage."""
     view = {k: v for k, v in pl.items() if k in _CUSTOMER_PACKING_LIST_FIELDS}
+    view["customer_stage"] = customer_stage(pl)
     if "items" in pl:
         view["items"] = [{k: v for k, v in item.items() if k in _CUSTOMER_PACKING_LIST_ITEM_FIELDS} for item in pl["items"]]
     return view

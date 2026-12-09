@@ -113,6 +113,27 @@ describe('MyShipments — all active shipments render, not just the latest', () 
     expect(screen.getAllByText('Being checked')).toHaveLength(1)
   })
 
+  // CU-11: at the warehouse the container said "Ready for pickup" to every customer, paid or not, and a customer who
+  // had collected stayed on the active list until everyone on the container had.
+  it("shows each customer's own stage once the container is at the warehouse", async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [
+        { ...shipment('pl1', 'PL-001', 'at_warehouse'), customer_stage: 'awaiting_payment' },
+        { ...shipment('pl2', 'PL-002', 'at_warehouse'), customer_stage: 'ready_for_pickup' },
+        { ...shipment('pl3', 'PL-003', 'at_warehouse'), customer_stage: 'complete' },
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 3 } },
+    } as never)
+
+    renderPage()
+
+    expect(await screen.findByText('1 awaiting payment, 1 ready for pickup')).toBeInTheDocument()
+    expect(screen.getByText('1 completed')).toBeInTheDocument()
+    expect(screen.getAllByText('Awaiting payment').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Ready for pickup').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Collected').length).toBeGreaterThanOrEqual(1)
+  })
+
   it('renders a card for every active shipment, not just the first', async () => {
     vi.mocked(packingListApi.list).mockResolvedValue({
       data: [

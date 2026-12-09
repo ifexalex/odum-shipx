@@ -276,7 +276,9 @@ creating a duplicate; a fresh, non-overlapping request still succeeds.
    - If delegate: validate delegate_name, delegate_phone, delegate_id_type, delegate_id_number
 4. Check if all cartons for this customer are now released:
    - Sum cartons_released across all pickup_records for this customer's release notes
-   - If total released == total customer cartons → update `shipment_tracking` to 'picked_up'
+   - If total released == total customer cartons → write one `picked_up` `tracking_event` per tracking row not yet
+     there (`insert_pickup_tracking_events`, so public tracking dates the customer's own pickup, CU-07, 2026-12-09),
+     then update `shipment_tracking` to 'picked_up'
 5. Check if ALL customers' cartons in container are released:
    - If yes → update `container.status` to 'fully_released'
 6. Update release note status to 'picked_up' (if all cartons in THIS release note collected)

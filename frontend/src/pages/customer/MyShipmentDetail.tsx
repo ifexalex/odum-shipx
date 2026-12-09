@@ -30,7 +30,8 @@ import { CustomerStepper } from './CustomerStepper'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
 import { formatCbm, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
-import { arrivalLabel } from './shipmentStage'
+import { arrivalLabel, shipmentStage, showsCustomerStage, type ShipmentStage } from './shipmentStage'
+import { ShipmentStatusBadge } from './ShipmentStatusBadge'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { DetailPage } from '../../shell/DetailPage'
@@ -54,6 +55,14 @@ const STATUS_HINT: Record<string, string> = {
   cleared: 'Customs cleared — the container is on its way to the warehouse.',
   at_warehouse: 'Your cargo is at the warehouse. Settle any outstanding balance to receive your release note.',
   fully_released: 'This shipment is complete. Thanks for shipping with us!',
+}
+
+// Once the container is at the warehouse the hint follows the customer's own stage (CU-11): only their release note
+// says whether they can collect.
+const STAGE_HINT: Partial<Record<ShipmentStage, string>> = {
+  awaiting_payment: STATUS_HINT.at_warehouse,
+  ready_for_pickup: 'Your cargo is ready for pickup. Bring your release note and pickup code to the warehouse.',
+  complete: 'You have collected this shipment. Thanks for shipping with us!',
 }
 
 function fmtNgn(value: number): string {
@@ -125,6 +134,8 @@ export function MyShipmentDetail(): JSX.Element {
   const etaDate = pl.estimated_arrival_date ?? pl.container_eta ?? null
   // Expected, delayed or arrived, by the container's real stage (FD-27).
   const arrival = arrivalLabel(pl.container_status, etaDate, todayIso())
+  const stage = shipmentStage(pl)
+  const hint = stage && showsCustomerStage(pl) ? STAGE_HINT[stage] : STATUS_HINT[status]
 
   return (
     <DetailPage
@@ -133,7 +144,7 @@ export function MyShipmentDetail(): JSX.Element {
           title={pl.reference ? `Shipment ${pl.reference}` : 'Shipment'}
           status={
             <>
-              <StatusBadge kind="container" status={status} audience="customer" />
+              <ShipmentStatusBadge shipment={pl} />
               {pl.status === 'pending_approval' && <StatusBadge kind="packingList" status="pending_approval" audience="customer" />}
             </>
           }
@@ -160,11 +171,11 @@ export function MyShipmentDetail(): JSX.Element {
       <Card padding="large">
         <SectionHead title="Tracking" sub="Where your cargo is right now" />
         <div style={{ height: 20 }} />
-        <CustomerStepper containerStatus={pl.container_status ?? null} />
-        {STATUS_HINT[status] && (
+        <CustomerStepper containerStatus={pl.container_status ?? null} collected={stage === 'complete'} />
+        {hint && (
           <div className={styles.statusHint}>
             <Icon name="ship" size={18} color="var(--color-primary)" />
-            <div className={styles.statusHintText}>{STATUS_HINT[status]}</div>
+            <div className={styles.statusHintText}>{hint}</div>
           </div>
         )}
       </Card>

@@ -122,6 +122,22 @@ describe('MyShipmentDetail — zones (A3)', () => {
     expect(screen.queryByText('Being checked')).not.toBeInTheDocument()
   })
 
+  it('tells an unpaid customer at the warehouse to pay, not that it is ready (CU-11)', async () => {
+    vi.mocked(packingListApi.get).mockResolvedValue({ ...PL, container_status: 'at_warehouse', customer_stage: 'awaiting_payment' } as never)
+    renderPage()
+    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    expect(screen.getByText('Awaiting payment')).toBeInTheDocument()
+    expect(screen.getByText(/Settle any outstanding balance to receive your release note/)).toBeInTheDocument()
+  })
+
+  it('shows a customer who collected as done while the container waits for others (CU-11)', async () => {
+    vi.mocked(packingListApi.get).mockResolvedValue({ ...PL, container_status: 'at_warehouse', customer_stage: 'complete' } as never)
+    renderPage()
+    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    expect(screen.getAllByText('Collected').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/You have collected this shipment/)).toBeInTheDocument()
+  })
+
   it('shows the billing summary and routes the pay CTA to the billing detail', async () => {
     renderPage()
     await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })

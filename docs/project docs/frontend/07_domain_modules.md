@@ -2426,3 +2426,18 @@ Owner decision JD-6 A. The API now sends a customer only their `pending_approval
 - `pages/customer/MyShipmentDetail.tsx`: the same badge in the page header.
 - **Tests:** `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
 
+## Implementation notes — public tracking stages and the customer's own stage (journey audit CU-07, CU-11, Phase 2b, 2026-12-09)
+
+**CU-07, public tracking.**
+- `api/customer.ts`: `PUBLIC_STAGE_ORDER` and the labels now use the API's `TrackingStage` values (`received_china` "Received in China", `in_transit`, `arrived_nigeria` "Arrived in Nigeria", `customs_clearance` "In customs", `cleared` "Cleared customs", `ready_for_pickup`, `picked_up`). They used invented names (`packing, arrived, customs, warehouse, released`), so from arrival to pickup the page said "No tracking events recorded yet" under a raw heading. A backend test (`tests/unit/test_tracking_stages.py`) reads this file and keeps the list equal to `PUBLIC_TRACKING_STAGES`. New `PublicStage` type.
+- `pages/customer/PublicTrack.tsx`: each stage is dated from the first event for it, so the container's later release does not move a customer's own pickup date.
+
+**CU-11, My shipments.**
+- **Wire format:** the customer's packing list rows and detail carry `customer_stage` (`in_transit | awaiting_payment | ready_for_pickup | complete`), typed `CustomerStage` in `api/packingList.ts`.
+- `pages/customer/shipmentStage.ts`: `shipmentStage(shipment)` takes the row and prefers `customer_stage`, falling back to the container status. `ACTIVE_STAGES` (in transit, awaiting payment, ready for pickup) decides the active list, so a customer who collected moves to Past while others on the container have not. `activeSummary` counts "N awaiting payment" too. `showsCustomerStage` says when the badge should show the customer's stage.
+- `design/status.ts`: new registry kind `customerStage` ("In transit", "Awaiting payment" warning, "Ready for pickup", "Collected"), covered by `statusRegistry.test.ts`.
+- `pages/customer/ShipmentStatusBadge.tsx` (new): the container's status on the way, the customer's stage at the warehouse or once collected. Used on the active cards, the past table and the detail header.
+- `pages/customer/CustomerStepper.tsx`: `collected` prop completes the stepper for a customer who collected.
+- `pages/customer/MyShipmentDetail.tsx`: at the warehouse the hint follows the customer's stage (pay to get your release note / bring your release note and pickup code / you have collected).
+- **Tests:** `PublicTrack.test.tsx`, `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`, `statusRegistry.test.ts`.
+

@@ -14,7 +14,8 @@ import { useCustomerBillingSummary } from '../../hooks/useBilling'
 import { CustomerStepper } from './CustomerStepper'
 import styles from './MyShipments.module.css'
 import { formatCbm, formatDate, formatNgn, formatNgnCompact, plural, todayIso } from '../../lib/format'
-import { activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
+import { ACTIVE_STAGES, activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
+import { ShipmentStatusBadge } from './ShipmentStatusBadge'
 import { PageHeader } from '../../shell/PageHeader'
 
 function fmtNgn(val: string | number | null | undefined): string {
@@ -80,10 +81,10 @@ export function MyShipments(): JSX.Element {
   // Split into active and past
   const { active: activeShipments, past: pastShipments } = useMemo(() => {
     const active = shipments.filter((pl) => {
-      const stage = shipmentStage(pl.container_status)
-      return stage === 'in_transit' || stage === 'ready_for_pickup'
+      const stage = shipmentStage(pl)
+      return stage !== null && ACTIVE_STAGES.has(stage)
     })
-    const past = shipments.filter((pl) => shipmentStage(pl.container_status) === 'complete')
+    const past = shipments.filter((pl) => shipmentStage(pl) === 'complete')
     return { active, past }
   }, [shipments])
 
@@ -127,7 +128,7 @@ export function MyShipments(): JSX.Element {
         meta={[
           `Hello ${name}`,
           // By stage, not "5 on the way" counting ones already waiting at the warehouse (FD-27).
-          activeSummary(activeShipments.map((pl) => pl.container_status)),
+          activeSummary(activeShipments),
           `${pastShipments.length} completed`,
           outstandingTotal > 0 && `${fmtNgn(outstandingTotal)} outstanding`,
         ]}
@@ -226,9 +227,7 @@ export function MyShipments(): JSX.Element {
                               {shipment.reference ?? shipment.id.slice(0, 8)}
                             </Mono>
                           </Link>
-                          {shipment.container_status && (
-                            <StatusBadge kind="container" status={shipment.container_status} audience="customer" />
-                          )}
+                          {shipment.container_status && <ShipmentStatusBadge shipment={shipment} />}
                           {shipment.status === 'pending_approval' && (
                             <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
                           )}
@@ -261,7 +260,7 @@ export function MyShipments(): JSX.Element {
 
                   {/* Stepper */}
                   <div className={styles.stepperWrap}>
-                    <CustomerStepper containerStatus={shipment.container_status ?? null} />
+                    <CustomerStepper containerStatus={shipment.container_status ?? null} collected={shipmentStage(shipment) === 'complete'} />
                   </div>
 
                   {/* Stats row */}
@@ -313,7 +312,7 @@ export function MyShipments(): JSX.Element {
                 cells: [
                   <Mono key="ref">{pl.reference ?? pl.id.slice(0, 8)}</Mono>,
                   <Mono key="ctn">{pl.container_number ?? '—'}</Mono>,
-                  <StatusBadge key="status" kind="container" status={pl.container_status ?? 'fully_released'} audience="customer" />,
+                  <ShipmentStatusBadge key="status" shipment={pl} />,
                   <Mono key="cartons">{pl.carton_count}</Mono>,
                   <span key="date" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
                     {formatDate(pl.created_at)}

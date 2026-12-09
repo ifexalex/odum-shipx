@@ -75,6 +75,8 @@ _CUSTOMER_ITEM_FIELDS = {
 }
 _INTERNAL_FIELDS = {
     "tenant_id",
+    "release_note_issued",
+    "collected",
     "manifest_id",
     "approval_comments",
     "approved_by",
@@ -114,7 +116,7 @@ class TestVisibilityRule:
 class TestCustomerView:
     def test_the_exact_fields_a_customer_receives(self):
         view = pl_service.customer_packing_list(_row())
-        assert set(view) == _CUSTOMER_FIELDS | {"items"}
+        assert set(view) == _CUSTOMER_FIELDS | {"items", "customer_stage"}
         assert set(view["items"][0]) == _CUSTOMER_ITEM_FIELDS
 
     def test_a_list_row_without_items_stays_without_items(self):
