@@ -10,6 +10,7 @@ number was on file. Both now send the record's own contacts the claim link, and 
 The identity provider and the message queue are mocked; every customer, invite and lookup is real.
 """
 
+import secrets
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -53,7 +54,7 @@ class TestAcceptWithOwnEmail:
         idp.create_user_with_password.return_value = "11111111-2222-3333-4444-555555555555"
         with patch.object(customers, "get_identity_provider", return_value=idp), patch.object(customers, "log_audit"):
             return customers.accept_customer_invite(
-                "raw-claim-token", AcceptCustomerInviteRequest(email=email, password="Sup3rSecret!")
+                "raw-claim-token", AcceptCustomerInviteRequest(email=email, password=secrets.token_urlsafe(16))
             )
 
     def test_the_invited_customer_accepts_with_the_email_on_their_record(self, world, admin, record):

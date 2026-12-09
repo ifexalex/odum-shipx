@@ -399,7 +399,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"ngozi@example.com\",\n  \"password\": \"Sup3rSecret!\"\n}"
+              "raw": "{\n  \"email\": \"ngozi@example.com\",\n  \"password\": \"<password>\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/invites/{{invite_token}}/accept",
