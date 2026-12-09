@@ -209,6 +209,23 @@ class TestUnquotedTransfersPayTheOldestInvoices:
         assert {c.kwargs["target_role"] for c in books.hold_alert.call_args_list} == {"nigeria_office_staff", "tenant_admin"}
         books.customer.assert_not_called()
 
+    def test_a_transfer_in_dust_band_above_fee_is_held_below_fee_without_billing_tenant(self) -> None:
+        """₦501.00 on S1 (min fee ₦500) leaves ₦1.00 dust — must be held as below_fee, not silently dropped + billed."""
+        books = _Books({"b1": "80000.00"}).deliver(_dva(), _transfer("501.00"))
+
+        assert books.held["tx-1"]["reason"] == "below_fee"
+        assert books.held["tx-1"]["amount_ngn"] == D("501.00")
+        assert books.ledger["tx-1"]["status"] == "collected"
+        assert books.ledger["tx-1"]["expected_fee_ngn"] == D("0.00")
+        assert books.paid() == []
+
+    def test_byo_no_open_invoice_deducts_verified_standing_split_fee_from_held_amount(self) -> None:
+        books = _Books({}).deliver({**_dva(), "provider_mode": "byo_paystack"}, _transfer("10000.00"))
+
+        assert books.held["tx-1"]["reason"] == "no_open_invoice"
+        assert books.held["tx-1"]["amount_ngn"] == D("8800.00")
+        assert books.ledger["tx-1"]["collected_fee_ngn"] == D("1200.00")
+
     def test_a_transfer_no_larger_than_the_fee_is_held(self) -> None:
         books = _Books({"b1": "80000.00"}).deliver(_dva(), _transfer("400.00"))
 
@@ -259,6 +276,22 @@ class TestRedelivery:
         assert len(books.held) == 1
         books.hold_alert.assert_not_called()
 
+    def test_crash_before_hold_preserves_below_fee_hold_reason_on_redelivery(self) -> None:
+        """Ledger written for below_fee, process crashed before insert_dva_unapplied_receipt; retry must still hold."""
+        books = _Books({"b1": "80000.00"})
+        books.ledger["tx-1"] = {
+            "gateway_transaction_id": "tx-1",
+            "customer_credit_ngn": D("400.00"),
+            "expected_fee_ngn": D("0.00"),
+            "collected_fee_ngn": D("0.00"),
+            "status": "collected",
+            "notes": "Unquoted DVA transfer held: below_fee",
+        }
+        books.deliver(_dva(), _transfer("400.00"))
+        assert books.paid() == []
+        assert books.held["tx-1"]["reason"] == "below_fee"
+        assert books.held["tx-1"]["amount_ngn"] == D("400.00")
+
     def test_a_transfer_recorded_before_migration_108_is_left_alone_once_seen(self) -> None:
         books = _Books({"b1": "80000.00"})
         books.ledger["tx-1"] = {"gateway_transaction_id": "tx-1", "customer_credit_ngn": None, "status": "collected"}
@@ -294,8 +327,50 @@ class TestQuotedTransfers:
         assert books.paid() == [("b1", D("30000.00"))], "credited in full: no fee on a partial"
         assert books.ledger["tx-1"]["collected_fee_ngn"] == D("0.00"), "a partial transfer never overstates the fee"
         books.clear.assert_not_called()
-        books.keep.assert_called_once_with("t1", "dva-1", ["b1"], D("20000.00"), fee_ngn=D("0.00"))
+        books.keep.assert_called_once_with("t1", "dva-1", ["b1"], D("20000.00"), fee_ngn=D("1000.00"))
         books.attach.assert_called_once()
+
+    def test_part_two_of_s1_partial_bills_the_carried_fee_even_when_split_already_detached(self) -> None:
+        quote = _dva(
+            pending_billing_ids=["b1"],
+            pending_verification_fee_ngn=D("1000.00"),
+            pending_total_ngn=D("21000.00"),
+            active_split_code=None,
+        )
+        books = _Books({"b1": "20000.00"}).deliver(quote, _transfer("21000.00", tx="tx-2"))
+
+        assert books.paid() == [("b1", D("20000.00"))]
+        assert books.ledger["tx-2"]["status"] == "billed_to_tenant"
+        assert books.ledger["tx-2"]["expected_fee_ngn"] == D("1000.00")
+        books.clear.assert_called_once_with("t1", "dva-1")
+
+    def test_s1_flat_split_over_transfer_caps_credit_at_tenant_settled_share_and_alerts(self) -> None:
+        """Paystack S1 flat split caps tenant at ₦50k and sends ₦31k to ODUM; must NOT credit/release b2!"""
+        transfer = {
+            **_transfer("81000.00"),
+            "split_data": {
+                "shares": {
+                    "integration": 3100000,
+                    "subaccounts": [{"subaccount_code": "ACCT_tenant", "amount": 5000000}],
+                }
+            },
+        }
+        with patch.object(pr_service.repo, "insert_platform_audit_alert") as alert:
+            books = _Books({"b1": "50000.00", "b2": "30000.00"}).deliver(_quoted(["b1"], "50000.00"), transfer)
+
+        assert books.paid() == [("b1", D("50000.00"))], "b2 must not be paid with money settled to ODUM"
+        assert books.held == {}
+        assert books.ledger["tx-1"]["collected_fee_ngn"] == D("31000.00")
+        alert.assert_called_once()
+        assert alert.call_args.kwargs["action"] == "ODUM_MANAGED_DVA_SPLIT_OVERFLOW"
+        assert "dva_split_overflow" in books.staff_events()
+
+    def test_stale_quote_is_cleared_and_split_detached_even_when_quoted_invoice_already_settled(self) -> None:
+        books = _Books({"b1": "0.00"}).deliver(_quoted(["b1"], "50000.00"), _transfer("51000.00"))
+
+        assert books.held["tx-1"]["reason"] == "no_open_invoice"
+        books.clear.assert_called_once_with("t1", "dva-1")
+        books.attach.assert_called_once_with("sk_platform", account_number="9988776655", subaccount="ACCT_tenant")
 
     def test_a_partial_byo_transfer_strips_the_standing_split_fee(self) -> None:
         quote = {**_quoted(["b1"], "50000.00", fee="1200.00"), "provider_mode": "byo_paystack"}

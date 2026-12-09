@@ -661,7 +661,9 @@ _EMAIL_BODIES: dict[str, str] = {
     "packing_list_approved": "{company_name} has approved your packing list. The details are below.",
     "damage_claim_update": "There is an update on the damage claim you raised with {company_name}.",
     "cbm_dispute_update": "There is an update on the CBM measurement you queried with {company_name}.",
-    "payment_claim_confirmed": ("{company_name} has confirmed your payment. Thank you — nothing further is needed."),
+    "payment_claim_confirmed": (
+        "{company_name} has confirmed your payment. Check your billing page for your updated balance and receipt."
+    ),
     "payment_claim_rejected": (
         "{company_name} could not confirm the payment you reported. The reason is below. "
         "Please get in touch, or resubmit with the correct proof of payment."
@@ -714,7 +716,7 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "packing_list_approved": "{company_name} 已批准您的装箱单，详情如下。",
     "damage_claim_update": "您向 {company_name} 提交的损坏索赔有新进展。",
     "cbm_dispute_update": "您向 {company_name} 提出的CBM测量异议有新进展。",
-    "payment_claim_confirmed": "{company_name} 已确认您的付款。谢谢——无需其他操作。",
+    "payment_claim_confirmed": "{company_name} 已确认您的付款。请在账单页面查看更新后的余额和收据。",
     "payment_claim_rejected": "{company_name} 未能确认您申报的付款，原因如下。请联系我们或重新提交正确的付款凭证。",
     "tenant_onboarded": (
         "您公司的 {company_name} 账户已开通。管理员（见下方）将另外收到一封设置密码的邮件，"

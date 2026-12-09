@@ -372,7 +372,13 @@ def summary(tenant_id: str, tier: str) -> dict[str, Any]:
     pending = execute_with_tenant(
         tenant_id,
         "SELECT COALESCE(SUM(amount_minor), 0) AS amount FROM usage_charge "
-        "WHERE tenant_id = %s AND subscription_invoice_id IS NULL",
+        "WHERE tenant_id = %s AND subscription_invoice_id IS NULL AND kind = 'message_overage'",
+        (tenant_id,),
+    )
+    pending_dva = execute_with_tenant(
+        tenant_id,
+        "SELECT COALESCE(SUM(amount_minor), 0) AS amount FROM usage_charge "
+        "WHERE tenant_id = %s AND subscription_invoice_id IS NULL AND kind = 'dva_fee'",
         (tenant_id,),
     )
     rate = overage_rate_minor(tier)
@@ -382,6 +388,7 @@ def summary(tenant_id: str, tier: str) -> dict[str, Any]:
         "pack_price_minor": CREDIT_PACK_SIZE * rate,
         "overage_rate_minor": rate,
         "pending_overage_minor": int(pending[0]["amount"]) if pending else 0,
+        "pending_dva_fees_minor": int(pending_dva[0]["amount"]) if pending_dva else 0,
         "currency": "NGN",
     }
 

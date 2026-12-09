@@ -453,7 +453,8 @@ export function MyBillingDetail(): JSX.Element {
                           </Button>
                           <p className={styles.fieldHint}>
                             This account number stays yours. A transfer made without a new quote pays your oldest
-                            unpaid invoices first, less the verification fee; anything left over becomes credit.
+                            unpaid invoices first, less the verification fee; anything left over is queued as credit
+                            for your next invoice once reviewed.
                           </p>
                         </div>
                       ) : (

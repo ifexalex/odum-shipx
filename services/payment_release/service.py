@@ -102,6 +102,7 @@ SYSTEM_ACTOR = _SystemActor()
 #: are not at the warehouse yet, or every carton already has a note.
 _AUTO_ISSUE_STAFF_REASONS = {
     "failed": "the release note could not be issued automatically",
+    "expired_note_needs_reissue": "an expired release note has uncollected cartons and needs to be re-issued",
 }
 
 
@@ -119,7 +120,7 @@ def _auto_issue_release_note(
 
     Returns:
         ``(note, None)`` when a note was issued, else ``(None, reason)``: ``not_paid``, ``not_at_warehouse``,
-        ``nothing_to_release`` or ``failed``.
+        ``expired_note_needs_reissue``, ``nothing_to_release`` or ``failed``.
     """
     try:
         billing = repo.get_billing_by_id(tenant_id, billing_id)
@@ -128,8 +129,16 @@ def _auto_issue_release_note(
         if str(billing.get("container_status") or "") != "at_warehouse":
             return None, "not_at_warehouse"
 
+        # If an expired credit/partial release note still holds uncollected cartons, staff must re-issue that note
+        # rather than letting auto-issue create a second root note (which would over-release collected cartons and
+        # break CU-02 storage-fee chain tracking).
+        if repo.has_unreissued_expired_release_note(tenant_id, billing_id):
+            return None, "expired_note_needs_reissue"
+
         total_cartons = int(billing.get("total_cartons") or 0)
-        already_released = repo.get_active_release_note_total_cartons(tenant_id, billing_id)
+        already_released = repo.get_active_release_note_total_cartons(tenant_id, billing_id) + repo.get_expired_picked_up_cartons(
+            tenant_id, billing_id
+        )
         remaining = total_cartons - already_released
         if remaining <= 0:
             return None, "nothing_to_release"
@@ -164,6 +173,35 @@ def _auto_issue_release_note(
     except Exception:
         logger.warning("Auto-issuance of release note skipped for billing %s", billing_id, exc_info=True)
         return None, "failed"
+
+
+def auto_issue_release_notes_for_container(
+    tenant_id: str,
+    container_id: str,
+    *,
+    request_id: str = "",
+) -> list[dict[str, Any]]:
+    """Issue deferred release notes for invoices paid at ``cleared`` once the container reaches ``at_warehouse``.
+
+    Best effort per invoice: a failure on one invoice alerts Nigeria staff and never fails the container's status
+    transition. Invoices with a ``split_tampered`` fee ledger row are skipped so tampered BYO splits stay gated on
+    staff review.
+    """
+    issued: list[dict[str, Any]] = []
+    for billing in repo.list_paid_billings_for_container(tenant_id, container_id):
+        billing_id = str(billing["id"])
+        invoice_label = str(billing.get("invoice_number") or "the invoice")
+        try:
+            if repo.has_split_tampered_ledger_for_billing(tenant_id, billing_id):
+                continue
+            note, skipped = _auto_issue_release_note(tenant_id, billing_id, None, SYSTEM_ACTOR, request_id=request_id)
+            if note is not None:
+                issued.append(note)
+            else:
+                _report_auto_issue_skipped(tenant_id, billing_id, invoice_label, skipped)
+        except Exception:
+            logger.warning("Deferred auto-release failed for billing %s on container %s", billing_id, container_id, exc_info=True)
+    return issued
 
 
 def _try_auto_issue_release_note(
@@ -597,6 +635,8 @@ def _send_payment_receipt(
     billing_id: str,
     request_id: str = "",
     fee_ngn: Decimal | None = None,
+    is_partial: bool = False,
+    awaiting_warehouse: bool = False,
 ) -> None:
     """Tell the customer an online payment was received, and Nigeria staff that it was (journey audit CU-04).
 
@@ -607,14 +647,26 @@ def _send_payment_receipt(
     data: dict[str, Any] = {"amount_ngn": amount, "invoices": ", ".join(invoices)}
     if fee_ngn:
         data["verification_fee_ngn"] = f"{fee_ngn:,.2f}"
+    if is_partial:
+        bell_title = "Part payment received"
+        bell_body = f"Your part payment of NGN {amount} was applied to {data['invoices']}. A balance remains."
+    elif awaiting_warehouse:
+        bell_title = "Payment received"
+        bell_body = (
+            f"Your payment of NGN {amount} was applied to {data['invoices']}. "
+            "Your QR release note will be issued automatically once your shipment reaches our warehouse."
+        )
+    else:
+        bell_title = "Payment received"
+        bell_body = f"Your payment of NGN {amount} was received and applied to {data['invoices']}."
     _notify_customer(
         tenant_id,
         customer_id,
         "payment_claim_confirmed",
         request_id,
         data,
-        bell_title="Payment received",
-        bell_body=f"Your payment of NGN {amount} was received and applied to {data['invoices']}.",
+        bell_title=bell_title,
+        bell_body=bell_body,
         entity_type="billing",
         entity_id=billing_id,
     )
@@ -758,6 +810,7 @@ def process_webhook_payment(
     outstanding = Decimal(str(updated_billing["balance_ngn"]))
     invoice_label = str(billing.get("invoice_number") or "the invoice")
     auto_release_note = None
+    skipped: str | None = None
     if new_status in {"paid", "overpaid"} and not suppress_auto_release:
         auto_release_note, skipped = _auto_issue_release_note(tenant_id, billing_id, None, SYSTEM_ACTOR, request_id=request_id)
         if auto_release_note is None:
@@ -770,6 +823,8 @@ def process_webhook_payment(
             invoices=[invoice_label],
             billing_id=billing_id,
             request_id=request_id,
+            is_partial=new_status not in {"paid", "overpaid"},
+            awaiting_warehouse=(auto_release_note is None and skipped == "not_at_warehouse"),
         )
     return {
         "payment_id": str(payment["id"]),
@@ -781,6 +836,7 @@ def process_webhook_payment(
         "overpayment_ngn": recorded.overpayment_ngn,
         "release_note_available": (new_status in {"paid", "overpaid"}) and not suppress_auto_release,
         "auto_release_note": auto_release_note,
+        "auto_release_skipped_reason": skipped,
         "confirmed_at": payment.get("created_at") or datetime.now(UTC),
     }
 
@@ -1029,7 +1085,19 @@ def generate_release_note(
         note["warehouse_address"] = warehouse_row.get("address")
         note["warehouse_phone"] = warehouse_row.get("phone")
 
-    _issue_pickup_code(tenant_id, note, request_id)
+    sent_pickup = _issue_pickup_code(tenant_id, note, request_id)
+    if not sent_pickup and not pickup_code.is_configured():
+        _notify_customer(
+            tenant_id,
+            str(billing["customer_id"]),
+            "release_note_generated",
+            request_id,
+            {"reference_number": reference_number, "carton_count": str(total_cartons)},
+            bell_title="Release note ready",
+            bell_body=f"Release note {reference_number} is ready for collection ({total_cartons} cartons).",
+            entity_type="release_note",
+            entity_id=str(note["id"]),
+        )
 
     from shared.webhook import fire_tenant_webhook
 
@@ -2703,6 +2771,31 @@ class _DvaCredit:
     unquoted_fee_ngn: Decimal = Decimal("0.00")  # the fee taken from an unquoted transfer; 0 for a quoted one
     hold_reason: str | None = None  # ``below_fee`` / ``no_open_invoice``: an unquoted transfer held whole
     suppress_auto_release: bool = False  # ODUM's split did not settle (BYO): no release note until staff look
+    collected_fee_ngn: Decimal = Decimal("0.00")  # fee settled to ODUM at Paystack on this transfer
+    billed_fee_ngn: Decimal = Decimal("0.00")  # fee billed to tenant on next ShipX invoice
+
+
+def _restore_dva_credit_from_ledger(prior: dict[str, Any]) -> _DvaCredit:
+    """Reconstruct ``_DvaCredit`` from an existing ``platform_fee_ledger`` row during crash redelivery."""
+    notes = str(prior.get("notes") or "")
+    hold_reason: str | None = None
+    prefix = "Unquoted DVA transfer held: "
+    if notes.startswith(prefix):
+        candidate = notes[len(prefix) :].split(";", 1)[0].strip()
+        if candidate in {"below_fee", "no_open_invoice"}:
+            hold_reason = candidate
+    expected = Decimal(str(prior.get("expected_fee_ngn") or "0.00"))
+    collected = Decimal(str(prior.get("collected_fee_ngn") or "0.00"))
+    status = str(prior.get("status") or "")
+    unquoted_fee = expected if (status == "billed_to_tenant" or notes.startswith("Unquoted DVA transfer;")) else Decimal("0.00")
+    return _DvaCredit(
+        credit_ngn=Decimal(str(prior["customer_credit_ngn"])),
+        unquoted_fee_ngn=unquoted_fee,
+        hold_reason=hold_reason,
+        suppress_auto_release=status == "split_tampered",
+        collected_fee_ngn=collected,
+        billed_fee_ngn=expected if status == "billed_to_tenant" else Decimal("0.00"),
+    )
 
 
 def process_dva_webhook_payment(
@@ -2715,7 +2808,9 @@ def process_dva_webhook_payment(
     """Put an inbound Paystack DVA transfer on the customer's invoices; every transfer ends applied or held.
 
     * **Quoted:** the quote's invoices are paid, net of the quote's verification fee (a partial transfer is credited
-      in full). On a BYO-Paystack account ODUM's split is verified (Option E1 split guard).
+      in full on ODUM-managed and net of the standing split on BYO-Paystack). On ODUM-managed, ``split_data`` (and
+      any active flat-split subtotal) caps customer credit to what Paystack actually settled to the tenant subaccount.
+      On a BYO-Paystack account ODUM's split is verified (Option E1 split guard).
     * **Unquoted** (owner decision JD-1): the standard fee is taken as if the transfer had been quoted
       (``paystack.split_unquoted_transfer``). An ODUM-managed account settled the whole transfer to the tenant, so the
       fee is billed to the tenant (ledger ``billed_to_tenant``, then a monthly ``dva_fee`` usage charge); a BYO account's
@@ -2732,6 +2827,7 @@ def process_dva_webhook_payment(
     """
     tenant_id = str(dva_row["tenant_id"])
     customer_id = str(dva_row["customer_id"])
+    mode = str(dva_row["provider_mode"])
     amount_ngn = Decimal(str(extracted["amount_ngn"]))
     gateway_tx_id = str(extracted.get("gateway_transaction_id") or "")
     payment_reference = str(extracted.get("payment_reference") or gateway_tx_id)
@@ -2744,29 +2840,26 @@ def process_dva_webhook_payment(
         logger.info("DVA payment %s already handled; redelivery ignored", gateway_tx_id)
         return None
     if prior is not None and prior.get("customer_credit_ngn") is not None:
-        worth = _DvaCredit(
-            credit_ngn=Decimal(str(prior["customer_credit_ngn"])),
-            suppress_auto_release=str(prior.get("status")) == "split_tampered",
-        )
+        worth = _restore_dva_credit_from_ledger(prior)
     else:
         worth = _record_dva_fee(dva_row, amount_ngn, gateway_tx_id, billing_ids, tenant_paystack_cfg, extracted.get("split_data"))
     credit_total, hold_reason = worth.credit_ngn, worth.hold_reason
 
-    if credit_total - repo.dva_transfer_recorded_ngn(tenant_id, gateway_tx_id) <= _DVA_DUST_NGN:
+    already_recorded = repo.dva_transfer_recorded_ngn(tenant_id, gateway_tx_id)
+    if already_recorded > Decimal("0.00") and credit_total - already_recorded <= _DVA_DUST_NGN:
         logger.info("DVA payment %s already applied; redelivery ignored", gateway_tx_id)
         return None
 
     applied: list[dict[str, Any]] = []
     refusals: list[str] = []
-    touched_quote = False
     transfer = _DvaTransfer(dva_row, gateway_tx_id, payment_reference, credit_total, worth.suppress_auto_release, request_id)
     if billing_ids and hold_reason is None:
-        touched_quote = _pay_quoted_invoices(transfer, billing_ids, applied, refusals)
+        _pay_quoted_invoices(transfer, billing_ids, applied, refusals)
     if hold_reason is None:
         _pay_oldest_invoices(transfer, applied, refusals)
 
     unapplied = credit_total - repo.dva_transfer_recorded_ngn(tenant_id, gateway_tx_id)
-    if unapplied > _DVA_DUST_NGN:
+    if unapplied > _DVA_DUST_NGN or (hold_reason is not None and unapplied > Decimal("0.00")):
         reason = hold_reason or ("invoice_not_payable" if refusals else "no_open_invoice")
         detail = {
             "below_fee": "The transfer is no larger than the verification fee, so it pays no invoice.",
@@ -2782,12 +2875,26 @@ def process_dva_webhook_payment(
             billing_id=billing_ids[0] if billing_ids else None,
         )
 
-    if touched_quote and dva_row.get("id"):
-        _settle_dva_quote(tenant_id, dva_row, billing_ids, fully_paid=_quote_paid_in_full(dva_row, amount_ngn))
+    # Always settle the pending quote (and detach a stale Paystack flat split) whenever a quoted transfer arrives, even
+    # if all quoted invoices were already settled elsewhere or refused; otherwise the stale quote and flat split stay
+    # pinned on the DVA forever.
+    if billing_ids and dva_row.get("id"):
+        expected_fee = Decimal(str(dva_row.get("pending_verification_fee_ngn") or "0.00"))
+        fee_taken = worth.collected_fee_ngn > Decimal("0.00") or worth.billed_fee_ngn > Decimal("0.00")
+        remaining_fee = expected_fee if (mode == "byo_paystack" or not fee_taken) else Decimal("0.00")
+        _settle_dva_quote(
+            tenant_id,
+            dva_row,
+            billing_ids,
+            fully_paid=_quote_paid_in_full(dva_row, amount_ngn),
+            remaining_fee_ngn=remaining_fee,
+        )
 
     if applied:
         total = sum((Decimal(str(r["amount_ngn"])) for r in applied), Decimal("0.00"))
         labels = list(dict.fromkeys(str(r.get("invoice_number") or "your invoice") for r in applied))
+        all_settled = all(str(r.get("new_payment_status") or "") in {"paid", "overpaid"} for r in applied)
+        awaiting_wh = all_settled and any(r.get("auto_release_skipped_reason") == "not_at_warehouse" for r in applied)
         _send_payment_receipt(
             tenant_id,
             customer_id,
@@ -2796,6 +2903,8 @@ def process_dva_webhook_payment(
             billing_id=str(applied[0]["billing_id"]),
             request_id=request_id,
             fee_ngn=worth.unquoted_fee_ngn or None,
+            is_partial=not all_settled,
+            awaiting_warehouse=awaiting_wh,
         )
         credit = sum((Decimal(str(r.get("overpayment_ngn") or 0)) for r in applied), Decimal("0.00"))
         if credit > 0:
@@ -2808,6 +2917,59 @@ def _quote_paid_in_full(dva_row: dict[str, Any], amount_ngn: Decimal) -> bool:
     expected_fee = Decimal(str(dva_row.get("pending_verification_fee_ngn") or "0.00"))
     pending_total = Decimal(str(dva_row.get("pending_total_ngn") or "0.00"))
     return expected_fee > 0 and pending_total > 0 and amount_ngn >= pending_total - _DVA_DUST_NGN
+
+
+def _report_s1_split_overflow(
+    *,
+    tenant_id: str,
+    gateway_tx_id: str,
+    billing_ids: list[str],
+    amount_ngn: Decimal,
+    tenant_settled_ngn: Decimal,
+    overflow_ngn: Decimal,
+    subaccount_code: str,
+) -> None:
+    """Alert platform ops and tenant staff when an S1 flat split sent excess funds to ODUM's main account."""
+    logger.warning(
+        "ODUM-managed DVA split overflow: tx=%s tenant=%s amount=%s tenant_settled=%s overflow=%s",
+        gateway_tx_id,
+        tenant_id,
+        amount_ngn,
+        tenant_settled_ngn,
+        overflow_ngn,
+    )
+    try:
+        repo.insert_platform_audit_alert(
+            action="ODUM_MANAGED_DVA_SPLIT_OVERFLOW",
+            target_tenant_id=tenant_id,
+            details={
+                "gateway_transaction_id": gateway_tx_id,
+                "billing_ids": billing_ids,
+                "amount_ngn": str(amount_ngn),
+                "tenant_settled_ngn": str(tenant_settled_ngn),
+                "overflow_ngn": str(overflow_ngn),
+                "subaccount_code": subaccount_code,
+            },
+        )
+    except Exception:
+        logger.exception("Failed to write ODUM_MANAGED_DVA_SPLIT_OVERFLOW platform alert for %s", gateway_tx_id)
+    for role in ("tenant_admin", "nigeria_office_staff"):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="dva_split_overflow",
+                entity_type="billing" if billing_ids else "tenant",
+                entity_id=billing_ids[0] if billing_ids else tenant_id,
+                title="Bank transfer exceeded quote — excess held by ODUM for settlement",
+                body=(
+                    f"Transfer {gateway_tx_id} of NGN {amount_ngn:,.2f} exceeded the active flat split: "
+                    f"NGN {tenant_settled_ngn:,.2f} settled to your account and NGN {overflow_ngn:,.2f} settled to ODUM "
+                    "for reconciliation. Only the amount settled to your account was credited to invoices."
+                ),
+                target_role=role,
+            )
+        except Exception:
+            logger.exception("Failed to notify %s of S1 split overflow on %s", role, gateway_tx_id)
 
 
 def _record_dva_fee(
@@ -2826,18 +2988,37 @@ def _record_dva_fee(
     mode = str(dva_row["provider_mode"])
     ps_cfg = tenant_paystack_cfg or {}
     odum_sub = str(ps_cfg.get("odum_subaccount_code") or "")
+    tenant_sub = str(ps_cfg.get("subaccount_code") or "")
     hold_reason: str | None = None
     unquoted_fee = Decimal("0.00")
+    s1_overflow_ngn = Decimal("0.00")
+    s1_tenant_settled: Decimal | None = None
+    flat_override = (
+        Decimal(str(ps_cfg["odum_flat_fee_ngn"])) if mode == "byo_paystack" and ps_cfg.get("odum_flat_fee_ngn") else None
+    )
 
     if billing_ids:
         expected_fee = Decimal(str(dva_row.get("pending_verification_fee_ngn") or "0.00"))
         full = _quote_paid_in_full(dva_row, amount_ngn)
-        credit = max(Decimal("0.00"), amount_ngn - expected_fee) if full else amount_ngn
-        status, collected = "collected", (expected_fee if full else Decimal("0.00"))
-        notes: str | None = None if full else "Partial DVA transfer against a quote; credited in full, no fee taken"
+        if mode == "odum_managed" and not dva_row.get("active_split_code") and expected_fee > 0:
+            # Follow-up transfer after a partial already detached the flat split: Paystack sent 100% to the tenant's
+            # subaccount, so bill the remaining verification fee to the tenant instead of letting it bypass fees.
+            if amount_ngn <= expected_fee + _DVA_DUST_NGN:
+                hold_reason = "below_fee"
+                credit, expected_fee = amount_ngn, Decimal("0.00")
+                status, collected = "collected", Decimal("0.00")
+                notes: str | None = "Unquoted DVA transfer held: below_fee"
+            else:
+                credit = (amount_ngn - expected_fee).quantize(Decimal("0.01"))
+                unquoted_fee = expected_fee
+                status, collected = "billed_to_tenant", Decimal("0.00")
+                notes = "Remaining quoted DVA transfer (unsplit); fee billed to the tenant"
+        else:
+            credit = max(Decimal("0.00"), amount_ngn - expected_fee) if full else amount_ngn
+            status, collected = "collected", (expected_fee if full else Decimal("0.00"))
+            notes = None if full else "Partial DVA transfer against a quote; credited in full, no fee taken"
     else:
-        flat = Decimal(str(ps_cfg["odum_flat_fee_ngn"])) if mode == "byo_paystack" and ps_cfg.get("odum_flat_fee_ngn") else None
-        split = paystack.split_unquoted_transfer(amount_ngn, mode=mode, flat_fee_override=flat)
+        split = paystack.split_unquoted_transfer(amount_ngn, mode=mode, flat_fee_override=flat_override)
         if split is None:
             hold_reason = "below_fee"
         elif not repo.list_payable_invoices_oldest_first(tenant_id, str(dva_row["customer_id"])):
@@ -2854,15 +3035,56 @@ def _record_dva_fee(
             else:
                 status, collected, notes = "collected", expected_fee, "Unquoted DVA transfer; fee by ODUM's standing split"
 
-    if mode == "byo_paystack" and expected_fee > 0 and (odum_sub or paystack.get_odum_settlement_bank()):
-        is_valid, collected = wh.verify_enterprise_split_settlement(
-            split_data, expected_subaccount_code=odum_sub, expected_fee_ngn=expected_fee
-        )
-        if not is_valid:
-            status, notes = "split_tampered", "Enterprise BYO-Paystack split mismatch"
-        elif billing_ids and not _quote_paid_in_full(dva_row, amount_ngn) and collected > 0:
-            credit = max(Decimal("0.00"), amount_ngn - collected)
-            notes = "Partial BYO-Paystack DVA transfer; standing split fee stripped from invoice credit"
+    if mode == "byo_paystack" and (odum_sub or paystack.get_odum_settlement_bank()):
+        if expected_fee > 0:
+            is_valid, collected = wh.verify_enterprise_split_settlement(
+                split_data, expected_subaccount_code=odum_sub, expected_fee_ngn=expected_fee
+            )
+            if not is_valid:
+                status, notes = "split_tampered", "Enterprise BYO-Paystack split mismatch"
+            elif billing_ids and not _quote_paid_in_full(dva_row, amount_ngn) and collected > 0:
+                credit = max(Decimal("0.00"), amount_ngn - collected)
+                notes = "Partial BYO-Paystack DVA transfer; standing split fee stripped from invoice credit"
+        elif hold_reason == "no_open_invoice":
+            # Paystack's permanent BYO standing split still takes ODUM's flat fee on held unquoted transfers;
+            # hold only what actually settled to the tenant when split_data confirms the fee was deducted.
+            standing_fee = paystack.calculate_verification_fee_ngn(
+                amount_ngn, mode="byo_paystack", flat_fee_override=flat_override
+            )
+            _, actual_fee = wh.verify_enterprise_split_settlement(
+                split_data, expected_subaccount_code=odum_sub, expected_fee_ngn=standing_fee
+            )
+            if actual_fee > 0 and amount_ngn > actual_fee:
+                collected = actual_fee
+                credit = (amount_ngn - actual_fee).quantize(Decimal("0.01"))
+                notes = f"Unquoted DVA transfer held: {hold_reason}; standing split fee deducted"
+    elif mode == "odum_managed":
+        # Guard against S1 flat-split over-transfers or stale splits where Paystack caps the tenant's subaccount
+        # share and settles the excess into ODUM's main account: never credit or release goods on ODUM-held funds.
+        settled_sub = wh.extract_subaccount_settlement_ngn(split_data, subaccount_code=tenant_sub)
+        if settled_sub is None and dva_row.get("active_split_code") and billing_ids:
+            raw_sub = dva_row.get("pending_invoice_subtotal_ngn")
+            if raw_sub is None and dva_row.get("pending_total_ngn") is not None:
+                raw_sub = Decimal(str(dva_row["pending_total_ngn"])) - Decimal(
+                    str(dva_row.get("pending_verification_fee_ngn") or "0.00")
+                )
+            if (
+                raw_sub is not None
+                and Decimal(str(raw_sub)) > 0
+                and amount_ngn > Decimal(str(dva_row.get("pending_total_ngn") or "0.00")) + _DVA_DUST_NGN
+            ):
+                settled_sub = Decimal(str(raw_sub)).quantize(Decimal("0.01"))
+        if settled_sub is not None and credit > settled_sub + _DVA_DUST_NGN:
+            s1_overflow_ngn = (credit - settled_sub).quantize(Decimal("0.01"))
+            s1_tenant_settled = settled_sub
+            credit = max(Decimal("0.00"), settled_sub)
+            collected = max(Decimal("0.00"), (amount_ngn - settled_sub).quantize(Decimal("0.01")))
+            if status == "billed_to_tenant":
+                status = "collected"
+            notes = (
+                f"ODUM-managed flat-split overflow: NGN {s1_overflow_ngn:,.2f} above tenant share settled to ODUM "
+                "and excluded from customer credit"
+            )
 
     recorded = repo.record_platform_fee_ledger(
         {
@@ -2873,7 +3095,7 @@ def _record_dva_fee(
             "invoice_amount_ngn": amount_ngn,
             "expected_fee_ngn": expected_fee,
             "collected_fee_ngn": collected,
-            "paystack_subaccount_code": odum_sub or str(ps_cfg.get("subaccount_code") or "") or None,
+            "paystack_subaccount_code": odum_sub or tenant_sub or None,
             "status": status,
             "notes": notes,
             "customer_credit_ngn": credit,
@@ -2890,15 +3112,27 @@ def _record_dva_fee(
             expected_subaccount_code=odum_sub,
             channel="dva",
         )
+    if s1_overflow_ngn > Decimal("0.00") and s1_tenant_settled is not None and recorded:
+        _report_s1_split_overflow(
+            tenant_id=tenant_id,
+            gateway_tx_id=gateway_tx_id,
+            billing_ids=billing_ids,
+            amount_ngn=amount_ngn,
+            tenant_settled_ngn=s1_tenant_settled,
+            overflow_ngn=s1_overflow_ngn,
+            subaccount_code=tenant_sub,
+        )
     if recorded is None:
-        stored = repo.get_fee_ledger_for_transfer(gateway_tx_id) or {}
-        if stored.get("customer_credit_ngn") is not None:
-            credit = Decimal(str(stored["customer_credit_ngn"]))
+        stored = repo.get_fee_ledger_for_transfer(gateway_tx_id)
+        if stored and stored.get("customer_credit_ngn") is not None:
+            return _restore_dva_credit_from_ledger(stored)
     return _DvaCredit(
         credit_ngn=credit,
         unquoted_fee_ngn=unquoted_fee,
         hold_reason=hold_reason,
         suppress_auto_release=status == "split_tampered",
+        collected_fee_ngn=collected,
+        billed_fee_ngn=expected_fee if status == "billed_to_tenant" else Decimal("0.00"),
     )
 
 
@@ -2935,6 +3169,7 @@ class _DvaTransfer:
             notify=False,
             overpayment_choice=overpayment_choice,
         )
+
 
 def _pay_quoted_invoices(
     transfer: _DvaTransfer, billing_ids: list[str], applied: list[dict[str, Any]], refusals: list[str]

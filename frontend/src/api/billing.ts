@@ -470,6 +470,8 @@ export const billingApi = {
       new_payment_status?: string
       outstanding_ngn?: string
       release_note_available?: boolean
+      auto_release_note?: { id: string; release_note_number?: string | null } | null
+      auto_release_skipped_reason?: string | null
     }>({
       method: 'POST',
       path: `/v1/payments/${billingId}/verify`,

@@ -115,10 +115,19 @@ def test_an_overpayment_choice_reaches_the_refund() -> None:
 
 
 class TestAutoIssueReasons:
-    def _issue(self, billing: dict | None, *, released: int = 0):
+    def _issue(
+        self,
+        billing: dict | None,
+        *,
+        released: int = 0,
+        expired_picked: int = 0,
+        has_expired_unreissued: bool = False,
+    ):
         with (
             patch.object(pr_service.repo, "get_billing_by_id", return_value=billing),
+            patch.object(pr_service.repo, "has_unreissued_expired_release_note", return_value=has_expired_unreissued),
             patch.object(pr_service.repo, "get_active_release_note_total_cartons", return_value=released),
+            patch.object(pr_service.repo, "get_expired_picked_up_cartons", return_value=expired_picked),
             patch.object(pr_service.repo, "get_approved_carton_tags_for_billing", return_value=[]),
             patch.object(pr_service.repo, "get_active_release_note_carton_tags", return_value=[]),
             patch.object(pr_service, "generate_release_note", return_value={"id": "rn-1"}) as gen,
@@ -152,11 +161,49 @@ class TestAutoIssueReasons:
         assert gen.call_args.kwargs["req"].packages_released == 3
         assert gen.call_args.kwargs["ctx"] is pr_service.SYSTEM_ACTOR
 
+    def test_expired_unreissued_note_asks_staff_instead_of_over_releasing(self) -> None:
+        (note, reason), gen = self._issue(self._billing(), has_expired_unreissued=True)
+        assert (note, reason) == (None, "expired_note_needs_reissue")
+        gen.assert_not_called()
+
+    def test_expired_picked_up_cartons_are_not_re_released(self) -> None:
+        (note, reason), gen = self._issue(self._billing(), released=1, expired_picked=2)
+        assert (note["id"], reason) == ("rn-1", None)
+        assert gen.call_args.kwargs["req"].packages_released == 2
+
     def test_a_failure_is_reported_not_raised(self) -> None:
         with (
             patch.object(pr_service.repo, "get_billing_by_id", side_effect=RuntimeError("db")),
         ):
             assert pr_service._auto_issue_release_note("t1", "b1", None, pr_service.SYSTEM_ACTOR) == (None, "failed")
+
+
+def test_deferred_auto_release_issues_notes_on_warehouse_arrival_and_skips_tampered() -> None:
+    paid_rows = [
+        {"id": "b-ok", "invoice_number": "INV-1", "status": "paid"},
+        {"id": "b-tamper", "invoice_number": "INV-2", "status": "paid"},
+        {"id": "b-expired", "invoice_number": "INV-3", "status": "paid"},
+    ]
+    with (
+        patch.object(pr_service.repo, "list_paid_billings_for_container", return_value=paid_rows),
+        patch.object(
+            pr_service.repo,
+            "has_split_tampered_ledger_for_billing",
+            side_effect=lambda _t, bid: bid == "b-tamper",
+        ),
+        patch.object(
+            pr_service,
+            "_auto_issue_release_note",
+            side_effect=[({"id": "rn-ok"}, None), (None, "expired_note_needs_reissue")],
+        ) as issue,
+        patch.object(pr_service, "notify_staff") as staff,
+    ):
+        issued = pr_service.auto_issue_release_notes_for_container("t1", "k1", request_id="req-1")
+
+    assert issued == [{"id": "rn-ok"}]
+    assert [c.args[1] for c in issue.call_args_list] == ["b-ok", "b-expired"]
+    assert staff.call_args.kwargs["event_type"] == "release_note_needs_staff"
+    assert "INV-3" in staff.call_args.kwargs["title"]
 
 
 def test_the_system_actor_never_authorises_credit() -> None:

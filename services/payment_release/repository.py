@@ -773,6 +773,22 @@ def record_payment(
         if cur.fetchone() is not None:
             raise BillingNotPayableError("carryover_already_applied")
 
+        if norm_gw_id is not None:
+            # Serialize concurrent quoted (<tx>:<idx>) vs oldest-first (<tx>:<billing_id>) deliveries on this locked
+            # invoice so the same DVA transfer can never pay the same invoice twice under different suffixes.
+            base_tx = norm_gw_id.split(":", 1)[0]
+            cur.execute(
+                """
+                SELECT 1 FROM payment_record
+                WHERE tenant_id = %s AND billing_id = %s
+                  AND split_part(gateway_transaction_id, ':', 1) = %s
+                LIMIT 1
+                """,
+                (tenant_id, billing_id, base_tx),
+            )
+            if cur.fetchone() is not None:
+                return None
+
         receipt_number = None
         if receipt_prefix is not None:
             receipt_number = f"{receipt_prefix}-{next_tenant_counter(cur, tenant_id, 'receipt'):04d}"
@@ -1485,6 +1501,100 @@ def get_active_release_note_packages_released(tenant_id: str, billing_id: str) -
         (tenant_id, billing_id),
     )
     return int(rows[0]["total"]) if rows else 0
+
+
+def has_unreissued_expired_release_note(tenant_id: str, billing_id: str) -> bool:
+    """Return True if this billing has an expired release note with uncollected cartons that has not been reissued.
+
+    Prevents ``_auto_issue_release_note`` from issuing a duplicate root note for already-collected cartons or
+    reintroducing CU-02 double storage billing when a credit release note expired before payment arrived.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1
+        FROM release_note rn
+        WHERE rn.tenant_id = %s
+          AND rn.billing_id = %s
+          AND rn.status = 'expired'
+          AND NOT EXISTS (
+              SELECT 1 FROM release_note reissue
+              WHERE reissue.tenant_id = rn.tenant_id
+                AND reissue.parent_release_note_id = rn.id
+                AND reissue.status <> 'cancelled'
+                AND (
+                    rn.valid_until IS NULL
+                    OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                )
+          )
+          AND rn.total_cartons > COALESCE((
+              SELECT SUM(pr.cartons_count)
+              FROM pickup_record pr
+              WHERE pr.tenant_id = rn.tenant_id AND pr.release_note_id = rn.id
+          ), 0)
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return bool(rows)
+
+
+def get_expired_picked_up_cartons(tenant_id: str, billing_id: str) -> int:
+    """Total cartons collected on expired release notes for this billing that were never reissued."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE(SUM(pr.cartons_count), 0) AS total
+        FROM pickup_record pr
+        JOIN release_note rn
+          ON rn.id = pr.release_note_id AND rn.tenant_id = pr.tenant_id
+        WHERE rn.tenant_id = %s
+          AND rn.billing_id = %s
+          AND rn.status = 'expired'
+          AND NOT EXISTS (
+              SELECT 1 FROM release_note reissue
+              WHERE reissue.tenant_id = rn.tenant_id
+                AND reissue.parent_release_note_id = rn.id
+                AND reissue.status <> 'cancelled'
+                AND (
+                    rn.valid_until IS NULL
+                    OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                )
+          )
+        """,
+        (tenant_id, billing_id),
+    )
+    return int(rows[0]["total"]) if rows else 0
+
+
+def list_paid_billings_for_container(tenant_id: str, container_id: str) -> list[dict[str, Any]]:
+    """Paid or overpaid invoices for a container, checked for deferred auto-release on arrival at warehouse."""
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT id::text AS id, invoice_number, status
+        FROM billing
+        WHERE tenant_id = %s
+          AND container_id = %s
+          AND status IN ('paid', 'overpaid')
+        ORDER BY created_at ASC, id ASC
+        """,
+        (tenant_id, container_id),
+    )
+
+
+def has_split_tampered_ledger_for_billing(tenant_id: str, billing_id: str) -> bool:
+    """Return True if any payment for this billing was flagged ``split_tampered`` (suppresses deferred auto-release)."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT 1 FROM platform_fee_ledger
+        WHERE tenant_id = %s AND billing_id = %s AND status = 'split_tampered'
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return bool(rows)
 
 
 def set_pickup_code(tenant_id: str, note_id: str, code_hash: str | None) -> dict[str, Any] | None:

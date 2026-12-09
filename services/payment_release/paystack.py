@@ -133,8 +133,12 @@ def split_unquoted_transfer(
             high = mid - 1
     if low <= 0:
         return None
-    credit = Decimal(low) / 100
-    return credit.quantize(_CENT), (amount - credit).quantize(_CENT)
+    credit = (Decimal(low) / 100).quantize(_CENT)
+    # Anything at or below the ₦1 dust threshold cannot pay an invoice and must be treated as below_fee rather than
+    # billing the tenant a verification fee for an unapplied transfer.
+    if credit <= Decimal("1.00"):
+        return None
+    return credit, (amount - credit).quantize(_CENT)
 
 
 def card_fee_ngn(charge_ngn: Decimal) -> Decimal:

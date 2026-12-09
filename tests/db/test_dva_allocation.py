@@ -172,6 +172,44 @@ class TestTransferBookkeeping:
             admin, "SELECT amount_ngn, status, customer_choice FROM refund_request WHERE billing_id = %s", (billing_id,)
         ) == [(D("5000.00"), "pending_review", "credit_next_shipment")]
 
+    def test_same_transfer_cannot_pay_same_invoice_twice_under_different_suffixes(self, admin, world):
+        from services.payment_release import repository as repo
+
+        billing_id = _invoice(admin, world, total="50000", billed="2026-11-01", container=1)
+        tx = f"tx-race-{uuid.uuid4().hex[:8]}"
+        first = repo.record_payment(
+            world["tenant"],
+            billing_id,
+            D("20000"),
+            {"payment_method": "paystack", "payment_date": date.today(), "recorded_by": None},
+            tolerance=D("0.01"),
+            gateway_transaction_id=f"{tx}:1",
+        )
+        second = repo.record_payment(
+            world["tenant"],
+            billing_id,
+            D("20000"),
+            {"payment_method": "paystack", "payment_date": date.today(), "recorded_by": None},
+            tolerance=D("0.01"),
+            gateway_transaction_id=f"{tx}:{billing_id}",
+        )
+        assert first is not None
+        assert second is None
+        assert _rows(admin, "SELECT amount_paid_ngn FROM billing WHERE id = %s", (billing_id,)) == [(D("20000.00"),)]
+
+    def test_dva_fee_usage_charge_does_not_leak_into_message_overage_summary(self, admin, world):
+        from services.tenant_management import usage_billing
+
+        with admin.cursor() as cur:
+            cur.execute(
+                "INSERT INTO usage_charge (tenant_id, kind, period_start, period_end, quantity, unit_price_minor, amount_minor) "
+                "VALUES (%s, 'dva_fee', '2026-11-01', '2026-11-30', 2, 100000, 200000)",
+                (world["tenant"],),
+            )
+        view = usage_billing.summary(world["tenant"], "starter")
+        assert view["pending_overage_minor"] == 0
+        assert view["pending_dva_fees_minor"] == 200000
+
 
 class TestUnquotedTransferEndToEnd:
     def test_it_pays_the_oldest_invoices_and_a_redelivery_does_nothing(self, admin, world, dva):
