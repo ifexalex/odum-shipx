@@ -177,6 +177,8 @@ describe('MyBillingDetail — tiered Paystack DVA vs checkout visibility (Option
     expect(screen.getByText(/Verified ShipX instant-release account for/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /copy account/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /copy total/i })).toBeInTheDocument()
+    // Owner decision JD-1: a later transfer with no quote still lands, on the oldest invoices.
+    expect(screen.getByText(/pays your oldest unpaid invoices first/i)).toBeInTheDocument()
   })
 
   it('hides both DVA and Pay online when Paystack is disabled', async () => {

@@ -36,6 +36,7 @@ export function PaymentSuccess(): JSX.Element {
   // browser back/forward).
   const missingReference = !id || !reference
   const [state, setState] = useState<ReconcileState>(() => (missingReference ? 'error' : 'verifying'))
+  const [releaseOutcome, setReleaseOutcome] = useState<'issued' | 'awaiting_warehouse' | null>(null)
   // The payment this page confirmed, for its receipt (FD-43): found on the invoice by its Paystack reference, read once
   // the payment is confirmed (its own cache slot, so a copy read before the payment cannot answer). A receipt is a
   // bonus here: not finding one leaves the page as it was.
@@ -55,6 +56,11 @@ export function PaymentSuccess(): JSX.Element {
       try {
         const result = await billingApi.verifyPayment(id, reference)
         if (result.gateway_status === 'success') {
+          if (result.auto_release_note) {
+            setReleaseOutcome('issued')
+          } else if (result.auto_release_skipped_reason === 'not_at_warehouse') {
+            setReleaseOutcome('awaiting_warehouse')
+          }
           setState('success')
         } else {
           setState('pending')
@@ -99,8 +105,11 @@ export function PaymentSuccess(): JSX.Element {
           </>
         }
       >
-        Your payment has been confirmed and your billing record is updated. Your release note is issued once the
-        balance is fully settled.
+        {releaseOutcome === 'issued'
+          ? 'Your payment has been confirmed and your QR release note is ready.'
+          : releaseOutcome === 'awaiting_warehouse'
+            ? 'Your payment has been confirmed. Your QR release note will be issued automatically once your shipment reaches our warehouse.'
+            : 'Your payment has been confirmed and your billing record is updated. Your release note is issued once the balance is fully settled.'}
       </ResultScreen>
     )
   }

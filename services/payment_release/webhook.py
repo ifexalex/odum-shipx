@@ -164,6 +164,32 @@ def verify_enterprise_split_settlement(
     return is_valid, collected
 
 
+def extract_subaccount_settlement_ngn(split_data: Any, *, subaccount_code: str) -> Decimal | None:
+    """Return the naira share Paystack settled to ``subaccount_code`` from ``data.split``, or None if absent.
+
+    Used on ODUM-managed (Option S1) DVA transfers so an over-transfer or stale flat split can never credit customer
+    invoices or auto-release goods beyond what Paystack actually settled to the tenant's subaccount.
+    """
+    if not subaccount_code or not isinstance(split_data, dict):
+        return None
+    raw_shares = split_data.get("shares")
+    if not isinstance(raw_shares, dict):
+        return None
+    raw_subs = raw_shares.get("subaccounts")
+    if not isinstance(raw_subs, list) or not raw_subs:
+        return None
+    for entry in raw_subs:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("subaccount_code") or entry.get("subaccount") or "").strip()
+        if code == subaccount_code:
+            try:
+                return (Decimal(str(entry.get("amount") or 0)) / Decimal("100")).quantize(Decimal("0.01"))
+            except InvalidOperation:
+                return Decimal("0.00")
+    return Decimal("0.00")
+
+
 def extract_flutterwave_payment(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Extract billing_id, amount_ngn, and reference from a Flutterwave event.
 

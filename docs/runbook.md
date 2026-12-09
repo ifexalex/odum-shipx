@@ -1444,3 +1444,15 @@ Each correction is a person's decision with an audit trail. The script never app
 **A customer says a second transfer to the same account was not applied.** Look for an open receipt with their `gateway_transaction_id`. Since Phase 0, a partial transfer keeps the quote, so the rest settles on its own.
 
 **A DVA shows `active_split_code` after its quote settled.** Paystack refused the reroute to the tenant's subaccount. The log line has `dva=<id>`. A later transfer will split by the stale share, sending everything above it to ODUM (checked in Paystack test mode, 2026-12-08). Re-issue a quote or reattach the subaccount with `POST /dedicated_account/split`.
+
+## Unquoted DVA transfers and online release notes (journey audit Phase 1a, 2026-12-08)
+
+**A customer paid to their account number without a quote.** Since Phase 1a it pays their oldest unpaid invoices, less the standard verification fee, and the customer gets a receipt. Nobody needs to act unless:
+- **"Bank transfer received but not applied"** (held receipt): `no_open_invoice` (nothing was owed), `below_fee` (the transfer was no larger than the fee), or `invoice_not_payable` (every invoice refused). Apply or return it as before, then resolve the row.
+- **`dva_transfer_credit`**: the transfer paid every unpaid invoice and the surplus is an overpayment refund set to credit the next invoice. Review it under Refunds like any other.
+
+**The fee on an unquoted transfer.** On an ODUM-managed account the whole transfer reached the tenant, so the fee ledger row is `billed_to_tenant`, and the tenant pays it on its next ShipX invoice. The line reads "Verification fees on N bank transfers received without a quote", from the `dva_fee` usage charge the billing job adds from the 2nd of the month. A tenant who disputes it: the ledger rows (`status = 'billed_to_tenant'`, that month) list each transfer. On Enterprise (own Paystack) ODUM's standing split took it, and a mismatch alerts as split tampering.
+
+**`release_note_needs_staff` ("Paid online: issue the release note for INV-…").** An online payment paid the invoice but the automatic release note failed: check the default warehouse and the cartons, then issue the note from the invoice. Nothing is sent when the goods are not at the warehouse yet. The note is issued by staff on arrival, as before.
+
+**Release notes issued by the system** show `issued_by` empty and an audit row with `actor_role = system`.

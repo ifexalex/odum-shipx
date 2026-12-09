@@ -226,3 +226,6 @@ After the tenant deletions, the daily job calls `purge_security_events(180)` (mi
 
 **Each deletion is now recorded (Phase 5b, 2026-12-01).** After deleting a tenant the job writes `TENANT_DATA_DELETED` to the platform audit log (actor none, the tenant's id and offboarding time in its details); the Data requests view lists it. ~~It called `log_audit(tenant_id="PLATFORM", entity_type="tenant", action="DELETE")`~~: `audit_log.tenant_id` is a UUID foreign key to `tenant`, so that insert always failed silently and no deletion was ever recorded.
 
+## `subscription_billing` closes billed-to-tenant DVA fees (journey audit Phase 1a, migration 108, 2026-12-08)
+
+`invoicing.run` now also calls `usage_billing.close_dva_fees()` after the message-overage close. From the 2nd of a month it adds one `dva_fee` usage charge per tenant for the previous month's `billed_to_tenant` fee ledger rows (unquoted DVA transfers, owner decision JD-1). The period or usage invoice then takes it. The job result gains `dva_fee_months_closed`. Idempotent: `usage_charge` is unique per tenant, kind and month.

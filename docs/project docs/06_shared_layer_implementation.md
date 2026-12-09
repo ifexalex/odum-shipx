@@ -494,3 +494,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — journey audit Phase 0 (migration 107, 2026-12-08)
 
 - **`shared/tenant_data.TENANT_TABLES`** gains `dva_unapplied_receipt` (after `payment_record`), so a tenant export carries its held DVA transfers and tenant deletion removes them.
+
+## `shared/` changes — journey audit Phase 1a (2026-12-08)
+
+- **`shared/credit_exposure.py`** (new): `customer_credit_exposure(tenant_id, customer_id) -> {unpaid_billing_ngn, active_carryover_ngn}`, with each debt counted once (NS-03). An invoice whose debt a carryover carries (`outstanding` or `applied`) is left out of the invoice sum. It replaces the two copies in `services/payment_release/repository.get_customer_credit_snapshot` and `services/tenant_management/repository.get_customer_credit_exposure`, which now call it.

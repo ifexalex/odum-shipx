@@ -69,6 +69,15 @@ describe('PaymentSuccess', () => {
     expect(billingApi.verifyPayment).toHaveBeenCalledWith('b1', 'b1.xyz789')
   })
 
+  it('explains deferred release note when payment confirmed before warehouse arrival', async () => {
+    vi.mocked(billingApi.verifyPayment).mockResolvedValue({
+      gateway_status: 'success',
+      auto_release_skipped_reason: 'not_at_warehouse',
+    })
+    renderPage('?reference=b1.early')
+    expect(await screen.findByText(/once your shipment reaches our warehouse/i)).toBeInTheDocument()
+  })
+
   it('shows a pending state when Paystack has not confirmed success', async () => {
     vi.mocked(billingApi.verifyPayment).mockResolvedValue({ gateway_status: 'abandoned' })
     renderPage()

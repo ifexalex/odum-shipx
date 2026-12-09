@@ -13,6 +13,7 @@ import logging
 from datetime import date
 from typing import Any
 
+from shared.credit_exposure import customer_credit_exposure
 from shared.db import execute_transaction, execute_with_tenant, execute_write_with_tenant
 from shared.platform_audit import (
     insert_platform_audit as insert_platform_audit,  # re-exported: callers use repo.insert_platform_audit
@@ -846,33 +847,8 @@ def customer_has_unpaid_balance(tenant_id: str, customer_id: str) -> bool:
 
 
 def get_customer_credit_exposure(tenant_id: str, customer_id: str) -> dict[str, Any]:
-    """Return open unpaid invoice balance and open carryover balance for a customer."""
-    billing_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(GREATEST(balance_ngn, 0)), 0) AS unpaid_billing_ngn
-        FROM billing
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
-        """,
-        (tenant_id, customer_id),
-    )
-    carryover_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(carryover_amount_ngn), 0) AS active_carryover_ngn
-        FROM carryover_ledger
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status = 'outstanding'
-        """,
-        (tenant_id, customer_id),
-    )
-    return {
-        "unpaid_billing_ngn": (billing_rows[0]["unpaid_billing_ngn"] if billing_rows else 0) or 0,
-        "active_carryover_ngn": (carryover_rows[0]["active_carryover_ngn"] if carryover_rows else 0) or 0,
-    }
+    """The customer's open invoice balance and outstanding carryover, each debt counted once (``shared.credit_exposure``)."""
+    return dict(customer_credit_exposure(tenant_id, customer_id))
 
 
 def update_customer_credit_terms(

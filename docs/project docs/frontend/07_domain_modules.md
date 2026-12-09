@@ -2350,3 +2350,7 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 **`pages/customer/MyBillingDetail.tsx`.** A carried-over invoice shows no Pay button. It shows an info banner instead: "This balance was moved", naming the target invoice with a link to `/my-billing/{id}`. **Ground-truth gap:** before, the page offered Pay on the source invoice. The backend now refuses that up front (`BR-PAY-INIT-006`); before, it took the money first and then refused to apply it.
 
 **Still open (Phase 1, CU-03):** list totals still count a carried-over invoice's balance.
+
+## Implementation notes — the DVA panel explains later transfers (journey audit Phase 1a, 2026-12-08)
+
+`pages/customer/MyBillingDetail.tsx`: under the transfer details, "This account number stays yours. A transfer made without a new quote pays your oldest unpaid invoices first, less the verification fee; anything left over becomes credit." (owner decision JD-1). The panel's promise of automatic release-note delivery is now true for card and DVA payments (JD-2; `13_api_payment_release.md`). Test: `MyBillingDetail.test.tsx` (the DVA panel test).
