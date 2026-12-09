@@ -56,6 +56,7 @@ class TestSummaryScoping:
     _ROW = {
         "invoice_count": 3,
         "open_invoice_count": 1,
+        "settled_invoice_count": 2,
         "total_billed_ngn": Decimal("30000.00"),
         "total_paid_ngn": Decimal("12000.00"),
         "amount_due_ngn": Decimal("18000.00"),
@@ -74,6 +75,7 @@ class TestSummaryScoping:
         assert result == {
             "invoice_count": 3,
             "open_invoice_count": 1,
+            "settled_invoice_count": 2,
             "total_billed_ngn": "30000.00",
             "total_paid_ngn": "12000.00",
             "amount_due_ngn": "18000.00",
@@ -103,6 +105,12 @@ class TestSummaryScoping:
 
         with pytest.raises(ValidationError):
             service.get_customer_billing_summary(TENANT_ID, _ctx(UserRole.TENANT_ADMIN))
+
+    def test_staff_with_invalid_customer_id_uuid_are_refused_422(self) -> None:
+        from services.billing import service
+
+        with pytest.raises(ValidationError):
+            service.get_customer_billing_summary(TENANT_ID, _ctx(UserRole.TENANT_ADMIN), "not-a-uuid")
 
     def test_the_route_serves_the_summary(self) -> None:
         from services.billing import handler

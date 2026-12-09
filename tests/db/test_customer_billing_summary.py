@@ -68,9 +68,34 @@ class TestCustomerBillingSummary:
 
         assert row["invoice_count"] == 4  # the cancelled invoice is not one
         assert row["open_invoice_count"] == 2
+        assert row["settled_invoice_count"] == 1  # waived only; moved unpaid debt is not settled
         assert D(row["total_billed_ngn"]) == D("25000")  # 15,000 − 5,000 moved in + 10,000 + 5,000
         assert D(row["total_paid_ngn"]) == D("5000")  # 4,000 + 1,000 on the waived invoice
         assert D(row["amount_due_ngn"]) == D("21000")  # 15,000 + 6,000
+
+    def test_open_only_and_settled_only_filters_match_summary_and_exclude_moved_debt(self, world, books) -> None:
+        from services.billing import repository as repo
+
+        open_rows, _, _ = repo.list_billing_all(world["tenant"], {"customer_id": world["customers"][0], "open_only": True}, 50)
+        settled_rows, _, _ = repo.list_billing_all(
+            world["tenant"], {"customer_id": world["customers"][0], "settled_only": True}, 50
+        )
+
+        assert {str(r["id"]) for r in open_rows} == {books["target"], books["part_paid"]}
+        assert {str(r["id"]) for r in settled_rows} == {books["waived"]}
+
+    def test_customer_has_unpaid_balance_ignores_carried_over_source_once_target_is_paid(self, admin, world, books) -> None:
+        from services.tenant_management import repository as tm_repo
+
+        assert tm_repo.customer_has_unpaid_balance(world["tenant"], world["customers"][0]) is True
+        with admin.cursor() as cur:
+            cur.execute(
+                "UPDATE billing SET amount_paid_ngn = total_ngn, status = 'paid' WHERE id IN (%s, %s)",
+                (books["target"], books["part_paid"]),
+            )
+        # Source invoice ``moved`` still has status='released_with_outstanding' and balance_ngn=5000,
+        # but its carryover is 'applied' so GDPR self-erasure must no longer see unpaid debt.
+        assert tm_repo.customer_has_unpaid_balance(world["tenant"], world["customers"][0]) is False
 
     def test_each_invoice_says_what_is_due_on_it(self, world, books) -> None:
         from services.billing import service
@@ -141,3 +166,9 @@ class TestStaffTotalsAgree:
         assert D(str(open_balance["current"])) == D("21000")
         (row,) = top_open
         assert D(row["open_ngn"]) == D("21000") and row["invoice_count"] == 2
+
+    def test_container_billing_report_leaves_out_the_moved_debt(self, world, books) -> None:
+        from services.billing import repository as repo
+
+        rows = repo.get_container_billing(world["tenant"], None, None, limit=50)
+        assert sum(D(str(r["outstanding"])) for r in rows) == D("21000")

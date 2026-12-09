@@ -68,8 +68,8 @@ export function MyShipments(): JSX.Element {
   // Still non-fatal: the page renders without billing, so this query's error is
   // deliberately not surfaced.
   const { data: billingPage } = useQuery({
-    queryKey: billingKeys.lookup({}),
-    queryFn: () => billingApi.list(),
+    queryKey: billingKeys.lookup({ limit: 100 }),
+    queryFn: () => billingApi.list({ limit: 100 }),
     staleTime: STALE_30S,
   })
   const billing: Billing[] = billingPage?.data ?? []

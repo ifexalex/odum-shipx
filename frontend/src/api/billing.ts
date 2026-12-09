@@ -249,6 +249,10 @@ export interface BillingListParams {
   created_before?: string
   /** Only invoices owed for over 30 days: what the list's "Overdue" stat opens (FD-18). */
   overdue?: boolean
+  /** Only invoices with an unpaid balance not moved by carryover (matches summary open_invoice_count). */
+  open_only?: boolean
+  /** Only invoices settled or waived (excludes cancelled and unpaid carried-over source invoices). */
+  settled_only?: boolean
   /** Only invoices with a pending customer bank-transfer payment claim awaiting review. */
   has_pending_claim?: boolean
   cursor?: string
@@ -312,6 +316,8 @@ export interface CustomerBillingSummary {
   invoice_count: number
   /** Invoices with something still due. */
   open_invoice_count: number
+  /** Invoices settled (paid, overpaid, or waived), excluding cancelled and carried-over unpaid sources. */
+  settled_invoice_count?: number
   total_billed_ngn: string
   total_paid_ngn: string
   /** Owed now: the sum of every invoice's `amount_due_ngn`. */

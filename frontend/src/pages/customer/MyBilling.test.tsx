@@ -137,4 +137,19 @@ describe('MyBilling', () => {
     expect(screen.getByText('INV-0009')).toBeInTheDocument()
     expect(screen.queryByText(/outstanding$/)).not.toBeInTheDocument()
   })
+
+  it('queries the server with open_only / settled_only when switching filter chips (works past 50 invoices)', async () => {
+    vi.mocked(billingApi.list).mockResolvedValue({
+      data: [invoice({})],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as Awaited<ReturnType<typeof billingApi.list>>)
+    renderPage()
+    await screen.findByText('ACME001')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Unpaid/ }))
+    expect(billingApi.list).toHaveBeenCalledWith({ open_only: true, cursor: undefined })
+
+    await userEvent.click(screen.getByRole('button', { name: /^Settled/ }))
+    expect(billingApi.list).toHaveBeenCalledWith({ settled_only: true, cursor: undefined })
+  })
 })

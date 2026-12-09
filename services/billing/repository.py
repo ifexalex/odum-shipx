@@ -628,7 +628,8 @@ def get_container_billing(
             COALESCE(SUM(b.total_ngn), 0)                      AS billed,
             COALESCE(SUM(b.amount_paid_ngn), 0)                AS collected,
             COALESCE(SUM(GREATEST(b.balance_ngn, 0)) FILTER (
-                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')), 0) AS outstanding,
+                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')
+                  AND NOT {debt_moved_sql("b")}), 0) AS outstanding,
             -- Averages kept at the columns' own 4 places, not AVG's 16.
             COALESCE(ROUND(AVG(NULLIF(b.cbm_rate_usd, 0)), 4), 0)      AS cbm_rate_usd,
             COALESCE(ROUND(AVG(NULLIF(b.exchange_rate_ngn, 0)), 4), 0) AS dollar_rate
@@ -858,6 +859,7 @@ _CUSTOMER_SUMMARY_SQL = f"""
     SELECT
         COUNT(*) FILTER (WHERE b.status <> 'cancelled')                                    AS invoice_count,
         COUNT(*) FILTER (WHERE {OWED_INVOICE_SQL})                                         AS open_invoice_count,
+        COUNT(*) FILTER (WHERE b.status IN ('paid', 'overpaid', 'waived'))                 AS settled_invoice_count,
         COALESCE(SUM(b.total_ngn - COALESCE(moved_in.amount_ngn, 0))
                  FILTER (WHERE b.status NOT IN ('cancelled', 'waived')), 0)                AS total_billed_ngn,
         COALESCE(SUM(b.amount_paid_ngn) FILTER (WHERE b.status <> 'cancelled'), 0)         AS total_paid_ngn,

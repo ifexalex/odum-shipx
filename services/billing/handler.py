@@ -240,6 +240,12 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
             if (_qp(event, "overdue") or "").lower() in ("true", "1"):
                 # Only invoices owed for over 30 days: what the "Overdue" stat opens (FD-18).
                 filters["overdue"] = True
+            if (_qp(event, "open_only") or "").lower() in ("true", "1"):
+                # Only invoices with an unpaid balance not moved by carryover (matches summary open_invoice_count).
+                filters["open_only"] = True
+            if (_qp(event, "settled_only") or "").lower() in ("true", "1"):
+                # Only invoices settled or waived (excludes cancelled and unpaid carried-over sources).
+                filters["settled_only"] = True
             if (_qp(event, "has_pending_claim") or "").lower() in ("true", "1"):
                 filters["has_pending_claim"] = True
             if _qp(event, "q"):

@@ -9,7 +9,7 @@ of the queries they belong to (`b`, `cu`, `c`), which the caller's FROM clause m
 
 from typing import Any
 
-from shared.credit_exposure import debt_moved_sql
+from shared.credit_exposure import OWED_INVOICE_SQL, debt_moved_sql
 
 
 def _status_list(filters: dict[str, Any]) -> list[str]:
@@ -61,6 +61,10 @@ def billing_filter(tenant_id: str, filters: dict[str, Any]) -> tuple[str, dict[s
         params["created_before"] = filters["created_before"]
     if filters.get("overdue"):
         conditions.append(f"({overdue_condition('b')})")
+    if filters.get("open_only"):
+        conditions.append(f"({OWED_INVOICE_SQL})")
+    if filters.get("settled_only"):
+        conditions.append("b.status IN ('paid', 'overpaid', 'waived')")
     if filters.get("has_pending_claim"):
         conditions.append(
             "EXISTS (SELECT 1 FROM payment_claim pc "

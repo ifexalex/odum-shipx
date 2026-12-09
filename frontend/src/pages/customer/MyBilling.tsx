@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
+import type { BillingListParams } from '../../api/billing'
 import { useBillingList, useCustomerBillingSummary } from '../../hooks/useBilling'
 import { Banner, Card, Chip, EmptyState, Icon, ListFooter, Mono, StatCard, StatusBadge, LinesSkeleton } from '../../design/components'
 import { PageHeader } from '../../shell/PageHeader'
@@ -13,6 +14,14 @@ export function MyBilling(): JSX.Element {
   const navigate = useNavigate()
   const [filter, setFilter] = useState<BillingFilter>('all')
 
+  // Filter on the server so "Unpaid" and "Settled" stay accurate past the first 50 invoices and never contradict
+  // the server summary counts (CU-03). Default "all" sends no extra filter params.
+  const listParams = useMemo<BillingListParams>(() => {
+    if (filter === 'unpaid') return { open_only: true }
+    if (filter === 'settled') return { settled_only: true }
+    return {}
+  }, [filter])
+
   // `useBillingList` is the same paginated hook the staff BillingList uses — the
   // backend force-scopes GET /v1/billing to the caller's own customer_id for the
   // customer role, so no client-side filter is needed or trusted here.
@@ -24,11 +33,11 @@ export function MyBilling(): JSX.Element {
     loadMore,
     isFetchingMore,
     totalCount,
-  } = useBillingList()
+  } = useBillingList(listParams)
 
   // The totals come from the server over every invoice (CU-03). Summing the loaded page counted cancelled, waived
   // and carried-over invoices as owed, and missed everything past the first 50.
-  const { data: summary, error: summaryError } = useCustomerBillingSummary()
+  const { data: summary, isLoading: summaryLoading, error: summaryError } = useCustomerBillingSummary()
 
   const failure = loadError ?? summaryError
   const error = failure
@@ -42,15 +51,9 @@ export function MyBilling(): JSX.Element {
   const totalBalance = Number(summary?.amount_due_ngn ?? 0)
   const invoiceCount = summary?.invoice_count ?? 0
   const unpaidCount = summary?.open_invoice_count ?? 0
-  const settledCount = Math.max(invoiceCount - unpaidCount, 0)
-
-  const visibleRecords = useMemo(() => {
-    if (filter === 'unpaid') return records.filter((b) => Number(b.amount_due_ngn ?? 0) > 0)
-    // Settled: nothing left to pay. A cancelled invoice was never settled, so it shows under "All" only.
-    if (filter === 'settled')
-      return records.filter((b) => Number(b.amount_due_ngn ?? 0) <= 0 && b.payment_status !== 'cancelled')
-    return records
-  }, [records, filter])
+  const settledCount = summary?.settled_invoice_count ?? Math.max(invoiceCount - unpaidCount, 0)
+  const hasAnyInvoices = filter !== 'all' || records.length > 0
+  const allChipCount = filter === 'all' ? Math.max(totalCount, records.length) : Math.max(invoiceCount, totalCount)
 
   return (
     <div className={styles.page}>
@@ -62,40 +65,46 @@ export function MyBilling(): JSX.Element {
         </div>
       )}
 
-      {loading && <LinesSkeleton label="Loading" />}
+      {loading && !hasAnyInvoices && <LinesSkeleton label="Loading" />}
 
-      {!loading && records.length === 0 && (
+      {!loading && !hasAnyInvoices && (
         <Card padding="default">
           <EmptyState icon="coin" title="You're all caught up!" body="No billing records yet." />
         </Card>
       )}
 
-      {!loading && records.length > 0 && (
+      {hasAnyInvoices && (
         <>
           <div className={styles.statsRow}>
             <StatCard
               label="Total billed"
-              value={formatNgnCompact(totalBilled)}
+              value={summaryLoading && !summary ? '—' : formatNgnCompact(totalBilled)}
               icon="file"
-              sublabel={`${invoiceCount} ${invoiceCount === 1 ? 'invoice' : 'invoices'}`}
+              sublabel={summaryLoading && !summary ? 'loading…' : `${invoiceCount} ${invoiceCount === 1 ? 'invoice' : 'invoices'}`}
             />
             <StatCard
               label="Total paid"
-              value={formatNgnCompact(totalPaid)}
+              value={summaryLoading && !summary ? '—' : formatNgnCompact(totalPaid)}
               icon="check"
               sublabel="confirmed payments"
             />
             <StatCard
               label="Balance due"
-              value={totalBalance > 0 ? formatNgnCompact(totalBalance) : '₦0'}
+              value={summaryLoading && !summary ? '—' : totalBalance > 0 ? formatNgnCompact(totalBalance) : '₦0'}
               icon="coin"
-              accentColor={totalBalance > 0 ? 'var(--color-error)' : undefined}
-              sublabel={totalBalance > 0 ? `${unpaidCount} awaiting payment` : 'all settled'}
+              accentColor={!summaryLoading && totalBalance > 0 ? 'var(--color-error)' : undefined}
+              sublabel={
+                summaryLoading && !summary
+                  ? 'loading…'
+                  : totalBalance > 0
+                    ? `${unpaidCount} awaiting payment`
+                    : 'all settled'
+              }
             />
           </div>
 
           <div className={styles.filterRow} role="group" aria-label="Filter invoices">
-            <Chip active={filter === 'all'} count={Math.max(totalCount, records.length)} onClick={() => setFilter('all')}>
+            <Chip active={filter === 'all'} count={allChipCount} onClick={() => setFilter('all')}>
               All
             </Chip>
             <Chip active={filter === 'unpaid'} count={unpaidCount} onClick={() => setFilter('unpaid')}>
@@ -108,7 +117,9 @@ export function MyBilling(): JSX.Element {
         </>
       )}
 
-      {!loading && records.length > 0 && visibleRecords.length === 0 && (
+      {loading && hasAnyInvoices && <LinesSkeleton label="Loading" />}
+
+      {!loading && hasAnyInvoices && records.length === 0 && (
         <Card padding="default">
           <EmptyState
             compact
@@ -121,7 +132,7 @@ export function MyBilling(): JSX.Element {
       )}
 
       <div className={styles.cardList}>
-        {visibleRecords.map((b) => {
+        {records.map((b) => {
           const due = Number(b.total_due_ngn ?? 0)
           const paid = Number(b.total_paid_ngn ?? 0)
           const outstanding = Number(b.amount_due_ngn ?? 0)

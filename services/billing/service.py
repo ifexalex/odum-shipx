@@ -7,6 +7,7 @@ carryover/credit application, and billing recalculation on dispute resolution.
 import json
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -567,6 +568,11 @@ def get_customer_billing_summary(tenant_id: str, ctx: Any, customer_id: str | No
         customer_id = str(customer["id"])
     elif not customer_id:
         raise ValidationError("customer_id is required", field_errors={"customer_id": "required"})
+    else:
+        try:
+            uuid.UUID(customer_id)
+        except ValueError as exc:
+            raise ValidationError("Invalid customer_id", field_errors={"customer_id": "must be a valid UUID"}) from exc
     return _summary_response(repo.get_customer_billing_summary(tenant_id, customer_id))
 
 
@@ -574,6 +580,7 @@ def _summary_response(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "invoice_count": int(row.get("invoice_count") or 0),
         "open_invoice_count": int(row.get("open_invoice_count") or 0),
+        "settled_invoice_count": int(row.get("settled_invoice_count") or 0),
         "total_billed_ngn": str(row.get("total_billed_ngn") or 0),
         "total_paid_ngn": str(row.get("total_paid_ngn") or 0),
         "amount_due_ngn": str(row.get("amount_due_ngn") or 0),

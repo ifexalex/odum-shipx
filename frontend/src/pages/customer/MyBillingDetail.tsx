@@ -354,7 +354,10 @@ export function MyBillingDetail(): JSX.Element {
         // The totals, once (FD-19): they were three stat cards above a breakdown that repeated them.
         aside={
           <Section title="Summary">
-            <Kvp label="Total due" value={<Mono>{formatNgn(billing.total_due_ngn)}</Mono>} />
+            <Kvp
+              label="Total due"
+              value={isCancelled ? 'Cancelled' : <Mono>{formatNgn(billing.total_due_ngn)}</Mono>}
+            />
             <Kvp label="Paid" value={<Mono>{formatNgn(billing.total_paid_ngn)}</Mono>} />
             <Kvp
               label="Outstanding"

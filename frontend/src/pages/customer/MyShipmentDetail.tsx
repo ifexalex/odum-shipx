@@ -20,6 +20,7 @@ import { useMemo, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { billingApi, paymentClaimApi, type Billing } from '../../api/billing'
+import { liveInvoiceByContainer } from '../../api/billingRules'
 import { billingKeys, packingListKeys } from '../../api/keys'
 import { packingListApi } from '../../api/packingList'
 import { STALE_30S } from '../../lib/queryClient'
@@ -86,14 +87,10 @@ export function MyShipmentDetail(): JSX.Element {
   })
   const billing: Billing[] | null = billingPage?.data ?? (billingError ? [] : null)
 
-  // The active (non-cancelled) billing record for this shipment's container.
+  // The live (newest non-cancelled, else newest cancelled) billing record for this shipment's container.
   const shipmentBilling = useMemo(() => {
     if (!pl || !billing) return null
-    return (
-      billing.find(
-        (b) => b.container_id === pl.container_id && b.payment_status !== 'cancelled',
-      ) ?? null
-    )
+    return liveInvoiceByContainer(billing).get(pl.container_id) ?? null
   }, [pl, billing])
 
   // A pending "I've made this payment" claim means the outstanding amount
