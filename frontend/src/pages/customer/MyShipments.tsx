@@ -229,9 +229,6 @@ export function MyShipments(): JSX.Element {
                           {group.packingLists.some((pl) => pl.status === 'pending_approval') && (
                             <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
                           )}
-                          {group.packingLists.some((pl) => pl.status === 'pending_approval') && (
-                            <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
-                          )}
                         </div>
                         <div className={styles.activeCardMeta}>
                           {plSummary}
