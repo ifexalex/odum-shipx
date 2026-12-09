@@ -52,24 +52,28 @@ export const publicTrackingApi = {
 }
 
 // ---------------------------------------------------------------------------
-// Stage labels — matches services/tracking/service.py's _STATUS_TO_STAGE
+// Stage labels: the API's TrackingStage values (services/tracking/models.py). The page expected packing / arrived /
+// customs / warehouse / released, so from arrival to pickup it showed nothing (journey audit CU-07).
+// tests/unit/test_tracking_stages.py keeps PUBLIC_STAGE_ORDER equal to the API's PUBLIC_TRACKING_STAGES.
 // ---------------------------------------------------------------------------
 
-const STAGE_LABELS: Record<string, string> = {
-  packing: 'Being packed',
+/** The public stages in the order a shipment passes through them, for the tracking page's stepper (FD-28). */
+export const PUBLIC_STAGE_ORDER = ['received_china', 'in_transit', 'arrived_nigeria', 'customs_clearance', 'cleared', 'ready_for_pickup', 'picked_up'] as const
+
+export type PublicStage = (typeof PUBLIC_STAGE_ORDER)[number]
+
+const STAGE_LABELS: Record<PublicStage, string> = {
+  received_china: 'Received in China',
   in_transit: 'In transit',
-  arrived: 'Arrived in Nigeria',
-  customs: 'Customs clearance',
-  warehouse: 'At warehouse',
-  released: 'Released for pickup',
+  arrived_nigeria: 'Arrived in Nigeria',
+  customs_clearance: 'In customs',
+  cleared: 'Cleared customs',
+  ready_for_pickup: 'Ready for pickup',
   picked_up: 'Picked up',
 }
 
-/** The public stages in the order a shipment passes through them, for the tracking page's stepper (FD-28). */
-export const PUBLIC_STAGE_ORDER = ['packing', 'in_transit', 'arrived', 'customs', 'warehouse', 'released', 'picked_up'] as const
-
 export function stageLabelFor(stage: string): string {
-  return STAGE_LABELS[stage] ?? stage.replace(/_/g, ' ')
+  return STAGE_LABELS[stage as PublicStage] ?? stage.replace(/_/g, ' ')
 }
 
 // ---------------------------------------------------------------------------

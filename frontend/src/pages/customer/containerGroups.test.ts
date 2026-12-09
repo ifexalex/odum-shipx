@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PackingList } from '../../api/packingList'
-import { groupShipmentsByContainer, packingListSummaryLabel } from './containerGroups'
+import { groupShipmentsByContainer, packingListSummaryLabel, stagedGroup } from './containerGroups'
 
 function pl(overrides: Partial<PackingList> = {}): PackingList {
   return {
@@ -83,3 +83,20 @@ describe('packingListSummaryLabel', () => {
     ).toBe('4 packing lists (PL-001, PL-002 +2 more)')
   })
 })
+
+describe('container stage (CU-11)', () => {
+  it("takes the least advanced of the customer's lists, so a part-collected container is not complete", () => {
+    const group = groupShipmentsByContainer([
+      pl({ id: 'a', container_status: 'at_warehouse', customer_stage: 'complete' }),
+      pl({ id: 'b', container_status: 'at_warehouse', customer_stage: 'ready_for_pickup' }),
+    ])[0]!
+    expect(group.customerStage).toBe('ready_for_pickup')
+    expect(stagedGroup(group)).toEqual({ container_status: 'at_warehouse', customer_stage: 'ready_for_pickup' })
+  })
+
+  it('is null when the API sent no stage, so the container status decides', () => {
+    const group = groupShipmentsByContainer([pl({ id: 'a' }), pl({ id: 'b' })])[0]!
+    expect(group.customerStage).toBeNull()
+  })
+})
+

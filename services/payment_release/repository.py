@@ -1900,6 +1900,40 @@ def update_container_status(tenant_id: str, container_id: str, status: str) -> d
     )
 
 
+def insert_pickup_tracking_events(tenant_id: str, customer_id: str, container_id: str, actor_id: str) -> None:
+    """Date the customer's collection on public tracking: one `picked_up` tracking_event per tracking row.
+
+    Covers the same rows as `update_shipment_tracking_for_customer` (the customer's approved items on the
+    container) that have not reached `picked_up` yet. Call it first, so `from_status` keeps the prior status.
+    Without it the "Picked up" stage had no date until the whole container was released (journey audit CU-07).
+    """
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO tracking_event (shipment_tracking_id, from_status, to_status, description, created_by)
+        SELECT st.id, st.status, 'picked_up', 'Collected at the warehouse', %(actor_id)s
+        FROM shipment_tracking st
+        WHERE st.tenant_id = %(tenant_id)s
+          AND st.status NOT IN ('picked_up', 'released')
+          AND EXISTS (
+              SELECT 1
+              FROM packing_list_item pli
+              JOIN packing_list pl ON pl.id = pli.packing_list_id
+              WHERE pl.tenant_id    = %(tenant_id)s
+                AND pl.customer_id  = %(customer_id)s
+                AND pl.container_id = %(container_id)s
+                AND pl.status       = 'approved'
+                AND (
+                    st.packing_list_item_id = pli.id
+                    OR (st.tracking_code IS NOT NULL AND st.tracking_code = pli.tracking_code)
+                )
+          )
+        RETURNING id
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id, "container_id": container_id, "actor_id": actor_id},
+    )
+
+
 def update_shipment_tracking_for_customer(
     tenant_id: str,
     customer_id: str,
