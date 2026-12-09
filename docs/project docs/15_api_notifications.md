@@ -93,6 +93,10 @@ Each SQS message body contains:
 - From address: `SES_FROM_ADDRESS`. The code default `notifications@logistics.example.com` is a placeholder that SES and ACS both reject as unverified — `send_email` **refuses to send** from it in production rather than letting it fail as a provider error
 - Cost tracking: publish `UsageRecorded` event (metric_type = 'emails_sent')
 
+## Implementation notes / ground-truth gaps found (2026-12-07 — emails took 5-10 minutes on Azure)
+
+Staff invites and activation emails reached the inbox 5-10 minutes after the action. The send itself was fast (ACS accepted it within a second of the worker picking it up); the wait was in the worker. `services/queue_worker/worker.py` read with `max_wait_time=5`, so its receive loop ended after 5 idle seconds and the process exited 0. Container Apps treats an exit as a crash and restarts the container with a growing back-off (dev logs: 18 s, 32 s, 52 s, 92 s, 172 s, capped near 5 minutes), while KEDA keeps the replica for its cooldown. A message that arrived during a back-off waited for the next restart: an invite queued at 21:58:27 was sent at 21:59:57. Fixed: the worker receives until SIGTERM (KEDA scale-in), never because the queue is quiet; a lost connection is retried in-process with back-off (1 s doubling to 30 s) instead of ending the process; on SIGTERM it finishes the message in hand and hands the rest of its batch back. Scale to zero is unchanged (KEDA). Affects all four queues (email, sms, whatsapp, metering).
+
 ## Implementation notes / ground-truth gaps found (2026-12-06 — a new tenant was not told how to get in)
 
 Found live while onboarding a tenant on dev:

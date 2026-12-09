@@ -707,10 +707,15 @@ arg (`docker-entrypoint.sh`: `api` / `worker` / `job` / `migrate`):
   Lambda event sources. One worker per queue (`--queue sms|whatsapp|email|metering`); wraps each
   message into a single-record SQS-shaped event and calls the **same** handler the Lambda event
   source would (`notification.handler.{sms,whatsapp,email}_handler`, `metering.handler.lambda_handler`).
+  **Runs until SIGTERM (2026-12-07):** `consume()` keeps receiving (`receive_messages`, batches of 10,
+  5 s per call) however long the queue is quiet; `serve()` reconnects with back-off (1 s → 30 s) when
+  the connection fails; `main()` turns SIGTERM/SIGINT into a stop, and a stop mid-batch abandons the
+  unhandled rest. Before, it exited after 5 idle seconds and Container Apps' restart back-off delayed
+  emails by up to ~5 minutes (`15_api_notifications.md`, 2026-12-07 notes).
 - **`services/scheduled/run.py`** — Container App Jobs cron runner; `--job <name>` invokes the
   matching `services/scheduled/*` `lambda_handler` once and exits 0/1 (mirrors the EventBridge rules).
 
-- **Tests:** `tests/unit/test_http_app.py` (8), `tests/unit/test_queue_worker.py` (7),
+- **Tests:** `tests/unit/test_http_app.py` (8), `tests/unit/test_queue_worker.py` (14),
   `tests/unit/test_scheduled_run.py` (5) — fully mocked (no gunicorn, Service Bus, JWKS, or DB).
   Build/run verified locally: `docker build` + the api container serves `/health` 200 and gates
   `/v1/*` to 401 without a token.

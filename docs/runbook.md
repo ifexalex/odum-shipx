@@ -776,6 +776,10 @@ exist it stops with `Cannot enforce one live invoice per customer per container;
 
 The same migration seeds `tenant_counter` from existing numbers, so invoice numbering continues from the highest number already issued.
 
+## Notifications arrive late (Azure)
+
+Expected: a message is sent within about 30 s when its worker was scaled to zero (KEDA polls the queue, then starts a replica), and within seconds while a replica is up. Check the worker's system log (`ContainerAppSystemLogs_CL`, app `<prefix>-worker-<queue>`): repeated `ContainerTerminated … ProcessExited` with growing gaps means the worker is exiting and Container Apps is backing off its restarts — the fault fixed on 2026-12-07 (master plan 7.319); a worker should start once per scale-up and stop only on scale-in. `Queue connection failed (…); reconnecting in N s` in the console log is the worker riding out a Service Bus problem in-process. After the worker logs `Email sent`, any further wait is mail delivery (ACS → the recipient's provider), outside ShipX.
+
 ## Notification channels — one-time setup before go-live (2026-11-13)
 
 Email, SMS and WhatsApp are wired end to end in code and Terraform, but three
