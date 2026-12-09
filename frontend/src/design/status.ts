@@ -73,7 +73,8 @@ const invoice = {
 
 const packingList = {
   draft: { label: 'Draft', variant: 'neutral' },
-  pending_approval: { label: 'Pending approval', variant: 'warning' },
+  // Customers see a list waiting for approval as "Being checked"; drafts and rejected lists never reach them (JD-6).
+  pending_approval: { label: 'Pending approval', customer: 'Being checked', variant: 'warning' },
   approved: { label: 'Approved', variant: 'success' },
   rejected: { label: 'Rejected', variant: 'error' },
 } as const satisfies Record<PackingListStatus, StatusEntry>

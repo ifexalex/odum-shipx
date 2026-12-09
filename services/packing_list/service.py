@@ -22,6 +22,7 @@ from shared.exceptions import (
     SelfApprovalForbiddenError,
 )
 from shared.notifications import enqueue_notifications
+from shared.packing_list_visibility import CUSTOMER_VISIBLE_STATUSES, customer_can_see
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 
@@ -195,6 +196,82 @@ def _assemble_response(pl: dict[str, Any], items: list[dict[str, Any]]) -> dict[
         "total_cbm": total_cbm,
         "total_weight_kg": total_weight,
     }
+
+
+# What a customer is sent about their own packing list (CU-12). An allowlist, so a column added later stays
+# staff-only until someone decides otherwise. Left out: who created, approved or rejected it and their comments,
+# item hold flags and reasons, batch and zone bookkeeping, and the customer's own contact numbers.
+_CUSTOMER_PACKING_LIST_FIELDS = frozenset(
+    {
+        "id",
+        "reference",
+        "status",
+        "customer_id",
+        "customer_name",
+        "container_id",
+        "container_number",
+        "container_status",
+        "container_eta",
+        "container_ship_date",
+        "vessel_name",
+        "voyage_number",
+        "shipping_line",
+        "origin",
+        "destination",
+        "arrival_warehouse_name",
+        "loading_date",
+        "delivery_date",
+        "delivery_date_mode",
+        "ship_date",
+        "estimated_arrival_date",
+        "loading_receipt_number",
+        "loaded_at",
+        "supplier_name",
+        "supplier_phone",
+        "remarks",
+        "created_at",
+        "updated_at",
+        "carton_count",
+        "package_count",
+        "package_mix",
+        "total_cbm",
+        "total_weight_kg",
+    }
+)
+_CUSTOMER_PACKING_LIST_ITEM_FIELDS = frozenset(
+    {
+        "id",
+        "description",
+        "quantity",
+        "package_unit",
+        "bale_type",
+        "bale_no",
+        "carton_tag",
+        "tracking_code",
+        "cbm",
+        "length_cm",
+        "width_cm",
+        "height_cm",
+        "weight_dispatch_kg",
+        "weight_actual_kg",
+        "received_date",
+        "loading_date",
+        "declared_value_usd",
+        "declared_value_cny",
+        "declared_value_currency",
+        "delivery_note_number",
+        "original_receipt_number",
+        "created_at",
+    }
+)
+
+
+def customer_packing_list(pl: dict[str, Any]) -> dict[str, Any]:
+    """The customer's version of a packing list (list row or detail): only the allowlisted fields."""
+    view = {k: v for k, v in pl.items() if k in _CUSTOMER_PACKING_LIST_FIELDS}
+    if "items" in pl:
+        view["items"] = [{k: v for k, v in item.items() if k in _CUSTOMER_PACKING_LIST_ITEM_FIELDS} for item in pl["items"]]
+    return view
 
 
 def _build_item_rows(
@@ -433,6 +510,11 @@ def get_packing_list(tenant_id: str, pl_id: str, ctx: Any) -> dict[str, Any]:
                 action="get_packing_list",
                 required_role="owner",
             )
+        # A draft or rejected list does not exist yet as far as the customer is concerned (JD-6).
+        if not customer_can_see(pl.get("status")):
+            raise ResourceNotFoundError("packing_list", pl_id)
+        items = repo.get_items_by_packing_list(tenant_id, pl_id)
+        return customer_packing_list(_assemble_response(dict(pl), items))
 
     items = repo.get_items_by_packing_list(tenant_id, pl_id)
     return _assemble_response(dict(pl), items)
@@ -445,16 +527,20 @@ def list_packing_lists(
     cursor: dict[str, Any] | None,
     ctx: Any,
 ) -> tuple[list[dict[str, Any]], str | None, bool, int]:
-    # Customer-only role: force filter to own records only
-    if _is_customer_only(ctx):
+    # Customer-only role: own records only, and only the statuses a customer may see (JD-6). A status filter
+    # outside that set matches nothing rather than widening it.
+    customer_only = _is_customer_only(ctx)
+    if customer_only:
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
             return [], None, False, 0
-        filters = {**filters, "customer_id": str(customer["id"])}
+        filters = {**filters, "customer_id": str(customer["id"]), "statuses": CUSTOMER_VISIBLE_STATUSES}
 
     page, next_cursor, has_more = repo.list_packing_lists(tenant_id, filters, limit, cursor)
     # Count whenever there is another page OR we are past the first page (cursor set).
     total = repo.count_packing_lists(tenant_id, filters) if (has_more or cursor is not None) else len(page)
+    if customer_only:
+        page = [customer_packing_list(row) for row in page]
     return page, next_cursor, has_more, total
 
 

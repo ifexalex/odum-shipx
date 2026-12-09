@@ -135,6 +135,38 @@ describe('MyShipmentDetail — container-grouped view', () => {
     expect(screen.getByText(/0\.030 CBM/)).toBeInTheDocument()
   })
 
+  it('labels a packing list waiting for approval as being checked (JD-6)', async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [{ ...PL, status: 'pending_approval', items: undefined }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
+    vi.mocked(packingListApi.get).mockResolvedValue({ ...PL, status: 'pending_approval' } as never)
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
+    expect(screen.getByText('Being checked')).toBeInTheDocument()
+  })
+
+  it('labels a pending list inside a multi-list container, and only that one', async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [
+        { ...PL, items: undefined },
+        { ...PL2, status: 'pending_approval', items: undefined },
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+    vi.mocked(packingListApi.get).mockImplementation(async (id) => (id === 'pl2' ? { ...PL2, status: 'pending_approval' } : PL) as never)
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
+    expect(screen.getAllByText('Being checked')).toHaveLength(1)
+    expect(screen.queryByText(/pending approval/i)).toBeNull()
+  })
+
+  it('shows no "being checked" label on an approved packing list', async () => {
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
+    expect(screen.queryByText('Being checked')).not.toBeInTheDocument()
+  })
+
   it('shows each packing list nested inside a multi-packing-list container with expand/collapse controls', async () => {
     vi.mocked(packingListApi.list).mockResolvedValue({
       data: [

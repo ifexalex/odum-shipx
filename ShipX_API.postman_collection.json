@@ -6739,7 +6739,8 @@
                   "disabled": true
                 }
               ]
-            }
+            },
+            "description": "GET /v1/packing-lists — staff see every status. A customer sees only their own packing lists in `pending_approval` (shown as \"Being checked\") or `approved` (JD-6 A, 2026-12-09); `?status=draft|rejected` returns nothing for them, and each row is the customer view (no staff names, approval comments or internal fields; see 08_api_packing_list.md)."
           }
         },
         {
@@ -6770,7 +6771,8 @@
                 "packing-lists",
                 "{{packing_list_id}}"
               ]
-            }
+            },
+            "description": "GET /v1/packing-lists/{id} — staff get the full record. A customer gets their own list only if it is `pending_approval` or `approved` (a draft or rejected one is 404), as the customer view: no `approval_comments`, staff names, or item `on_hold`/`hold_reason` (CU-12, 2026-12-09)."
           }
         },
         {

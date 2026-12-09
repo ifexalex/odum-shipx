@@ -2416,3 +2416,13 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 
 **Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
 
+## Implementation notes — customers see approved and pending packing lists (journey audit CU-12, Phase 2a, 2026-12-09)
+
+Owner decision JD-6 A. The API now sends a customer only their `pending_approval` and `approved` packing lists, through an allowlisted view (`08_api_packing_list.md`).
+
+- **Wire format (customers only):** customer list rows and the detail no longer carry `approval_comments`, `created_by_name`, `approved_by_name`, `rejected_by_name`, `customer_phone`, `customer_whatsapp`, `container_parcel_number`, the `*_by`/`*_at` actor columns, `tenant_id` or `manifest_id`; items no longer carry `on_hold`, `hold_reason`, `batch_ref`, `delivery_zone`, `quantity_raw` or `packing_list_id`. No customer page read any of them. `api/packingList.ts`: the staff-only header fields (`tenant_id`, `created_by`, `approved_by`, `approved_at`, `rejected_by`, `rejected_at`, `approval_comments`) are now optional on the shared `PackingList` type, since a customer response lacks them.
+- `design/status.ts`: `packingList.pending_approval` gains the customer label **"Being checked"**.
+- `pages/customer/MyShipments.tsx`: an active card shows a "Being checked" badge beside the container badge while its packing list waits for approval. The empty state now says cargo appears "once our team has prepared your packing list" (it said "once approved", which was never true and is now not the rule).
+- `pages/customer/MyShipmentDetail.tsx`: the same badge in the page header.
+- **Tests:** `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
+

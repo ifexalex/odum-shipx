@@ -23,7 +23,6 @@ import { billingKeys, packingListKeys } from '../../api/keys'
 import { packingListApi, type PackingList, type PackingListItem } from '../../api/packingList'
 import { STALE_30S } from '../../lib/queryClient'
 import {
-  Badge,
   Banner,
   Button,
   Card,
@@ -294,7 +293,14 @@ export function MyShipmentDetail(): JSX.Element {
       header={
         <PageHeader
           title={pageTitle}
-          status={<StatusBadge kind="container" status={status} audience="customer" />}
+          status={
+            <>
+              <StatusBadge kind="container" status={status} audience="customer" />
+              {!isMultiList && primaryPl.status === 'pending_approval' && (
+                <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
+              )}
+            </>
+          }
           meta={[
             isMultiList
               ? plural(packingLists.length, 'packing list')
@@ -382,10 +388,8 @@ export function MyShipmentDetail(): JSX.Element {
                           <Mono color="var(--color-ink)" style={{ fontWeight: 700 }}>
                             {plLabel}
                           </Mono>
-                          {pl.status !== 'approved' && (
-                            <Badge variant="neutral" size="sm">
-                              {pl.status.replace(/_/g, ' ')}
-                            </Badge>
+                          {pl.status === 'pending_approval' && (
+                            <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
                           )}
                         </span>
                         {metaParts.length > 0 && (

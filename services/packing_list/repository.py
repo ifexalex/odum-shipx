@@ -516,6 +516,10 @@ def _packing_list_predicates(tenant_id: str, filters: dict[str, Any]) -> tuple[s
     if filters.get("status"):
         conditions.append("status = %(status)s")
         extra["status"] = filters["status"]
+    if filters.get("statuses") is not None:
+        # The statuses a caller may see at all (a customer: JD-6); ANDed with any `status` filter above.
+        conditions.append("status = ANY(%(statuses)s)")
+        extra["statuses"] = list(filters["statuses"])
     if filters.get("container_id"):
         conditions.append("container_id = %(container_id)s")
         extra["container_id"] = filters["container_id"]

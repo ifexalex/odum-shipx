@@ -2821,3 +2821,17 @@ the log.
 - **e2e:** `customer-refund-request.spec.ts` now answers the seeded waiting refund (Ngozi, INV-A-001, ₦5,000; `scripts/seed.py`) with bank details. Not run in this change (needs `make stack`).
 - **Typecheck fix:** four staff-side `Billing` fixtures gained `amount_due_ngn` (Phase 1b left `tsc -b` failing; vitest does not typecheck).
 
+## Journey audit Phase 2a: customers see only approved and pending packing lists (CU-12 / JD-6, 2026-12-09)
+
+- **`tests/unit/test_packing_list_customer_view.py`** (12):
+  - The rule: `pending_approval` and `approved` only.
+  - The exact customer field lists, for the packing list and its items, pinned against the service's allowlists, so adding a field to what customers receive is a visible change to this test. A list row without items gains none.
+  - A customer's list passes `statuses` and keeps any `?status=` (ANDed, so a hidden status matches nothing); its rows are projected. A staff list is neither filtered nor projected.
+  - A customer's own draft or rejected list → 404, and its items are never read.
+  - Documents: a hidden list → 404 for a customer; a pending list is allowed; staff get any status.
+- **`tests/db/test_packing_list_customer_view.py`** (12, real schema): one list per status for one customer with a held carton and approval comments.
+  - The customer's list holds only the approved and pending lists, and `total_count` agrees across pages. `?status=draft|rejected` returns nothing. No internal fields on the rows.
+  - Detail: hidden → 404; no staff names, comments, hold flags or reasons; staff still see them.
+  - Search: a customer finds only the visible lists, and a hidden list's tracking code finds nothing; staff find every status.
+- Frontend: `MyShipments.test.tsx` (a pending list shows "Being checked", an approved one does not) and `MyShipmentDetail.test.tsx` (the same on the detail header).
+
