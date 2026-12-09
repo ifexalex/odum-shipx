@@ -12,6 +12,7 @@ import { SectionHead } from '../../shell/SectionHead'
 import { useSession } from '../../auth/useSession'
 import { useCustomerBillingSummary } from '../../hooks/useBilling'
 import { CustomerStepper } from './CustomerStepper'
+import { groupShipmentsByContainer, packingListSummaryLabel } from './containerGroups'
 import styles from './MyShipments.module.css'
 import { formatCbm, formatDate, formatNgn, formatNgnCompact, plural, todayIso } from '../../lib/format'
 import { activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
@@ -77,35 +78,30 @@ export function MyShipments(): JSX.Element {
   // carried-over invoices as owed, and missed any invoice past the first 50. Non-fatal like the list above.
   const { data: billingSummary } = useCustomerBillingSummary()
 
-  // Split into active and past
-  const { active: activeShipments, past: pastShipments } = useMemo(() => {
-    const active = shipments.filter((pl) => {
-      const stage = shipmentStage(pl.container_status)
+  // Group packing lists into containers so each physical container appears once (billing, tracking,
+  // ETA, release notes and claims are all container-scoped). Packing lists live inside the detail view.
+  const containers = useMemo(() => groupShipmentsByContainer(shipments), [shipments])
+
+  // Split containers into active and past
+  const { active: activeContainers, past: pastContainers } = useMemo(() => {
+    const active = containers.filter((c) => {
+      const stage = shipmentStage(c.containerStatus)
       return stage === 'in_transit' || stage === 'ready_for_pickup'
     })
-    const past = shipments.filter((pl) => shipmentStage(pl.container_status) === 'complete')
+    const past = containers.filter((c) => shipmentStage(c.containerStatus) === 'complete')
     return { active, past }
-  }, [shipments])
+  }, [containers])
 
   // Stats for greeting and KPI strip
   const outstandingTotal = Number(billingSummary?.amount_due_ngn ?? 0)
   const unpaidInvoiceCount = billingSummary?.open_invoice_count ?? 0
   const totalCartons = useMemo(
-    () => shipments.reduce((sum, pl) => sum + Number(pl.carton_count ?? 0), 0),
-    [shipments],
+    () => containers.reduce((sum, c) => sum + c.totalCartons, 0),
+    [containers],
   )
 
-  // Billing lookup by container_id for the active card + how many packing lists
-  // share each container so customers aren't misled into thinking a consolidated
-  // container invoice is charged twice.
+  // Billing lookup by container_id — 1:1 with container cards now that shipments are grouped by container.
   const billingByContainer = useMemo(() => liveInvoiceByContainer(billing), [billing])
-  const plCountByContainer = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const pl of shipments) {
-      counts.set(pl.container_id, (counts.get(pl.container_id) ?? 0) + 1)
-    }
-    return counts
-  }, [shipments])
 
   const name = session?.name?.split(' ')[0] ?? 'there'
   const today = todayIso()
@@ -127,24 +123,24 @@ export function MyShipments(): JSX.Element {
         meta={[
           `Hello ${name}`,
           // By stage, not "5 on the way" counting ones already waiting at the warehouse (FD-27).
-          activeSummary(activeShipments.map((pl) => pl.container_status)),
-          `${pastShipments.length} completed`,
+          activeSummary(activeContainers.map((c) => c.containerStatus)),
+          `${pastContainers.length} completed`,
           outstandingTotal > 0 && `${fmtNgn(outstandingTotal)} outstanding`,
         ]}
       />
 
       {/* Executive KPI overview — gives customers instant clarity at a glance */}
-      {shipments.length > 0 && (
+      {containers.length > 0 && (
         <div className={styles.statsRow}>
           <StatCard
             label="Active shipments"
-            value={activeShipments.length}
+            value={activeContainers.length}
             icon="ship"
-            sublabel={activeShipments.length > 0 ? 'currently moving' : 'none in transit'}
+            sublabel={activeContainers.length > 0 ? 'currently moving' : 'none in transit'}
           />
           <StatCard
             label="Completed"
-            value={pastShipments.length}
+            value={pastContainers.length}
             icon="check"
             sublabel="delivered shipments"
           />
@@ -192,51 +188,51 @@ export function MyShipments(): JSX.Element {
         </div>
       )}
 
-      {/* Active shipments — every shipment still in transit, not just the most recent */}
-      {activeShipments.length > 0 && (
+      {/* Active shipments — one card per active container, with packing lists summarized */}
+      {activeContainers.length > 0 && (
         <>
           <SectionHead
-            title={activeShipments.length === 1 ? 'Active shipment' : `Active shipments (${activeShipments.length})`}
-            sub={activeShipments.length === 1 ? 'In transit and getting closer' : 'Every shipment currently on its way'}
+            title={activeContainers.length === 1 ? 'Active shipment' : `Active shipments (${activeContainers.length})`}
+            sub={activeContainers.length === 1 ? 'In transit and getting closer' : 'Every container currently on its way'}
           />
           <div className={styles.sectionSpacer} />
           <div className={styles.activeList}>
-            {activeShipments.map((shipment) => {
-              const b = billingByContainer.get(shipment.container_id)
-              const containerPlCount = plCountByContainer.get(shipment.container_id) ?? 1
-              const arrival = arrivalLabel(shipment.container_status, shipment.container_eta, today)
+            {activeContainers.map((group) => {
+              const b = group.containerId ? billingByContainer.get(group.containerId) : undefined
+              const arrival = arrivalLabel(group.containerStatus, group.containerEta, today)
               const owed = b ? Number(b.amount_due_ngn ?? 0) : 0
-              const costLabel =
-                containerPlCount > 1 ? `Container invoice (${containerPlCount} lists)` : 'Total cost'
+              const primaryLabel =
+                group.containerNumber ?? group.packingLists[0]?.reference ?? group.key
+              const plSummary = packingListSummaryLabel(group.packingLists)
               return (
-                // The whole card opens the shipment (FD-27): the reference is a link stretched over the card, so
-                // there is one link per card for a screen reader and no separate button.
-                <div key={shipment.id} className={styles.activeCard}>
+                // The whole card opens the container (FD-27): the container label is a link stretched over the card,
+                // so there is one link per card for a screen reader and no separate button.
+                <div key={group.key} className={styles.activeCard}>
                   <Card padding="none" style={{ overflow: 'hidden' }}>
                   <div className={styles.activeCardHeader}>
-                    {/* Left — icon + reference + meta */}
+                    {/* Left — icon + container reference + packing list summary */}
                     <div className={styles.activeCardLeft}>
                       <div className={styles.shipIcon}>
                         <Icon name="ship" size={26} stroke={2} />
                       </div>
                       <div>
                         <div className={styles.activeCardRef}>
-                          <Link to={`/my-shipments/${shipment.id}`} className={styles.cardLink}>
+                          <Link to={group.href} className={styles.cardLink}>
                             <Mono color="var(--color-ink)" style={{ fontSize: 'var(--text-lg)', fontWeight: 700 }}>
-                              {shipment.reference ?? shipment.id.slice(0, 8)}
+                              {primaryLabel}
                             </Mono>
                           </Link>
-                          {shipment.container_status && (
-                            <StatusBadge kind="container" status={shipment.container_status} audience="customer" />
+                          {group.containerStatus && (
+                            <StatusBadge kind="container" status={group.containerStatus} audience="customer" />
                           )}
-                          {shipment.status === 'pending_approval' && (
+                          {group.packingLists.some((pl) => pl.status === 'pending_approval') && (
                             <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
                           )}
                         </div>
                         <div className={styles.activeCardMeta}>
-                          Container <Mono color="var(--color-ink-2)">{shipment.container_number ?? '—'}</Mono>
-                          {shipment.vessel_name && (
-                            <> · {shipment.vessel_name}{shipment.voyage_number && ` · Voy ${shipment.voyage_number}`}</>
+                          {plSummary}
+                          {group.vesselName && (
+                            <> · {group.vesselName}{group.voyageNumber && ` · Voy ${group.voyageNumber}`}</>
                           )}
                         </div>
                       </div>
@@ -261,15 +257,15 @@ export function MyShipments(): JSX.Element {
 
                   {/* Stepper */}
                   <div className={styles.stepperWrap}>
-                    <CustomerStepper containerStatus={shipment.container_status ?? null} />
+                    <CustomerStepper containerStatus={group.containerStatus ?? null} />
                   </div>
 
                   {/* Stats row */}
                   <div className={styles.activeCardFooter}>
                     <div className={styles.footerStats}>
-                      <CustStat label="Cartons" value={String(shipment.carton_count)} />
-                      <CustStat label="CBM" value={formatCbm(shipment.total_cbm ?? 0)} />
-                      <CustStat label={costLabel} value={b && b.payment_status !== 'cancelled' ? fmtNgn(b.total_due_ngn) : '—'} />
+                      <CustStat label="Cartons" value={String(group.totalCartons)} />
+                      <CustStat label="CBM" value={formatCbm(group.totalCbm)} />
+                      <CustStat label="Total cost" value={b && b.payment_status !== 'cancelled' ? fmtNgn(b.total_due_ngn) : '—'} />
                       <CustStat
                         label="Outstanding"
                         value={owed > 0 ? fmtNgn(owed) : '—'}
@@ -286,37 +282,40 @@ export function MyShipments(): JSX.Element {
         </>
       )}
 
-      {/* Past shipments table — Falcon card-header band + payment visibility */}
-      {pastShipments.length > 0 && (
+      {/* Past shipments table — one row per completed container (no repeated invoice totals) */}
+      {pastContainers.length > 0 && (
         <Card padding="none">
           <div className={styles.cardHeader}>
             <SectionHead
               title="Past shipments"
-              sub={`Your previous ${plural(pastShipments.length, 'delivery', 'deliveries')}`}
+              sub={`Your previous ${plural(pastContainers.length, 'delivery', 'deliveries')}`}
             />
           </div>
           <Table
             columns={[
-              { title: 'Tracking code', type: 'reference' },
               { title: 'Container', type: 'reference' },
+              { title: 'Packing lists', type: 'reference' },
               { title: 'Status', type: 'status' },
               { title: 'Cartons', type: 'number' },
-              // The packing list's own date: "Delivered" claimed a delivery date this is not (FD-27).
               { title: 'Booked', type: 'date' },
               { title: 'Payment', type: 'status' },
               { title: 'Amount paid (₦)', type: 'money' },
             ]}
-            rows={pastShipments.map((pl) => {
-              const b = billingByContainer.get(pl.container_id)
+            rows={pastContainers.map((group) => {
+              const b = group.containerId ? billingByContainer.get(group.containerId) : undefined
+              const plCell =
+                group.packingLists.length === 1
+                  ? (group.packingLists[0]?.reference ?? group.packingLists[0]?.id.slice(0, 8) ?? '—')
+                  : `${group.packingLists.length} lists`
               return {
-                onOpen: () => navigate(`/my-shipments/${pl.id}`),
+                onOpen: () => navigate(group.href),
                 cells: [
-                  <Mono key="ref">{pl.reference ?? pl.id.slice(0, 8)}</Mono>,
-                  <Mono key="ctn">{pl.container_number ?? '—'}</Mono>,
-                  <StatusBadge key="status" kind="container" status={pl.container_status ?? 'fully_released'} audience="customer" />,
-                  <Mono key="cartons">{pl.carton_count}</Mono>,
+                  <Mono key="ctn">{group.containerNumber ?? '—'}</Mono>,
+                  <Mono key="pl">{plCell}</Mono>,
+                  <StatusBadge key="status" kind="container" status={group.containerStatus ?? 'fully_released'} audience="customer" />,
+                  <Mono key="cartons">{group.totalCartons}</Mono>,
                   <span key="date" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
-                    {formatDate(pl.created_at)}
+                    {formatDate(group.bookedAt)}
                   </span>,
                   b ? (
                     <StatusBadge key="pay" kind="invoice" status={b.payment_status} audience="customer" />
@@ -332,7 +331,7 @@ export function MyShipments(): JSX.Element {
       )}
 
       {/* Empty state */}
-      {shipments.length === 0 && !loading && (
+      {containers.length === 0 && !loading && (
         <Card padding="default">
           <EmptyState
             icon="ship"
