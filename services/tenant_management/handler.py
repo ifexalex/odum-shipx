@@ -78,6 +78,7 @@ from .models import (
     BillingCycleRequest,
     BuyAddonRequest,
     BuyMessageCreditsRequest,
+    ConfirmContactChangeRequest,
     ConvertTrialRequest,
     CreateCustomerNoteRequest,
     CreateFeatureFlagRequest,
@@ -114,6 +115,7 @@ from .models import (
     ProposeSuspensionRequest,
     RecordSubscriptionInvoiceRequest,
     RemoveLimitOverrideRequest,
+    RequestContactChangeRequest,
     ScheduleMaintenanceWindowRequest,
     SecurityEventQuery,
     SelfRegistrationUpdateRequest,
@@ -2297,6 +2299,10 @@ def _customer_routes(
                     # contract_details, or user_id.
                     allowed = {"phone", "whatsapp", "delivery_address", "notification_consent", "locale"}
                     body = {k: v for k, v in body.items() if k in allowed}
+                    # A new phone or WhatsApp number is confirmed by a code sent to it (CU-22): POST
+                    # .../contact-change. Here only an unchanged value passes, or clearing WhatsApp (which falls
+                    # back to the phone already on file).
+                    body = service.drop_unchanged_contact_fields(tenant_id, customer_id, body)
                 result = service.update_customer(
                     tenant_id,
                     customer_id,
@@ -2399,6 +2405,31 @@ def _customer_routes(
                         ip_address=ip_address,
                     )
                     return no_content(request_id=request_id)
+
+            # POST /v1/customers/{id}/contact-change — the customer asks to change their phone or WhatsApp number;
+            # a code goes to the new number. POST .../contact-change/confirm applies it (journey audit CU-22).
+            if action == "contact-change" and method == "POST":
+                ctx.assert_role(UserRole.CUSTOMER)
+                service.get_customer(tenant_id, customer_id, requesting_user_id=ctx.user_id, is_customer_role=True)
+                sub_action = parts[4] if len(parts) > 4 else None
+                if sub_action is None:
+                    change = parse_validated(RequestContactChangeRequest, _parse_body(event))
+                    result = service.request_contact_change(
+                        tenant_id,
+                        customer_id,
+                        change.field,
+                        change.value,
+                        actor_id=ctx.user_id,
+                        request_id=request_id,
+                        ip_address=ip_address,
+                    )
+                    return success(result, request_id=request_id)
+                if sub_action == "confirm":
+                    confirm = parse_validated(ConfirmContactChangeRequest, _parse_body(event))
+                    result = service.confirm_contact_change(
+                        tenant_id, customer_id, confirm.code, actor_id=ctx.user_id, request_id=request_id, ip_address=ip_address
+                    )
+                    return success(result, request_id=request_id)
 
             # POST /v1/customers/{id}/invite — office staff & tenant admin only;
             # issues a new invite, or resends (which invalidates any prior unconsumed one).

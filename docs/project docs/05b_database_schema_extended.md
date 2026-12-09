@@ -771,3 +771,25 @@ Journey audit Phase 1c, owner decision JD-3 (follows migration 109's carryover i
 - Index `idx_refund_request_tenant_billing` on `refund_request (tenant_id, billing_id) WHERE billing_id IS NOT NULL` backing `GET /v1/refunds?billing_id=...` and overpayment cap queries.
 - No RLS change: the table's tenant policy covers the columns.
 - Downgrade drops the index and both columns.
+
+## Migration 111 — `customer_contact_change` (2026-12-09)
+
+Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits for a code sent to it (API: `07_api_tenant_management.md`, "Customer phone / WhatsApp change by code").
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | Also the code's hash binding: `contact_change:{id}` |
+| `tenant_id` | UUID NOT NULL → `tenant` ON DELETE CASCADE | |
+| `customer_id` | UUID NOT NULL → `customer` ON DELETE CASCADE | |
+| `field` | TEXT NOT NULL | CHECK `phone` \| `whatsapp` |
+| `new_value` | TEXT NOT NULL | The normalised number (4–32 chars). A phone number, so erasure deletes the row |
+| `code_hash` | TEXT NOT NULL | 64-char HMAC under `PICKUP_CODE_PEPPER` (`shared.pickup_code`); never the code |
+| `expires_at` | TIMESTAMPTZ NOT NULL | Request + 10 minutes |
+| `failed_attempts` | INTEGER NOT NULL DEFAULT 0 | Five wrong codes end the change |
+| `consumed_at` | TIMESTAMPTZ NULL | Set when applied, or when the code could not be sent |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | Drives the 60-second resend limit |
+
+- Partial unique index `uq_customer_contact_change_pending` on `(tenant_id, customer_id) WHERE consumed_at IS NULL`: one pending change per customer; a new request deletes the old one first.
+- Registered in `shared.tenant_data.TENANT_TABLES` with `code_hash` omitted from tenant exports.
+- Downgrade drops the table.
+

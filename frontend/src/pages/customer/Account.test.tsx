@@ -21,7 +21,14 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/tenantManagement')>()
   return {
     ...original,
-    customersApi: { ...original.customersApi, list: vi.fn(), update: vi.fn(), anonymise: vi.fn() },
+    customersApi: {
+      ...original.customersApi,
+      list: vi.fn(),
+      update: vi.fn(),
+      requestContactChange: vi.fn(),
+      confirmContactChange: vi.fn(),
+      anonymise: vi.fn(),
+    },
   }
 })
 
@@ -122,6 +129,100 @@ describe('Account — notification language (P2-1)', () => {
     expect(screen.getByRole('button', { name: /Save preferences/ })).toBeDisabled()
     // English is pre-selected from the stored locale
     expect(screen.getByRole('radio', { name: /English/ })).toBeChecked()
+  })
+})
+
+/**
+ * CU-22 — a new phone or WhatsApp number is confirmed with a code texted to it, never saved straight from the form.
+ */
+describe('Account — changing a number needs a code (CU-22)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  async function openProfile(customer: Customer) {
+    vi.mocked(customersApi.list).mockResolvedValue(listOk(customer))
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('Phone number', { selector: 'input' })).toBeInTheDocument())
+  }
+
+  async function typeNumber(label: string, digits: string) {
+    const input = screen.getByLabelText(label, { selector: 'input' })
+    await userEvent.clear(input)
+    await userEvent.type(input, digits)
+  }
+
+  it('texts a code to the new phone and saves only once the code is confirmed', async () => {
+    vi.mocked(customersApi.requestContactChange).mockResolvedValue({
+      field: 'phone', sent_to_masked: '+23480****999', expires_at: '2026-12-09T10:10:00Z',
+    })
+    vi.mocked(customersApi.confirmContactChange).mockResolvedValue({ ...CUSTOMER, phone: '+2348099999999' })
+    await openProfile(CUSTOMER)
+
+    await typeNumber('Phone number', '8099999999')
+    await userEvent.click(screen.getByRole('button', { name: /Update profile/ }))
+
+    await waitFor(() =>
+      expect(customersApi.requestContactChange).toHaveBeenCalledWith('cust1', { field: 'phone', value: '+2348099999999' }),
+    )
+    expect(customersApi.update).not.toHaveBeenCalled()
+    expect(await screen.findByText(/We texted a code to \+23480\*\*\*\*999/)).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Code', { selector: 'input' }), '048213')
+    await userEvent.click(screen.getByRole('button', { name: /Confirm/ }))
+
+    await waitFor(() => expect(customersApi.confirmContactChange).toHaveBeenCalledWith('cust1', '048213'))
+    await waitFor(() => expect(screen.queryByLabelText('Code', { selector: 'input' })).not.toBeInTheDocument())
+  })
+
+  it('shows a wrong code under the code field and keeps the change pending', async () => {
+    const { ApiError } = await import('../../api/client')
+    vi.mocked(customersApi.requestContactChange).mockResolvedValue({
+      field: 'whatsapp', sent_to_masked: '+23480****111', expires_at: '2026-12-09T10:10:00Z',
+    })
+    vi.mocked(customersApi.confirmContactChange).mockRejectedValue(
+      new ApiError(
+        {
+          type: 'about:blank', title: 'Validation failed', status: 422, detail: 'That code is not right. 4 tries left.',
+          error_code: 'VALIDATION_ERROR',
+        } as never,
+        null,
+      ),
+    )
+    await openProfile(CUSTOMER)
+
+    await typeNumber('WhatsApp number', '8011111111')
+    await userEvent.click(screen.getByRole('button', { name: /Update profile/ }))
+    await waitFor(() =>
+      expect(customersApi.requestContactChange).toHaveBeenCalledWith('cust1', { field: 'whatsapp', value: '+2348011111111' }),
+    )
+
+    await userEvent.type(await screen.findByLabelText('Code', { selector: 'input' }), '000000')
+    await userEvent.click(screen.getByRole('button', { name: /Confirm/ }))
+
+    expect(await screen.findByText(/4 tries left/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Code', { selector: 'input' })).toBeInTheDocument()
+  })
+
+  it('removes a WhatsApp number straight away, without a code', async () => {
+    const withWhatsapp = { ...CUSTOMER, whatsapp: '+2348011111111' }
+    vi.mocked(customersApi.update).mockResolvedValue({ ...CUSTOMER, whatsapp: null })
+    await openProfile(withWhatsapp)
+
+    await userEvent.clear(screen.getByLabelText('WhatsApp number', { selector: 'input' }))
+    await userEvent.click(screen.getByRole('button', { name: /Update profile/ }))
+
+    await waitFor(() => expect(customersApi.update).toHaveBeenCalledWith('cust1', { whatsapp: '' }))
+    expect(customersApi.requestContactChange).not.toHaveBeenCalled()
+  })
+
+  it('asks for one number at a time', async () => {
+    await openProfile(CUSTOMER)
+
+    await typeNumber('Phone number', '8099999999')
+    await typeNumber('WhatsApp number', '8011111111')
+    await userEvent.click(screen.getByRole('button', { name: /Update profile/ }))
+
+    expect(await screen.findByText(/Change one number at a time/)).toBeInTheDocument()
+    expect(customersApi.requestContactChange).not.toHaveBeenCalled()
   })
 })
 

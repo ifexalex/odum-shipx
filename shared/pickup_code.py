@@ -13,6 +13,10 @@ customer passing it on.
   and a note without one needs none to collect. That keeps an environment that has not provisioned the secret working,
   rather than failing every release note. The pepper is required in production.
 
+The same keyed hash protects the code that confirms a customer's new phone or WhatsApp number (journey audit CU-22,
+``services/tenant_management/contact_change.py``), bound to ``contact_change:{row id}`` so it can never equal a release
+note's hash.
+
 The plaintext code must never be logged, audited, stored or put in an error message.
 """
 
@@ -56,7 +60,7 @@ def normalise(entered: str | None) -> str:
 
 
 def hash_code(release_note_id: str, code: str) -> str:
-    """The value stored for `code` on this release note.
+    """The value stored for `code` on this release note (or other binding, such as ``contact_change:{id}``).
 
     Raises:
         RuntimeError: if no pepper is configured (callers check `is_configured()` first).

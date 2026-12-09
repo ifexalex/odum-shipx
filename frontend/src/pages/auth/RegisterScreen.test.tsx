@@ -77,6 +77,8 @@ describe('RegisterScreen', () => {
       expect(screen.queryByText(/account created/i)).toBeNull()
       expect(screen.queryByText(/already exists/i)).toBeNull()
       expect(screen.getByText(/if you already have an account/i)).toBeInTheDocument()
+      // CU-10: a customer staff already created is sent a link to claim that record, to the contacts on file.
+      expect(screen.getByText(/already has your details, we send a link to set up your account/i)).toBeInTheDocument()
     })
 
     it('is honest that account and shipment messages are not optional', () => {
