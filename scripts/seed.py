@@ -329,8 +329,9 @@ def create_refund_request(
     amount_ngn: float,
     reason: str,
     status: str = "pending_review",
+    customer_choice: str | None = None,
 ) -> dict:
-    """A refund request, defaulting to the state the review flow starts in.
+    """A refund request, defaulting to the state the review flow starts in (waiting for the customer's choice).
 
     Seeded so `claims-and-refunds.spec.ts`'s review/approve tests do not depend
     on an earlier spec in the same run having created one through the UI — which
@@ -348,10 +349,10 @@ def create_refund_request(
         INSERT INTO refund_request (
             tenant_id, customer_id, billing_id, amount_ngn, reason, status,
             customer_choice, refund_type
-        ) VALUES (%s, %s, %s, %s, %s, %s, 'immediate_refund', 'overpayment')
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'overpayment')
         RETURNING *
         """,
-        (tenant_id, customer_id, billing_id, amount_ngn, reason, status),
+        (tenant_id, customer_id, billing_id, amount_ngn, reason, status, customer_choice),
     )
 
 

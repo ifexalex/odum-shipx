@@ -132,10 +132,11 @@ Your {{1}} account has been suspended. Reason: {{2}}. Contact support to restore
 
 ### Refund templates (journey audit Phase 1c, 2026-12-08)
 
-Five customer templates, category UTILITY, each also in Chinese with the `_zh` suffix. `{{1}}` is the company name.
+Six customer templates, category UTILITY, each also in Chinese with the `_zh` suffix. `{{1}}` is the company name.
 
 | Event | Meta template name | Params | `{{2}}`… are |
 |---|---|---|---|
+| `refund_awaiting_choice` | `refund_awaiting_choice` | 2 | `amount_ngn` |
 | `refund_bank_details_received` | `refund_bank_details_received` | 4 | `amount_ngn`, `bank_name`, `account_ending` |
 | `refund_approved` | `refund_approved` | 2 | `amount_ngn` |
 | `refund_credited` | `refund_credited` | 2 | `amount_ngn` |
@@ -143,6 +144,7 @@ Five customer templates, category UTILITY, each also in Chinese with the `_zh` s
 | `refund_rejected` | `refund_rejected` | 3 | `amount_ngn`, `reason` |
 
 ```
+You have a refund of NGN {{2}} from {{1}}. Sign in to your customer portal to choose credit on your next invoice or enter your bank details.
 Your refund of NGN {{2}} from {{1}} will be paid to your {{3}} account ending {{4}} once approved. If you did not give these details, contact us now.
 Your refund of NGN {{2}} from {{1}} was approved. We will tell you when it is paid to your bank.
 Your refund of NGN {{2}} from {{1}} is now credit on your account and will come off your next invoice.

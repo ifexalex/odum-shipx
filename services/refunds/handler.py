@@ -5,6 +5,7 @@ Routes:
   GET   /v1/refunds                          — tenant_admin, nigeria_office_staff, customer (own refunds only)
   GET   /v1/refunds/{id}                     — tenant_admin, nigeria_office_staff, customer (own)
   PATCH /v1/refunds/{id}/customer-choice     — customer (own, once, while the refund waits for them)
+  PATCH /v1/refunds/{id}/bank-details        — tenant_admin, nigeria_office_staff (audited pre-payout update)
   PATCH /v1/refunds/{id}/review              — tenant_admin, nigeria_office_staff
   PATCH /v1/refunds/{id}/approve             — tenant_admin, nigeria_office_staff
   PATCH /v1/refunds/{id}/process             — tenant_admin, nigeria_office_staff
@@ -19,7 +20,7 @@ from typing import Any
 
 from shared.auth import get_tenant_context
 from shared.client_ip import client_ip
-from shared.exceptions import LogisticsBaseError, ResourceNotFoundError
+from shared.exceptions import LogisticsBaseError, ResourceNotFoundError, ValidationError
 from shared.idempotency import check_idempotency, get_idempotency_key, store_idempotency
 from shared.logging_config import bind_log_context, clear_log_context, setup_logging
 from shared.metering import record_usage
@@ -36,6 +37,7 @@ from .models import (
     CreateRefundRequest,
     CustomerRefundChoiceRequest,
     ProcessRefundRequest,
+    UpdateRefundBankDetailsRequest,
 )
 
 # Module-level init (runs once on cold start)
@@ -187,14 +189,15 @@ def _dispatch(
             if _qp(event, "status"):
                 filters["status"] = _qp(event, "status")
             if _qp(event, "customer_id"):
-                filters["customer_id"] = _qp(event, "customer_id")
+                filters["customer_id"] = _validate_uuid(_qp(event, "customer_id"), "customer_id")
             if _qp(event, "billing_id"):
-                filters["billing_id"] = _qp(event, "billing_id")
+                filters["billing_id"] = _validate_uuid(_qp(event, "billing_id"), "billing_id")
             cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
             page, next_cursor, has_more = service.list_refunds(ctx.tenant_id, ctx, filters, limit, cursor)
             return paginated(page, next_cursor, has_more, request_id=request_id)
 
     else:
+        refund_id = _validate_uuid(refund_id, "refund_id")
         if action is None:
             # GET /v1/refunds/{id}
             if method == "GET":
@@ -212,6 +215,21 @@ def _dispatch(
                 )
                 return success(result, request_id=request_id)
 
+            # PATCH /v1/refunds/{id}/bank-details — staff-audited payout bank account update (pre-processed)
+            if action == "bank-details" and method == "PATCH":
+                ctx.assert_role(*_REVIEW_ROLES)
+                req = parse_validated(UpdateRefundBankDetailsRequest, _parse_body(event))
+                result = service.update_bank_details(
+                    ctx.tenant_id,
+                    refund_id,
+                    req,
+                    actor_id=ctx.user_id,
+                    ctx=ctx,
+                    request_id=request_id,
+                    ip_address=ip_address,
+                )
+                return success(result, request_id=request_id)
+
             # PATCH /v1/refunds/{id}/review
             if action == "review" and method == "PATCH":
                 ctx.assert_role(*_REVIEW_ROLES)
@@ -223,6 +241,7 @@ def _dispatch(
                     req,
                     actor_id=ctx.user_id,
                     ctx=ctx,
+                    request_id=request_id,
                     ip_address=ip_address,
                 )
                 return success(result, request_id=request_id)
@@ -277,6 +296,7 @@ def _dispatch(
                     reason,
                     actor_id=ctx.user_id,
                     ctx=ctx,
+                    request_id=request_id,
                     ip_address=ip_address,
                 )
                 return success(result, request_id=request_id)
@@ -287,6 +307,14 @@ def _dispatch(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _validate_uuid(value: Any, field: str) -> str:
+    raw = str(value or "").strip()
+    try:
+        return str(uuid.UUID(raw))
+    except ValueError as exc:
+        raise ValidationError(f"{field} must be a valid UUID", field_errors={field: "Must be a valid UUID"}) from exc
 
 
 def _parse_body(event: dict[str, Any]) -> dict[str, Any]:

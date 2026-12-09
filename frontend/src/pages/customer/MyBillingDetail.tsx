@@ -154,7 +154,7 @@ export function MyBillingDetail(): JSX.Element {
   // Names this invoice in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(billing?.invoice_number)
   // This invoice's refunds (CU-09), and the one waiting for the customer's answer, if any (JD-3).
-  const { data: refundPage } = useMyRefunds(id)
+  const { data: refundPage, error: refundError } = useMyRefunds(id)
   const refunds = refundPage?.data ?? []
   const waitingRefund = refunds.find((r) => r.awaiting_customer)
 
@@ -399,6 +399,11 @@ export function MyBillingDetail(): JSX.Element {
           {/* The same breakdown staff read (FD-19). */}
           <InvoiceBreakdown billing={billing} />
         </Section>
+        {refundError && (
+          <Banner variant="warning" title="Could not load refunds">
+            {refundError instanceof ApiError ? refundError.message : 'Refunds for this invoice could not be loaded right now.'}
+          </Banner>
+        )}
         <RefundList refunds={refunds} hideSource />
         {needsPayment && (
           <div id="pay-now">

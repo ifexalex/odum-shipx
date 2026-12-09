@@ -22,6 +22,12 @@ export interface RefundListProps {
 function sourceLine(refund: Refund): string | null {
   if (refund.billing_id) return refund.invoice_number ? `Invoice ${refund.invoice_number}` : 'For an invoice'
   if (refund.damage_claim_id) return refund.claim_reference ? `Claim ${refund.claim_reference}` : 'For a claim'
+  if (refund.missing_item_id || refund.refund_type === 'missing_item') {
+    return refund.missing_item_reference ? `Missing item ${refund.missing_item_reference}` : 'Missing item'
+  }
+  if (refund.seized_item_id || refund.refund_type === 'seized_item') {
+    return refund.seized_item_reference ? `Seized item ${refund.seized_item_reference}` : 'Seized item'
+  }
   return null
 }
 

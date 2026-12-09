@@ -18,6 +18,7 @@ Implement the Refund Lambda service: refund request creation (overpayment, CBM c
 | GET | `/v1/refunds` | tenant_admin, nigeria_office_staff, customer (own refunds only, since 2026-12-08) |
 | GET | `/v1/refunds/{id}` | tenant_admin, nigeria_office_staff, customer (own) |
 | PATCH | `/v1/refunds/{id}/customer-choice` | customer (own; once, while the refund waits for them; 2026-12-08) |
+| PATCH | `/v1/refunds/{id}/bank-details` | tenant_admin, nigeria_office_staff (audited pre-payout bank update; 2026-12-09) |
 | PATCH | `/v1/refunds/{id}/review` | tenant_admin, nigeria_office_staff (accounts team) |
 | PATCH | `/v1/refunds/{id}/approve` | tenant_admin, nigeria_office_staff |
 | PATCH | `/v1/refunds/{id}/process` | tenant_admin, nigeria_office_staff |
@@ -209,7 +210,7 @@ Each use of a credit is recorded in `billing_credit_application` (migration 070)
 
 ## The customer completes their refund (journey audit Phase 1c, 2026-12-08)
 
-Journey audit CU-05 and CU-09, owner decision JD-3 (A). Branch `fix/journey-audit-phase1c`, migration 109.
+Journey audit CU-05 and CU-09, owner decision JD-3 (A). Branch `fix/journey-audit-phase1c`, migration 110.
 
 **Ground-truth gap closed (CU-05).** A customer could never complete a refund. Recording an overpayment opens an `overpayment` refund on its own (`payment_release.record_payment`), and that refund already holds the whole overpaid amount. So the customer's own `POST /v1/refunds` for the same invoice always failed with `REFUND_EXCEEDS_OVERPAYMENT`. Nothing asked the customer for credit or a bank account. Staff approved with the default choice (`immediate_refund`) and no account to pay.
 
@@ -238,7 +239,7 @@ A refund the customer files themselves (`POST`) is stamped `customer_choice_at` 
 | Already answered, already reviewed, or no longer `pending_review` | 409 `ILLEGAL_TRANSITION` |
 | Lost the race to a concurrent answer or a staff review | 409 `ILLEGAL_TRANSITION` |
 
-**One answer only.** Changing the account afterwards goes through staff (see `docs/runbook.md`). This defends against payout fraud: someone with brief access to a customer's session cannot redirect a payout that was already arranged. For the same reason a bank answer sends the customer a confirmation naming the bank and the last four digits (`refund_bank_details_received`), so they can tell us at once if they did not send it.
+**One answer only.** Changing the account afterwards goes through staff via `PATCH /v1/refunds/{id}/bank-details` (mandatory `reason`, masked `UPDATE_BANK_DETAILS` audit entry, allowed pre-`processed` on non-credit refunds; see `docs/runbook.md`). Rejecting an `approved` overpayment or CBM-correction refund before disbursement also atomically restores `billing.amount_paid_ngn` (`restore_overpayment_refund`), so customer funds are never stranded. This defends against payout fraud: someone with brief access to a customer's session cannot redirect a payout that was already arranged. For the same reason both `customer-choice` and `bank-details` send the customer a confirmation naming the bank and the last four digits (`refund_bank_details_received`), so they can tell us at once if they did not authorize it.
 
 Audit action `CUSTOMER_CHOICE` on `refund_request`, with `bank_name`, `account_number` and `account_name` masked (`***`). Nigeria office staff get a bell notice (`refund_choice_received`). Neither carries any bank detail.
 
@@ -250,11 +251,12 @@ Every refund row (list, detail, and the result of each action) now carries `cust
 
 ### Messages to the customer
 
-Each status change sends one SMS (or WhatsApp once its template is approved, see `whatsapp_templates.md`) or email in the customer's language, through `shared/customer_notifications.notify_customer`, plus a bell entry when the customer has a login. All five events are operational (`shared/notification_consent.py`):
+Each status change (and automatic refund creation awaiting choice) sends one SMS (or WhatsApp once its template is approved, see `whatsapp_templates.md`) or email in the customer's language, through `shared/customer_notifications.notify_customer`, plus a localized bell entry when the customer has a login. All six events are operational (`shared/notification_consent.py`):
 
 | Event | When | Fields |
 |---|---|---|
-| `refund_bank_details_received` | the customer chose a bank refund | `amount_ngn`, `bank_name`, `account_ending` (last 4) |
+| `refund_awaiting_choice` | an automatic refund opens awaiting the customer's choice | `amount_ngn` |
+| `refund_bank_details_received` | the customer chose a bank refund or staff updated bank details | `amount_ngn`, `bank_name`, `account_ending` (last 4) |
 | `refund_approved` | approved as a bank refund | `amount_ngn` |
 | `refund_credited` | approved as credit (`applied_as_credit`) | `amount_ngn` |
 | `refund_paid` | `processed` | `amount_ngn`, `payout_reference` |

@@ -167,6 +167,13 @@ export interface ProcessRefundInput {
   notes?: string
 }
 
+export interface UpdateRefundBankDetailsInput {
+  bank_name: string
+  account_number: string
+  account_name: string
+  reason: string
+}
+
 // ---------------------------------------------------------------------------
 // API bindings
 // ---------------------------------------------------------------------------
@@ -188,6 +195,10 @@ export const refundsApi = {
   /** Customer only, once, while `awaiting_customer` (JD-3). */
   choose: (id: string, body: CustomerRefundChoiceInput) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/customer-choice`, body }),
+
+  /** Staff-audited bank account update on a pre-processed, non-credit refund. */
+  updateBankDetails: (id: string, body: UpdateRefundBankDetailsInput) =>
+    apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/bank-details`, body }),
 
   review: (id: string, body: AccountsReviewInput) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/review`, body }),

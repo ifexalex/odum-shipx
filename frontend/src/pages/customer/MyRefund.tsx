@@ -19,6 +19,7 @@ import { Banner, Button, Field, Kvp, Mono, PageSkeleton, RadioGroup, StatusBadge
 import { toast } from '../../design/toast'
 import { useChooseRefund, useRefund } from '../../hooks/useRefunds'
 import { formatDate, formatNgn } from '../../lib/format'
+import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { Section } from '../../shell/Section'
 import { UnsavedChangesGuard } from '../../shell/UnsavedChangesGuard'
@@ -42,6 +43,12 @@ function RefundSource({ refund }: { refund: Refund }): JSX.Element {
       </Link>
     )
   }
+  if (refund.missing_item_id || refund.refund_type === 'missing_item') {
+    return refund.missing_item_reference ? <>Missing item <Mono>{refund.missing_item_reference}</Mono></> : <>Missing item</>
+  }
+  if (refund.seized_item_id || refund.refund_type === 'seized_item') {
+    return refund.seized_item_reference ? <>Seized item <Mono>{refund.seized_item_reference}</Mono></> : <>Seized item</>
+  }
   return <>—</>
 }
 
@@ -58,6 +65,7 @@ export function MyRefund(): JSX.Element {
   const { id = '' } = useParams<{ id: string }>()
   const { data: refund, isLoading, error } = useRefund(id)
   const choose = useChooseRefund(id)
+  useBreadcrumbLabel(refund ? refundTypeLabel(refund.refund_type) : null)
 
   const [choice, setChoice] = useState<CustomerChoice>('credit_next_shipment')
   const [bankName, setBankName] = useState('')
@@ -125,11 +133,37 @@ export function MyRefund(): JSX.Element {
       )}
 
       <Section title="Summary">
-        <Kvp label="Amount" value={<Mono>{formatNgn(amount)}</Mono>} />
-        <Kvp label="For" value={<RefundSource refund={refund} />} />
-        <Kvp label="How you get it" value={choiceWords(refund)} />
-        {refund.payout_reference && <Kvp label="Transfer reference" value={<Mono>{refund.payout_reference}</Mono>} />}
-        {refund.processed_at && <Kvp label="Paid on" value={formatDate(refund.processed_at)} divider={false} />}
+        {(() => {
+          const showCreditUsed = refund.status === 'applied_as_credit' || (refund.customer_choice === 'credit_next_shipment' && Boolean(refund.amount_approved_ngn))
+          const showPayoutRef = Boolean(refund.payout_reference)
+          const showPaidOn = Boolean(refund.processed_at)
+          return (
+            <>
+              <Kvp label="Amount" value={<Mono>{formatNgn(amount)}</Mono>} />
+              <Kvp label="For" value={<RefundSource refund={refund} />} />
+              <Kvp
+                label="How you get it"
+                value={choiceWords(refund)}
+                divider={showCreditUsed || showPayoutRef || showPaidOn}
+              />
+              {showCreditUsed && (
+                <Kvp
+                  label="Credit used"
+                  value={<Mono>{`${formatNgn(refund.credit_applied_ngn ?? '0')} of ${formatNgn(amount)}`}</Mono>}
+                  divider={showPayoutRef || showPaidOn}
+                />
+              )}
+              {showPayoutRef && (
+                <Kvp
+                  label="Transfer reference"
+                  value={<Mono>{refund.payout_reference}</Mono>}
+                  divider={showPaidOn}
+                />
+              )}
+              {showPaidOn && <Kvp label="Paid on" value={formatDate(refund.processed_at)} divider={false} />}
+            </>
+          )
+        })()}
       </Section>
 
       {refund.awaiting_customer && (

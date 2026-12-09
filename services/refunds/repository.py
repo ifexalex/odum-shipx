@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 from shared import support_session
-from shared.billing_money import settle_overpayment_refund
+from shared.billing_money import restore_overpayment_refund, settle_overpayment_refund
 from shared.credit_exposure import customer_credit_exposure
 from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.encryption import decrypt_field, encrypt_field
@@ -314,7 +314,106 @@ def approve_refund_and_adjust_billing(
             settled = settle_overpayment_refund(tenant_id, billing_id, reduction_ngn)
             if settled is None:
                 raise RuntimeError(f"billing {billing_id} not found in tenant")
+            settled_ngn = Decimal(str(settled.get("settled_ngn") or 0))
+            updated_row = execute_write_with_tenant(
+                tenant_id,
+                """
+                UPDATE refund_request
+                   SET settled_billing_ngn = %(settled_ngn)s
+                 WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+                RETURNING *
+                """,
+                {"tenant_id": tenant_id, "id": refund_id, "settled_ngn": settled_ngn},
+            )
+            if updated_row is not None:
+                row = _decrypt_refund_row(updated_row)
     return row
+
+
+def reject_refund_and_restore_billing(
+    tenant_id: str,
+    refund_id: str,
+    extra: dict[str, Any],
+    expected_status: str,
+    billing_id: str | None,
+    restore_ngn: Decimal | None,
+) -> dict[str, Any]:
+    """Reject a refund and, when reversing an approved overpayment settlement, restore the invoice atomically.
+
+    Guards on ``expected_status`` so a concurrent payout or rejection cannot both fire, clears
+    ``settled_billing_ngn`` to zero, and calls ``restore_overpayment_refund`` in the same
+    transaction so customer funds are never stranded.
+    """
+    with tenant_transaction(tenant_id):
+        row = update_refund_status(
+            tenant_id,
+            refund_id,
+            "rejected",
+            extra=extra,
+            expected_status=expected_status,
+        )
+        if not row:
+            return {}
+        if restore_ngn and restore_ngn > Decimal("0") and billing_id:
+            restored = restore_overpayment_refund(tenant_id, billing_id, restore_ngn)
+            if restored is None:
+                raise RuntimeError(f"billing {billing_id} not found in tenant")
+            cleared = execute_write_with_tenant(
+                tenant_id,
+                """
+                UPDATE refund_request
+                   SET settled_billing_ngn = 0
+                 WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+                RETURNING *
+                """,
+                {"tenant_id": tenant_id, "id": refund_id},
+            )
+            if cleared is not None:
+                row = _decrypt_refund_row(cleared)
+    return row
+
+
+def update_refund_bank_details(
+    tenant_id: str,
+    refund_id: str,
+    *,
+    bank_name: str,
+    account_number: str,
+    account_name: str,
+) -> dict[str, Any]:
+    """Staff-audited bank details update on a pre-processed, non-credit refund.
+
+    Encrypts ``account_number`` and ``account_name`` at rest via ``shared.encryption``.
+    Only applies while status is ``pending_review``, ``pending_approval``, or ``approved``
+    and the refund is not chosen as customer credit. Returns ``{}`` when the guard fails.
+    """
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE refund_request
+           SET customer_choice = 'immediate_refund',
+               customer_choice_at = COALESCE(customer_choice_at, NOW()),
+               bank_name = %(bank_name)s,
+               account_number = %(account_number)s,
+               account_name = %(account_name)s,
+               updated_at = NOW()
+         WHERE tenant_id = %(tenant_id)s
+           AND id = %(id)s
+           AND status IN ('pending_review', 'pending_approval', 'approved')
+           AND COALESCE(customer_choice, 'immediate_refund') <> 'credit_next_shipment'
+        RETURNING *
+        """,
+        {
+            "tenant_id": tenant_id,
+            "id": refund_id,
+            "bank_name": bank_name,
+            "account_number": encrypt_field(account_number),
+            "account_name": encrypt_field(account_name),
+        },
+    )
+    if row is None:
+        return {}
+    return _decrypt_refund_row(row)
 
 
 # ---------------------------------------------------------------------------

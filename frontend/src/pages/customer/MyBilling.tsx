@@ -41,7 +41,7 @@ export function MyBilling(): JSX.Element {
   // and carried-over invoices as owed, and missed everything past the first 50.
   const { data: summary, isLoading: summaryLoading, error: summaryError } = useCustomerBillingSummary()
   // Every refund opened for the customer, compensation from claims included (CU-09).
-  const { data: refundPage } = useMyRefunds()
+  const { data: refundPage, error: refundError } = useMyRefunds()
   const refunds = refundPage?.data ?? []
 
   const failure = loadError ?? summaryError
@@ -215,6 +215,13 @@ export function MyBilling(): JSX.Element {
         nounOne="billing record"
       />
 
+      {refundError && (
+        <div className={styles.banner}>
+          <Banner variant="warning" title="Could not load refunds">
+            {refundError instanceof ApiError ? refundError.message : 'Your refunds could not be loaded right now. Try refreshing.'}
+          </Banner>
+        </div>
+      )}
       <RefundList refunds={refunds} />
     </div>
   )

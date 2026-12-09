@@ -104,6 +104,45 @@ describe("RefundDetail customer's choice (JD-3)", () => {
     expect(screen.getByText(/\(default; waiting for the customer's choice\)/)).toBeInTheDocument()
   })
 
+  it('shows clean waiting copy when customer_choice is null on an auto-opened refund', async () => {
+    renderPage({ ...REFUND, status: 'pending_review', customer_choice: null, awaiting_customer: true, customer_choice_at: null })
+    expect(await screen.findAllByText("Waiting for the customer's choice")).toHaveLength(2)
+    expect(screen.queryByText(/— \(default/)).toBeNull()
+  })
+
+  it('lets staff update bank details with a mandatory reason on a pre-payout refund', async () => {
+    const updateSpy = vi.spyOn(refundsModule.refundsApi, 'updateBankDetails').mockResolvedValue({
+      ...REFUND,
+      status: 'approved',
+      bank_details: { bank_name: 'GTBank', account_number: '9876543210', account_name: 'Ngozi Adeyemi' },
+    })
+    renderPage({ ...REFUND, status: 'approved', bank_details: null })
+    await userEvent.click(await screen.findByRole('button', { name: 'More refund actions' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Add bank details' }))
+    await userEvent.type(screen.getByLabelText(/Bank name/i), 'GTBank')
+    await userEvent.type(screen.getByLabelText(/Account number/i), '9876543210')
+    await userEvent.type(screen.getByLabelText(/Account name/i), 'Ngozi Adeyemi')
+    await userEvent.type(screen.getByLabelText(/Reason for update/i), 'Verified by phone')
+    await userEvent.click(screen.getByRole('button', { name: 'Save bank details' }))
+    expect(updateSpy).toHaveBeenCalledWith('r-001', {
+      bank_name: 'GTBank',
+      account_number: '9876543210',
+      account_name: 'Ngozi Adeyemi',
+      reason: 'Verified by phone',
+    })
+  })
+
+  it('blocks bank-transfer approval in ApproveModal when bank details are missing', async () => {
+    renderPage({ ...REFUND, status: 'pending_approval', customer_choice: null, bank_details: null })
+    await userEvent.click(await screen.findByRole('button', { name: /approve/i }))
+    // Defaults to customer account credit so approval works without bank details
+    expect(screen.getByRole('button', { name: 'Confirm approval' })).toBeEnabled()
+    // Switching to bank transfer payout shows warning and disables confirmation
+    await userEvent.click(screen.getByLabelText(/Bank transfer payout/i))
+    expect(screen.getByText('Bank details required')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm approval' })).toBeDisabled()
+  })
+
   it('says when the customer chose', async () => {
     renderPage({
       ...REFUND, status: 'pending_review', customer_choice: 'credit_next_shipment',

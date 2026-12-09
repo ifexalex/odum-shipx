@@ -44,6 +44,28 @@ describe('RefundList', () => {
     expect(screen.queryByText(/Invoice INV-7/)).toBeNull()
   })
 
+  it('shows missing and seized item references instead of omitting source', () => {
+    const missing = refund({
+      id: 'r3',
+      billing_id: null,
+      invoice_number: null,
+      refund_type: 'missing_item',
+      missing_item_id: 'mi1',
+      missing_item_reference: 'CTN-009',
+    })
+    const seized = refund({
+      id: 'r4',
+      billing_id: null,
+      invoice_number: null,
+      refund_type: 'seized_item',
+      seized_item_id: 'si1',
+      seized_item_reference: 'CTN-010',
+    })
+    inRouter(<RefundList refunds={[missing, seized]} />)
+    expect(screen.getByText('· Missing item CTN-009')).toBeInTheDocument()
+    expect(screen.getByText('· Seized item CTN-010')).toBeInTheDocument()
+  })
+
   it('puts the refunds waiting for an answer first', () => {
     inRouter(<RefundList refunds={[refund(), refund({ id: 'r9', status: 'pending_review', awaiting_customer: true })]} />)
     expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/my-refunds/r9', '/my-refunds/r1'])

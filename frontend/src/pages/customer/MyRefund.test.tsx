@@ -144,4 +144,24 @@ describe('MyRefund', () => {
     renderPage()
     expect((await screen.findByText('CLM-0042')).closest('a')).toHaveAttribute('href', '/my-claims/dc1')
   })
+
+  it('shows missing/seized item reference and credit usage on applied_as_credit refunds', async () => {
+    vi.mocked(refundsApi.get).mockResolvedValue(
+      refund({
+        status: 'applied_as_credit',
+        awaiting_customer: false,
+        customer_choice: 'credit_next_shipment',
+        refund_type: 'missing_item',
+        billing_id: null,
+        invoice_number: null,
+        missing_item_id: 'mi1',
+        missing_item_reference: 'CTN-009',
+        amount_approved_ngn: '25000.00',
+        credit_applied_ngn: '10000.00',
+      }),
+    )
+    renderPage()
+    expect(await screen.findByText('CTN-009')).toBeInTheDocument()
+    expect(screen.getByText('₦10,000 of ₦25,000')).toBeInTheDocument()
+  })
 })

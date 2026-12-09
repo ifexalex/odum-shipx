@@ -1466,10 +1466,8 @@ Each correction is a person's decision with an audit trail. The script never app
 **A customer asks to change the account** (or says they never gave it):
 1. Confirm it is the customer, through a channel you already hold for them (the phone number on file), not the one the request came from.
 2. If the refund is already `processed`, the money has gone: handle it with the bank, outside the app.
-3. Otherwise reject the refund with a clear reason, e.g. "Replaced by a new refund to your updated account". The customer is sent that reason. A rejected refund no longer counts against the invoice's overpayment, so the next step is allowed.
-4. Open a new refund (`POST /v1/refunds`) for the same invoice and amount, with `customer_choice: immediate_refund` and the new bank details. A staff refund that carries the choice is final: it does not wait for the customer again.
+3. For any pre-payout non-credit refund (`pending_review`, `pending_approval`, or `approved`), update the account directly via **"Update bank details"** on the refund page (`PATCH /v1/refunds/{id}/bank-details`) with a mandatory `reason`. The account is stored encrypted, logged under `UPDATE_BANK_DETAILS` with masked PII, and sends the customer an immediate SMS/email/bell confirmation naming the bank and the last four digits.
+4. If the refund must be cancelled/rejected instead (including an `approved` overpayment or CBM-correction refund before disbursement), rejecting it atomically restores `billing.amount_paid_ngn` (`restore_overpayment_refund`), flipping the invoice back to `overpaid` so customer funds are never stranded and a new refund can be raised if needed.
 
-Both steps are in the audit log (`REJECT`, then `CREATE` on `refund_request`), with the bank fields masked.
-
-**Messages the customer gets** for each refund: the bank-details confirmation, then one of approved, credited, paid (with the transfer reference) or not approved (with the reason). WhatsApp templates for these need a one-time Meta submission (`scripts/create_wa_templates.py`); until approved, the messages go by SMS.
+**Messages the customer gets** for each refund: a prompt when an automatic refund opens awaiting their choice (`refund_awaiting_choice`), the bank-details confirmation (`refund_bank_details_received`), and then one of approved, credited, paid (with the transfer reference) or not approved (with the reason). WhatsApp templates for these need a one-time Meta submission (`scripts/create_wa_templates.py`); until approved, the messages go by SMS.
 

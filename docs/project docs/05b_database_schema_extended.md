@@ -763,9 +763,11 @@ Journey audit Phase 1a, owner decision JD-1.
 - `dva_unapplied_receipt.reason` adds `no_open_invoice` and `below_fee`. The Phase 0 reasons stay valid for existing rows.
 - Downgrade: deletes `dva_fee` charges (invoices keep their line-item copy), maps the new reasons to `no_quote`, and drops the column.
 
-## Migration 109 — the customer's refund choice (2026-12-08)
+## Migration 110 — the customer's refund choice and billing index (2026-12-08)
 
-Journey audit Phase 1c, owner decision JD-3.
-- `refund_request.customer_choice_at TIMESTAMPTZ NULL`: when the customer chose credit or a bank refund. While it is NULL and the refund is `pending_review`, the refund waits for the customer (`awaiting_customer` in the API). A customer can set it once: `repository.record_customer_choice` updates only `WHERE status = 'pending_review' AND customer_choice_at IS NULL`. A refund the customer files themselves is stamped at creation. Existing rows stay NULL. Only those still `pending_review` show as waiting, and those predate the feature: staff settle them as before.
-- No new index (refunds are read by id, customer or invoice, already indexed). No RLS change: the table's tenant policy covers the column.
-- Downgrade drops the column.
+Journey audit Phase 1c, owner decision JD-3 (follows migration 109's carryover indexes from Phase 1b).
+- `refund_request.customer_choice_at TIMESTAMPTZ NULL`: when the customer chose credit or a bank refund. While it is NULL and the refund is `pending_review`, the refund waits for the customer (`awaiting_customer` in the API). A customer can set it once: `repository.record_customer_choice` updates only `WHERE status = 'pending_review' AND customer_choice_at IS NULL`. A refund the customer files themselves, a staff refund with an explicit choice, or an unquoted DVA surplus credit (JD-1) is stamped at creation.
+- `refund_request.settled_billing_ngn NUMERIC(12, 2) NULL`: exact overpayment deduction applied to `billing.amount_paid_ngn` on approval, reversed atomically if an `approved` refund is rejected before disbursement.
+- Index `idx_refund_request_tenant_billing` on `refund_request (tenant_id, billing_id) WHERE billing_id IS NOT NULL` backing `GET /v1/refunds?billing_id=...` and overpayment cap queries.
+- No RLS change: the table's tenant policy covers the columns.
+- Downgrade drops the index and both columns.

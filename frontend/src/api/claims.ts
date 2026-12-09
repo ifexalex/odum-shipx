@@ -76,6 +76,7 @@ export interface ClaimRefund {
   id: string
   status: string
   amount_ngn: string | null
+  awaiting_customer?: boolean
 }
 
 export interface Claim {

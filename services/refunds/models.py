@@ -109,6 +109,18 @@ class ProcessRefundRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class UpdateRefundBankDetailsRequest(BaseModel):
+    """Staff-audited update of payout bank details before disbursement (pre-processed, non-credit)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    bank_name: str = Field(min_length=2, max_length=100)
+    #: A Nigerian bank account number (NUBAN) is 10 digits.
+    account_number: str = Field(pattern=r"^\d{10}$")
+    account_name: str = Field(min_length=2, max_length=255)
+    reason: str = Field(min_length=3, max_length=500)
+
+
 # ---------------------------------------------------------------------------
 # Response models
 # ---------------------------------------------------------------------------

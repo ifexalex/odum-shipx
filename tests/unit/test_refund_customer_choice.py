@@ -14,12 +14,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from services.refunds import service
-from services.refunds.models import CustomerRefundChoiceRequest
-from shared.exceptions import IllegalTransitionError, ResourceNotFoundError
+from services.refunds.models import CustomerRefundChoiceRequest, UpdateRefundBankDetailsRequest
+from shared.exceptions import BusinessRuleViolationError, IllegalTransitionError, ResourceNotFoundError
 from shared.tenant_context import TenantContext, UserRole
 
 TENANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-CUSTOMER_ID = "customer-001"
+CUSTOMER_ID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+REFUND_UUID = "11111111-1111-1111-1111-111111111111"
+BILLING_UUID = "22222222-2222-2222-2222-222222222222"
 NOW = datetime(2026, 12, 8, tzinfo=UTC)
 
 
@@ -140,13 +142,13 @@ class TestChooseRefund:
         from services.refunds import handler
 
         event = {
-            "requestContext": {"http": {"method": "PATCH", "path": "/v1/refunds/refund-001/customer-choice"}},
+            "requestContext": {"http": {"method": "PATCH", "path": f"/v1/refunds/{REFUND_UUID}/customer-choice"}},
             "body": json.dumps({"customer_choice": "credit_next_shipment"}),
         }
         with (
             patch("services.refunds.handler.get_tenant_context", return_value=_ctx()),
             patch("services.refunds.handler.record_usage"),
-            patch.object(service, "choose_refund", return_value={"id": "refund-001"}) as choose,
+            patch.object(service, "choose_refund", return_value={"id": REFUND_UUID}) as choose,
         ):
             resp = handler.lambda_handler(event, None)
         assert resp["statusCode"] == 200
@@ -203,7 +205,7 @@ class TestCustomerRefundList:
 
         event = {
             "requestContext": {"http": {"method": "GET", "path": "/v1/refunds"}},
-            "queryStringParameters": {"billing_id": "billing-001"},
+            "queryStringParameters": {"billing_id": BILLING_UUID},
         }
         with (
             patch("services.refunds.handler.get_tenant_context", return_value=_ctx()),
@@ -212,7 +214,34 @@ class TestCustomerRefundList:
         ):
             resp = handler.lambda_handler(event, None)
         assert resp["statusCode"] == 200
-        assert listed.call_args.args[2] == {"billing_id": "billing-001"}
+        assert listed.call_args.args[2] == {"billing_id": BILLING_UUID}
+
+    def test_invalid_uuid_in_path_or_query_returns_422(self) -> None:
+        from services.refunds import handler
+
+        for event in (
+            {"requestContext": {"http": {"method": "GET", "path": "/v1/refunds/not-a-uuid"}}},
+            {
+                "requestContext": {"http": {"method": "GET", "path": "/v1/refunds"}},
+                "queryStringParameters": {"billing_id": "bad-billing-id"},
+            },
+        ):
+            with (
+                patch("services.refunds.handler.get_tenant_context", return_value=_ctx()),
+                patch("services.refunds.handler.record_usage"),
+            ):
+                resp = handler.lambda_handler(event, None)
+            assert resp["statusCode"] == 422
+
+    def test_payout_notes_are_scrubbed_from_customer_view(self) -> None:
+        row = _refund(status="processed", payout_reference="TRF-1", payout_notes="Internal finance note: paid from GTB ops acct")
+        with (
+            patch.object(service.repo, "get_customer_by_user_id", return_value={"id": CUSTOMER_ID}),
+            patch.object(service.repo, "get_refund_request_by_id", return_value=row),
+        ):
+            viewed = service.get_refund(TENANT_ID, REFUND_UUID, _ctx())
+        assert viewed["payout_notes"] is None
+        assert viewed["payout_reference"] == "TRF-1"
 
 
 class TestAwaitingCustomer:
@@ -286,7 +315,8 @@ class TestOutcomeNotifications:
     """CU-09: each decision sends the customer one message, in their language (the notification service picks it)."""
 
     def _approve(self, choice: str) -> MagicMock:
-        refund = _refund(status="pending_approval", customer_choice=choice, customer_choice_at=NOW)
+        bank_fields = _BANK if choice == "immediate_refund" else {}
+        refund = _refund(status="pending_approval", customer_choice=choice, customer_choice_at=NOW, **bank_fields)
         final = "applied_as_credit" if choice == "credit_next_shipment" else "approved"
         req = MagicMock(amount_approved_ngn=Decimal("12500"), approval_level="manager", customer_choice=None)
         with (
@@ -402,3 +432,199 @@ class TestRouteAccess:
                 ctx=_ctx(UserRole.TENANT_ADMIN, "admin-1"),
             )
         record.assert_not_called()
+
+
+class TestApprovedRejectionAndBankDetailsUpdate:
+    def test_rejecting_approved_overpayment_refund_restores_billing_atomically(self) -> None:
+        refund = _refund(
+            id=REFUND_UUID,
+            status="approved",
+            refund_type="overpayment",
+            billing_id=BILLING_UUID,
+            amount_ngn=Decimal("12500.00"),
+            amount_approved_ngn=Decimal("12500.00"),
+            settled_billing_ngn=Decimal("12500.00"),
+        )
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=refund),
+            patch.object(
+                service.repo,
+                "reject_refund_and_restore_billing",
+                return_value={**refund, "status": "rejected", "rejection_reason": "Wrong bank account"},
+            ) as restore,
+            patch.object(service, "log_audit"),
+            patch.object(service, "notify_customer") as customer,
+        ):
+            result = service.reject_refund(
+                TENANT_ID,
+                REFUND_UUID,
+                "Wrong bank account",
+                actor_id="admin-1",
+                ctx=_ctx(UserRole.TENANT_ADMIN, "admin-1"),
+                request_id="req-99",
+            )
+        assert result["status"] == "rejected"
+        restore.assert_called_once()
+        assert restore.call_args.kwargs["billing_id"] == BILLING_UUID
+        assert restore.call_args.kwargs["restore_ngn"] == Decimal("12500.00")
+        assert customer.call_args.args[3] == "req-99"
+
+    def test_staff_updates_bank_details_pre_payout_with_audit_and_customer_confirmation(self) -> None:
+        from services.refunds import handler
+
+        refund = _refund(id=REFUND_UUID, status="approved", customer_choice="immediate_refund", **_BANK)
+        new_bank = {
+            "bank_name": "GTBank",
+            "account_number": "9876543210",
+            "account_name": "Ngozi Adeyemi",
+            "reason": "Verified customer phone request to switch closed account",
+        }
+        req = UpdateRefundBankDetailsRequest(**new_bank)
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=refund),
+            patch.object(
+                service.repo,
+                "update_refund_bank_details",
+                return_value={**refund, "bank_name": "GTBank", "account_number": "9876543210", "account_name": "Ngozi Adeyemi"},
+            ),
+            patch.object(service, "log_audit") as audit,
+            patch.object(service, "notify_customer") as customer,
+        ):
+            updated = service.update_bank_details(
+                TENANT_ID,
+                REFUND_UUID,
+                req,
+                actor_id="staff-1",
+                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF, "staff-1"),
+                request_id="req-bank-1",
+            )
+        assert updated["bank_details"]["bank_name"] == "GTBank"
+        assert audit.call_args.kwargs["action"] == "UPDATE_BANK_DETAILS"
+        assert audit.call_args.kwargs["after_state"]["account_number"] == "***"
+        assert audit.call_args.kwargs["after_state"]["reason"] == new_bank["reason"]
+        customer.assert_called_once()
+        assert customer.call_args.args[2] == "refund_bank_details_received"
+        assert customer.call_args.args[4]["account_ending"] == "3210"
+        assert "bell_title_zh" in customer.call_args.kwargs
+
+        # Route rejects customers (403) and admits staff (200).
+        event = {
+            "requestContext": {"http": {"method": "PATCH", "path": f"/v1/refunds/{REFUND_UUID}/bank-details"}},
+            "body": json.dumps(new_bank),
+        }
+        with (
+            patch("services.refunds.handler.get_tenant_context", return_value=_ctx(UserRole.CUSTOMER)),
+            patch("services.refunds.handler.record_usage"),
+        ):
+            assert handler.lambda_handler(event, None)["statusCode"] == 403
+        with (
+            patch("services.refunds.handler.get_tenant_context", return_value=_ctx(UserRole.NIGERIA_OFFICE_STAFF, "staff-1")),
+            patch("services.refunds.handler.record_usage"),
+            patch.object(service, "update_bank_details", return_value={"id": REFUND_UUID}),
+        ):
+            assert handler.lambda_handler(event, None)["statusCode"] == 200
+
+    @pytest.mark.parametrize("status", ["processed", "applied_as_credit", "rejected"])
+    def test_bank_details_update_refused_in_terminal_states(self, status: str) -> None:
+        req = UpdateRefundBankDetailsRequest(**_BANK, reason="Phone verified update")
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=_refund(status=status)),
+            pytest.raises(IllegalTransitionError),
+        ):
+            service.update_bank_details(TENANT_ID, REFUND_UUID, req, actor_id="s1", ctx=_ctx(UserRole.TENANT_ADMIN, "s1"))
+
+    def test_bank_details_update_refused_for_credit_refund(self) -> None:
+        req = UpdateRefundBankDetailsRequest(**_BANK, reason="Phone verified update")
+        with (
+            patch.object(
+                service.repo,
+                "get_refund_request_by_id",
+                return_value=_refund(status="pending_review", customer_choice="credit_next_shipment"),
+            ),
+            pytest.raises(BusinessRuleViolationError) as exc_info,
+        ):
+            service.update_bank_details(TENANT_ID, REFUND_UUID, req, actor_id="s1", ctx=_ctx(UserRole.TENANT_ADMIN, "s1"))
+        assert exc_info.value.rule_id == "REFUND_IS_CREDIT"
+
+
+class TestCustomerOverpaymentCapPaths:
+    """CU-05 Done-when coverage: overpaid, not-overpaid, and already-refunded customer invoice paths."""
+
+    def _customer_req(self, amount: Decimal) -> MagicMock:
+        req = MagicMock()
+        req.customer_id = ""
+        req.billing_id = BILLING_UUID
+        req.damage_claim_id = None
+        req.refund_type.value = "overpayment"
+        req.amount_requested_ngn = amount
+        req.customer_choice.value = "credit_next_shipment"
+        req.notes = None
+        req.bank_name = req.account_number = req.account_name = None
+        return req
+
+    @pytest.mark.parametrize(
+        ("paid", "total", "existing", "requested", "allowed"),
+        [
+            (Decimal("60000"), Decimal("50000"), Decimal("0"), Decimal("10000"), True),  # overpaid
+            (Decimal("50000"), Decimal("50000"), Decimal("0"), Decimal("1000"), False),  # not overpaid
+            (Decimal("60000"), Decimal("50000"), Decimal("10000"), Decimal("1000"), False),  # already refunded
+        ],
+    )
+    def test_overpaid_not_overpaid_and_already_refunded(
+        self, paid: Decimal, total: Decimal, existing: Decimal, requested: Decimal, allowed: bool
+    ) -> None:
+        billing = {
+            "customer_id": CUSTOMER_ID,
+            "status": "overpaid" if paid > total else "paid",
+            "amount_paid_ngn": paid,
+            "total_ngn": total,
+        }
+        with (
+            patch.object(service.repo, "get_customer_by_user_id", return_value={"id": CUSTOMER_ID}),
+            patch.object(service.repo, "get_billing_by_id", return_value=billing),
+            patch.object(service.repo, "sum_active_refunds_for_billing", return_value=existing),
+            patch.object(service.repo, "create_refund_request", return_value=_refund(customer_choice_at=NOW)),
+            patch.object(service, "log_audit"),
+        ):
+            if allowed:
+                res = service.create_refund(TENANT_ID, self._customer_req(requested), actor_id="portal-user-1", ctx=_ctx())
+                assert res["id"] == "refund-001"
+            else:
+                with pytest.raises(BusinessRuleViolationError) as exc_info:
+                    service.create_refund(TENANT_ID, self._customer_req(requested), actor_id="portal-user-1", ctx=_ctx())
+                assert exc_info.value.rule_id == "REFUND_EXCEEDS_OVERPAYMENT"
+
+
+class TestRefundNotificationsPolish:
+    def test_awaiting_choice_helper_localizes_zh_bell_and_email_field_label(self) -> None:
+        from scripts.create_wa_templates import BODIES, expected_param_count, validate
+        from services.notification import service as notif_service
+        from shared import customer_notifications as cn
+
+        assert notif_service._field_label("amount_ngn") == "Amount (NGN)"
+        assert "refund_awaiting_choice" in BODIES
+        assert expected_param_count("refund_awaiting_choice") == 2
+        assert all("refund_awaiting_choice" not in p for p in validate())
+
+        zh_customer = {
+            "id": CUSTOMER_ID,
+            "user_id": "portal-zh-1",
+            "name": "Wei",
+            "phone": "+2348000000000",
+            "email": "wei@example.com",
+            "whatsapp": "",
+            "locale": "zh",
+        }
+        with (
+            patch.object(cn, "get_customer_contact", return_value=zh_customer),
+            patch.object(cn, "enqueue_notifications") as enq,
+            patch.object(cn, "notify_staff") as bell,
+        ):
+            cn.notify_customer_refund_awaiting_choice(
+                TENANT_ID, CUSTOMER_ID, REFUND_UUID, Decimal("12500"), about="invoice INV-1", request_id="req-zh"
+            )
+        assert enq.call_args.kwargs["event_type"] == "refund_awaiting_choice"
+        assert enq.call_args.kwargs["locale"] == "zh"
+        assert bell.call_args.kwargs["title"] == "请选择退款方式"
+        assert bell.call_args.kwargs["entity_type"] == "refund_request"
+        assert bell.call_args.kwargs["entity_id"] == REFUND_UUID

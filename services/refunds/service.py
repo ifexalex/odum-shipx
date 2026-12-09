@@ -55,6 +55,8 @@ def _with_joined_refs(source: dict[str, Any], updated: dict[str, Any]) -> dict[s
 
 # States from which a rejection is allowed
 _REJECTABLE_STATES = {"pending_review", "pending_approval", "approved"}
+# States in which staff may record or update bank details before disbursement
+_BANK_UPDATABLE_STATES = {"pending_review", "pending_approval", "approved"}
 
 
 def _check_staff_usd_threshold(tenant_id: str, amount_ngn: Decimal) -> None:
@@ -409,6 +411,10 @@ def choose_refund(
                 f"NGN {amount} will be paid to your {req.bank_name} account ending {ending} once approved. "
                 "If you did not give these details, contact us now."
             ),
+            bell_title_zh="已收到退款账户信息",
+            bell_body_zh=(
+                f"您的退款 NGN {amount} 获批后将转入尾号 {ending} 的 {req.bank_name} 账户。如非您本人提供，请立即联系我们。"
+            ),
             entity_type="refund_request",
             entity_id=refund_id,
         )
@@ -461,35 +467,43 @@ def _notify_refund_outcome(tenant_id: str, refund: dict[str, Any], updated: dict
     amount = _naira(updated.get("amount_approved_ngn") or refund.get("amount_ngn"))
     about = _refund_label(refund)
     if status == "approved":
-        event, data, title, body = (
+        event, data, title, body, title_zh, body_zh = (
             "refund_approved",
             {"amount_ngn": amount},
             "Refund approved",
             f"Your refund of NGN {amount} ({about}) was approved. We will tell you when it is paid.",
+            "退款已获批准",
+            f"您的退款 NGN {amount} 已获批准，转账完成后我们会通知您。",
         )
     elif status == "applied_as_credit":
-        event, data, title, body = (
+        event, data, title, body, title_zh, body_zh = (
             "refund_credited",
             {"amount_ngn": amount},
             "Refund added as credit",
             f"NGN {amount} ({about}) is now credit on your account and will come off your next invoice.",
+            "退款已存为账户余额",
+            f"NGN {amount} 已作为余额存入您的账户，将从您的下一张账单中扣除。",
         )
     elif status == "processed":
         payout = str(updated.get("payout_reference") or "")
-        event, data, title, body = (
+        event, data, title, body, title_zh, body_zh = (
             "refund_paid",
             {"amount_ngn": amount, "payout_reference": payout},
             "Refund paid",
             f"Your refund of NGN {amount} ({about}) was paid. Transfer reference: {payout}.",
+            "退款已支付",
+            f"您的退款 NGN {amount} 已转出。转账参考号：{payout}。",
         )
     elif status == "rejected":
         reason = str(updated.get("rejection_reason") or refund.get("rejection_reason") or "")
         amount = _naira(refund.get("amount_ngn"))
-        event, data, title, body = (
+        event, data, title, body, title_zh, body_zh = (
             "refund_rejected",
             {"amount_ngn": amount, "reason": reason},
             "Refund not approved",
             f"Your refund of NGN {amount} ({about}) was not approved. Reason: {reason}",
+            "退款未获批准",
+            f"您的退款 NGN {amount} 未获批准。原因：{reason}",
         )
     else:
         return
@@ -501,9 +515,103 @@ def _notify_refund_outcome(tenant_id: str, refund: dict[str, Any], updated: dict
         data,
         bell_title=title,
         bell_body=body,
+        bell_title_zh=title_zh,
+        bell_body_zh=body_zh,
         entity_type="refund_request",
         entity_id=str(refund["id"]),
     )
+
+
+def update_bank_details(
+    tenant_id: str,
+    refund_id: str,
+    req: Any,
+    actor_id: str,
+    ctx: Any,
+    request_id: str = "",
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Staff-audited update of payout bank details on a pre-processed, non-credit refund.
+
+    Customers answer once via ``choose_refund``; subsequent bank-account changes (or phone-collected
+    details before approval) go through this staff endpoint with a mandatory reason, masked audit
+    logging, and an out-of-band confirmation to the customer naming the bank and last 4 digits.
+    """
+    refund = repo.get_refund_request_by_id(tenant_id, refund_id)
+    if not refund:
+        raise ResourceNotFoundError("refund_request", refund_id)
+
+    if refund["status"] not in _BANK_UPDATABLE_STATES:
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state=refund["status"],
+            requested_state="bank_details_updated",
+            allowed=sorted(_BANK_UPDATABLE_STATES),
+        )
+
+    if refund.get("customer_choice") == "credit_next_shipment":
+        raise BusinessRuleViolationError(
+            "Bank details cannot be set on a refund chosen as customer account credit.",
+            rule_id="REFUND_IS_CREDIT",
+        )
+
+    updated = repo.update_refund_bank_details(
+        tenant_id,
+        refund_id,
+        bank_name=req.bank_name,
+        account_number=req.account_number,
+        account_name=req.account_name,
+    )
+    if not updated:
+        raise IllegalTransitionError(
+            entity="refund_request",
+            current_state="changed by another request",
+            requested_state="bank_details_updated",
+            allowed=sorted(_BANK_UPDATABLE_STATES),
+        )
+
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="refund_request",
+        entity_id=refund_id,
+        action="UPDATE_BANK_DETAILS",
+        actor_id=actor_id,
+        actor_role=str(ctx.role),
+        before_state={
+            "bank_name": refund.get("bank_name"),
+            "has_bank_details": bool(refund.get("account_number")),
+        },
+        after_state={
+            "bank_name": req.bank_name,
+            "account_number": "***",
+            "account_name": "***",
+            "reason": req.reason,
+        },
+        ip_address=ip_address,
+    )
+
+    customer_id = str(refund.get("customer_id") or "")
+    if customer_id:
+        amount = _naira(refund.get("amount_approved_ngn") or refund.get("amount_ngn"))
+        ending = str(req.account_number)[-4:]
+        notify_customer(
+            tenant_id,
+            customer_id,
+            "refund_bank_details_received",
+            request_id,
+            {"amount_ngn": amount, "bank_name": req.bank_name, "account_ending": ending},
+            bell_title="Refund bank details updated",
+            bell_body=(
+                f"NGN {amount} will be paid to your {req.bank_name} account ending {ending}. "
+                "If you did not request this change, contact us now."
+            ),
+            bell_title_zh="退款收款账户已更新",
+            bell_body_zh=(f"您的退款 NGN {amount} 将转入尾号 {ending} 的 {req.bank_name} 账户。如非您本人申请，请立即联系我们。"),
+            entity_type="refund_request",
+            entity_id=refund_id,
+        )
+
+    return _fmt_refund(_with_joined_refs(refund, updated))
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +625,7 @@ def accounts_review(
     req: Any,
     actor_id: str,
     ctx: Any,
+    request_id: str = "",
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Accounts team reviews debt and decides whether to advance the refund."""
@@ -589,7 +698,7 @@ def accounts_review(
         ip_address=ip_address,
     )
     if new_status == "rejected":
-        _notify_refund_outcome(tenant_id, refund, updated)
+        _notify_refund_outcome(tenant_id, refund, updated, request_id)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -666,6 +775,17 @@ def approve_refund(
     else:
         customer_choice = refund.get("customer_choice") or "immediate_refund"
     final_status = "applied_as_credit" if customer_choice == "credit_next_shipment" else "approved"
+
+    # A bank payout cannot be approved without bank details — approval immediately settles any linked
+    # overpaid invoice and notifies the customer that funds will go to the account they provided.
+    if customer_choice == "immediate_refund" and not (
+        refund.get("bank_name") and refund.get("account_number") and refund.get("account_name")
+    ):
+        raise BusinessRuleViolationError(
+            "Bank details (bank name, 10-digit account number, and account name) are required before approving "
+            "a bank transfer refund. Record the customer's bank details first, or approve as customer account credit.",
+            rule_id="MISSING_BANK_DETAILS",
+        )
 
     # Only overpayment / cbm_correction refunds settle excess cash on the linked invoice
     # (for BOTH cash payouts and credits, flipping `overpaid` -> `paid` without touching `total_ngn`).
@@ -825,6 +945,7 @@ def reject_refund(
     rejection_reason: str,
     actor_id: str,
     ctx: Any,
+    request_id: str = "",
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     refund = repo.get_refund_request_by_id(tenant_id, refund_id)
@@ -839,27 +960,47 @@ def reject_refund(
             allowed=list(_REJECTABLE_STATES),
         )
 
-    # Once a refund is escalated to pending_approval and requires HoF authority,
+    # Once a refund is escalated to pending_approval (or approved) and requires HoF authority,
     # non-admin staff cannot dismiss it unilaterally.
     is_admin = ctx.has_role(UserRole.TENANT_ADMIN)
-    if refund["status"] == "pending_approval" and not is_admin:
-        refund_type = refund.get("refund_type") or ""
+    refund_type = refund.get("refund_type") or ""
+    if refund["status"] in ("pending_approval", "approved") and not is_admin:
         amount_ngn = Decimal(str(refund["amount_ngn"]))
         if refund_type == "cbm_correction" or (refund_type in _COMPENSATION_REFUND_TYPES and amount_ngn > _HOF_THRESHOLD_NGN):
             raise InsufficientPermissionsError("Head-of-finance approval/rejection is required for this refund")
         _check_staff_usd_threshold(tenant_id, amount_ngn)
 
     prev_status = refund["status"]
-    updated = repo.update_refund_status(
-        tenant_id,
-        refund_id,
-        "rejected",
-        extra={
-            "rejected_by": actor_id,
-            "rejection_reason": rejection_reason,
-        },
-        expected_status=prev_status,
-    )
+    reject_extra = {
+        "rejected_by": actor_id,
+        "rejection_reason": rejection_reason,
+    }
+    restore_billing_id: str | None = None
+    restore_ngn = Decimal("0")
+    if prev_status == "approved" and refund_type in _OVERPAYMENT_SETTLEMENT_TYPES and refund.get("billing_id"):
+        restore_billing_id = str(refund["billing_id"])
+        if refund.get("settled_billing_ngn") is not None:
+            restore_ngn = Decimal(str(refund["settled_billing_ngn"]))
+        else:
+            restore_ngn = Decimal(str(refund.get("amount_approved_ngn") or refund["amount_ngn"]))
+
+    if restore_billing_id and restore_ngn > Decimal("0"):
+        updated = repo.reject_refund_and_restore_billing(
+            tenant_id,
+            refund_id,
+            extra=reject_extra,
+            expected_status=prev_status,
+            billing_id=restore_billing_id,
+            restore_ngn=restore_ngn,
+        )
+    else:
+        updated = repo.update_refund_status(
+            tenant_id,
+            refund_id,
+            "rejected",
+            extra=reject_extra,
+            expected_status=prev_status,
+        )
     if not updated:
         raise IllegalTransitionError(
             entity="refund_request",
@@ -876,10 +1017,13 @@ def reject_refund(
         actor_id=actor_id,
         actor_role=str(ctx.role),
         before_state={"status": prev_status},
-        after_state={"status": "rejected"},
+        after_state={
+            "status": "rejected",
+            **({"restored_billing_ngn": str(restore_ngn)} if restore_billing_id and restore_ngn > Decimal("0") else {}),
+        },
         ip_address=ip_address,
     )
-    _notify_refund_outcome(tenant_id, refund, updated)
+    _notify_refund_outcome(tenant_id, refund, updated, request_id)
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -888,13 +1032,14 @@ def reject_refund(
 # Internal formatter
 # ---------------------------------------------------------------------------
 
-# Staff's working record of a refund: who signed it off and what the debt check found. Not the customer's to read.
+# Staff's working record of a refund: who signed it off, debt check, and internal payout notes. Not the customer's to read.
 _STAFF_ONLY_FIELDS = (
     "approval_level",
     "debt_check_passed",
     "debt_check_notes",
     "has_outstanding_debt",
     "outstanding_debt_ngn",
+    "payout_notes",
 )
 
 

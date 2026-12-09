@@ -111,6 +111,7 @@ PATCH  /v1/refunds/{id}/approve            → refunds Lambda
 PATCH  /v1/refunds/{id}/process            → refunds Lambda
 PATCH  /v1/refunds/{id}/reject             → refunds Lambda
 PATCH  /v1/refunds/{id}/customer-choice    → refunds Lambda   (journey audit Phase 1c, 2026-12-08)
+PATCH  /v1/refunds/{id}/bank-details       → refunds Lambda   (staff-audited pre-payout update, 2026-12-09)
 
 POST   /v1/uploads/presigned-url           → claims Lambda
 

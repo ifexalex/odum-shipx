@@ -38,11 +38,14 @@ export function useMyRefunds(billingId?: string) {
   })
 }
 
-/** The customer answers a refund opened for them (JD-3). Refreshes every refund and invoice read. */
+/** The customer answers a refund opened for them (JD-3). Updates cache immediately and refreshes all refund reads. */
 export function useChooseRefund(id: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: CustomerRefundChoiceInput) => refundsApi.choose(id, body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: refundKeys.all }),
+    onSuccess: (updated) => {
+      qc.setQueryData(refundKeys.detail(id), updated)
+      void qc.invalidateQueries({ queryKey: refundKeys.all })
+    },
   })
 }

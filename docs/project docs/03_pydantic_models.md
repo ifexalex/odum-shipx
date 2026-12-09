@@ -171,6 +171,7 @@ class PaginationMeta(BaseModel):
 - `_BankDetails` (base, 2026-12-08): bank_name? (2–100), account_number? (`^\d{10}$`, NUBAN), account_name? (2–255), whitespace stripped. `_check_bank_details(choice)`, called by each subclass's validator: `immediate_refund` needs all three bank fields; any other choice refuses them (422).
 - `CreateRefundRequest(_BankDetails)`: customer_id, billing_id?, damage_claim_id?, refund_type, amount_requested_ngn, customer_choice?, notes?, plus the bank fields
 - `CustomerRefundChoiceRequest(_BankDetails)` (journey audit Phase 1c, JD-3): `customer_choice` required, plus the bank fields. Body of `PATCH /v1/refunds/{id}/customer-choice`.
+- `UpdateRefundBankDetailsRequest`: bank_name (2–100), account_number (`^\d{10}$`), account_name (2–255), reason (3–500). Body of `PATCH /v1/refunds/{id}/bank-details`.
 - `AccountsReviewRequest`: debt_check_passed (bool), debt_check_notes (required)
 - `ApproveRefundRequest`: amount_approved_ngn, approval_level
 

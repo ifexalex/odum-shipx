@@ -97,6 +97,11 @@ BODIES: dict[str, tuple[str, tuple[str, ...]]] = {
         ("ShipX", "unpaid subscription invoice"),
     ),
     # Refunds (journey audit CU-05 / CU-09, 2026-12-08). Until Meta approves these, the send fails and SMS carries it.
+    "refund_awaiting_choice": (
+        "You have a refund of NGN {{2}} from {{1}}. Sign in to your customer portal to choose credit on your next "
+        "invoice or enter your bank details.",
+        ("Acme Shipping Ltd", "12,500.00"),
+    ),
     "refund_bank_details_received": (
         "Your refund of NGN {{2}} from {{1}} will be paid to your {{3}} account ending {{4}} once approved. "
         "If you did not give these details, contact us now.",
