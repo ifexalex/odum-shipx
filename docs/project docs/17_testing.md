@@ -2821,3 +2821,10 @@ the log.
 - **e2e:** `customer-refund-request.spec.ts` now answers the seeded waiting refund (Ngozi, INV-A-001, ₦5,000; `scripts/seed.py`) with bank details. Not run in this change (needs `make stack`).
 - **Typecheck fix:** four staff-side `Billing` fixtures gained `amount_due_ngn` (Phase 1b left `tsc -b` failing; vitest does not typecheck).
 
+## Journey audit Phase 2c: a staff-created customer claims their record (CU-06, CU-10, 2026-12-09)
+
+- **`tests/db/test_customer_claim.py`** (6, real lookups, identity provider and queue mocked): the invited customer accepts with the email already on their record (any case), and another customer's email is still refused; a sign-up with the record's email, or its phone, sends one claim invite and creates no account; a second sign-up within the cooldown sends nothing and keeps the same invite; a phone belonging to a customer with a login emails their address and sends no invite.
+- **`tests/unit/test_customer_claim_signup.py`** (9): the public endpoint's status and body are identical across five cases (new, email with a login, email or phone on a staff-created record, phone with a login); only staff-created records get a claim link, and no account is created for them; the claim link is throttled, sent as the system, and a failure never reaches the sign-up.
+- `tests/unit/test_tenant_management.py`: the "existing account" fixtures now carry a login (`user_id`), since a record without one is now the claim case.
+- Frontend: `RegisterScreen.test.tsx` checks the confirmation mentions the claim link.
+

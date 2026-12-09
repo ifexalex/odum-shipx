@@ -2416,3 +2416,8 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 
 **Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
 
+## Implementation notes — sign-up for a customer staff already created (journey audit CU-10, Phase 2c, 2026-12-09)
+
+- `pages/auth/RegisterScreen.tsx`: the confirmation adds that a customer whose shipping company already has their details is sent a link to set up their account, to the phone or email on file. No flow change: the API answers every case with the same `202` (a phone already on file was a `409`, which the page showed as an error). Test: `RegisterScreen.test.tsx`.
+- The invite page (`/invite/:token`) needs no change: accepting with the email already on the record now works (CU-06, backend).
+

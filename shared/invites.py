@@ -46,6 +46,26 @@ def delete_unconsumed_invites(tenant_id: str, customer_id: str) -> None:
     )
 
 
+def has_recent_invite(tenant_id: str, customer_id: str, within: timedelta) -> bool:
+    """Whether the customer holds a live (unconsumed, unexpired) invite created in the last `within`.
+
+    Lets a public trigger (self-registration finding a staff-created record, journey audit CU-10) skip re-sending:
+    every re-issue invalidates the previous link and sends another message, so an unthrottled public path could
+    flood a customer's phone and keep breaking the link they were about to use.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1 FROM customer_invite
+        WHERE tenant_id = %(tenant_id)s AND customer_id = %(customer_id)s
+          AND consumed_at IS NULL AND expires_at > NOW() AND created_at > NOW() - %(within)s
+        LIMIT 1
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id, "within": within},
+    )
+    return bool(rows)
+
+
 def create_invite(
     tenant_id: str,
     customer_id: str,

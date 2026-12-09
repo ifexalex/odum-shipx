@@ -167,6 +167,10 @@
     {
       "key": "impersonation_session_id",
       "value": ""
+    },
+    {
+      "key": "invite_token",
+      "value": ""
     }
   ],
   "item": [
@@ -268,7 +272,7 @@
                 "{{tenant_slug}}"
               ]
             },
-            "description": "Public customer self-registration against the company with slug {{tenant_slug}}. Answers 202 with {\"data\": {\"status\": \"received\"}} and no Location header WHETHER OR NOT the email already has an account, so it cannot be used to find out who is a customer (audit SEC-04). A new email gets the Cognito temporary-password email; an email that already has an account creates nothing and its owner is emailed instead. Rate limited to 5 per hour per client address (429 RATE_LIMIT_EXCEEDED with Retry-After). notification_consent lists the channels offered for optional messages; an empty list is a recorded choice of none."
+            "description": "POST /v1/register/{slug} — public. Always 202 {status: received} with no record, whatever the email or phone: a new customer gets the temporary-password email; an email with a login gets 'you already have an account'; an email or phone on a staff-created record with no login sends that record's contacts the claim invite (throttled, CU-10, 2026-12-09); a phone with a login emails its owner."
           }
         },
         {
@@ -362,6 +366,54 @@
               ]
             },
             "description": "Phase 3b. Public. {current, upcoming}: the maintenance in force and the next window within 7 days. No ids or tenant data."
+          }
+        },
+        {
+          "name": "Customer invite — preview",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/invites/{{invite_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invites",
+                "{{invite_token}}"
+              ]
+            },
+            "description": "GET /v1/invites/{token} — public preview of an account-creation invite: company name, customer name, expiry only. 404 for an unknown, expired or used token, or a customer who already has a login."
+          }
+        },
+        {
+          "name": "Customer invite — accept",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"ngozi@example.com\",\n  \"password\": \"Sup3rSecret!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/invites/{{invite_token}}/accept",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "invites",
+                "{{invite_token}}",
+                "accept"
+              ]
+            },
+            "description": "POST /v1/invites/{token}/accept — public. {email, password}. Creates the login and links the customer. The invited customer's own email is accepted (CU-06, 2026-12-09); 409 only for another customer's email or one with a login anywhere; 404 for an unknown, expired or used token."
           }
         }
       ]

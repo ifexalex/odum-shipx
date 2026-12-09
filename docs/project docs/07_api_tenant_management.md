@@ -1125,7 +1125,16 @@ whether the email is new or already has an account**. A new email gets the Cogni
 emailed `registration_existing_account` ("you already have an account", with a sign-in link; the name in it is the existing account's, never what the
 registrant typed). Matching is case-insensitive. A bad or inactive company link is still reported. Residual: a new registration does more work, so response time
 still differs slightly; the per-address limit (5/hour) bounds probing through it. Per-address rate limiting is described in `00_CROSS_CUTTING_STANDARDS.md` §8.7.
-The response used to be `201` with the new customer row, so a client reading `id` from it must stop. `tenant.slug` (migration 023) is auto-derived from
+The response used to be `201` with the new customer row, so a client reading `id` from it must stop.
+**Changed 2026-12-09 (journey audit CU-10):** an email or phone that matches a customer record staff created, with
+**no login**, creates nothing and sends that record's own contacts the account-creation invite (the claim link
+below) instead of "you already have an account" (they had no login) or a `409` (a phone on file was a
+`DuplicateResourceError` from this public endpoint, which blocked the sign-up and confirmed the number was a
+customer's). A phone matching a customer **with** a login creates nothing and emails their address on file. Every
+case answers the same `202`. The claim link goes only to the contacts already on the record, never to what the
+registrant typed, and is not re-sent while an invite from the last 15 minutes is still live
+(`SIGNUP_INVITE_COOLDOWN`, `shared.invites.has_recent_invite`), so the form cannot flood a customer or keep
+breaking their link. `tenant.slug` (migration 023) is auto-derived from
 `company_name` at tenant creation. `phone`/`whatsapp` are normalised to E.164 (`shared/phone.py`) using
 the tenant's `destination_country` dial code before being stored.
 
@@ -1153,7 +1162,7 @@ customer — a resend invalidates the old link.
 |---|---|---|---|
 | POST | `/v1/customers/{id}/invite` | staff (any `_STAFF_ROLES`) | Issue or resend an invite. Never returns the raw token to staff — only `id`, `expires_at`, `sent_channel`, `sent_to_masked`. `sent_channel` is delegated to `shared/notifications.py::primary_channel` — it was hardcoded to `sms` and kept reporting SMS after the switch to WhatsApp-first, telling staff the link went out over a channel it never used. |
 | GET | `/v1/invites/{token}` | public | Claim-page preview — `company_name`, `customer_name`, `expires_at` only. 404 if unknown/expired/consumed (no distinction given to the caller — a leaked token search must not confirm which case it is). |
-| POST | `/v1/invites/{token}/accept` | public | Body `{email, password}`. Creates the Cognito login **and** the `tenant_user` row (the same FK the self-register fix above closes), links `customer.user_id`, stamps `consumed_at`. 404 if unknown/expired/consumed; 409 if the email is already registered for the tenant. |
+| POST | `/v1/invites/{token}/accept` | public | Body `{email, password}`. Creates the Cognito login **and** the `tenant_user` row (the same FK the self-register fix above closes), links `customer.user_id`, stamps `consumed_at`. 404 if unknown/expired/consumed; 409 if the email belongs to **another** customer of the tenant or already has a login anywhere. The invited customer's own email is accepted (journey audit CU-06, 2026-12-09: it was refused, because the check found the invited record itself). |
 
 `issue_customer_invite` raises `BusinessRuleViolationError(rule_id="CUSTOMER_ALREADY_HAS_ACCOUNT")` if the
 customer already has a `user_id` — inviting is only for customers who cannot yet log in.
@@ -1623,3 +1632,29 @@ Owner decisions: IMD-4 (b) the admin's own token plus a session id, IMD-5 (b) a 
 6. **Secret retirement takes two releases on Azure.** The API container app runs in `revision_mode = "Multiple"`, so a secret an active revision still references cannot be removed in the same apply. This release drops the `IMPERSONATION_SECRET` env var and keeps the `impersonation-secret` container secret (and `random_password.impersonation_secret`); the follow-up removes both (00_MASTER_PLAN 7.324, done 2026-12-08 with a pre-apply step that deactivates idle revisions).
 
 Wire changes: start response drops `token`, `target_user_id`, `target_user_name`; new request header `X-Support-Session`; new 401 `SUPPORT_SESSION_ENDED`; new 422 `SUPPORT_SESSIONS_UNAVAILABLE`, `NO_PLATFORM_DIRECTORY_ENTRY`; `GET /v1/platform/me` gains `support_sessions_available`. Tests: `tests/unit/test_auth.py`, `test_impersonation_phase0/1/2.py`, `test_platform_admin_phase3c.py`, `tests/db/test_support.py`, frontend `client.test.ts`, `SessionProvider.test.tsx`, `supportSession.test.tsx`, `PlatformTenantDetail.test.tsx`, e2e `impersonation.spec.ts`.
+
+## A staff-created customer can claim their record (journey audit CU-06, CU-10, 2026-12-09)
+
+### Ground-truth gaps found
+
+- **CU-06:** `accept_customer_invite` checked `get_customer_by_email(tenant_id, req.email)` without leaving out the
+  invited customer, and staff usually create the customer with that same email, so accepting returned 409 "An
+  account with this email already exists. Try signing in instead" to someone with no login. The unit test mocked
+  the lookup to return nothing.
+- **CU-10:** self-registration had no path into an existing record. The same email got the "sign in" email (no
+  login to sign in with); the same phone got a public 409. Only a staff invite connected a person to their record.
+
+### What changed
+
+- [x] `accept_customer_invite`: an email match on the invited `customer_id` is expected; only another customer's
+  email, or one with a login anywhere (`find_user_across_tenants`), is a 409.
+- [x] `get_customer_by_email` returns `user_id` too (NULL for a staff-created record with no login).
+- [x] `self_register_customer`: a matching record with no login → `_invite_to_claim_record` (the existing
+  `issue_customer_invite`, to the record's contacts, as the system), skipped while a recent invite is live; a phone
+  matching a customer with a login → `registration_existing_account` to their email on file; same `202` in every case.
+- [x] `shared/invites.has_recent_invite(tenant_id, customer_id, within)`.
+- [x] **Tests:** `tests/db/test_customer_claim.py` (6; the real lookups against a seeded customer: own email
+  accepted, another customer's refused, email and phone claims, no resend within the cooldown, a phone with a login),
+  `tests/unit/test_customer_claim_signup.py` (identical status and body across five cases; who gets a claim link;
+  throttling; failures stay out of the sign-up).
+
