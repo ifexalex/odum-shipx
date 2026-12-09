@@ -628,3 +628,91 @@ class TestRefundNotificationsPolish:
         assert bell.call_args.kwargs["title"] == "请选择退款方式"
         assert bell.call_args.kwargs["entity_type"] == "refund_request"
         assert bell.call_args.kwargs["entity_id"] == REFUND_UUID
+
+
+class TestRefundHandlerDispatchAndEdgeCases:
+    def test_handler_dispatches_get_review_approve_process_and_reject(self) -> None:
+        from services.refunds import handler
+
+        staff_ctx = _ctx(UserRole.TENANT_ADMIN, "admin-1")
+        cases = [
+            ("GET", f"/v1/refunds/{REFUND_UUID}", None, "get_refund", {"id": REFUND_UUID}),
+            (
+                "PATCH",
+                f"/v1/refunds/{REFUND_UUID}/review",
+                {"debt_check_passed": True, "debt_check_notes": "clear"},
+                "accounts_review",
+                {"id": REFUND_UUID, "status": "pending_approval"},
+            ),
+            (
+                "PATCH",
+                f"/v1/refunds/{REFUND_UUID}/approve",
+                {"amount_approved_ngn": "12500", "approval_level": "manager"},
+                "approve_refund",
+                {"id": REFUND_UUID, "status": "approved"},
+            ),
+            (
+                "PATCH",
+                f"/v1/refunds/{REFUND_UUID}/process",
+                {"payout_reference": "TRF-001"},
+                "process_refund",
+                {"id": REFUND_UUID, "status": "processed"},
+            ),
+            (
+                "PATCH",
+                f"/v1/refunds/{REFUND_UUID}/reject",
+                {"reason": "Replaced"},
+                "reject_refund",
+                {"id": REFUND_UUID, "status": "rejected"},
+            ),
+        ]
+        for method, path, body, fn_name, returned in cases:
+            event: dict = {"requestContext": {"http": {"method": method, "path": path}}}
+            if body is not None:
+                event["body"] = json.dumps(body)
+            with (
+                patch("services.refunds.handler.get_tenant_context", return_value=staff_ctx),
+                patch("services.refunds.handler.record_usage"),
+                patch.object(service, fn_name, return_value=returned) as fn,
+            ):
+                resp = handler.lambda_handler(event, None)
+            assert resp["statusCode"] == 200
+            fn.assert_called_once()
+
+    def test_reject_without_reason_returns_422_and_unknown_route_returns_404(self) -> None:
+        from services.refunds import handler
+
+        staff_ctx = _ctx(UserRole.TENANT_ADMIN, "admin-1")
+        with (
+            patch("services.refunds.handler.get_tenant_context", return_value=staff_ctx),
+            patch("services.refunds.handler.record_usage"),
+        ):
+            r_reject = handler.lambda_handler(
+                {
+                    "requestContext": {"http": {"method": "PATCH", "path": f"/v1/refunds/{REFUND_UUID}/reject"}},
+                    "body": json.dumps({"reason": "   "}),
+                },
+                None,
+            )
+            r_missing = handler.lambda_handler(
+                {"requestContext": {"http": {"method": "DELETE", "path": f"/v1/refunds/{REFUND_UUID}"}}},
+                None,
+            )
+        assert r_reject["statusCode"] == 422
+        assert r_missing["statusCode"] == 404
+
+    def test_update_bank_details_not_found_and_race_loss(self) -> None:
+        req = UpdateRefundBankDetailsRequest(**_BANK, reason="Phone verified update")
+        staff_ctx = _ctx(UserRole.TENANT_ADMIN, "admin-1")
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=None),
+            pytest.raises(ResourceNotFoundError),
+        ):
+            service.update_bank_details(TENANT_ID, REFUND_UUID, req, actor_id="admin-1", ctx=staff_ctx)
+
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=_refund(id=REFUND_UUID, status="approved")),
+            patch.object(service.repo, "update_refund_bank_details", return_value={}),
+            pytest.raises(IllegalTransitionError),
+        ):
+            service.update_bank_details(TENANT_ID, REFUND_UUID, req, actor_id="admin-1", ctx=staff_ctx)
