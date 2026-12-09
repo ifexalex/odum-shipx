@@ -18,7 +18,7 @@ import type { CarryoverStatus, CBMDisputeStatus, PaymentClaimStatus, PaymentStat
 import type { DamageClaimStatus, MissingItemStatus, SeizedItemStatus } from '../api/claims'
 import type { VerificationStatus } from '../api/manifest'
 import type { NotifStatus } from '../api/notifications'
-import type { PackingListStatus } from '../api/packingList'
+import type { CustomerStage, PackingListStatus } from '../api/packingList'
 import type { FlagSource, OverrideStatus } from '../api/platformControls'
 import type { DataRequestKind, DataRequestStatus } from '../api/platformDataRequests'
 import type { SecurityEventKind } from '../api/platformSecurityEvents'
@@ -78,6 +78,15 @@ const packingList = {
   approved: { label: 'Approved', variant: 'success' },
   rejected: { label: 'Rejected', variant: 'error' },
 } as const satisfies Record<PackingListStatus, StatusEntry>
+
+// A customer's own stage on My shipments (CU-11). Shown in place of the container's status once the container is at the
+// warehouse, where the container alone cannot say whether this customer can collect.
+const customerStage = {
+  in_transit: { label: 'In transit', variant: 'info' },
+  awaiting_payment: { label: 'Awaiting payment', variant: 'warning' },
+  ready_for_pickup: { label: 'Ready for pickup', variant: 'success' },
+  complete: { label: 'Collected', variant: 'success' },
+} as const satisfies Record<CustomerStage, StatusEntry>
 
 const claim = {
   filed: { label: 'Filed', variant: 'warning' },
@@ -342,6 +351,7 @@ export const STATUS_REGISTRY = {
   container,
   invoice,
   packingList,
+  customerStage,
   claim,
   dispute,
   manifest,

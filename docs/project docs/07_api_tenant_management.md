@@ -177,9 +177,28 @@ Entra adapter + user migration), scoped in `docs/adr/004-cognito-to-entra-portab
 | GET | `/v1/customers` | List customers (supports `?q=` search) | staff roles; **customer role gets exactly `[own record]`** (doubles as the portal's "who am I" lookup) |
 | GET | `/v1/customers/stats` | Tenant-wide customer aggregates for stat cards | staff roles (`_STAFF_ROLES`) |
 | GET | `/v1/customers/{id}` | Get customer | all staff + customer (own only) |
-| PATCH | `/v1/customers/{id}` | Update customer | staff roles (full field set); **customer (own record — restricted to `phone`, `whatsapp`, `delivery_address`, `notification_consent`, `locale`; never name/email/contract/user_id)**. `locale` (`en`\|`zh`, else 422 `UNSUPPORTED_LOCALE`) selects the notification template language (P2-1) |
+| PATCH | `/v1/customers/{id}` | Update customer | staff roles (full field set); **customer (own record — restricted to `phone`, `whatsapp`, `delivery_address`, `notification_consent`, `locale`; never name/email/contract/user_id)**. `locale` (`en`\|`zh`, else 422 `UNSUPPORTED_LOCALE`) selects the notification template language (P2-1). **Since 2026-12-09 (CU-22) a customer's `phone`/`whatsapp` here may only repeat the number on file (dropped) or clear `whatsapp`; a new number is 422 `CONTACT_CHANGE_NEEDS_CODE` and goes through `.../contact-change`.** Staff edits are unchanged |
+| POST | `/v1/customers/{id}/contact-change` | Customer asks to change their own phone or WhatsApp number; a code goes by SMS to the new number | customer (own record only; staff 403) |
+| POST | `/v1/customers/{id}/contact-change/confirm` | Apply the pending change with the code; the old number and the email are told | customer (own record only; staff 403) |
 | DELETE | `/v1/customers/{id}` | GDPR anonymisation (Art. 17 — right to erasure) | tenant_admin, **customer (own record — the data subject's own right)** |
 | GET | `/v1/customers/{id}/export` | GDPR data portability export (Art. 20) | tenant_admin, customer (own) |
+
+### Customer phone / WhatsApp change by code (journey audit CU-22, 2026-12-09)
+
+A customer could change their phone or WhatsApp number on the Account page with no confirmation, and nobody was told. The phone is what public tracking checks to prove ownership, and where pickup codes and invites go, so a hijacked session could quietly move all of them. A customer's change now takes two steps (`services/tenant_management/contact_change.py`, table `customer_contact_change`, migration 111):
+
+| Step | Body | Answer |
+|---|---|---|
+| `POST /v1/customers/{id}/contact-change` | `{field: "phone"\|"whatsapp", value}` (`extra=forbid`) | 200 `{field, sent_to_masked, expires_at}`. The number is normalised with the tenant's dial code. 422 `CONTACT_UNCHANGED` (already theirs), 409 (another customer's phone), 422 `CODE_RECENTLY_SENT` (under 60 s since the last code), 422 `VERIFICATION_UNAVAILABLE` (no `PICKUP_CODE_PEPPER`), 422 `CODE_NOT_SENT` (the SMS could not be queued, e.g. the tenant turned SMS off; nothing stays pending) |
+| `POST /v1/customers/{id}/contact-change/confirm` | `{code}` | 200 the updated customer. 422 `NO_PENDING_CHANGE`, `CODE_EXPIRED` (10 minutes), `TOO_MANY_ATTEMPTS` (5 wrong codes); 422 `VALIDATION_ERROR` "That code is not right. N tries left." for a wrong code; 409 if another customer took the number meanwhile |
+
+- **The code** is six digits from `shared.pickup_code`, stored only as its keyed hash bound to `contact_change:{row id}`, and sent **by SMS only** to the new number (for a WhatsApp number too), like pickup codes: an OTP needs no Meta-approved WhatsApp template. It is never logged, audited or returned; `verification_code` joined `_SECRET_TEMPLATE_KEYS`, so the notification log masks it, and `contact_change_code` cannot be retried from the log.
+- **One pending change per customer** (partial unique index): a new request replaces the last, so its code stops working.
+- **On confirm** the change is consumed and the customer row updated in one transaction; the audit (`CONTACT_CHANGED`) holds masked numbers only. `contact_changed` goes by SMS to the old phone (and the old WhatsApp number, if that changed) and by email, in the customer's language. Both events are in `ACCOUNT_EVENTS`: sent whatever the customer's message preferences.
+- **Staff** still edit any number through `PATCH`: they record what a customer tells them. Clearing WhatsApp (messages fall back to the phone on file) needs no code.
+- **Erasure and merge:** `DELETE /v1/customers/{id}` deletes the customer's `customer_contact_change` rows (each holds a phone number); a merge deletes the duplicate's rather than moving them.
+
+**Implementation notes / ground-truth gaps found (2026-12-09).** `shared.responses.error_response` sends `detail` and drops `ValidationError.field_errors`, so a per-field message never reaches the client; the "tries left" count is therefore in the message itself. Covered by `tests/unit/test_customer_contact_change.py` and `tests/db/test_customer_contact_change.py`.
 
 **Implementation notes (2026-07-11 — audit gap A1):** `branding_config` now has a canonical shape the frontend writes via `PUT /v1/tenant/config {branding}` and every consumer reads: `display_name`, `tagline`, `primary_color`, `warehouse_address`, `pickup_hours`, `pickup_phone`, `support_email`, `support_whatsapp`, `document_footer` (all optional; JSONB is free-form so no backend model change was needed — see `frontend/src/api/tenantManagement.ts` `BrandingConfig`). `GET /v1/tenant/config` (exact path, GET only) was widened to all staff roles so the printable packing list / release note can render the tenant's branding for whoever prints them; writes and the webhook sub-routes stay tenant_admin-only, and the guard is covered by `TestTenantConfigReadAccess` in `tests/unit/test_tenant_management.py`.
 

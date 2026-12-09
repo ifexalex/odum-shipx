@@ -10,6 +10,12 @@ import { apiDownloadFile, apiRequest, apiRequestList, type ExportFormat } from '
 // A customer is sent an allowlisted view instead (journey audit CU-12, 2026-12-09): the fields marked
 // "staff only" below are absent from it, so they are optional here.
 export type PackingListStatus = 'draft' | 'pending_approval' | 'approved' | 'rejected'
+/**
+ * Where a customer's own goods are (journey audit CU-11), from their release note and pickups as well as the container:
+ * at the warehouse it is `awaiting_payment` until they hold a release note, and `complete` once they collected, even
+ * while others on the container have not. Sent on the customer's view only (services/packing_list customer_stage()).
+ */
+export type CustomerStage = 'in_transit' | 'awaiting_payment' | 'ready_for_pickup' | 'complete'
 export type DeliveryDateMode = 'same_day' | 'multiple_days'
 export type DocumentLang = 'en' | 'zh'
 
@@ -97,6 +103,8 @@ export interface PackingList {
   /** Packages keyed by unit, e.g. { bale: 2, bag: 16 }. */
   package_mix?: Record<string, number> | null
   status: PackingListStatus
+  /** Customer view only (CU-11); absent for staff. */
+  customer_stage?: CustomerStage | null
   items: PackingListItem[]
   total_cbm: string
   total_weight_kg: string

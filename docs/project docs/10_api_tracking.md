@@ -109,6 +109,10 @@ No date filter is applied when `created_after`/`created_before` (or `eta_after`/
 - No full auth required — tracking code + phone number verification
 - Query: match tracking_code AND customer phone
 - Return: current_stage, stage_history, estimated_stages (optional)
+- Every `current_stage` and `stage_history[].stage` is a `TrackingStage` value, in `PUBLIC_TRACKING_STAGES` order:
+  `received_china, in_transit, arrived_nigeria, customs_clearance, cleared, ready_for_pickup, picked_up`
+  (`services/tracking/models.py`; `packed` is never reported). `stage_history` is oldest first, and starts with
+  `received_china` dated from the tracking row's creation when no event records it (journey audit CU-07, 2026-12-09).
 - Include tenant's company_name from branding config
 - `brand_color` (FD-28, 2026-11-21): the tenant's `branding_config.primary_color` when it is a plain `#rrggbb` value, else `null` (the public page puts it into a style, so anything else is dropped). Returned, like `company_name`, only after the code and phone matched: a tracking code alone reveals nothing about the tenant. Additive and nullable.
 
@@ -201,3 +205,36 @@ Each event: `{ id, from_status, to_status, actor_id, notes, created_at }`
 - Transitioning a container to `in_transit` (`PATCH /v1/containers/{id}/status`) reads the tenant's `default_transit_days` (default `45`), computes `estimated_arrival_date = ship_date + timedelta(days=default_transit_days)`, and atomically persists both `ship_date` and `estimated_arrival_date` onto `container` **and** all linked non-rejected `packing_list` rows (`stamp_packing_lists_transit_dates`) inside `tenant_transaction`.
 - Both dates are included in the `shipment_update` notification payload and container `STATUS_CHANGE` audit log; finalized Packing Lists are best-effort dispatched via WhatsApp when Meta WhatsApp credentials are configured (ENG-5).
 - **Tests:** `tests/unit/test_transit_and_documents.py::TestEng2InTransitAutomation`.
+
+## Public tracking speaks the API's stages, with a date for each (journey audit CU-07, 2026-12-09)
+
+### Ground-truth gaps found
+
+- **The tracking page and the API used different stage names.** The API returned `TrackingStage` values
+  (`received_china, in_transit, arrived_nigeria, customs_clearance, cleared, ready_for_pickup, picked_up`); the
+  page expected `packing, in_transit, arrived, customs, warehouse, released, picked_up`. Only `in_transit` and
+  `picked_up` matched, so from arrival to ready for pickup the page said "No tracking events recorded yet" under a
+  raw heading such as "arrived nigeria". The test fixture used only `in_transit`.
+- **Two stages were never dated.** Nothing wrote an event for `received_china`, and `record_pickup` moved a
+  customer's tracking rows to `picked_up` without an event, so "Picked up" had no date until the whole container was
+  released, and then the release's date replaced the customer's own.
+- `_STATUS_TO_STAGE` had no entry for the `picked_up` status that `record_pickup` writes; it reached the page
+  untranslated only because the two strings happen to match.
+
+### What changed
+
+- [x] `PUBLIC_TRACKING_STAGES` (`services/tracking/models.py`): the reported stages in order. The frontend's
+  `PUBLIC_STAGE_ORDER` (`frontend/src/api/customer.ts`) is the same list, and
+  `tests/unit/test_tracking_stages.py` reads the frontend file to keep them equal.
+- [x] `_stage_history()` (`services/tracking/service.py`): translates older events that hold raw statuses, and
+  dates `received_china` from `shipment_tracking.created_at` (the packing list's approval) unless an event says
+  otherwise.
+- [x] `_STATUS_TO_STAGE["picked_up"] = "picked_up"`.
+- [x] `record_pickup` writes a `picked_up` `tracking_event` for the customer's rows before moving them
+  (`insert_pickup_tracking_events`, `13_api_payment_release.md`).
+- [x] The page dates each stage from the first event for it, so the container's later release does not move a
+  customer's pickup date.
+- [x] **Tests:** `tests/unit/test_tracking_stages.py`, `tests/db/test_customer_tracking_stage.py::TestPublicTracking`,
+  `PublicTrack.test.tsx` (every stage: label, stepper position, dates), `test_tracking.py` mapping test now includes
+  `picked_up`.
+

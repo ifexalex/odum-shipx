@@ -40,7 +40,9 @@ import { CustomerStepper } from './CustomerStepper'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
-import { arrivalLabel } from './shipmentStage'
+import { arrivalLabel, shipmentStage, showsCustomerStage, type ShipmentStage } from './shipmentStage'
+import { ShipmentStatusBadge } from './ShipmentStatusBadge'
+import { groupShipmentsByContainer, stagedGroup } from './containerGroups'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { DetailPage } from '../../shell/DetailPage'
@@ -62,6 +64,14 @@ interface ResolvedContainerShipment {
   packingLists: PackingList[]
   focusedPlId: string | null
   preloadedById: Record<string, PackingList>
+}
+
+// Once the container is at the warehouse the hint follows the customer's own stage (CU-11): only their release note
+// says whether they can collect.
+const STAGE_HINT: Partial<Record<ShipmentStage, string>> = {
+  awaiting_payment: STATUS_HINT.at_warehouse,
+  ready_for_pickup: 'Your cargo is ready for pickup. Bring your release note and pickup code to the warehouse.',
+  complete: 'You have collected this shipment. Thanks for shipping with us!',
 }
 
 function fmtNgn(value: number): string {
@@ -279,6 +289,11 @@ export function MyShipmentDetail(): JSX.Element {
     packingLists.find((pl) => pl.container_eta)?.container_eta ??
     null
   const arrival = arrivalLabel(status, etaDate, todayIso())
+  // The customer's own stage across their lists in this container (CU-11).
+  const group = groupShipmentsByContainer(packingLists)[0]
+  const staged = group ? stagedGroup(group) : { container_status: status, customer_stage: null }
+  const stage = shipmentStage(staged)
+  const hint = stage && showsCustomerStage(staged) ? STAGE_HINT[stage] : STATUS_HINT[status]
   const isMultiList = packingLists.length > 1
   const allExpanded = isMultiList && packingLists.every((pl) => expandedIds.has(pl.id))
 
@@ -295,7 +310,7 @@ export function MyShipmentDetail(): JSX.Element {
           title={pageTitle}
           status={
             <>
-              <StatusBadge kind="container" status={status} audience="customer" />
+              <ShipmentStatusBadge shipment={staged} />
               {!isMultiList && primaryPl.status === 'pending_approval' && (
                 <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
               )}
@@ -327,11 +342,11 @@ export function MyShipmentDetail(): JSX.Element {
       <Card padding="large">
         <SectionHead title="Tracking" sub="Where your container is right now" />
         <div style={{ height: 20 }} />
-        <CustomerStepper containerStatus={status} />
-        {STATUS_HINT[status] && (
+        <CustomerStepper containerStatus={status} collected={stage === 'complete'} />
+        {hint && (
           <div className={styles.statusHint}>
             <Icon name="ship" size={18} color="var(--color-primary)" />
-            <div className={styles.statusHintText}>{STATUS_HINT[status]}</div>
+            <div className={styles.statusHintText}>{hint}</div>
           </div>
         )}
       </Card>

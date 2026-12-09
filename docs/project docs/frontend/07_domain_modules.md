@@ -223,7 +223,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 **`MyBillingDetail` shows release notes indirectly** — customer sees their payment history and outstanding balance but doesn't see a list of their release notes on this page. They see release notes (shipments) via `MyShipments` (`/my-shipments`).
 
-**`Account` page is read-only** — customer name and email come from session (JWT claims). There is no `GET /v1/customers/me` endpoint; the customer's customer_id is not in the JWT. Staff can update customer profiles via `PATCH /v1/customers/{id}`.
+~~**`Account` page is read-only** — customer name and email come from session (JWT claims). There is no `GET /v1/customers/me` endpoint; the customer's customer_id is not in the JWT. Staff can update customer profiles via `PATCH /v1/customers/{id}`.~~ Superseded by the 10.7 rewrite (the customer's own record comes from `GET /v1/customers`) and, for phone and WhatsApp, by the code confirmation below (CU-22, 2026-12-09).
 
 **`routes.test.tsx` updated** — two test assertions changed from `getByText('/my-shipments')` (RouteStub path text) to `getAllByText('My Shipments')` (real page heading + nav link), since the page now renders the real `MyShipments` component.
 
@@ -574,7 +574,7 @@ The prototype's Step 1 customer/container picker cards and 5.2 create form need 
 Cross-checked against the prototype's section/subsection map (Section N HTML titles). Landed in one pass, all backend-ready unless noted:
 
 - **1.2/1.3/1.4 Auth trio** — `RegisterScreen`, `ForgotPasswordScreen`, `ResetPasswordScreen` (new, on a shared `AuthShell` extracted from LoginScreen). `CognitoClient` gains `forgotPassword`, `confirmForgotPassword`, `completeNewPassword` + a `NewPasswordRequiredError` signIn challenge path; LoginScreen's dead "Forgot password?"/"Register here" links wired. **Ground-truth divergences (deliberate):** registration has *no password fields* — the backend provisions Cognito and emails a temporary password (first sign-in then routes through `/reset-password?first=1`); forgot-password emails a *code*, not a link.
-- **10.7 Customer Account** — full 3-tab rewrite (`Account.tsx`): Profile (phone/whatsapp self-service; name/email locked), Notifications (channel-consent toggles → `notification_consent`), Privacy (JSON export download, consent summary, typed-DELETE erasure that logs out on success). Backend widened for self-service (see `07_api_tenant_management.md` note — includes the customer-list PII-scoping security fix).
+- **10.7 Customer Account** — full 3-tab rewrite (`Account.tsx`): Profile (phone/whatsapp self-service, confirmed by a texted code since 2026-12-09 (CU-22); name/email locked), Notifications (channel-consent toggles → `notification_consent`), Privacy (JSON export download, consent summary, typed-DELETE erasure that logs out on success). Backend widened for self-service (see `07_api_tenant_management.md` note — includes the customer-list PII-scoping security fix).
 - **7.2 BillingDetail misc-charges** — `AddChargeModal` (presets from charge types w/ default-amount pre-fill + total-impact banner), id'd charge rows with tenant_admin remove (unpaid only). New `billingApi.listMiscCharges/addMiscCharge/deleteMiscCharge`. **B8 (2026-07-13):** when a configured charge type is picked, the modal now sends `charge_type_id` so the charge is attributed to that type for §4.4 usage counts (free-form "other" stays unattributed).
 - **5.3 Container Documents tab** — `DocumentsTab` in `ContainerDetail` (list, presigned-S3-POST upload modal, short-lived download links). New `containerDocumentsApi` + `uploadToPresignedPost` in `api/tracking.ts`.
 - **7.4 Carryover Ledger** — new `/billing/carryovers` page: status chips, outstanding totals, tenant_admin exempt modal.
@@ -2438,6 +2438,28 @@ A customer with multiple packing lists in the same container previously saw one 
   - Single-packing-list containers render **My cartons** and `<ShipmentDocumentsCard>` directly with zero extra clicks. Multi-packing-list containers render **Packing lists (N)** with collapsible `Pressable` panels (reference, supplier, booking date, carton/CBM subtotals, cartons list, per-list `<ShipmentDocumentsCard>`) and an **Expand all / Collapse all** `Pressable` control.
 - `pages/customer/customer.module.css`: added `.plGroupList`, `.plAccordion*`, `.plChevron*`, `.plDocsWrap`, and `.plToggleAll` styles using design tokens (focus ring inherited from `Pressable`'s `--shadow-focus-ring`).
 - **Tests:** `containerGroups.test.ts` (3), `MyShipments.test.tsx` (13), `MyShipmentDetail.test.tsx` (7).
+
+## Implementation notes — public tracking stages and the customer's own stage (journey audit CU-07, CU-11, Phase 2b, 2026-12-09)
+
+**CU-07, public tracking.**
+- `api/customer.ts`: `PUBLIC_STAGE_ORDER` and the labels now use the API's `TrackingStage` values (`received_china` "Received in China", `in_transit`, `arrived_nigeria` "Arrived in Nigeria", `customs_clearance` "In customs", `cleared` "Cleared customs", `ready_for_pickup`, `picked_up`). They used invented names (`packing, arrived, customs, warehouse, released`), so from arrival to pickup the page said "No tracking events recorded yet" under a raw heading. A backend test (`tests/unit/test_tracking_stages.py`) reads this file and keeps the list equal to `PUBLIC_TRACKING_STAGES`. New `PublicStage` type.
+- `pages/customer/PublicTrack.tsx`: each stage is dated from the first event for it, so the container's later release does not move a customer's own pickup date.
+
+**CU-11, My shipments.**
+- **Wire format:** the customer's packing list rows and detail carry `customer_stage` (`in_transit | awaiting_payment | ready_for_pickup | complete`), typed `CustomerStage` in `api/packingList.ts`.
+- `pages/customer/shipmentStage.ts`: `shipmentStage(shipment)` takes the row and prefers `customer_stage`, falling back to the container status. `ACTIVE_STAGES` (in transit, awaiting payment, ready for pickup) decides the active list, so a customer who collected moves to Past while others on the container have not. `activeSummary` counts "N awaiting payment" too. `showsCustomerStage` says when the badge should show the customer's stage.
+- `design/status.ts`: new registry kind `customerStage` ("In transit", "Awaiting payment" warning, "Ready for pickup", "Collected"), covered by `statusRegistry.test.ts`.
+- **With container grouping (#277):** `containerGroups.ts` gives each container group a `customerStage`, the least advanced `customer_stage` among the customer's lists in it (a container is not "collected" while one of their lists still waits), and `stagedGroup(group)` hands it to the stage helpers. My shipments' active/past split, summary, badges and stepper, and the container detail page's badge, stepper and hint, all read it. A pending list shows "Being checked" on its container card and in the detail page's list rows.
+- `pages/customer/ShipmentStatusBadge.tsx` (new): the container's status on the way, the customer's stage at the warehouse or once collected. Used on the active cards, the past table and the detail header.
+- `pages/customer/CustomerStepper.tsx`: `collected` prop completes the stepper for a customer who collected.
+- `pages/customer/MyShipmentDetail.tsx`: at the warehouse the hint follows the customer's stage (pay to get your release note / bring your release note and pickup code / you have collected).
+- **Tests:** `PublicTrack.test.tsx`, `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`, `statusRegistry.test.ts`.
+
+## Implementation notes — a new phone or WhatsApp number is confirmed by code (journey audit CU-22, Phase 2d, 2026-12-09)
+
+- **`pages/customer/Account.tsx` Profile tab:** "Update profile" no longer saves a new number. It calls `customersApi.requestContactChange` (`POST /v1/customers/{id}/contact-change`) for the changed number, then shows "Confirm your new phone number" with the masked number the code went to, a Code field (`autoComplete="one-time-code"`), Cancel, "Send a new code" and Confirm (`customersApi.confirmContactChange`). The number fields are locked while a code is pending. A wrong code shows under the field ("That code is not right. N tries left."). Clearing WhatsApp still saves at once through the PATCH. Two new numbers at once are refused: "Change one number at a time."
+- **`api/tenantManagement.ts`:** new `ContactChangeField`, `ContactChangeRequested {field, sent_to_masked, expires_at}`, and the two client methods.
+- **Wire change:** a customer's `PATCH /v1/customers/{id}` with a new `phone` or `whatsapp` is now 422 `CONTACT_CHANGE_NEEDS_CODE` (staff unaffected).
 
 ## Implementation notes — sign-up for a customer staff already created (journey audit CU-10, Phase 2c, 2026-12-09)
 

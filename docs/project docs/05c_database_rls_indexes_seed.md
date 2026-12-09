@@ -429,3 +429,7 @@ No policy change: `impersonation_session` stays `platform_only`. A session's ten
 ## Unquoted DVA transfers (migration 108, 2026-12-08)
 
 No policy change. `platform_fee_ledger` stays `platform_only`, and `usage_charge` and `dva_unapplied_receipt` keep their policies; only columns and CHECK constraints change. `close_dva_fees` writes `usage_charge` in the `PLATFORM` scope, as the overage close does.
+
+## Customer contact changes (migration 111, 2026-12-09)
+
+`customer_contact_change`: tenant isolation, `FORCE`d, the same `tenant_isolation` policy as `dva_unapplied_receipt` (the tenant's own rows, or the `PLATFORM` scope). `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (`DELETE` for the replace-on-request, GDPR erasure, customer merge and 90-day offboarding cleanup); `TRUNCATE` revoked. `tests/db/test_customer_contact_change.py` checks another tenant reads no rows.

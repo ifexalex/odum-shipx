@@ -395,6 +395,9 @@ class TestTrackingStageMapping:
             "at_warehouse",
             "ready_for_pickup",
             "released",
+            # Allowed by shipment_tracking_status_check and written by record_pickup once a customer has collected
+            # everything; it was missing, so it reached the page untranslated only by luck (CU-07).
+            "picked_up",
         }
         assert set(_STATUS_TO_STAGE.keys()) == expected_db_statuses
 

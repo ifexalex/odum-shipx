@@ -226,6 +226,32 @@ describe('MyShipmentDetail — container-grouped view', () => {
     expect(screen.queryByText('SHX-00001')).toBeNull()
   })
 
+  it('tells an unpaid customer at the warehouse to pay, not that it is ready (CU-11)', async () => {
+    const atWarehouse = { ...PL, container_status: 'at_warehouse', customer_stage: 'awaiting_payment' }
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [{ ...atWarehouse, items: undefined }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
+    vi.mocked(packingListApi.get).mockResolvedValue(atWarehouse as never)
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
+    expect(screen.getAllByText('Awaiting payment').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/Settle any outstanding balance to receive your release note/)).toBeInTheDocument()
+  })
+
+  it('shows a customer who collected as done while the container waits for others (CU-11)', async () => {
+    const collected = { ...PL, container_status: 'at_warehouse', customer_stage: 'complete' }
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [{ ...collected, items: undefined }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
+    vi.mocked(packingListApi.get).mockResolvedValue(collected as never)
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
+    expect(screen.getAllByText('Collected').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/You have collected this shipment/)).toBeInTheDocument()
+  })
+
   it('shows the billing summary and routes the pay CTA to the billing detail', async () => {
     renderPage('/my-shipments/cont1')
     await screen.findByRole('heading', { name: 'Container MSCU1234567' })
