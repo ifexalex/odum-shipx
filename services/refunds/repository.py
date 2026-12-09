@@ -16,7 +16,8 @@ from decimal import Decimal
 from typing import Any
 
 from shared import support_session
-from shared.billing_money import settle_overpayment_refund
+from shared.billing_money import restore_overpayment_refund, settle_overpayment_refund
+from shared.credit_exposure import customer_credit_exposure
 from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.encryption import decrypt_field, encrypt_field
 from shared.pagination import build_paginated_query, extract_page
@@ -153,16 +154,17 @@ def create_refund_request(tenant_id: str, data: dict[str, Any]) -> dict[str, Any
             tenant_id, customer_id, billing_id, damage_claim_id,
             refund_type, amount_ngn, reason, status,
             customer_choice, requested_by,
-            bank_name, account_number, account_name
+            bank_name, account_number, account_name, customer_choice_at
         ) VALUES (
             %(tenant_id)s, %(customer_id)s, %(billing_id)s, %(damage_claim_id)s,
             %(refund_type)s, %(amount_ngn)s, %(reason)s, %(status)s,
             %(customer_choice)s, %(requested_by)s,
-            %(bank_name)s, %(account_number)s, %(account_name)s
+            %(bank_name)s, %(account_number)s, %(account_name)s, %(customer_choice_at)s
         ) RETURNING *
         """,
         {
             "bank_name": None,
+            "customer_choice_at": None,
             **data,
             # PII: encrypted at rest (migration 013, widened to TEXT by 071).
             "account_number": encrypt_field(data.get("account_number")),
@@ -220,6 +222,9 @@ def list_refund_requests(
     if filters.get("customer_id"):
         conditions.append("r.customer_id = %(customer_id)s")
         extra["customer_id"] = filters["customer_id"]
+    if filters.get("billing_id"):
+        conditions.append("r.billing_id = %(billing_id)s")
+        extra["billing_id"] = filters["billing_id"]
 
     base = (
         "SELECT r.*, c.name AS customer_name, b.invoice_number AS invoice_number, d.reference AS claim_reference, "
@@ -309,7 +314,106 @@ def approve_refund_and_adjust_billing(
             settled = settle_overpayment_refund(tenant_id, billing_id, reduction_ngn)
             if settled is None:
                 raise RuntimeError(f"billing {billing_id} not found in tenant")
+            settled_ngn = Decimal(str(settled.get("settled_ngn") or 0))
+            updated_row = execute_write_with_tenant(
+                tenant_id,
+                """
+                UPDATE refund_request
+                   SET settled_billing_ngn = %(settled_ngn)s
+                 WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+                RETURNING *
+                """,
+                {"tenant_id": tenant_id, "id": refund_id, "settled_ngn": settled_ngn},
+            )
+            if updated_row is not None:
+                row = _decrypt_refund_row(updated_row)
     return row
+
+
+def reject_refund_and_restore_billing(
+    tenant_id: str,
+    refund_id: str,
+    extra: dict[str, Any],
+    expected_status: str,
+    billing_id: str | None,
+    restore_ngn: Decimal | None,
+) -> dict[str, Any]:
+    """Reject a refund and, when reversing an approved overpayment settlement, restore the invoice atomically.
+
+    Guards on ``expected_status`` so a concurrent payout or rejection cannot both fire, clears
+    ``settled_billing_ngn`` to zero, and calls ``restore_overpayment_refund`` in the same
+    transaction so customer funds are never stranded.
+    """
+    with tenant_transaction(tenant_id):
+        row = update_refund_status(
+            tenant_id,
+            refund_id,
+            "rejected",
+            extra=extra,
+            expected_status=expected_status,
+        )
+        if not row:
+            return {}
+        if restore_ngn and restore_ngn > Decimal("0") and billing_id:
+            restored = restore_overpayment_refund(tenant_id, billing_id, restore_ngn)
+            if restored is None:
+                raise RuntimeError(f"billing {billing_id} not found in tenant")
+            cleared = execute_write_with_tenant(
+                tenant_id,
+                """
+                UPDATE refund_request
+                   SET settled_billing_ngn = 0
+                 WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+                RETURNING *
+                """,
+                {"tenant_id": tenant_id, "id": refund_id},
+            )
+            if cleared is not None:
+                row = _decrypt_refund_row(cleared)
+    return row
+
+
+def update_refund_bank_details(
+    tenant_id: str,
+    refund_id: str,
+    *,
+    bank_name: str,
+    account_number: str,
+    account_name: str,
+) -> dict[str, Any]:
+    """Staff-audited bank details update on a pre-processed, non-credit refund.
+
+    Encrypts ``account_number`` and ``account_name`` at rest via ``shared.encryption``.
+    Only applies while status is ``pending_review``, ``pending_approval``, or ``approved``
+    and the refund is not chosen as customer credit. Returns ``{}`` when the guard fails.
+    """
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE refund_request
+           SET customer_choice = 'immediate_refund',
+               customer_choice_at = COALESCE(customer_choice_at, NOW()),
+               bank_name = %(bank_name)s,
+               account_number = %(account_number)s,
+               account_name = %(account_name)s,
+               updated_at = NOW()
+         WHERE tenant_id = %(tenant_id)s
+           AND id = %(id)s
+           AND status IN ('pending_review', 'pending_approval', 'approved')
+           AND COALESCE(customer_choice, 'immediate_refund') <> 'credit_next_shipment'
+        RETURNING *
+        """,
+        {
+            "tenant_id": tenant_id,
+            "id": refund_id,
+            "bank_name": bank_name,
+            "account_number": encrypt_field(account_number),
+            "account_name": encrypt_field(account_name),
+        },
+    )
+    if row is None:
+        return {}
+    return _decrypt_refund_row(row)
 
 
 # ---------------------------------------------------------------------------
@@ -332,19 +436,52 @@ def get_outstanding_carryovers_for_customer(tenant_id: str, customer_id: str) ->
 
 
 def get_unpaid_billing_totals_for_customer(tenant_id: str, customer_id: str) -> Decimal:
-    """Sum balance_ngn (outstanding) across unpaid/partially_paid billing records."""
-    rows = execute_with_tenant(
+    """What the customer owes on open invoices, for the refund debt check; carried-over debt is added separately.
+
+    ``shared.credit_exposure`` (journey audit Phase 1c): the same figure as the credit-release request, so an invoice
+    released on credit is counted once, as its outstanding carryover, and a carried-over invoice is counted on its
+    target. It used to sum ``unpaid`` and ``partially_paid`` balances only.
+    """
+    return customer_credit_exposure(tenant_id, customer_id)["unpaid_billing_ngn"]
+
+
+def record_customer_choice(tenant_id: str, refund_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Store the customer's choice on a refund that still waits for it (owner decision JD-3), once.
+
+    Applies only while the refund is ``pending_review`` and the customer has not chosen yet, so a second submission or
+    one racing staff review changes nothing. Bank details are encrypted (``shared.encryption``); choosing credit clears
+    any the refund held.
+
+    Returns:
+        The updated refund, or ``{}`` when it no longer waits for the customer.
+    """
+    row = execute_write_with_tenant(
         tenant_id,
         """
-        SELECT COALESCE(SUM(balance_ngn), 0) AS total_unpaid
-        FROM billing
-        WHERE tenant_id   = %s
-          AND customer_id = %s
-          AND status      IN ('unpaid', 'partially_paid')
+        UPDATE refund_request
+           SET customer_choice = %(customer_choice)s,
+               bank_name = %(bank_name)s,
+               account_number = %(account_number)s,
+               account_name = %(account_name)s,
+               customer_choice_at = NOW(),
+               updated_at = NOW()
+         WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+           AND status = 'pending_review' AND customer_choice_at IS NULL
+        RETURNING *
         """,
-        (tenant_id, customer_id),
+        {
+            "tenant_id": tenant_id,
+            "id": refund_id,
+            "customer_choice": data["customer_choice"],
+            "bank_name": data.get("bank_name"),
+            # PII: encrypted at rest, like the customer refund form's (migration 013).
+            "account_number": encrypt_field(data.get("account_number")),
+            "account_name": encrypt_field(data.get("account_name")),
+        },
     )
-    return Decimal(str(rows[0]["total_unpaid"])) if rows else Decimal("0")
+    if row is None:
+        return {}
+    return _decrypt_refund_row(row)
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 /**
  * Ratchet for audit OPS-03: the list of pages with no test may only shrink.
  *
- * A page here has no sibling `*.test.tsx`. On 2026-11-17 the money-moving ones (MyBilling, RefundRequest,
+ * A page here has no sibling `*.test.tsx`. On 2026-11-17 the money-moving ones (MyBilling, RefundRequest — now MyRefund,
  * CarryoverLedger) and the platform tenant page got tests; what is left is mostly auth screens, print views,
  * marketing and small parts. A new page must come with a test: this fails if one does not. When a listed page gets a
  * test, delete it from the list (this fails until you do, so the list stays true).

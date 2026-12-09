@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Icon, LinesSkeleton, ErrorState } from '../design/components'
 import {
   useClearAllCustomerNotif,
@@ -26,18 +27,26 @@ function timeAgo(iso: string): string {
   return `${day}d ago`
 }
 
+function customerNotificationPath(n: CustomerNotification): string | null {
+  if (!n.entity_id) return null
+  if (n.entity_type === 'refund_request') return `/my-refunds/${n.entity_id}`
+  if (n.entity_type === 'damage_claim') return `/my-claims/${n.entity_id}`
+  if (n.entity_type === 'billing') return `/my-billing/${n.entity_id}`
+  return null
+}
+
 function NotificationRow({
   n,
-  onMarkRead,
+  onSelect,
   onDismiss,
 }: {
   n: CustomerNotification
-  onMarkRead: (id: string) => void
+  onSelect: (n: CustomerNotification) => void
   onDismiss: (id: string) => void
 }): JSX.Element {
   return (
     <div className={[styles.row, n.is_read ? styles.rowRead : styles.rowUnread].join(' ')}>
-      <button type="button" className={styles.rowMain} onClick={() => !n.is_read && onMarkRead(n.id)}>
+      <button type="button" className={styles.rowMain} onClick={() => onSelect(n)}>
         <span className={styles.dotSlot}>{!n.is_read && <span className={styles.unreadDot} />}</span>
         <span className={styles.rowBody}>
           <span className={styles.rowTitle}>{n.title}</span>
@@ -75,6 +84,7 @@ function NotificationRow({
  * all") is a further follow-up: "the notification should allow clearing."
  */
 export function CustomerNotificationPanel({ open, onClose }: CustomerNotificationPanelProps): JSX.Element | null {
+  const navigate = useNavigate()
   const { data, isLoading, error, refetch } = useCustomerNotifList({ limit: 20 }, open)
   const markRead = useMarkCustomerNotifRead()
   const markAllRead = useMarkAllCustomerNotifRead()
@@ -85,6 +95,15 @@ export function CustomerNotificationPanel({ open, onClose }: CustomerNotificatio
 
   const items = data?.data ?? []
   const hasUnread = items.some((n) => !n.is_read)
+
+  function handleSelect(n: CustomerNotification): void {
+    if (!n.is_read) markRead.mutate(n.id)
+    const target = customerNotificationPath(n)
+    if (target) {
+      onClose()
+      navigate(target)
+    }
+  }
 
   return (
     <>
@@ -131,7 +150,7 @@ export function CustomerNotificationPanel({ open, onClose }: CustomerNotificatio
             <NotificationRow
               key={n.id}
               n={n}
-              onMarkRead={(id) => markRead.mutate(id)}
+              onSelect={handleSelect}
               onDismiss={(id) => dismiss.mutate(id)}
             />
           ))}

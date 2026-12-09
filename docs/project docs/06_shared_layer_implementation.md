@@ -499,3 +499,8 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/credit_exposure.py`** (new): `customer_credit_exposure(tenant_id, customer_id) -> {unpaid_billing_ngn, active_carryover_ngn}`, with each debt counted once (NS-03). An invoice whose debt a carryover carries (`outstanding` or `applied`) is left out of the invoice sum. It replaces the two copies in `services/payment_release/repository.get_customer_credit_snapshot` and `services/tenant_management/repository.get_customer_credit_exposure`, which now call it.
 - **`shared/credit_exposure.py`** (journey audit CU-03, Phase 1b): adds `OWED_STATUSES_SQL`, `debt_moved_sql(alias)` and `OWED_INVOICE_SQL`, fixed SQL fragments (no input) that define an owed invoice once. `shared/list_filters.overdue_condition` now leaves out an invoice whose debt moved, so the overdue stat and filter agree with it.
+
+## `shared/` changes — journey audit Phase 1c (2026-12-08)
+
+- **`shared/customer_notifications.py`** (new): `get_customer_contact` and `notify_customer`, one place to message a customer about their own record (channels plus bell). It never raises, so a notification failure cannot undo the money action that caused it. Used by `services/refunds`. Seven modules still hold their own copy of the contact lookup (billing, claims, notification, packing_list, payment_release, and the storage-reminder and release-expiry jobs); moving them here is a follow-up.
+- **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `refund_bank_details_received`, `refund_approved`, `refund_credited`, `refund_paid` and `refund_rejected`: messages about the customer's own money, sent whatever their marketing consent.

@@ -15,6 +15,7 @@ from typing import Any
 
 from shared import pickup_code
 from shared.audit import log_audit
+from shared.customer_notifications import notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -317,8 +318,18 @@ def confirm_payment(
         auto_release_note = _try_auto_issue_release_note(
             tenant_id, billing_id, actor_id, ctx, request_id=request_id, ip_address=ip_address
         )
+    overpayment_refund_id = getattr(recorded, "overpayment_refund_id", None)
+    if not _defer_side_effects and overpayment_refund_id and recorded.overpayment_ngn > 0:
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(billing["customer_id"]),
+            overpayment_refund_id,
+            recorded.overpayment_ngn,
+            about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+            request_id=request_id,
+        )
 
-    return {
+    result: dict[str, Any] = {
         "payment_id": str(payment["id"]),
         "billing_id": billing_id,
         "amount_ngn": amount_ngn,
@@ -329,6 +340,10 @@ def confirm_payment(
         "confirmed_at": confirmed_at,
         "receipt_number": payment.get("receipt_number"),
     }
+    if _defer_side_effects and overpayment_refund_id and recorded.overpayment_ngn > 0:
+        result["_overpayment_refund_id"] = overpayment_refund_id
+        result["_overpayment_ngn"] = recorded.overpayment_ngn
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -480,6 +495,16 @@ def confirm_payment_claim(
         request_id,
         template_data={"amount_ngn": str(claim["amount_ngn"])},
     )
+    overpayment_refund_id = payment_result.pop("_overpayment_refund_id", None)
+    overpayment_ngn = payment_result.pop("_overpayment_ngn", None)
+    if overpayment_refund_id and overpayment_ngn:
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(claim["customer_id"]),
+            overpayment_refund_id,
+            overpayment_ngn,
+            request_id=request_id,
+        )
     if payment_result.get("new_payment_status") in {"paid", "overpaid"}:
         auto_rn = _try_auto_issue_release_note(
             tenant_id, billing_id_str, actor_id, ctx, request_id=request_id, ip_address=ip_address
@@ -825,6 +850,16 @@ def process_webhook_payment(
             request_id=request_id,
             is_partial=new_status not in {"paid", "overpaid"},
             awaiting_warehouse=(auto_release_note is None and skipped == "not_at_warehouse"),
+        )
+    overpayment_refund_id = getattr(recorded, "overpayment_refund_id", None)
+    if overpayment_refund_id and recorded.overpayment_ngn > 0 and overpayment_choice is None:
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(billing["customer_id"]),
+            overpayment_refund_id,
+            recorded.overpayment_ngn,
+            about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+            request_id=request_id,
         )
     return {
         "payment_id": str(payment["id"]),

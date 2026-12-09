@@ -1456,3 +1456,18 @@ Each correction is a person's decision with an audit trail. The script never app
 **`release_note_needs_staff` ("Paid online: issue the release note for INV-…").** An online payment paid the invoice but the automatic release note failed: check the default warehouse and the cartons, then issue the note from the invoice. Nothing is sent when the goods are not at the warehouse yet. The note is issued by staff on arrival, as before.
 
 **Release notes issued by the system** show `issued_by` empty and an audit row with `actor_role = system`.
+
+## Refunds waiting for the customer, and changing a refund's bank account (journey audit Phase 1c, 2026-12-08)
+
+**Refunds now wait for the customer.** An overpayment, a CBM correction or a claim's compensation opens a refund that asks the customer, in the portal, to choose credit or a bank transfer and to give their account. The staff refund page shows "Waiting for the customer's choice" until they answer. Staff get a bell notice ("refund_choice_received") when they do. You can still review and settle a waiting refund (for example, when the customer told you by phone); settling uses the method you pick.
+
+**The customer can answer only once.** This is deliberate: someone with brief access to a customer's session must not be able to redirect a payout. A bank answer sends the customer an SMS or email naming the bank and the last four digits, so a customer who did not give them can tell you at once.
+
+**A customer asks to change the account** (or says they never gave it):
+1. Confirm it is the customer, through a channel you already hold for them (the phone number on file), not the one the request came from.
+2. If the refund is already `processed`, the money has gone: handle it with the bank, outside the app.
+3. For any pre-payout non-credit refund (`pending_review`, `pending_approval`, or `approved`), update the account directly via **"Update bank details"** on the refund page (`PATCH /v1/refunds/{id}/bank-details`) with a mandatory `reason`. The account is stored encrypted, logged under `UPDATE_BANK_DETAILS` with masked PII, and sends the customer an immediate SMS/email/bell confirmation naming the bank and the last four digits.
+4. If the refund must be cancelled/rejected instead (including an `approved` overpayment or CBM-correction refund before disbursement), rejecting it atomically restores `billing.amount_paid_ngn` (`restore_overpayment_refund`), flipping the invoice back to `overpaid` so customer funds are never stranded and a new refund can be raised if needed.
+
+**Messages the customer gets** for each refund: a prompt when an automatic refund opens awaiting their choice (`refund_awaiting_choice`), the bank-details confirmation (`refund_bank_details_received`), and then one of approved, credited, paid (with the transfer reference) or not approved (with the reason). WhatsApp templates for these need a one-time Meta submission (`scripts/create_wa_templates.py`); until approved, the messages go by SMS.
+

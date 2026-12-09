@@ -15,6 +15,7 @@ from services.refunds import repository as refund_repo
 from shared import uploads
 from shared.audit import log_audit
 from shared.billing_money import adjust_billing_and_refund_overpayment
+from shared.customer_notifications import notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -326,7 +327,12 @@ def _fmt_outcome(row: dict[str, Any] | None, *, for_customer: bool) -> dict[str,
         "reason": (row.get("reason") or None) if show_reason else None,
     }
     refund = (
-        {"id": str(row["refund_id"]), "status": row["refund_status"], "amount_ngn": row.get("refund_amount_ngn")}
+        {
+            "id": str(row["refund_id"]),
+            "status": row["refund_status"],
+            "amount_ngn": row.get("refund_amount_ngn"),
+            "awaiting_customer": row["refund_status"] == "pending_review" and row.get("refund_customer_choice_at") is None,
+        }
         if row.get("refund_id")
         else None
     )
@@ -515,6 +521,8 @@ def resolve_claim(
             )
 
         refund_request_id = None
+        discount_refund_id: str | None = None
+        discount_overpayment = Decimal("0")
         if resolution_type in ("refund", "compensation"):
             refund_row = repo.create_refund_request_for_claim(
                 tenant_id,
@@ -530,13 +538,16 @@ def resolve_claim(
             )
             refund_request_id = str(refund_row["id"]) if refund_row else None
         elif resolution_type == "discount" and billing_id and discount_ngn > Decimal("0"):
-            adjust_billing_and_refund_overpayment(
+            adj_billing, discount_overpayment = adjust_billing_and_refund_overpayment(
                 tenant_id,
                 billing_id,
                 -discount_ngn,
                 f"Damage claim {claim.get('reference') or claim_id} discount — {reason_text}",
                 refund_type="overpayment",
             )
+            if isinstance(adj_billing, dict):
+                discount_refund_id = adj_billing.pop("_overpayment_refund_id", None)
+                adj_billing.pop("_overpayment_ngn", None)
 
         resolution = repo.create_claim_resolution(
             tenant_id,
@@ -585,6 +596,24 @@ def resolve_claim(
     )
 
     _notify_customer_claim_update(tenant_id, updated, "resolved", request_id)
+    if refund_request_id and resolved_amount_ngn and claim.get("customer_id"):
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(claim["customer_id"]),
+            refund_request_id,
+            resolved_amount_ngn,
+            about=f"claim {claim.get('reference')}" if claim.get("reference") else None,
+            request_id=request_id,
+        )
+    elif discount_refund_id and discount_overpayment > Decimal("0") and claim.get("customer_id"):
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(claim["customer_id"]),
+            discount_refund_id,
+            discount_overpayment,
+            about=f"claim {claim.get('reference')}" if claim.get("reference") else None,
+            request_id=request_id,
+        )
     hydrated = {
         **updated,
         "customer_name": updated.get("customer_name") or claim.get("customer_name"),
@@ -936,6 +965,13 @@ def update_missing_item(
             ip_address=ip_address,
         )
         result["refund_request_id"] = str(updated.get("refund_request_id") or refund_row["id"])
+        if item.get("customer_id"):
+            notify_customer_refund_awaiting_choice(
+                tenant_id,
+                str(item["customer_id"]),
+                str(refund_row["id"]),
+                refund_amount_ngn,
+            )
 
     return result
 
@@ -1086,6 +1122,13 @@ def update_seized_item(
             ip_address=ip_address,
         )
         result["refund_request_id"] = str(updated.get("refund_request_id") or refund_row["id"])
+        if item.get("customer_id"):
+            notify_customer_refund_awaiting_choice(
+                tenant_id,
+                str(item["customer_id"]),
+                str(refund_row["id"]),
+                refund_amount_ngn,
+            )
 
     return result
 

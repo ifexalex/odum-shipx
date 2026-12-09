@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import type { BillingListParams } from '../../api/billing'
 import { useBillingList, useCustomerBillingSummary } from '../../hooks/useBilling'
+import { useMyRefunds } from '../../hooks/useRefunds'
 import { Banner, Card, Chip, EmptyState, Icon, ListFooter, Mono, StatCard, StatusBadge, LinesSkeleton } from '../../design/components'
 import { PageHeader } from '../../shell/PageHeader'
 import styles from './customer.module.css'
+import { RefundList, RefundWaitingBanner } from './RefundList'
 import { formatDate, formatNgn, formatNgnCompact } from '../../lib/format'
 
 type BillingFilter = 'all' | 'unpaid' | 'settled'
@@ -38,6 +40,9 @@ export function MyBilling(): JSX.Element {
   // The totals come from the server over every invoice (CU-03). Summing the loaded page counted cancelled, waived
   // and carried-over invoices as owed, and missed everything past the first 50.
   const { data: summary, isLoading: summaryLoading, error: summaryError } = useCustomerBillingSummary()
+  // Every refund opened for the customer, compensation from claims included (CU-09).
+  const { data: refundPage, error: refundError } = useMyRefunds()
+  const refunds = refundPage?.data ?? []
 
   const failure = loadError ?? summaryError
   const error = failure
@@ -62,6 +67,12 @@ export function MyBilling(): JSX.Element {
       {error && (
         <div className={styles.banner}>
           <Banner variant="error">{error}</Banner>
+        </div>
+      )}
+
+      {refunds.some((r) => r.awaiting_customer) && (
+        <div className={styles.banner}>
+          <RefundWaitingBanner refunds={refunds} />
         </div>
       )}
 
@@ -203,6 +214,15 @@ export function MyBilling(): JSX.Element {
         noun="billing records"
         nounOne="billing record"
       />
+
+      {refundError && (
+        <div className={styles.banner}>
+          <Banner variant="warning" title="Could not load refunds">
+            {refundError instanceof ApiError ? refundError.message : 'Your refunds could not be loaded right now. Try refreshing.'}
+          </Banner>
+        </div>
+      )}
+      <RefundList refunds={refunds} />
     </div>
   )
 }

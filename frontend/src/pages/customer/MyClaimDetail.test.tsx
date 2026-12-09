@@ -115,7 +115,20 @@ describe('MyClaimDetail (UX-07)', () => {
     expect(outcome.getByText('12 Nov 2026')).toBeInTheDocument()
     expect(outcome.getByText('Approved: the payout is being arranged')).toBeInTheDocument()
     expect(outcome.getByText('₦25,000')).toBeInTheDocument()
+    expect(outcome.getByRole('link', { name: 'View refund details' })).toHaveAttribute('href', '/my-refunds/r1')
     expect(screen.queryByText('No decision yet')).toBeNull()
+  })
+
+  it('prompts the customer to answer when the claim refund is awaiting their choice', async () => {
+    vi.mocked(claimsApi.get).mockResolvedValue({
+      ...CLAIM,
+      status: 'resolved',
+      resolution: { resolution_type: 'refund', amount_ngn: '30000.00', discount_percentage: null, resolved_at: '2026-11-12T09:00:00Z' },
+      refund: { id: 'r-wait', status: 'pending_review', amount_ngn: '30000.00', awaiting_customer: true },
+    })
+    renderPage()
+    expect(await screen.findByText('Answer needed')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose how to get your refund' })).toHaveAttribute('href', '/my-refunds/r-wait')
   })
 
   it('describes a discount by its percentage and a closed-without-payout claim plainly', async () => {

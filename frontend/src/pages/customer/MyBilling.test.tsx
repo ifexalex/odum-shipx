@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { billingApi, type Billing, type CustomerBillingSummary } from '../../api/billing'
+import { refundsApi, type Refund } from '../../api/refunds'
 import { withQuery } from '../../test/queryWrapper'
 import { MyBilling } from './MyBilling'
 
@@ -13,6 +14,13 @@ vi.mock('../../api/billing', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/billing')>()
   return { ...original, billingApi: { ...original.billingApi, list: vi.fn(), summary: vi.fn() } }
 })
+
+vi.mock('../../api/refunds', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/refunds')>()
+  return { ...original, refundsApi: { ...original.refundsApi, list: vi.fn() } }
+})
+
+const NO_MORE = { pagination: { next_cursor: null, has_more: false, total_count: 0 } }
 
 function invoice(overrides: Partial<Billing>): Billing {
   return {
@@ -52,6 +60,7 @@ const SUMMARY: CustomerBillingSummary = {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(billingApi.summary).mockResolvedValue(SUMMARY)
+  vi.mocked(refundsApi.list).mockResolvedValue({ data: [], meta: NO_MORE })
 })
 
 describe('MyBilling', () => {
@@ -151,5 +160,27 @@ describe('MyBilling', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^Settled/ }))
     expect(billingApi.list).toHaveBeenCalledWith({ settled_only: true, cursor: undefined })
+  })
+
+  it("lists every refund opened for the customer, a claim's compensation too, and sends them to one that waits (CU-09)", async () => {
+    vi.mocked(billingApi.list).mockResolvedValue({ data: [invoice({})], meta: { pagination: { next_cursor: null, has_more: false, total_count: 1 } } })
+    const compensation = {
+      id: 'r2', status: 'pending_review', refund_type: 'damage_or_loss', amount_requested_ngn: '30000.00',
+      amount_approved_ngn: null, customer_choice: 'immediate_refund', customer_choice_at: null, awaiting_customer: true,
+      customer_id: 'c1', billing_id: null, damage_claim_id: 'dc1', reason: null, rejection_reason: null,
+      approval_level: null, debt_check_passed: null, debt_check_notes: null, created_at: '2026-12-02T10:00:00Z',
+    } satisfies Refund
+    const paid: Refund = { ...compensation, id: 'r1', refund_type: 'overpayment', status: 'processed', awaiting_customer: false,
+      amount_approved_ngn: '1500.00', billing_id: 'b1', damage_claim_id: null }
+    vi.mocked(refundsApi.list).mockResolvedValue({ data: [paid, compensation], meta: NO_MORE })
+    renderPage()
+
+    expect(await screen.findByText('A refund is waiting for your answer')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose how to get it back' })).toHaveAttribute('href', '/my-refunds/r2')
+    const cards = screen.getAllByRole('link', { name: /^Open / })
+    // The one waiting for an answer comes first.
+    expect(cards.map((c) => c.getAttribute('href'))).toEqual(['/my-refunds/r2', '/my-refunds/r1'])
+    expect(screen.getByText('Answer needed')).toBeInTheDocument()
+    expect(refundsApi.list).toHaveBeenCalledWith({ limit: 50 })
   })
 })

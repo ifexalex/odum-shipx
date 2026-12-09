@@ -766,7 +766,12 @@ class TestGetClaimForTheCustomer:
             "resolved_at": "2026-11-12T09:00:00Z",
             "reason": None,
         }
-        assert result["refund"] == {"id": "r1", "status": "pending_review", "amount_ngn": Decimal("25000.00")}
+        assert result["refund"] == {
+            "id": "r1",
+            "status": "pending_review",
+            "amount_ngn": Decimal("25000.00"),
+            "awaiting_customer": True,
+        }
 
     def test_a_resolution_with_no_refund_has_none(self):
         outcome = {

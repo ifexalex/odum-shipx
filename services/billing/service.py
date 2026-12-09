@@ -15,6 +15,7 @@ from typing import Any
 
 from shared.audit import log_audit
 from shared.cbm_rate import compute_cbm_charge, get_cbm_rate_config
+from shared.customer_notifications import notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -882,7 +883,7 @@ def delete_misc_charge(
     try:
         # Re-checks the invoice is still unpaid under its row lock, deletes the
         # charge and takes exactly that amount off the total, in one transaction.
-        repo.delete_misc_charge_from_billing(tenant_id, charge_id, billing_id, required_status="unpaid")
+        updated_billing = repo.delete_misc_charge_from_billing(tenant_id, charge_id, billing_id, required_status="unpaid")
     except repo.BillingStatusConflict as exc:
         raise BusinessRuleViolationError(
             "Misc charges can only be removed from unpaid billing records",
@@ -901,6 +902,17 @@ def delete_misc_charge(
         before_state={"billing_id": billing_id, "amount_ngn": str(amount_ngn)},
         ip_address=ip_address,
     )
+    if isinstance(updated_billing, dict):
+        refund_id = updated_billing.pop("_overpayment_refund_id", None)
+        overpayment_ngn = updated_billing.pop("_overpayment_ngn", None)
+        if refund_id and overpayment_ngn and billing.get("customer_id"):
+            notify_customer_refund_awaiting_choice(
+                tenant_id,
+                str(billing["customer_id"]),
+                refund_id,
+                overpayment_ngn,
+                about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -985,7 +997,19 @@ def waive_storage_fees(
         ip_address=ip_address,
     )
 
-    return _enrich_billing(tenant_id, {**billing, **dict(updated)})
+    updated_dict = dict(updated)
+    refund_id = updated_dict.pop("_overpayment_refund_id", None)
+    overpayment_ngn = updated_dict.pop("_overpayment_ngn", None)
+    if refund_id and overpayment_ngn and billing.get("customer_id"):
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(billing["customer_id"]),
+            refund_id,
+            overpayment_ngn,
+            about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+        )
+
+    return _enrich_billing(tenant_id, {**billing, **updated_dict})
 
 
 # ---------------------------------------------------------------------------
@@ -1781,7 +1805,7 @@ def resolve_dispute(
             # Re-price the invoice, refund any new overpayment, and move the dispute
             # to resolved_adjusted in one transaction; a dispute already resolved by
             # someone else re-prices nothing.
-            updated, _, _ = repo.resolve_dispute_with_adjustment(
+            updated, updated_billing, overpayment = repo.resolve_dispute_with_adjustment(
                 tenant_id,
                 dispute_id,
                 str(billing["id"]),
@@ -1821,6 +1845,18 @@ def resolve_dispute(
             },
             request_id=request_id,
         )
+        if isinstance(updated_billing, dict):
+            refund_id = updated_billing.pop("_overpayment_refund_id", None)
+            updated_billing.pop("_overpayment_ngn", None)
+            if refund_id and overpayment and overpayment > 0 and billing.get("customer_id"):
+                notify_customer_refund_awaiting_choice(
+                    tenant_id,
+                    str(billing["customer_id"]),
+                    refund_id,
+                    overpayment,
+                    about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+                    request_id=request_id,
+                )
     else:
         if is_terminal:
             extra["resolution_notes"] = req.resolution_notes

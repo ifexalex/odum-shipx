@@ -9528,6 +9528,11 @@
                   "disabled": true
                 },
                 {
+                  "key": "billing_id",
+                  "value": "{{billing_id}}",
+                  "disabled": true
+                },
+                {
                   "key": "limit",
                   "value": "20"
                 },
@@ -9537,7 +9542,8 @@
                   "disabled": true
                 }
               ]
-            }
+            },
+            "description": "Refunds, newest first. Staff: all the tenant's, filtered by `status`, `customer_id` or `billing_id`. Customer (since 2026-12-08, journey audit CU-09): only their own, whatever `customer_id` they pass; `billing_id` narrows to one invoice. Customer rows get the customer view (no approval level, debt check or threshold) and no row carries bank details. Every row carries `customer_choice_at` and `awaiting_customer` (true while a refund waits for the customer's choice)."
           }
         },
         {
@@ -9569,7 +9575,48 @@
                 "{{refund_id}}"
               ]
             },
-            "description": "One refund request. A customer reads only their own, and gets a customer view: `reason` only when they raised the request themselves (a refund raised from a claim decision carries staff's internal reason, which is not theirs to read), `rejection_reason` always, and null for `approval_level`, `debt_check_passed`, `debt_check_notes` and `threshold`. `credit_applied_ngn` (2026-11-17): for a refund taken as credit, how much of it invoices have used so far; the rest is still the customer's. `customer_name`, `invoice_number`, `claim_reference` (2026-11-20, FD-17): what `customer_id`, `billing_id` and `damage_claim_id` are called, null when the link is absent; detail read only."
+            "description": "One refund request. A customer reads only their own, and gets a customer view: `reason` only when they raised the request themselves (a refund raised from a claim decision carries staff's internal reason, which is not theirs to read), `rejection_reason` always, and null for `approval_level`, `debt_check_passed`, `debt_check_notes` and `threshold`. `credit_applied_ngn` (2026-11-17): for a refund taken as credit, how much of it invoices have used so far; the rest is still the customer's. `customer_name`, `invoice_number`, `claim_reference` (2026-11-20, FD-17): what `customer_id`, `billing_id` and `damage_claim_id` are called, null when the link is absent; on list rows too. `customer_choice_at` / `awaiting_customer` (2026-12-08): when the customer chose credit or bank, and whether the refund still waits for them."
+          }
+        },
+        {
+          "name": "Refund — customer's choice (credit or bank, once)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "customer"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/refunds/{{refund_id}}/customer-choice",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "refunds",
+                "{{refund_id}}",
+                "customer-choice"
+              ]
+            },
+            "description": "Journey audit Phase 1c, owner decision JD-3. The customer answers a refund opened for them (an overpayment, a CBM correction, a claim's compensation): `credit_next_shipment` (no bank fields) or `immediate_refund` with `bank_name`, a 10-digit `account_number` and `account_name` (stored encrypted; audit masked). Once only, while the refund is `pending_review` with no choice (`awaiting_customer`). Role: customer (own refund). 403 for staff; 404 for another customer's refund; 409 `ILLEGAL_TRANSITION` when already answered or reviewed; 422 on bad bank details. A bank answer sends the customer a confirmation naming the bank and the last four digits. Returns the refund, customer view (account number masked).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_choice\": \"immediate_refund\",\n  \"bank_name\": \"Zenith Bank\",\n  \"account_number\": \"0123456789\",\n  \"account_name\": \"Ngozi Adeyemi\"\n}"
+            }
           }
         },
         {

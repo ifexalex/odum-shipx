@@ -11,6 +11,7 @@ import {
 } from '../../api/billing'
 import { billingKeys } from '../../api/keys'
 import { usePaymentConfig } from '../../hooks/useConfig'
+import { useMyRefunds } from '../../hooks/useRefunds'
 import { STALE_30S } from '../../lib/queryClient'
 import { Field, Modal, StatusBadge, PageSkeleton } from '../../design/components'
 import { Banner, Button, Kvp, Mono } from '../../design/components'
@@ -18,6 +19,7 @@ import { PaymentsTable } from '../nigeria/billingDetail/Breakdown'
 import { InvoiceBreakdown } from '../shared/InvoiceBreakdown'
 import { DetailPage } from '../../shell/DetailPage'
 import { Section } from '../../shell/Section'
+import { RefundList, RefundWaitingBanner } from './RefundList'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatNgn } from '../../lib/format'
@@ -151,6 +153,10 @@ export function MyBillingDetail(): JSX.Element {
   })
   // Names this invoice in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(billing?.invoice_number)
+  // This invoice's refunds (CU-09), and the one waiting for the customer's answer, if any (JD-3).
+  const { data: refundPage, error: refundError } = useMyRefunds(id)
+  const refunds = refundPage?.data ?? []
+  const waitingRefund = refunds.find((r) => r.awaiting_customer)
 
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
@@ -289,14 +295,15 @@ export function MyBillingDetail(): JSX.Element {
                 </Button>
               )
             }
-            // A refund is for money already paid: offered only then, and out of the way.
+            // A refund opens on its own (an overpayment, a CBM correction); the customer only answers it (JD-3), so
+            // the action is offered only while one waits. The old free-amount request always failed (CU-05).
             more={
-              Number(billing.total_paid_ngn) > 0 && billing.payment_status !== 'cancelled'
+              waitingRefund
                 ? [
                     {
-                      label: 'Request a refund',
+                      label: 'Choose how to get your refund',
                       icon: 'refresh',
-                      onSelect: () => navigate(`/my-billing/${billing.id}/refund-request`),
+                      onSelect: () => navigate(`/my-refunds/${waitingRefund.id}`),
                     },
                   ]
                 : []
@@ -343,7 +350,8 @@ export function MyBillingDetail(): JSX.Element {
                 You&apos;ll be notified of the outcome.
               </Banner>
             )}
-            {isPaid && balance < 0 && (
+            <RefundWaitingBanner refunds={refunds} />
+            {isPaid && balance < 0 && refunds.length === 0 && (
               <Banner variant="info" title="Overpayment">
                 You have overpaid by {formatNgn(Math.abs(balance))}. A refund or credit will be
                 arranged by our team.
@@ -391,6 +399,12 @@ export function MyBillingDetail(): JSX.Element {
           {/* The same breakdown staff read (FD-19). */}
           <InvoiceBreakdown billing={billing} />
         </Section>
+        {refundError && (
+          <Banner variant="warning" title="Could not load refunds">
+            {refundError instanceof ApiError ? refundError.message : 'Refunds for this invoice could not be loaded right now.'}
+          </Banner>
+        )}
+        <RefundList refunds={refunds} hideSource />
         {needsPayment && (
           <div id="pay-now">
           <Section title="Pay now" sub={`${formatNgn(outstanding)} outstanding`}>

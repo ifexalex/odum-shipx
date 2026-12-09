@@ -8,6 +8,7 @@ import { billingKeys, refundKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
 import {
   approvalLevelLabel,
+  bankDetailsProblem,
   canApproveRefund,
   canProcessRefund,
   canRejectRefund,
@@ -239,9 +240,18 @@ interface ApproveModalProps {
 }
 
 function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps): JSX.Element {
+  const hasBankDetails = Boolean(
+    refund.bank_details?.bank_name &&
+      refund.bank_details?.account_number &&
+      refund.bank_details?.account_name,
+  )
   const [amountApproved, setAmountApproved] = useState(refund.amount_requested_ngn)
   const [settlementChoice, setSettlementChoice] = useState<CustomerChoice>(
-    refund.customer_choice ?? 'immediate_refund',
+    refund.customer_choice === 'credit_next_shipment'
+      ? 'credit_next_shipment'
+      : hasBankDetails
+        ? 'immediate_refund'
+        : 'credit_next_shipment',
   )
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -252,6 +262,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
   const requestedAmount = Number(refund.amount_requested_ngn)
   const isPartial = enteredAmount > 0 && enteredAmount < requestedAmount
   const exceedsRequested = enteredAmount > requestedAmount
+  const missingBankDetails = settlementChoice === 'immediate_refund' && !hasBankDetails
 
   // Threshold from backend config. May be null (config read failed) or undefined
   // (refund arrived via route state from the list, which omits `threshold`) — in
@@ -305,7 +316,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
           <Button
             variant="primary"
             loading={submitting}
-            disabled={enteredAmount <= 0 || hof_blocked || exceedsThreshold}
+            disabled={enteredAmount <= 0 || hof_blocked || exceedsThreshold || missingBankDetails}
             onClick={() => void handleSubmit()}
           >
             Confirm approval
@@ -361,6 +372,13 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
             },
           ]}
         />
+
+        {missingBankDetails && (
+          <Banner variant="warning" title="Bank details required">
+            No bank account is on file for this refund yet. Record the customer&apos;s bank details via &ldquo;Add bank
+            details&rdquo; first, or apply this refund as customer account credit.
+          </Banner>
+        )}
 
         {/* Staff approval threshold meter */}
         {isStaff && th !== null && staffLimitNgn > 0 && (
@@ -542,6 +560,114 @@ function RejectModal({ onCancel, onSuccess, refundId }: RejectModalProps): JSX.E
 }
 
 // ---------------------------------------------------------------------------
+// UpdateBankDetailsModal (audited pre-payout update)
+// ---------------------------------------------------------------------------
+
+interface UpdateBankDetailsModalProps {
+  refund: Refund
+  onCancel: () => void
+  onSuccess: (updated: Refund) => void
+}
+
+function UpdateBankDetailsModal({ refund, onCancel, onSuccess }: UpdateBankDetailsModalProps): JSX.Element {
+  const [bankName, setBankName] = useState(refund.bank_details?.bank_name ?? '')
+  const [accountNumber, setAccountNumber] = useState('')
+  const [accountName, setAccountName] = useState(refund.bank_details?.account_name ?? '')
+  const [reason, setReason] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const problem = bankDetailsProblem({ bankName, accountNumber, accountName })
+  const canSubmit = !problem && reason.trim().length >= 3 && !submitting
+
+  async function handleSubmit(): Promise<void> {
+    if (problem) {
+      setError(problem)
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const updated = await refundsApi.updateBankDetails(refund.id, {
+        bank_name: bankName.trim(),
+        account_number: accountNumber.trim(),
+        account_name: accountName.trim(),
+        reason: reason.trim(),
+      })
+      toast.success('Bank details updated', 'The customer has been sent a confirmation with the last 4 digits.')
+      onSuccess(updated)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update bank details.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onCancel}
+      title={refund.bank_details ? 'Update bank details' : 'Add bank details'}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} disabled={submitting}>Cancel</Button>
+          <Button variant="primary" loading={submitting} disabled={!canSubmit} onClick={() => void handleSubmit()}>
+            Save bank details
+          </Button>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+        {error && <Banner variant="error" title="Action failed">{error}</Banner>}
+        <Banner variant="info">
+          Confirm the customer&apos;s identity through a contact already on file before changing payout details. We will
+          send them an SMS/email confirmation naming the bank and the last 4 digits.
+        </Banner>
+        <Field
+          label="Bank name"
+          name="bank_name"
+          required
+          autoComplete="off"
+          placeholder="e.g. Zenith Bank"
+          value={bankName}
+          onChange={(e) => setBankName(e.target.value)}
+        />
+        <Field
+          label="Account number (10-digit NUBAN)"
+          name="account_number"
+          required
+          inputMode="numeric"
+          maxLength={10}
+          autoComplete="off"
+          placeholder="10 digits"
+          value={accountNumber}
+          onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
+        />
+        <Field
+          label="Account name"
+          name="account_name"
+          required
+          autoComplete="off"
+          placeholder="As it appears on the account"
+          value={accountName}
+          onChange={(e) => setAccountName(e.target.value)}
+        />
+        <Field
+          label="Reason for update"
+          name="reason"
+          required
+          multiline
+          placeholder="e.g. Verified customer request by phone — closed old GTB account"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
+    </Modal>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
 
@@ -588,6 +714,7 @@ export function RefundDetail(): JSX.Element {
   const [showApprove, setShowApprove] = useState(false)
   const [showProcess, setShowProcess] = useState(false)
   const [showReject, setShowReject] = useState(false)
+  const [showBankDetails, setShowBankDetails] = useState(false)
 
 
   if (loading && !refund) return <PageSkeleton kind="detail" label="Loading refund" />
@@ -606,6 +733,22 @@ export function RefundDetail(): JSX.Element {
   const showApproveBtn = canApproveRefund(refund, r)
   const showProcessBtn = canProcessRefund(refund, r)
   const showRejectBtn = canRejectRefund(refund, r)
+  const canEditBankDetails =
+    !isTerminalRefundStatus(refund.status) &&
+    refund.customer_choice !== 'credit_next_shipment' &&
+    (role === 'nigeria_office_staff' || role === 'tenant_admin')
+
+  const moreActions: Array<{ label: string; icon?: 'x' | 'edit'; tone?: 'danger'; onSelect: () => void }> = []
+  if (canEditBankDetails) {
+    moreActions.push({
+      label: refund.bank_details ? 'Update bank details' : 'Add bank details',
+      icon: 'edit',
+      onSelect: () => setShowBankDetails(true),
+    })
+  }
+  if (!isTerminalRefundStatus(refund.status) && showRejectBtn) {
+    moreActions.push({ label: 'Reject refund', icon: 'x', tone: 'danger', onSelect: () => setShowReject(true) })
+  }
 
   return (
     <DetailPage
@@ -637,11 +780,7 @@ export function RefundDetail(): JSX.Element {
               </Action>
             ) : null
           }
-          more={
-            !isTerminalRefundStatus(refund.status) && showRejectBtn
-              ? [{ label: 'Reject refund', icon: 'x', tone: 'danger', onSelect: () => setShowReject(true) }]
-              : []
-          }
+          more={moreActions}
           moreLabel="More refund actions"
         />
       }
@@ -659,6 +798,16 @@ export function RefundDetail(): JSX.Element {
         <div className={styles.section}>
           <Banner variant="error" title="Rejection reason">
             {refund.rejection_reason}
+          </Banner>
+        </div>
+      )}
+
+      {/* The refund opened on its own and the customer has not said how to receive it yet (JD-3). */}
+      {refund.awaiting_customer && (
+        <div className={styles.section}>
+          <Banner variant="info" title="Waiting for the customer's choice">
+            The customer has been asked to choose credit or a bank transfer, and to give their bank details. You can
+            still review it; settling it before they answer uses the method you pick.
           </Banner>
         </div>
       )}
@@ -746,9 +895,18 @@ export function RefundDetail(): JSX.Element {
             }
           />
         )}
+        {/* Who set the method (JD-3): the customer answers once; until then show clearly if unset or defaulted. */}
         <Kvp
           label="Settlement method"
-          value={customerChoiceLabel(refund.customer_choice)}
+          value={
+            refund.awaiting_customer
+              ? refund.customer_choice
+                ? `${customerChoiceLabel(refund.customer_choice)} (default; waiting for the customer's choice)`
+                : "Waiting for the customer's choice"
+              : refund.customer_choice_at
+                ? `${customerChoiceLabel(refund.customer_choice)} (chosen by the customer ${formatDate(refund.customer_choice_at)})`
+                : customerChoiceLabel(refund.customer_choice)
+          }
           divider={Boolean(refund.bank_details || refund.payout_reference || refund.processed_at)}
         />
         {refund.payout_reference && (
@@ -827,6 +985,16 @@ export function RefundDetail(): JSX.Element {
           onCancel={() => setShowReject(false)}
           onSuccess={(updated) => {
             setShowReject(false)
+            applyUpdated(updated)
+          }}
+        />
+      )}
+      {showBankDetails && (
+        <UpdateBankDetailsModal
+          refund={refund}
+          onCancel={() => setShowBankDetails(false)}
+          onSuccess={(updated) => {
+            setShowBankDetails(false)
             applyUpdated(updated)
           }}
         />

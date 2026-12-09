@@ -671,6 +671,7 @@ class RecordedPayment:
     payment: dict[str, Any]
     billing: dict[str, Any]
     overpayment_ngn: Decimal
+    overpayment_refund_id: str | None = None
 
 
 _MANUAL_PAYMENT_COLUMNS = (
@@ -875,16 +876,23 @@ def record_payment(
         excess_after = max(paid_after - total, Decimal("0"))
         excess_before = max(paid_after - amount_ngn - total, Decimal("0"))
         overpayment = excess_after - excess_before
+        overpayment_refund_id: str | None = None
         if billing_row["status"] == "overpaid" and overpayment > tolerance:
+            # When the caller sets an explicit overpayment_choice (e.g. JD-1 unquoted DVA surplus
+            # locked to credit_next_shipment), stamp customer_choice_at so JD-3 does not re-open a
+            # bank-transfer switch form on top of it. When choice is None, it waits for the customer.
             cur.execute(
                 """
                 INSERT INTO refund_request (
-                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status, customer_choice
+                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status,
+                    customer_choice, customer_choice_at
                 )
                 VALUES (
                     %(tenant_id)s, %(customer_id)s, %(billing_id)s, 'overpayment',
-                    %(amount)s, %(reason)s, 'pending_review', %(choice)s
+                    %(amount)s, %(reason)s, 'pending_review',
+                    %(choice)s, CASE WHEN %(choice)s IS NOT NULL THEN NOW() ELSE NULL END
                 )
+                RETURNING id
                 """,
                 {
                     "tenant_id": tenant_id,
@@ -895,10 +903,18 @@ def record_payment(
                     "choice": overpayment_choice,
                 },
             )
+            inserted_refund = cur.fetchone()
+            if inserted_refund is not None:
+                overpayment_refund_id = str(inserted_refund["id"])
         else:
             overpayment = Decimal("0")
 
-        return RecordedPayment(payment=dict(payment_row), billing=dict(billing_row), overpayment_ngn=overpayment)
+        return RecordedPayment(
+            payment=dict(payment_row),
+            billing=dict(billing_row),
+            overpayment_ngn=overpayment,
+            overpayment_refund_id=overpayment_refund_id,
+        )
 
 
 def mark_billing_released_with_outstanding(tenant_id: str, billing_id: str) -> dict[str, Any] | None:

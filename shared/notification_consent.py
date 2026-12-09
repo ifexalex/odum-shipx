@@ -60,6 +60,13 @@ OPERATIONAL_EVENTS: frozenset[str] = frozenset(
         "storage_first_reminder",
         "storage_final_reminder",
         "release_note_expired",
+        # A refund opened for the customer: waiting for their choice, the account it goes to, and each decision (CU-05, CU-09).
+        "refund_awaiting_choice",
+        "refund_bank_details_received",
+        "refund_approved",
+        "refund_credited",
+        "refund_paid",
+        "refund_rejected",
         # Sent to the tenant's own people, not to a customer: there is no customer preference to honour.
         "tenant_onboarded",
         "tenant_suspended",

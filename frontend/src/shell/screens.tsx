@@ -43,7 +43,7 @@ const MyReleaseNotes = lazyNamed(customerArea, 'MyReleaseNotes')
 const MyShipmentDetail = lazyNamed(customerArea, 'MyShipmentDetail')
 const PaymentFailed = lazyNamed(customerArea, 'PaymentFailed')
 const PaymentSuccess = lazyNamed(customerArea, 'PaymentSuccess')
-const RefundRequest = lazyNamed(customerArea, 'RefundRequest')
+const MyRefund = lazyNamed(customerArea, 'MyRefund')
 const BillingDetail = lazyNamed(nigeriaArea, 'BillingDetail')
 const BillingList = lazyNamed(nigeriaArea, 'BillingList')
 const ClaimDetail = lazyNamed(nigeriaArea, 'ClaimDetail')
@@ -220,7 +220,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/my-release-notes/:id': <MyReleaseNote />,
   '/my-billing/:id/payment-success': <PaymentSuccess />,
   '/payment-failed': <PaymentFailed />,
-  '/my-billing/:id/refund-request': <RefundRequest />,
+  '/my-refunds/:id': <MyRefund />,
   '/my-claims': <MyClaims />,
   '/my-claims/new': <MyClaimsNew />,
   '/my-claims/:id': <MyClaimDetail />,

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { customerNotificationsApi } from '../api/customerNotifications'
 import { CustomerNotificationPanel } from './CustomerNotificationPanel'
@@ -37,7 +38,12 @@ function renderPanel(open = true, onClose = vi.fn()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <CustomerNotificationPanel open={open} onClose={onClose} />
+      <MemoryRouter initialEntries={['/my-billing']}>
+        <Routes>
+          <Route path="/my-billing" element={<CustomerNotificationPanel open={open} onClose={onClose} />} />
+          <Route path="/my-refunds/:id" element={<div>Refund destination page</div>} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -169,6 +175,30 @@ describe('CustomerNotificationPanel', () => {
 
     await screen.findByText(/no notifications yet/i)
     expect(screen.queryByRole('button', { name: /^clear all$/i })).toBeNull()
+  })
+
+  it('clicking a refund notification marks it read, closes the panel, and navigates to /my-refunds/:id', async () => {
+    vi.mocked(customerNotificationsApi.list).mockResolvedValue({
+      data: [
+        makeNotif({
+          id: 'n-ref',
+          event_type: 'refund_awaiting_choice',
+          entity_type: 'refund_request',
+          entity_id: 'ref-42',
+          title: 'Choose how to get your refund',
+          body: 'You are owed NGN 12,500.00.',
+        }),
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    })
+    vi.mocked(customerNotificationsApi.markRead).mockResolvedValue(makeNotif({ id: 'n-ref', is_read: true }))
+    const onClose = vi.fn()
+    renderPanel(true, onClose)
+
+    await userEvent.click(await screen.findByText('Choose how to get your refund'))
+    await waitFor(() => expect(customerNotificationsApi.markRead).toHaveBeenCalledWith('n-ref'))
+    expect(onClose).toHaveBeenCalled()
+    expect(await screen.findByText('Refund destination page')).toBeInTheDocument()
   })
 
   it('never shows a "New announcement" trigger — customers cannot send announcements', async () => {
