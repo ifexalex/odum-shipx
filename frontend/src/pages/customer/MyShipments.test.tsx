@@ -109,7 +109,7 @@ describe('MyShipments — all active shipments render, not just the latest', () 
 
     renderPage()
 
-    expect(await screen.findByText('PL-001')).toBeInTheDocument()
+    expect(await screen.findByText('CONT-pl1')).toBeInTheDocument()
     expect(screen.getAllByText('Being checked')).toHaveLength(1)
   })
 
@@ -134,7 +134,22 @@ describe('MyShipments — all active shipments render, not just the latest', () 
     expect(screen.getAllByText('Collected').length).toBeGreaterThanOrEqual(1)
   })
 
-  it('renders a card for every active shipment, not just the first', async () => {
+  it('keeps a container active while one of the customer\'s lists in it is not yet collected', async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [
+        { ...shipment('pl1', 'PL-001', 'at_warehouse'), container_id: 'cont-x', container_number: 'MSCU9', customer_stage: 'complete' },
+        { ...shipment('pl2', 'PL-002', 'at_warehouse'), container_id: 'cont-x', container_number: 'MSCU9', customer_stage: 'ready_for_pickup' },
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+
+    renderPage()
+
+    expect(await screen.findByText('1 ready for pickup')).toBeInTheDocument()
+    expect(screen.getByText('0 completed')).toBeInTheDocument()
+  })
+
+  it('renders one card per active container and collapses multiple packing lists in the same container', async () => {
     vi.mocked(packingListApi.list).mockResolvedValue({
       data: [
         shipment('pl1', 'PL-001', 'sealed'),
@@ -147,9 +162,78 @@ describe('MyShipments — all active shipments render, not just the latest', () 
     renderPage()
 
     expect(await screen.findByText('Active shipments (3)')).toBeInTheDocument()
-    expect(screen.getByText('PL-001')).toBeInTheDocument()
-    expect(screen.getByText('PL-002')).toBeInTheDocument()
-    expect(screen.getByText('PL-003')).toBeInTheDocument()
+    expect(screen.getByText('CONT-pl1')).toBeInTheDocument()
+    expect(screen.getByText('CONT-pl2')).toBeInTheDocument()
+    expect(screen.getByText('CONT-pl3')).toBeInTheDocument()
+    expect(screen.getByText('Packing list PL-001')).toBeInTheDocument()
+  })
+
+  it('groups multiple packing lists from the same container into a single card with summed cartons and one invoice', async () => {
+    const sharedA = {
+      ...shipment('pl1', 'PL-001', 'in_transit'),
+      container_id: 'cont-shared',
+      container_number: 'MSCU1111111',
+      carton_count: 3,
+      total_cbm: '1.200',
+    }
+    const sharedB = {
+      ...shipment('pl2', 'PL-002', 'in_transit'),
+      container_id: 'cont-shared',
+      container_number: 'MSCU1111111',
+      carton_count: 5,
+      total_cbm: '0.800',
+    }
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [sharedA, sharedB],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+    vi.mocked(billingApi.list).mockResolvedValue({
+      data: [{ container_id: 'cont-shared', total_due_ngn: '150000', outstanding_ngn: '50000', amount_due_ngn: '50000', payment_status: 'partially_paid' }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
+
+    renderPage()
+
+    expect(await screen.findByText('Active shipment')).toBeInTheDocument()
+    expect(screen.queryByText(/Active shipments \(/)).toBeNull()
+    const link = screen.getByRole('link', { name: 'MSCU1111111' })
+    expect(link).toHaveAttribute('href', '/my-shipments/cont-shared')
+    expect(screen.getByText('2 packing lists (PL-001, PL-002)')).toBeInTheDocument()
+    // Summed cartons (3 + 5 = 8) and CBM (1.200 + 0.800 = 2.000), single consolidated invoice total
+    expect(screen.getAllByText('8').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('2.000')).toBeInTheDocument()
+    expect(screen.getByText('₦150,000')).toBeInTheDocument()
+  })
+
+  it('groups completed packing lists by container in Past shipments without repeating amount paid', async () => {
+    const doneA = {
+      ...shipment('pl1', 'PL-001', 'fully_released'),
+      container_id: 'cont-done',
+      container_number: 'CMAU9999999',
+      carton_count: 4,
+    }
+    const doneB = {
+      ...shipment('pl2', 'PL-002', 'fully_released'),
+      container_id: 'cont-done',
+      container_number: 'CMAU9999999',
+      carton_count: 6,
+    }
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [doneA, doneB],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+    vi.mocked(billingApi.list).mockResolvedValue({
+      data: [{ container_id: 'cont-done', total_due_ngn: '80000', total_paid_ngn: '80000', amount_due_ngn: '0', payment_status: 'paid' }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
+
+    renderPage()
+
+    expect(await screen.findByText('Past shipments')).toBeInTheDocument()
+    expect(screen.getByText('Your previous 1 delivery')).toBeInTheDocument()
+    expect(screen.getByText('CMAU9999999')).toBeInTheDocument()
+    expect(screen.getByText('2 lists')).toBeInTheDocument()
+    expect(screen.getAllByText('₦80,000')).toHaveLength(1)
   })
 
   it('uses the singular heading and copy for exactly one active shipment', async () => {
@@ -214,11 +298,11 @@ describe('MyShipments wording and emphasis (FD-27)', () => {
     expect(await screen.findByText('Expected arrival')).toBeInTheDocument()
   })
 
-  it('opens the shipment from the card, with one link and no separate button', async () => {
+  it('opens the container from the card, with one link and no separate button', async () => {
     withShipments([shipment('pl1', 'PL-001', 'in_transit')])
     renderPage()
-    const link = await screen.findByRole('link', { name: 'PL-001' })
-    expect(link).toHaveAttribute('href', '/my-shipments/pl1')
+    const link = await screen.findByRole('link', { name: 'CONT-pl1' })
+    expect(link).toHaveAttribute('href', '/my-shipments/cont-pl1')
     expect(screen.queryByRole('button', { name: /View details/ })).toBeNull()
   })
 
@@ -238,7 +322,7 @@ describe('MyShipments wording and emphasis (FD-27)', () => {
       { container_id: 'cont-pl1', total_due_ngn: '90000', outstanding_ngn: '90000', amount_due_ngn: '0', payment_status: 'cancelled' },
     ])
     renderPage()
-    await screen.findByRole('link', { name: 'PL-001' })
+    await screen.findByRole('link', { name: 'CONT-pl1' })
     expect(billingApi.summary).toHaveBeenCalled()
     expect(screen.queryByText(/outstanding/)).not.toBeInTheDocument()
     expect(screen.queryByText('₦90,000')).not.toBeInTheDocument()

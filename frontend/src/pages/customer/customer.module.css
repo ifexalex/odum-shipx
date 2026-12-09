@@ -510,3 +510,100 @@ overscroll-behavior: contain;
   font-weight: 600;
   color: var(--color-ink);
 }
+
+/* Container detail: nested packing list accordions when a container holds 2+ packing lists. */
+.plGroupList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.plAccordion {
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.plAccordionHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-muted);
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--color-ink);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.plAccordionHeader:hover {
+  background: color-mix(in srgb, var(--color-primary-tint) 45%, var(--color-surface-muted));
+}
+
+.plAccordionLeft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.plAccordionTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.plAccordionMeta {
+  font-size: var(--text-xs);
+  color: var(--color-ink-3);
+}
+
+.plAccordionRight {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--color-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.plChevron {
+  display: inline-flex;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.plChevronOpen {
+  transform: rotate(90deg);
+}
+
+.plAccordionBody {
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.plDocsWrap {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--color-line-soft);
+  background: var(--color-surface-muted);
+}
+
+.plToggleAll {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-primary-text);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plToggleAll:hover {
+  text-decoration: underline;
+}
