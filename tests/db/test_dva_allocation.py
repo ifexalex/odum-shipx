@@ -202,13 +202,17 @@ class TestTransferBookkeeping:
 
         with admin.cursor() as cur:
             cur.execute(
-                "INSERT INTO usage_charge (tenant_id, kind, period_start, period_end, quantity, unit_price_minor, amount_minor) "
-                "VALUES (%s, 'dva_fee', '2026-11-01', '2026-11-30', 2, 100000, 200000)",
+                "INSERT INTO usage_charge (tenant_id, kind, month, quantity, unit_price_minor, amount_minor) "
+                "VALUES (%s, 'dva_fee', '2026-11-01', 2, 0, 200000)",
                 (world["tenant"],),
             )
-        view = usage_billing.summary(world["tenant"], "starter")
-        assert view["pending_overage_minor"] == 0
-        assert view["pending_dva_fees_minor"] == 200000
+        try:
+            view = usage_billing.summary(world["tenant"], "starter")
+            assert view["pending_overage_minor"] == 0
+            assert view["pending_dva_fees_minor"] == 200000
+        finally:
+            with admin.cursor() as cur:
+                cur.execute("DELETE FROM usage_charge WHERE tenant_id = %s", (world["tenant"],))
 
 
 class TestUnquotedTransferEndToEnd:
