@@ -30,15 +30,21 @@ def tenants() -> list[dict[str, Any]]:
 
 
 def gateway_receipts_without_payment(tenant_id: str) -> list[dict[str, Any]]:
-    """Ledger rows for this tenant whose transfer or charge reached no invoice and is not held.
+    """Ledger rows for this tenant whose transfer or charge was not fully applied or held.
+
+    Catches both completely unapplied receipts and multi-invoice bundles where one invoice failed and left a shortfall
+    of more than NGN 1.00 relative to ``invoice_amount_ngn - collected_fee_ngn``.
 
     Returns:
-        One dict per receipt: ``gateway_transaction_id``, ``channel``, ``amount_ngn``, ``billing_id``, ``received_at``.
+        One dict per receipt: ``gateway_transaction_id``, ``channel``, ``amount_ngn``, ``billing_id``, ``received_at``,
+        ``shortfall_ngn``.
     """
     ledger = execute_with_tenant(
         PLATFORM_TENANT_ID,
         """
-        SELECT gateway_transaction_id, channel, invoice_amount_ngn AS amount_ngn, billing_id, created_at AS received_at
+        SELECT gateway_transaction_id, channel, invoice_amount_ngn AS amount_ngn,
+               COALESCE(collected_fee_ngn, 0) AS collected_fee_ngn,
+               billing_id, created_at AS received_at
         FROM platform_fee_ledger
         WHERE tenant_id = %s
         ORDER BY created_at
@@ -51,18 +57,42 @@ def gateway_receipts_without_payment(tenant_id: str) -> list[dict[str, Any]]:
     handled = execute_with_tenant(
         tenant_id,
         """
-        SELECT split_part(gateway_transaction_id, ':', 1) AS tx
-        FROM payment_record
-        WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = ANY(%(tx)s)
-        UNION
-        SELECT gateway_transaction_id AS tx
-        FROM dva_unapplied_receipt
-        WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = ANY(%(tx)s)
+        SELECT tx, SUM(amount_ngn) AS recorded_ngn
+        FROM (
+            SELECT split_part(gateway_transaction_id, ':', 1) AS tx, amount_ngn
+            FROM payment_record
+            WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = ANY(%(tx)s)
+            UNION ALL
+            SELECT gateway_transaction_id AS tx, amount_ngn
+            FROM dva_unapplied_receipt
+            WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = ANY(%(tx)s)
+        ) combined
+        GROUP BY tx
         """,
         {"tenant_id": tenant_id, "tx": tx_ids},
     )
-    seen = {str(row["tx"]) for row in handled}
-    return [row for row in ledger if str(row["gateway_transaction_id"]) not in seen]
+    recorded_by_tx = {str(row["tx"]): Decimal(str(row["recorded_ngn"] or 0)) for row in handled}
+    out: list[dict[str, Any]] = []
+    for row in ledger:
+        tx = str(row["gateway_transaction_id"])
+        expected_credit = max(
+            Decimal("0.00"),
+            Decimal(str(row["amount_ngn"] or 0)) - Decimal(str(row["collected_fee_ngn"] or 0)),
+        )
+        recorded = recorded_by_tx.get(tx, Decimal("0.00"))
+        shortfall = expected_credit - recorded
+        if tx not in recorded_by_tx or shortfall > Decimal("1.00"):
+            out.append(
+                {
+                    "gateway_transaction_id": tx,
+                    "channel": row["channel"],
+                    "amount_ngn": row["amount_ngn"],
+                    "billing_id": row["billing_id"],
+                    "received_at": row["received_at"],
+                    "shortfall_ngn": max(shortfall, Decimal("0.00")),
+                }
+            )
+    return out
 
 
 def storage_fees_on_reissued_notes(tenant_id: str) -> list[dict[str, Any]]:
@@ -89,7 +119,10 @@ def storage_fees_on_reissued_notes(tenant_id: str) -> list[dict[str, Any]]:
             WHERE parent.tenant_id = %(tenant_id)s
               AND parent.status = 'expired'
               AND child.status <> 'cancelled'
-              AND (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
+              AND (
+                  parent.valid_until IS NULL
+                  OR (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
+              )
             GROUP BY parent.id, parent.billing_id
         )
         SELECT f.id AS fee_id, f.billing_id, b.invoice_number, f.accrual_date,
@@ -113,6 +146,8 @@ def storage_fees_on_reissued_notes(tenant_id: str) -> list[dict[str, Any]]:
         FROM storage_fee_log f
         JOIN billing b ON b.id = f.billing_id AND b.tenant_id = f.tenant_id
         WHERE f.tenant_id = %(tenant_id)s
+          AND f.waived_at IS NULL
+          AND b.status NOT IN ('cancelled', 'waived')
           AND EXISTS (
               SELECT 1 FROM reissued r WHERE r.billing_id = f.billing_id AND r.reissued_on <= f.accrual_date
           )

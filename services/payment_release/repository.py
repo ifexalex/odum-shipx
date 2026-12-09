@@ -290,11 +290,14 @@ def keep_customer_dva_quote_remaining(
     dva_id: str,
     billing_ids: list[str],
     remaining_ngn: Decimal,
+    *,
+    fee_ngn: Decimal = Decimal("0.00"),
 ) -> None:
-    """Keep a partly paid quote open for what its invoices still owe, with no verification fee.
+    """Keep a partly paid quote open for what its invoices still owe.
 
-    A partial transfer is credited in full (no fee stripped), so the rest of the quote is invoice money only. Before
-    journey audit CU-01 the quote was cleared after the first transfer and the rest of the money was then dropped.
+    ``fee_ngn`` carries forward the verification fee when no fee was collected on the first part (ODUM-managed), or
+    always on BYO-Paystack where ODUM's standing split takes the fee on every inbound transfer. Before journey audit
+    CU-01 the quote was cleared after the first transfer and the rest of the money was then dropped.
     """
     execute_write_with_tenant(
         tenant_id,
@@ -302,13 +305,13 @@ def keep_customer_dva_quote_remaining(
         UPDATE customer_virtual_account
         SET pending_billing_ids = %s::jsonb,
             pending_invoice_subtotal_ngn = %s,
-            pending_verification_fee_ngn = 0,
+            pending_verification_fee_ngn = %s,
             pending_total_ngn = %s,
             updated_at = NOW()
         WHERE tenant_id = %s AND id = %s
         RETURNING id
         """,
-        (json.dumps(billing_ids), remaining_ngn, remaining_ngn, tenant_id, dva_id),
+        (json.dumps(billing_ids), remaining_ngn, fee_ngn, remaining_ngn + fee_ngn, tenant_id, dva_id),
     )
 
 
@@ -345,6 +348,31 @@ def dva_transfer_seen(tenant_id: str, gateway_transaction_id: str) -> bool:
         {"tenant_id": tenant_id, "tx": gateway_transaction_id},
     )
     return bool(rows)
+
+
+def dva_transfer_recorded_ngn(tenant_id: str, gateway_transaction_id: str) -> Decimal:
+    """Total naira already recorded for this DVA transfer across payments and held receipts.
+
+    Used on webhook redelivery after a mid-loop crash so the retry only applies or holds what was not yet saved.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE(
+            (
+                SELECT SUM(amount_ngn) FROM payment_record
+                WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
+            ), 0
+        ) + COALESCE(
+            (
+                SELECT SUM(amount_ngn) FROM dva_unapplied_receipt
+                WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
+            ), 0
+        ) AS total_ngn
+        """,
+        {"tenant_id": tenant_id, "tx": gateway_transaction_id},
+    )
+    return Decimal(str(rows[0]["total_ngn"])) if rows else Decimal("0.00")
 
 
 def insert_dva_unapplied_receipt(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -690,17 +718,18 @@ def record_payment(
         prior_status = str(locked["status"])
         if prior_status in {"cancelled", "waived"}:
             raise BillingNotPayableError(prior_status)
-        if prior_status == "released_with_outstanding":
-            cur.execute(
-                """
-                SELECT 1 FROM carryover_ledger
-                WHERE tenant_id = %s AND source_billing_id = %s AND status = 'applied'
-                LIMIT 1
-                """,
-                (tenant_id, billing_id),
-            )
-            if cur.fetchone() is not None:
-                raise BillingNotPayableError("carryover_already_applied")
+        # Check unconditionally (not only for released_with_outstanding): a partially_paid invoice whose remaining
+        # carryover was applied to a newer invoice must also refuse direct payments (journey audit CU-08).
+        cur.execute(
+            """
+            SELECT 1 FROM carryover_ledger
+            WHERE tenant_id = %s AND source_billing_id = %s AND status = 'applied'
+            LIMIT 1
+            """,
+            (tenant_id, billing_id),
+        )
+        if cur.fetchone() is not None:
+            raise BillingNotPayableError("carryover_already_applied")
 
         receipt_number = None
         if receipt_prefix is not None:
@@ -1387,7 +1416,10 @@ def has_reissue_child(tenant_id: str, parent_note_id: str) -> bool:
         WHERE child.tenant_id = %s
           AND child.parent_release_note_id = %s
           AND child.status <> 'cancelled'
-          AND (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
+          AND (
+              parent.valid_until IS NULL
+              OR (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
+          )
         LIMIT 1
         """,
         (tenant_id, parent_note_id),

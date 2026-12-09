@@ -69,8 +69,10 @@ def upgrade() -> None:
         DO $outer$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'logistics_app') THEN
-                GRANT SELECT, INSERT, UPDATE ON dva_unapplied_receipt TO logistics_app;
-                REVOKE DELETE, TRUNCATE ON dva_unapplied_receipt FROM logistics_app;
+                -- Registered in shared.tenant_data.TENANT_TABLES, so 90-day offboarding cleanup
+                -- (data_cleanup._delete_tenant) runs DELETE as logistics_app.
+                GRANT SELECT, INSERT, UPDATE, DELETE ON dva_unapplied_receipt TO logistics_app;
+                REVOKE TRUNCATE ON dva_unapplied_receipt FROM logistics_app;
             END IF;
         END $outer$;
         """

@@ -2609,6 +2609,11 @@ def process_dva_webhook_payment(
             ledger_status = "split_tampered"
             ledger_notes = "Enterprise BYO-Paystack split mismatch"
             suppress_auto_release = True
+        elif not is_full_quoted_transfer and actual_fee > 0:
+            # BYO-Paystack's standing split takes ODUM's fee on every transfer, including partial ones;
+            # never credit the tenant for money Paystack already routed to ODUM.
+            remaining_credit = max(Decimal("0.00"), amount_ngn - actual_fee)
+            ledger_notes = "Partial BYO-Paystack DVA transfer; standing split fee stripped from invoice credit"
 
     recorded = repo.record_platform_fee_ledger(
         {
@@ -2649,9 +2654,16 @@ def process_dva_webhook_payment(
         )
         return None
 
+    # Subtract anything already applied or held on an earlier delivery before a mid-loop crash so a Paystack retry
+    # neither double-credits the remaining invoices nor drops a refused share.
+    already_recorded = repo.dva_transfer_recorded_ngn(tenant_id, gateway_tx_id)
+    if already_recorded > Decimal("0.00"):
+        remaining_credit = max(Decimal("0.00"), remaining_credit - already_recorded)
+        if remaining_credit <= Decimal("1.00"):
+            logger.info("DVA payment %s already applied; redelivery ignored", gateway_tx_id)
+            return None
+
     last_result: dict[str, Any] | None = None
-    touched_quote = False  # a quoted invoice took (or had already taken) part of this transfer
-    newly_applied = False  # ...and this delivery recorded it, rather than a redelivery finding it recorded
     refusals: list[str] = []
     refused_ngn = Decimal("0.00")
     for idx, b_id in enumerate(billing_ids):
@@ -2685,14 +2697,12 @@ def process_dva_webhook_payment(
             refused_ngn += refused_share
             remaining_credit -= refused_share
             continue
-        touched_quote = True
         if res is not None:
             last_result = res
-            newly_applied = True
         remaining_credit -= apply_amt
 
     unapplied_ngn = remaining_credit + refused_ngn
-    if unapplied_ngn > Decimal("0.00") and (newly_applied or not repo.dva_transfer_seen(tenant_id, gateway_tx_id)):
+    if unapplied_ngn > Decimal("0.00"):
         _hold_unapplied_dva_receipt(
             dva_row,
             gateway_tx_id=gateway_tx_id,
@@ -2703,18 +2713,38 @@ def process_dva_webhook_payment(
             billing_id=primary_billing_id,
         )
 
-    if touched_quote and dva_row.get("id"):
-        _settle_dva_quote(tenant_id, dva_row, billing_ids, fully_paid=is_full_quoted_transfer)
+    # Always settle the pending quote (and detach a stale Paystack flat split) whenever a quoted transfer arrives, even
+    # if all quoted invoices were already settled elsewhere or refused; otherwise the stale quote and flat split stay
+    # pinned on the DVA forever.
+    if dva_row.get("id"):
+        # Carry the fee forward when no fee was collected on this part (S1 partial) or always on BYO-Paystack (where
+        # ODUM's standing split deducts the fee on every inbound transfer).
+        remaining_fee = expected_fee if (mode == "byo_paystack" or collected_fee <= Decimal("0.00")) else Decimal("0.00")
+        _settle_dva_quote(
+            tenant_id,
+            dva_row,
+            billing_ids,
+            fully_paid=is_full_quoted_transfer,
+            remaining_fee_ngn=remaining_fee,
+        )
 
     return last_result
 
 
-def _settle_dva_quote(tenant_id: str, dva_row: dict[str, Any], billing_ids: list[str], *, fully_paid: bool) -> None:
+def _settle_dva_quote(
+    tenant_id: str,
+    dva_row: dict[str, Any],
+    billing_ids: list[str],
+    *,
+    fully_paid: bool,
+    remaining_fee_ngn: Decimal = Decimal("0.00"),
+) -> None:
     """After a quoted transfer: close the quote, or keep it open for what is still owed, and route the account home.
 
-    A full transfer closes the quote. A partial one used to close it too, so the rest of the money then matched no
-    quote and was dropped (journey audit CU-01); now the quote stays open for what its invoices still owe, without the
-    verification fee (a partial transfer is credited in full). Either way the quote's split comes off.
+    A full transfer closes the quote. A partial one keeps the quote open for whichever quoted invoices are still
+    payable (skipping settled, cancelled, waived, or carried-over invoices), carrying forward ``remaining_fee_ngn``
+    when the verification fee was not yet collected (S1) or applies to every transfer (E1 standing split). Either way
+    an ODUM-managed quote's flat split comes off.
     """
     dva_id = str(dva_row["id"])
     try:
@@ -2722,14 +2752,20 @@ def _settle_dva_quote(tenant_id: str, dva_row: dict[str, Any], billing_ids: list
         if not fully_paid:
             for b_id in billing_ids:
                 billing = repo.get_billing_by_id(tenant_id, b_id)
-                bal = Decimal(str(billing["balance_ngn"])) if billing else Decimal("0")
+                if not billing:
+                    continue
+                if str(billing.get("status") or "") in {"cancelled", "waived"}:
+                    continue
+                if repo.get_carryover_target(tenant_id, b_id) is not None:
+                    continue
+                bal = Decimal(str(billing["balance_ngn"]))
                 if bal > 0:
                     remaining.append((b_id, bal))
         left = sum((bal for _, bal in remaining), Decimal("0.00"))
         if fully_paid or left <= Decimal("1.00"):
             repo.clear_customer_dva_quote(tenant_id, dva_id)
         else:
-            repo.keep_customer_dva_quote_remaining(tenant_id, dva_id, [b for b, _ in remaining], left)
+            repo.keep_customer_dva_quote_remaining(tenant_id, dva_id, [b for b, _ in remaining], left, fee_ngn=remaining_fee_ngn)
     except Exception:
         logger.exception("Failed to settle the pending quote on DVA %s", dva_id)
     _route_dva_to_tenant(tenant_id, dva_row)
@@ -2746,6 +2782,8 @@ def _route_dva_to_tenant(tenant_id: str, dva_row: dict[str, Any]) -> None:
     """
     if str(dva_row.get("provider_mode")) != "odum_managed" or not dva_row.get("active_split_code"):
         return
+    from shared.observability import record_failure
+
     from . import paystack
 
     dva_id = str(dva_row["id"])
@@ -2755,6 +2793,7 @@ def _route_dva_to_tenant(tenant_id: str, dva_row: dict[str, Any]) -> None:
         secret_key = paystack.get_platform_paystack_secret()
         if not subaccount or not secret_key:
             logger.warning("DVA %s keeps its quote split: no tenant subaccount or platform key to route it to", dva_id)
+            record_failure("dva_split_detach")
             return
         paystack.attach_dva_split(secret_key, account_number=str(dva_row["account_number"]), subaccount=subaccount)
         repo.clear_customer_dva_split(tenant_id, dva_id)
@@ -2762,6 +2801,7 @@ def _route_dva_to_tenant(tenant_id: str, dva_row: dict[str, Any]) -> None:
         # The money already arrived; a failed re-route only matters for the next unquoted transfer, which is held and
         # alerted on anyway. The next quote attaches a fresh split regardless.
         logger.exception("Failed to route DVA %s back to the tenant subaccount", dva_id)
+        record_failure("dva_split_detach")
 
 
 def _hold_unapplied_dva_receipt(

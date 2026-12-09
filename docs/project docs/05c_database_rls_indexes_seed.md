@@ -424,4 +424,4 @@ No policy change: `impersonation_session` stays `platform_only`. A session's ten
 
 ## DVA unapplied receipts (migration 107, 2026-12-08)
 
-`dva_unapplied_receipt`: tenant isolation, `FORCE`d, the same `tenant_isolation` policy as `customer_virtual_account` (the tenant's own rows, or the `PLATFORM` scope). `logistics_app`: `SELECT, INSERT, UPDATE`; `DELETE` and `TRUNCATE` revoked, so a held receipt is resolved, never removed (rows go only with their tenant or customer, `ON DELETE CASCADE`).
+`dva_unapplied_receipt`: tenant isolation, `FORCE`d, the same `tenant_isolation` policy as `customer_virtual_account` (the tenant's own rows, or the `PLATFORM` scope). `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (`DELETE` is required by 90-day tenant offboarding cleanup in `data_cleanup._delete_tenant`, which deletes every table in `TENANT_TABLES` as `logistics_app`); `TRUNCATE` revoked.

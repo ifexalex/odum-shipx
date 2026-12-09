@@ -130,6 +130,47 @@ class TestStorageFeeAfterReissue:
 
         assert _fees(admin, billing_id) == [(10, Decimal("5000.00"))], "4 left on the parent + 6 on the split child"
 
+    def test_carried_over_source_invoice_accrues_no_storage_fees(self, admin, world):
+        source_id = _make_invoice(admin, world)
+        target_id = _make_invoice(admin, world)
+        _insert_note(admin, world, source_id, days_ago=25, cartons=10, status="active")
+        with admin.cursor() as cur:
+            cur.execute(
+                "INSERT INTO carryover_ledger (tenant_id, customer_id, source_billing_id, target_billing_id, "
+                "carryover_amount_ngn, status) VALUES (%s, %s, %s, %s, 5000, 'applied')",
+                (world["tenant"], world["customers"][0], source_id, target_id),
+            )
+
+        _run_job(world)
+
+        assert _fees(admin, source_id) == []
+
+    def test_reissued_note_with_null_valid_until_is_not_double_billed(self, admin, world):
+        billing_id = _make_invoice(admin, world)
+        parent = _insert_note(admin, world, billing_id, days_ago=40, cartons=10, status="expired")
+        with admin.cursor() as cur:
+            cur.execute("UPDATE release_note SET valid_until = NULL WHERE id = %s", (parent,))
+        _insert_note(admin, world, billing_id, days_ago=20, cartons=6, parent=parent)
+
+        _run_job(world)
+
+        assert _fees(admin, billing_id) == [(6, Decimal("3000.00"))]
+
+    def test_storage_reminders_use_chain_root_start_date(self, admin, world):
+        from services.scheduled import storage_reminders
+
+        billing_id = _make_invoice(admin, world)
+        parent = _insert_note(admin, world, billing_id, days_ago=25, cartons=10, status="expired", valid_days=5)
+        # Reissued 7 days ago (would match first_reminder=7 if using child.created_at, but chain is 25 days old).
+        reissue = _insert_note(admin, world, billing_id, days_ago=7, cartons=10, status="active", parent=parent)
+
+        notes = storage_reminders._get_active_release_notes(world["tenant"])
+        row = next(n for n in notes if str(n["id"]) == reissue)
+        with patch.object(storage_reminders, "enqueue_notification") as mock_send:
+            sent = storage_reminders._maybe_send_reminder(world["tenant"], row, datetime.now(UTC).date(), 7, 13, 14)
+        assert sent == 0
+        mock_send.assert_not_called()
+
 
 class TestReissueGuard:
     def test_a_reissued_note_cannot_be_reissued_again_even_once_its_reissue_expired(self, admin, world):

@@ -629,12 +629,13 @@ Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
 - **Applying a held receipt:** a person does it today. Automatic allocation waits on owner decision JD-1.
 
 **The quote after a transfer** (`_settle_dva_quote`):
-- **Full transfer** (₦1 or less left): the quote is cleared.
-- **Partial transfer:** it is credited in full and the quote is kept for what the quoted invoices still owe. The fee is 0, because it was taken on the first part. The customer's next transfer to the same account finds that quote.
+- Always runs whenever a quoted transfer arrives (even if all quoted invoices were already settled elsewhere or refused), so stale quotes and flat splits never stay pinned on the DVA.
+- **Full transfer** (₦1 or less left, or no payable quoted invoices remaining): the quote is cleared.
+- **Partial transfer:** the quote stays open for whichever quoted invoices are still payable (excluding settled, cancelled, waived, and carried-over invoices). On ODUM-managed (S1), if no fee was collected on the first part, `pending_verification_fee_ngn` carries forward so splitting a transfer cannot bypass the fee. On BYO-Paystack (E1), Paystack's standing split deducts ODUM's fee on every transfer, so the actual split fee is stripped from invoice credit on partial transfers too and `pending_verification_fee_ngn` carries forward.
 
 **Split routing after a quote** (`_route_dva_to_tenant`, ODUM-managed only):
 - Once a quote settles or is partly paid, the DVA is pointed back at the tenant's subaccount (`paystack.attach_dva_split(subaccount=…)`) and `customer_virtual_account.active_split_code` is cleared. A later transfer then reaches the tenant whole.
-- If Paystack refuses, it is logged and the payment still stands.
+- If Paystack refuses (or subaccount/key is missing), it is logged and emits `record_failure("dva_split_detach")`, while the payment still stands.
 - BYO-Paystack (E1) DVAs keep ODUM's standing split.
 
 **Wire format:** no route added. Invoice responses gain `carried_over_to` (`11_api_billing.md`).

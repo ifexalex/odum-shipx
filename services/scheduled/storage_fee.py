@@ -296,6 +296,12 @@ def _get_active_release_notes(tenant_id: str) -> list[dict[str, Any]]:
         WHERE rn.tenant_id = %(tenant_id)s
           AND rn.status IN ('active', 'expired')
           AND b.status NOT IN ('cancelled', 'waived')
+          AND NOT EXISTS (
+              SELECT 1 FROM carryover_ledger co
+              WHERE co.tenant_id = b.tenant_id
+                AND co.source_billing_id = b.id
+                AND co.status = 'applied'
+          )
           AND NOT (
               rn.status = 'expired'
               AND EXISTS (
@@ -303,7 +309,10 @@ def _get_active_release_notes(tenant_id: str) -> list[dict[str, Any]]:
                   WHERE reissue.tenant_id = rn.tenant_id
                     AND reissue.parent_release_note_id = rn.id
                     AND reissue.status <> 'cancelled'
-                    AND (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                    AND (
+                        rn.valid_until IS NULL
+                        OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                    )
               )
           )
         """,

@@ -73,12 +73,36 @@ class TestUnappliedReceipts:
         assert repo.dva_transfer_seen(world["tenant"], "tx-3") is True
         assert repo.dva_transfer_seen(world["tenant"], "tx-30") is False
 
-
-class TestQuoteBookkeeping:
-    def test_a_partly_paid_quote_stays_open_for_the_rest_with_no_fee(self, admin, world, dva):
+    def test_recorded_ngn_sums_payments_and_held_receipts(self, admin, world, dva):
         from services.payment_release import repository as repo
 
-        repo.keep_customer_dva_quote_remaining(world["tenant"], dva, ["b"], Decimal("20000.00"))
+        billing_id = _make_invoice(admin, world)
+        with admin.cursor() as cur:
+            cur.execute(
+                "INSERT INTO payment_record (tenant_id, billing_id, amount_ngn, payment_method, payment_date, "
+                "gateway_transaction_id) VALUES (%s, %s, 30000, 'paystack', CURRENT_DATE, 'tx-sum')",
+                (world["tenant"], billing_id),
+            )
+        _hold(world, dva, "tx-sum", amount="20000.00")
+        assert repo.dva_transfer_recorded_ngn(world["tenant"], "tx-sum") == Decimal("50000.00")
+
+    def test_logistics_app_can_delete_every_tenant_table_for_offboarding(self, admin):
+        """Regression guard: data_cleanup._delete_tenant deletes every TENANT_TABLES table as logistics_app."""
+        from shared.tenant_data import TENANT_TABLES
+
+        missing = [
+            entry.name
+            for entry in TENANT_TABLES
+            if not _rows(admin, "SELECT has_table_privilege('logistics_app', %s, 'DELETE')", (entry.name,))[0][0]
+        ]
+        assert missing == [], f"logistics_app lacks DELETE on TENANT_TABLES: {missing}"
+
+
+class TestQuoteBookkeeping:
+    def test_a_partly_paid_quote_stays_open_for_the_rest_with_optional_fee(self, admin, world, dva):
+        from services.payment_release import repository as repo
+
+        repo.keep_customer_dva_quote_remaining(world["tenant"], dva, ["b"], Decimal("20000.00"), fee_ngn=Decimal("1000.00"))
 
         row = _rows(
             admin,
@@ -86,10 +110,33 @@ class TestQuoteBookkeeping:
             "FROM customer_virtual_account WHERE id = %s",
             (dva,),
         )[0]
-        assert row == (["b"], Decimal("20000.00"), Decimal("0.00"), Decimal("20000.00"))
+        assert row == (["b"], Decimal("20000.00"), Decimal("1000.00"), Decimal("21000.00"))
 
     def test_routing_back_to_the_tenant_forgets_the_quote_split(self, admin, world, dva):
         from services.payment_release import repository as repo
 
         repo.clear_customer_dva_split(world["tenant"], dva)
         assert _rows(admin, "SELECT active_split_code FROM customer_virtual_account WHERE id = %s", (dva,))[0][0] is None
+
+    def test_partially_paid_carried_over_invoice_refuses_direct_payment(self, admin, world):
+        from services.payment_release import repository as repo
+        from services.payment_release.repository import BillingNotPayableError
+
+        source_id = _make_invoice(admin, world)
+        target_id = _make_invoice(admin, world)
+        with admin.cursor() as cur:
+            cur.execute("UPDATE billing SET status = 'partially_paid' WHERE id = %s", (source_id,))
+            cur.execute(
+                "INSERT INTO carryover_ledger (tenant_id, customer_id, source_billing_id, target_billing_id, "
+                "carryover_amount_ngn, status) VALUES (%s, %s, %s, %s, 5000, 'applied')",
+                (world["tenant"], world["customers"][0], source_id, target_id),
+            )
+        with pytest.raises(BillingNotPayableError) as exc:
+            repo.record_payment(
+                world["tenant"],
+                source_id,
+                Decimal("5000.00"),
+                {"payment_method": "cash", "payment_date": "2026-12-08"},
+                Decimal("0.01"),
+            )
+        assert exc.value.reason == "carryover_already_applied"

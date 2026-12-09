@@ -47,9 +47,21 @@ def _transfer(amount: str, tx: str = "tx-1") -> dict:
 class _Run:
     """Run the webhook with the repository and Paystack stubbed, recording what happened."""
 
-    def __init__(self, balances: dict[str, str] | None = None, *, seen: bool = False, held_returns: object = "row"):
+    def __init__(
+        self,
+        balances: dict[str, str] | None = None,
+        *,
+        seen: bool = False,
+        recorded_ngn: str = "0.00",
+        statuses: dict[str, str] | None = None,
+        carried_over: set[str] | None = None,
+        held_returns: object = "row",
+    ):
         self.balances = {k: D(v) for k, v in (balances or {}).items()}
+        self.statuses = dict(statuses or {})
+        self.carried_over = set(carried_over or set())
         self.seen = seen
+        self.recorded_ngn = D(recorded_ngn)
         self.held_returns = {"id": "r1"} if held_returns == "row" else held_returns
 
     def __call__(self, dva_row: dict, extracted: dict, *, proc_side_effect=None) -> "_Run":
@@ -61,25 +73,39 @@ class _Run:
             self.balances[kwargs["billing_id"]] -= kwargs["amount_ngn"]
             return {"new_payment_status": "paid"}
 
+        def get_billing(_t: str, bid: str) -> dict | None:
+            if bid not in self.balances:
+                return None
+            return {"id": bid, "balance_ngn": self.balances[bid], "status": self.statuses.get(bid, "unpaid")}
+
+        cfg = (
+            {"odum_subaccount_code": "ACCT_odum"}
+            if dva_row.get("provider_mode") == "byo_paystack"
+            else {"subaccount_code": "ACCT_tenant"}
+        )
         with (
             patch.object(pr_service.repo, "record_platform_fee_ledger", return_value={"id": "l1"}),
+            patch.object(pr_service.repo, "get_billing_by_id", side_effect=get_billing),
             patch.object(
                 pr_service.repo,
-                "get_billing_by_id",
-                side_effect=lambda _t, bid: {"id": bid, "balance_ngn": self.balances[bid]} if bid in self.balances else None,
+                "get_carryover_target",
+                side_effect=lambda _t, bid: (
+                    {"billing_id": "b-next", "invoice_number": "INV-NEXT"} if bid in self.carried_over else None
+                ),
             ),
             patch.object(pr_service, "process_webhook_payment", side_effect=proc) as self.proc,
             patch.object(pr_service.repo, "clear_customer_dva_quote") as self.clear,
             patch.object(pr_service.repo, "keep_customer_dva_quote_remaining") as self.keep,
             patch.object(pr_service.repo, "clear_customer_dva_split") as self.clear_split,
             patch.object(pr_service.repo, "dva_transfer_seen", return_value=self.seen),
+            patch.object(pr_service.repo, "dva_transfer_recorded_ngn", return_value=self.recorded_ngn),
             patch.object(pr_service.repo, "insert_dva_unapplied_receipt", return_value=self.held_returns) as self.hold,
             patch.object(pr_service.repo, "get_tenant_paystack_config", return_value={"subaccount_code": "ACCT_tenant"}),
             patch("services.payment_release.paystack.get_platform_paystack_secret", return_value="sk_platform"),
             patch("services.payment_release.paystack.attach_dva_split") as self.attach,
             patch("shared.staff_notifications.notify_staff") as self.notify,
         ):
-            pr_service.process_dva_webhook_payment(dva_row, extracted, tenant_paystack_cfg={"subaccount_code": "ACCT_tenant"})
+            pr_service.process_dva_webhook_payment(dva_row, extracted, tenant_paystack_cfg=cfg)
         return self
 
     def held(self) -> dict | None:
@@ -122,24 +148,32 @@ class TestQuotedTransfers:
         run.clear_split.assert_called_once_with("t1", "dva-1")
         run.hold.assert_not_called()
 
-    def test_a_partial_transfer_is_paid_and_the_quote_stays_open_for_the_rest(self) -> None:
+    def test_a_partial_transfer_is_paid_and_keeps_the_uncollected_fee_on_the_remaining_quote(self) -> None:
         run = _Run({"b1": "50000.00"})(_quoted(["b1"], "50000.00"), _transfer("30000.00"))
 
-        assert run.proc.call_args.kwargs["amount_ngn"] == D("30000.00"), "credited in full: no fee on a partial"
+        assert run.proc.call_args.kwargs["amount_ngn"] == D("30000.00"), "credited in full: no fee taken on S1 partial"
         run.clear.assert_not_called()
-        run.keep.assert_called_once_with("t1", "dva-1", ["b1"], D("20000.00"))
+        run.keep.assert_called_once_with("t1", "dva-1", ["b1"], D("20000.00"), fee_ngn=D("1000.00"))
         run.attach.assert_called_once()
         run.hold.assert_not_called()
 
+    def test_a_partial_byo_transfer_strips_the_standing_split_fee_and_keeps_it_for_part_two(self) -> None:
+        quote = {**_quoted(["b1"], "50000.00", fee="1200.00"), "provider_mode": "byo_paystack"}
+        with patch("services.payment_release.webhook.verify_enterprise_split_settlement", return_value=(True, D("1200.00"))):
+            run = _Run({"b1": "50000.00"})(quote, _transfer("30000.00"))
+
+        assert run.proc.call_args.kwargs["amount_ngn"] == D("28800.00")
+        run.keep.assert_called_once_with("t1", "dva-1", ["b1"], D("21200.00"), fee_ngn=D("1200.00"))
+        run.attach.assert_not_called()
+
     def test_the_rest_of_a_partly_paid_quote_closes_it(self) -> None:
-        """After a partial the quote carries no fee, so the second transfer is credited in full and closes it."""
         quote = _dva(
             pending_billing_ids=["b1"],
-            pending_verification_fee_ngn=D("0"),
-            pending_total_ngn=D("20000.00"),
+            pending_verification_fee_ngn=D("1000.00"),
+            pending_total_ngn=D("21000.00"),
             active_split_code=None,
         )
-        run = _Run({"b1": "20000.00"})(quote, _transfer("20000.00", tx="tx-2"))
+        run = _Run({"b1": "20000.00"})(quote, _transfer("21000.00", tx="tx-2"))
 
         assert run.proc.call_args.kwargs["amount_ngn"] == D("20000.00")
         run.clear.assert_called_once_with("t1", "dva-1")
@@ -153,12 +187,32 @@ class TestQuotedTransfers:
         assert run.proc.call_args.kwargs["billing_id"] == "b2"
         run.hold.assert_not_called()
 
-    def test_money_left_after_the_quoted_invoices_were_settled_elsewhere_is_held(self) -> None:
+    def test_money_left_after_the_quoted_invoices_were_settled_elsewhere_is_held_and_clears_the_stale_quote(self) -> None:
         run = _Run({"b1": "0.00"})(_quoted(["b1"], "50000.00"), _transfer("51000.00"))
 
         run.proc.assert_not_called()
         assert run.held()["reason"] == "invoices_settled"
         assert run.held()["amount_ngn"] == D("50000.00")
+        run.clear.assert_called_once_with("t1", "dva-1")
+        run.attach.assert_called_once_with("sk_platform", account_number="9988776655", subaccount="ACCT_tenant")
+
+    def test_cancelled_and_carried_over_invoices_are_dropped_when_keeping_a_partial_quote(self) -> None:
+        def refuse_unpayable(**kwargs):
+            if kwargs["billing_id"] in {"b-cancel", "b-moved"}:
+                raise BusinessRuleViolationError("Cannot accept payments.", rule_id="BR-WEBHOOK-001")
+            return None
+
+        run = _Run(
+            {"b-cancel": "20000.00", "b-moved": "20000.00", "b-open": "50000.00"},
+            statuses={"b-cancel": "cancelled", "b-moved": "released_with_outstanding", "b-open": "unpaid"},
+            carried_over={"b-moved"},
+        )(
+            _quoted(["b-cancel", "b-moved", "b-open"], "90000.00"),
+            _transfer("50000.00"),
+            proc_side_effect=refuse_unpayable,
+        )
+
+        run.keep.assert_called_once_with("t1", "dva-1", ["b-open"], D("40000.00"), fee_ngn=D("1000.00"))
 
     def test_a_refused_invoice_does_not_strand_the_others_and_its_share_is_held(self) -> None:
         def refuse_b1(**kwargs):
@@ -175,6 +229,32 @@ class TestQuotedTransfers:
         assert run.held()["reason"] == "invoice_not_payable"
         assert run.held()["amount_ngn"] == D("30000.00")
 
+    def test_redelivery_after_mid_loop_crash_only_applies_the_remaining_amount(self) -> None:
+        """Delivery 1 paid b1 (30k) then crashed before b2 (20k). Retry must credit b2 20k, never 50k."""
+        run = _Run({"b1": "0.00", "b2": "20000.00"}, recorded_ngn="30000.00")(
+            _quoted(["b1", "b2"], "50000.00"), _transfer("51000.00")
+        )
+
+        run.proc.assert_called_once()
+        assert run.proc.call_args.kwargs["billing_id"] == "b2"
+        assert run.proc.call_args.kwargs["amount_ngn"] == D("20000.00")
+        run.hold.assert_not_called()
+
+    def test_redelivery_after_crash_before_hold_still_holds_the_refused_share(self) -> None:
+        """Delivery 1 paid b1 (30k), b2 (20k) refused, crashed before holding. Retry must still hold 20k."""
+
+        def refuse_b2(**kwargs):
+            if kwargs["billing_id"] == "b2":
+                raise BusinessRuleViolationError("Billing b2 cancelled.", rule_id="BR-WEBHOOK-001")
+            return None
+
+        run = _Run({"b1": "0.00", "b2": "20000.00"}, recorded_ngn="30000.00")(
+            _quoted(["b1", "b2"], "50000.00"), _transfer("51000.00"), proc_side_effect=refuse_b2
+        )
+
+        assert run.held()["reason"] == "invoice_not_payable"
+        assert run.held()["amount_ngn"] == D("20000.00")
+
     @pytest.mark.parametrize("mode", ["byo_paystack"])
     def test_an_enterprise_account_keeps_odums_standing_split(self, mode: str) -> None:
         quote = {**_quoted(["b1"], "50000.00"), "provider_mode": mode}
@@ -183,14 +263,16 @@ class TestQuotedTransfers:
         run.attach.assert_not_called()
 
 
-def test_a_failed_reroute_does_not_fail_the_payment() -> None:
+def test_a_failed_reroute_does_not_fail_the_payment_and_records_metric() -> None:
     """The money already arrived; Paystack being down must not turn the webhook into an error."""
     with (
         patch.object(pr_service.repo, "get_tenant_paystack_config", return_value={"subaccount_code": "ACCT_tenant"}),
         patch("services.payment_release.paystack.get_platform_paystack_secret", return_value="sk_platform"),
         patch("services.payment_release.paystack.attach_dva_split", side_effect=RuntimeError("paystack down")) as attach,
         patch.object(pr_service.repo, "clear_customer_dva_split") as clear_split,
+        patch("shared.observability.record_failure") as rec_fail,
     ):
         pr_service._route_dva_to_tenant("t1", _quoted(["b1"], "50000.00"))
     attach.assert_called_once()
     clear_split.assert_not_called(), "the split is still attached, so it is not forgotten"
+    rec_fail.assert_called_once_with("dva_split_detach")

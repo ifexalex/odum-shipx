@@ -35,6 +35,7 @@ _COLUMNS = [
     "cartons_held",
     "daily_rate_ngn",
     "amount_ngn",
+    "shortfall_ngn",
     "overcharge_ngn",
     "detail",
 ]
