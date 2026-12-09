@@ -313,6 +313,8 @@ locals {
     "GET /v1/tenant/dashboard"                                   = "tenant_management"
     "POST /v1/customers/merge"                                   = "tenant_management"
     "POST /v1/customers/{id}/invite"                             = "tenant_management"
+    "POST /v1/customers/{id}/contact-change"                     = "tenant_management"
+    "POST /v1/customers/{id}/contact-change/confirm"             = "tenant_management"
     "PATCH /v1/customers/{id}/credit"                            = "tenant_management"
     "GET /v1/customers/{id}/statement"                           = "tenant_management"
     "GET /v1/customers/{id}/notes"                               = "tenant_management"

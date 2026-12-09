@@ -126,6 +126,8 @@ _STATUS_TO_STAGE: dict[str, str] = {
     "at_warehouse": TrackingStage.cleared.value,
     "ready_for_pickup": TrackingStage.ready_for_pickup.value,
     "released": TrackingStage.picked_up.value,
+    # record_pickup sets this once a customer has collected every carton (payment_release/service.py).
+    "picked_up": TrackingStage.picked_up.value,
 }
 
 
@@ -768,6 +770,29 @@ def _phone_match_candidates(phone: str) -> list[str]:
     return candidates
 
 
+def _stage_history(row: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The shipment's stages with the date each was reached, oldest first, every stage a `TrackingStage` value.
+
+    Events store `TrackingStage` labels (`_CONTAINER_TO_STAGE_LABEL`); older rows may hold the raw
+    `shipment_tracking.status`, which `_STATUS_TO_STAGE` translates. Nothing records the start, so "received in
+    China" is dated from when the tracking row was created (the packing list's approval) unless an event says
+    otherwise (journey audit CU-07).
+    """
+    history = [
+        {
+            "stage": _STATUS_TO_STAGE.get(e["to_status"], e["to_status"]),
+            "occurred_at": e["created_at"],
+            "notes": e.get("description"),
+        }
+        for e in events
+        if e.get("to_status")
+    ]
+    received = TrackingStage.received_china.value
+    if row.get("created_at") and not any(h["stage"] == received for h in history):
+        history.insert(0, {"stage": received, "occurred_at": row["created_at"], "notes": None})
+    return history
+
+
 def get_shipment_by_code_and_phone(tracking_code: str, phone: str) -> dict[str, Any]:
     """Public tracking lookup — no JWT required; phone used for ownership verification."""
     row = repo.get_shipment_by_tracking_code_and_phone(tracking_code, _phone_match_candidates(phone))
@@ -777,15 +802,7 @@ def get_shipment_by_code_and_phone(tracking_code: str, phone: str) -> dict[str, 
     events = repo.get_tracking_events(str(row["id"]))
 
     current_stage = _STATUS_TO_STAGE.get(row["status"], row["status"])
-    stage_history = [
-        {
-            "stage": _STATUS_TO_STAGE.get(e["to_status"], e["to_status"]),
-            "occurred_at": e["created_at"],
-            "notes": e.get("description"),
-        }
-        for e in events
-        if e.get("to_status")
-    ]
+    stage_history = _stage_history(row, events)
 
     # Extract company_name (may be in branding_config or company_name column)
     company_name = row.get("company_name")

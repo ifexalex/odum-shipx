@@ -2158,6 +2158,7 @@ def record_pickup(
         customer_released = repo.sum_cartons_released_for_customer(tenant_id, str(note["customer_id"]), str(note["container_id"]))
         shipment_status = None
         if customer_total > 0 and customer_released >= customer_total:
+            repo.insert_pickup_tracking_events(tenant_id, str(note["customer_id"]), str(note["container_id"]), actor_id)
             repo.update_shipment_tracking_for_customer(
                 tenant_id, str(note["customer_id"]), str(note["container_id"]), "picked_up"
             )

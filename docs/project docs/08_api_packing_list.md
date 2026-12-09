@@ -433,3 +433,24 @@ Owner decision **JD-6 A**: a customer sees their approved packing lists and the 
 - [x] **Tests:** `tests/unit/test_packing_list_customer_view.py` (12; pins both field lists exactly),
   `tests/db/test_packing_list_customer_view.py` (12; list, count, detail, search against the real schema).
 
+## The customer's own stage (journey audit CU-11, 2026-12-09)
+
+### Ground-truth gap found
+
+The portal took each shipment's stage from the container's status alone. Once the container was `at_warehouse`,
+every customer on it saw "Ready for pickup", unpaid or without a release note; a customer who had collected still
+saw "Ready for pickup" and kept the shipment on their active list until every customer had collected
+(`fully_released`). `record_pickup` already set the customer's `shipment_tracking` to `picked_up`, but nothing read it.
+
+### What changed
+
+- [x] The list and detail queries add two columns (`_CUSTOMER_STAGE_COLUMNS`, `services/packing_list/repository.py`):
+  `release_note_issued` (the customer holds an `active` or `picked_up` release note on this container) and
+  `collected` (every tracking row of this list's cartons is `picked_up` or `released`). Staff rows carry them too.
+- [x] **Wire format, customers only:** the customer view gains `customer_stage` (`customer_stage()`,
+  `services/packing_list/service.py`): `complete` when collected or the container is `fully_released`/`cancelled`;
+  at `at_warehouse`, `ready_for_pickup` with a release note, else `awaiting_payment`; `in_transit` before the
+  warehouse; `null` otherwise. The two raw columns are not in the customer allowlist.
+- [x] **Tests:** `tests/db/test_customer_tracking_stage.py::TestCustomerStage` (awaiting payment, ready, a cancelled
+  note does not count, collected while the container waits, in transit), `tests/unit/test_tracking_stages.py::TestCustomerStage`.
+

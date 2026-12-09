@@ -48,6 +48,14 @@ _SMS_TEMPLATES: dict[str, str] = {
         "{company_name}: Pickup code for release note {reference_number}: {pickup_code}. "
         "Give it to the person collecting your goods. Do not share it with anyone else."
     ),
+    "contact_change_code": (
+        "{company_name}: Your code to confirm this number is {verification_code}. It expires in {minutes} minutes. "
+        "Do not share it with anyone."
+    ),
+    "contact_changed": (
+        "{company_name}: The {field_label} on your account was changed to {new_number_masked}. "
+        "If you did not do this, contact us now."
+    ),
     "container_arrived": (
         "{company_name}: Your goods have arrived at our warehouse! Container {container_number}. Your invoice is being prepared."
     ),
@@ -106,6 +114,8 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
     "pickup_code_issued": (
         "{company_name}: 提货单 {reference_number} 的取货码：{pickup_code}。请仅告知前来提货的人，切勿告知他人。"
     ),
+    "contact_change_code": "{company_name}: 您确认此号码的验证码为 {verification_code}，{minutes} 分钟内有效。切勿告知他人。",
+    "contact_changed": "{company_name}: 您账户的{field_label}已更改为 {new_number_masked}。如非本人操作，请立即联系我们。",
     "container_arrived": "{company_name}: 您的货物已到达仓库！集装箱 {container_number}，正在准备账单。",
     "customer_registered": "{company_name}: 欢迎！您的账户已创建。请查收邮件以设置密码。",
     "customer_invite": "{company_name}: 您好 {name}，创建账户以跟踪您的货物：{invite_link}（链接48小时后失效）",
@@ -607,6 +617,7 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "payment_due": "Payment due for your shipment",
     "release_note_generated": "Release note ready for collection",
     "pickup_code_issued": "Your pickup code",
+    "contact_changed": "A contact number on your account was changed",
     "damage_claim_update": "Update on your damage claim",
     "cbm_dispute_update": "CBM dispute update",
     "packing_list_approved": "Your packing list has been approved",
@@ -637,6 +648,7 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "payment_due": "您的货物付款通知",
     "release_note_generated": "提货单已生成",
     "pickup_code_issued": "您的取货码",
+    "contact_changed": "您账户的联系号码已更改",
     "damage_claim_update": "损坏索赔更新",
     "cbm_dispute_update": "CBM争议更新",
     "packing_list_approved": "装箱单已审批",
@@ -683,6 +695,10 @@ _EMAIL_BODIES: dict[str, str] = {
         "{company_name} has issued a pickup code for your release note. Whoever collects your goods must give the "
         "warehouse this code, so give it only to the person you send to collect them. Keep it private: we will "
         "never ask you for it."
+    ),
+    "contact_changed": (
+        "The {field_label} on your {company_name} account was changed to {new_number_masked}. Updates and pickup "
+        "codes now go to the new number. If you did not make this change, contact {company_name} straight away."
     ),
     "account_activation": (
         "An account has been created for you on {company_name}'s logistics portal. "
@@ -779,6 +795,10 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "pickup_code_issued": (
         "{company_name} 已为您的提货单生成取货码。提货人须向仓库出示此码，"
         "请仅告知您派去提货的人，并妥善保管：我们绝不会向您索要。"
+    ),
+    "contact_changed": (
+        "您在 {company_name} 账户的{field_label}已更改为 {new_number_masked}。今后的通知和取货码将发送至新号码。"
+        "如非本人操作，请立即联系 {company_name}。"
     ),
     "customer_registered": "欢迎使用 {company_name}。您的账户已就绪——请查收邮件以设置密码。",
     "registration_existing_account": (
@@ -1180,7 +1200,7 @@ def send_email(
 
 # Template variables that are secrets: delivered to the recipient, never kept. The notification log is readable by tenant
 # admins and is the source of "retry", so a code that reached it would let staff read every customer's pickup code.
-_SECRET_TEMPLATE_KEYS = frozenset({"pickup_code", "activation_link", "invite_link"})
+_SECRET_TEMPLATE_KEYS = frozenset({"pickup_code", "activation_link", "invite_link", "verification_code"})
 REDACTED = "••••••"
 
 
@@ -1376,7 +1396,7 @@ def trigger_sms_fallback(tenant_id: str, whatsapp_log_id: str, reason: str) -> b
     return True
 
 
-_NOT_RETRYABLE_EVENTS = frozenset({"pickup_code_issued", "account_activation", "customer_invite"})
+_NOT_RETRYABLE_EVENTS = frozenset({"pickup_code_issued", "account_activation", "customer_invite", "contact_change_code"})
 
 
 def retry_notification(

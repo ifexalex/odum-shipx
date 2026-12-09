@@ -2842,6 +2842,37 @@ the log.
 - **`frontend/src/pages/customer/MyShipmentDetail.test.tsx`** (7): single-list container renders cartons and documents directly; multi-list container renders collapsible packing-list panels with Expand all / Collapse all; legacy `packing_list.id` route falls back, loads sibling lists in the same container, and pre-expands the targeted list.
 - Guardrails verified: `src/design/buttonRules.test.ts` (`Pressable` used for accordion/toggle controls), `src/design/rawValues.test.ts` (shared `--shadow-focus-ring` token), `src/api/queryKeyOwnership.test.ts` (`packingListKeys.lookup`).
 
+## Journey audit Phase 2b: public tracking stages and the customer's own stage (CU-07, CU-11, 2026-12-09)
+
+- **`tests/unit/test_tracking_stages.py`** (18):
+  - The frontend's `PUBLIC_STAGE_ORDER` (read from `frontend/src/api/customer.ts`) equals `PUBLIC_TRACKING_STAGES`; every shipment status and every container event maps into it; `packed` is never reported.
+  - `_stage_history`: `received_china` dated from the tracking row, an event for it wins, older raw statuses are translated, no row date adds nothing.
+  - `customer_stage` for every container status, with and without a release note or collection.
+  - `record_pickup` writes the pickup event before it moves the tracking rows.
+- **`tests/db/test_customer_tracking_stage.py`** (8, real schema): the customer's stage through the list and detail (awaiting payment, ready with a release note, a cancelled note does not count, collected while the container waits, in transit); the pickup event lands once on the customer's rows only; public tracking reports only public stages, each dated, starting with `received_china` at the row's creation.
+- `tests/unit/test_tracking.py`: the status mapping test now includes `picked_up`.
+- Frontend: `PublicTrack.test.tsx` (each of the seven stages: label, stepper position, every date; first date wins), `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
+
+## Journey audit Phase 2d: a new phone or WhatsApp number is confirmed by code (CU-22, 2026-12-09)
+
+- **`tests/unit/test_customer_contact_change.py`** (18):
+  - Routes: the customer requests a code and confirms it (own record checked through `get_customer`); staff get 403; another customer's record gets 404; a malformed body (`field: email`, missing value, extra key) gets 422.
+  - Profile PATCH: a customer's new phone gets 422 `CONTACT_CHANGE_NEEDS_CODE` and nothing is saved; staff still save a new number; an unchanged number is dropped; clearing WhatsApp passes.
+  - Request guards: `CONTACT_UNCHANGED`; `VERIFICATION_UNAVAILABLE` without a pepper, with nothing stored.
+  - Messages: both events are `ACCOUNT_EVENTS`; `verification_code` is masked in the log; `contact_change_code` is not retryable; EN and ZH texts fill every placeholder.
+- **`tests/db/test_customer_contact_change.py`** (13, real Postgres as the application role, migration 111):
+  - The right code changes the phone; nothing changes before; only the hash is stored; the code goes by SMS to the new number; the notice goes by SMS to the old number and by email.
+  - A used code does not work twice; a WhatsApp change leaves the phone alone.
+  - Five wrong codes end the change (with "N tries left"); an expired code is refused; a new request replaces the last; a second code within a minute is refused; another customer's phone is refused at request and at confirm; a code that could not be sent leaves nothing pending.
+  - The PATCH guard against the real row; another tenant reads no rows (RLS); erasure deletes the customer's rows.
+- **Frontend:** `Account.test.tsx` (+4): a new phone sends a code and saves only on confirm; a wrong code shows under the field and the change stays pending; clearing WhatsApp saves without a code; two new numbers at once are refused.
+
+## Journey audit Phase 2c: a staff-created customer claims their record (CU-06, CU-10, 2026-12-09)
+
+- **`tests/db/test_customer_claim.py`** (6, real lookups, identity provider and queue mocked): the invited customer accepts with the email already on their record (any case), and another customer's email is still refused; a sign-up with the record's email, or its phone, sends one claim invite and creates no account; a second sign-up within the cooldown sends nothing and keeps the same invite; a phone belonging to a customer with a login emails their address and sends no invite.
+- **`tests/unit/test_customer_claim_signup.py`** (9): the public endpoint's status and body are identical across five cases (new, email with a login, email or phone on a staff-created record, phone with a login); only staff-created records get a claim link, and no account is created for them; the claim link is throttled, sent as the system, and a failure never reaches the sign-up.
+- `tests/unit/test_tenant_management.py`: the "existing account" fixtures now carry a login (`user_id`), since a record without one is now the claim case.
+- Frontend: `RegisterScreen.test.tsx` checks the confirmation mentions the claim link.
 
 
 ## Journey audit Phase 3a: claim window, release note validity, storage reminders (CU-13, NS-04, CU-18, 2026-12-09)

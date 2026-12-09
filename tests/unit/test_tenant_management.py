@@ -1755,7 +1755,9 @@ class TestSelfRegisterCustomer:
         return result, cognito, create_user, create_customer, audit, enqueue
 
     def test_an_existing_customer_email_is_answered_like_a_new_one_and_creates_nothing(self):
-        result, cognito, create_user, create_customer, audit, _ = self._register_existing({"id": "c1", "name": "Ngozi"})
+        result, cognito, create_user, create_customer, audit, _ = self._register_existing(
+            {"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"}
+        )
 
         assert result is None
         cognito.create_user.assert_not_called()
@@ -1764,7 +1766,7 @@ class TestSelfRegisterCustomer:
         audit.assert_not_called()
 
     def test_the_owner_of_an_existing_email_is_told_by_email_only(self):
-        _, _, _, _, _, enqueue = self._register_existing({"id": "c1", "name": "Ngozi"})
+        _, _, _, _, _, enqueue = self._register_existing({"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"})
 
         enqueue.assert_called_once()
         kwargs = enqueue.call_args.kwargs
@@ -1775,7 +1777,7 @@ class TestSelfRegisterCustomer:
 
     def test_the_name_in_the_email_is_the_accounts_not_what_the_registrant_typed(self):
         """What the registrant typed is attacker-controlled and must not be put in front of the account's owner."""
-        _, _, _, _, _, enqueue = self._register_existing({"id": "c1", "name": "Ngozi"})
+        _, _, _, _, _, enqueue = self._register_existing({"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"})
         assert "Attacker Typed Name" not in json.dumps(enqueue.call_args.kwargs)
 
     def test_an_email_that_has_an_account_elsewhere_on_the_platform_is_answered_the_same(self):
@@ -1793,7 +1795,7 @@ class TestSelfRegisterCustomer:
 
     def test_a_failed_notification_does_not_change_the_answer(self):
         enqueue = MagicMock(side_effect=RuntimeError("queue unavailable"))
-        result, *_ = self._register_existing({"id": "c1", "name": "Ngozi"}, enqueue=enqueue)
+        result, *_ = self._register_existing({"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"}, enqueue=enqueue)
         assert result is None
 
     def test_a_missing_base_url_sends_nothing_and_still_answers_the_same(self):
@@ -1801,7 +1803,7 @@ class TestSelfRegisterCustomer:
 
         with (
             patch.object(service.repo, "get_tenant_by_slug", return_value=self._tenant()),
-            patch.object(service.repo, "get_customer_by_email", return_value={"id": "c1", "name": "Ngozi"}),
+            patch.object(service.repo, "get_customer_by_email", return_value={"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"}),
             patch("services.tenant_management.customers.login_url", side_effect=MissingBaseUrlError("no base url")),
             patch("shared.notifications.enqueue_notifications") as enqueue,
         ):
@@ -1840,7 +1842,11 @@ class TestSelfRegisterResponsesAreIdentical:
         cognito.create_user.return_value = "cog-sub-001"
         with (
             patch.object(service.repo, "get_tenant_by_slug", return_value=tenant),
-            patch.object(service.repo, "get_customer_by_email", return_value={"id": "c1", "name": "Ngozi"} if existing else None),
+            patch.object(
+                service.repo,
+                "get_customer_by_email",
+                return_value={"id": "c1", "name": "Ngozi", "user_id": "u-ngozi"} if existing else None,
+            ),
             patch.object(service.repo, "create_tenant_user", return_value={"id": "tu-001"}),
             patch.object(
                 service.repo, "create_customer", return_value={"id": "c-new", "name": "Ngozi", "email": "ngozi@example.com"}

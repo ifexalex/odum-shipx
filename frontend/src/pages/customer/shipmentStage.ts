@@ -1,8 +1,11 @@
 /**
  * Where a customer's shipment is, in the customer's words (FD-27): which count it belongs to on "My shipments" and
- * how its arrival date is labelled. Derived from the container status alone, so the page, its counts and its tests
- * agree.
+ * how its arrival date is labelled. The stage is the customer's own (CU-11): the API's `customer_stage` reads their
+ * release note and pickups, so at the warehouse an unpaid customer is "awaiting payment", not "ready for pickup", and
+ * a customer who collected is complete while others on the container have not. The container's status is only the
+ * fallback for a row without one.
  */
+import type { CustomerStage, PackingList } from '../../api/packingList'
 import { formatDate, todayIso } from '../../lib/format'
 
 /** Still on its way to the warehouse: loading in China, at sea, or at the Nigerian port and customs. */
@@ -10,10 +13,15 @@ const IN_TRANSIT = new Set(['loading', 'sealed', 'in_transit', 'arrived', 'custo
 /** Container statuses once the container has reached Nigeria. */
 const ARRIVED = new Set(['arrived', 'customs_clearance', 'cleared', 'at_warehouse', 'fully_released'])
 
-export type ShipmentStage = 'in_transit' | 'ready_for_pickup' | 'complete'
+export type ShipmentStage = CustomerStage
 
-/** The stage a container status puts a shipment in, or null for one that is neither active nor complete. */
-export function shipmentStage(containerStatus: string | null | undefined): ShipmentStage | null {
+/** The stages that keep a shipment on the active list. */
+export const ACTIVE_STAGES: ReadonlySet<ShipmentStage> = new Set(['in_transit', 'awaiting_payment', 'ready_for_pickup'])
+
+type StagedShipment = Pick<PackingList, 'container_status' | 'customer_stage'>
+
+/** The stage a container status alone puts a shipment in, for a row the API sent no `customer_stage` for. */
+function stageFromContainer(containerStatus: string | null | undefined): ShipmentStage | null {
   if (!containerStatus) return null
   if (containerStatus === 'at_warehouse') return 'ready_for_pickup'
   if (IN_TRANSIT.has(containerStatus)) return 'in_transit'
@@ -21,11 +29,28 @@ export function shipmentStage(containerStatus: string | null | undefined): Shipm
   return null
 }
 
-/** "3 in transit, 2 ready for pickup": the active shipments by stage, leaving out a stage with none. */
-export function activeSummary(statuses: readonly (string | null | undefined)[]): string | null {
-  const inTransit = statuses.filter((s) => shipmentStage(s) === 'in_transit').length
-  const ready = statuses.filter((s) => shipmentStage(s) === 'ready_for_pickup').length
-  const parts = [inTransit > 0 && `${inTransit} in transit`, ready > 0 && `${ready} ready for pickup`].filter(Boolean)
+/** The customer's stage for a shipment, or null for one that is neither active nor complete. */
+export function shipmentStage(shipment: StagedShipment): ShipmentStage | null {
+  return shipment.customer_stage ?? stageFromContainer(shipment.container_status)
+}
+
+/**
+ * Whether the badge should show the customer's own stage rather than the container's status: once the container is at
+ * the warehouse (only the customer's records say whether they can collect), and once they have collected.
+ */
+export function showsCustomerStage(shipment: StagedShipment): boolean {
+  const stage = shipmentStage(shipment)
+  return stage === 'awaiting_payment' || stage === 'ready_for_pickup' || (stage === 'complete' && shipment.container_status === 'at_warehouse')
+}
+
+/** "3 in transit, 1 awaiting payment, 2 ready for pickup": the active shipments by stage, leaving out a stage with none. */
+export function activeSummary(shipments: readonly StagedShipment[]): string | null {
+  const count = (stage: ShipmentStage) => shipments.filter((s) => shipmentStage(s) === stage).length
+  const parts = [
+    count('in_transit') > 0 && `${count('in_transit')} in transit`,
+    count('awaiting_payment') > 0 && `${count('awaiting_payment')} awaiting payment`,
+    count('ready_for_pickup') > 0 && `${count('ready_for_pickup')} ready for pickup`,
+  ].filter(Boolean)
   return parts.length > 0 ? parts.join(', ') : null
 }
 
