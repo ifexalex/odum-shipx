@@ -1,10 +1,11 @@
 /**
- * 10.2 / audit gap A3 — customer shipment detail zones: hero, tracking stepper,
- * my-cartons table, billing summary with pay CTA, file-a-claim prompt.
- *
- * Also regression-guards the data-flow fix: the page loads the customer's own
- * packing list by id (GET /v1/packing-lists/{id}) — its predecessor called
- * /v1/track/{code}, a route that doesn't exist anywhere, so every load 404'd.
+ * 10.2 / audit gap A3 — customer container shipment detail:
+ * - Primary route `/my-shipments/:containerId` loads every packing list the customer has in that
+ *   container, shows shared container tracking / release note / billing once, and nests packing
+ *   lists (cartons + per-list documents) cleanly inside.
+ * - Single-packing-list containers show "My cartons" directly without extra accordion clicks.
+ * - Legacy / search route `/my-shipments/:packingListId` falls back to `packingListApi.get`,
+ *   loads any sibling lists in the same container, and pre-expands the target packing list.
  */
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -17,7 +18,14 @@ import { MyShipmentDetail } from './MyShipmentDetail'
 
 vi.mock('../../api/packingList', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/packingList')>()
-  return { ...original, packingListApi: { ...original.packingListApi, get: vi.fn() } }
+  return {
+    ...original,
+    packingListApi: {
+      ...original.packingListApi,
+      list: vi.fn(),
+      get: vi.fn(),
+    },
+  }
 })
 vi.mock('../../api/billing', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/billing')>()
@@ -51,6 +59,28 @@ const PL = {
   ],
 }
 
+const PL2 = {
+  id: 'pl2',
+  reference: 'PL-20260416-002',
+  customer_id: 'c1',
+  container_id: 'cont1',
+  container_number: 'MSCU1234567',
+  container_status: 'in_transit',
+  supplier_name: 'Guangzhou Lighting Co.',
+  status: 'approved',
+  carton_count: 1,
+  total_cbm: '0.120',
+  created_at: '2026-04-11T09:15:00Z',
+  items: [
+    {
+      id: 'i3', packing_list_id: 'pl2', description: 'LED floodlights',
+      weight_dispatch_kg: '18.0', weight_actual_kg: null, carton_tag: 'SHX-00003',
+      tracking_code: null, cbm: '0.120', length_cm: null, width_cm: null, height_cm: null,
+      received_date: null, declared_value_usd: null,
+    },
+  ],
+}
+
 const BILLING = {
   id: 'b1', invoice_number: 'BL-1', customer_id: 'c1', customer_name: null,
   container_id: 'cont1', container_number: 'MSCU1234567',
@@ -62,10 +92,10 @@ const BILLING = {
   billed_at: null, payments: [], carryovers: [], _active_disputes: [],
 }
 
-function renderPage() {
+function renderPage(initialPath = '/my-shipments/cont1') {
   return render(
     withQuery(
-      <MemoryRouter initialEntries={['/my-shipments/pl1']}>
+      <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="/my-shipments/:code" element={<MyShipmentDetail />} />
           <Route path="/my-billing/:id" element={<div>Billing detail page</div>} />
@@ -76,9 +106,13 @@ function renderPage() {
   )
 }
 
-describe('MyShipmentDetail — zones (A3)', () => {
+describe('MyShipmentDetail — container-grouped view', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [{ ...PL, items: undefined }],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    } as never)
     vi.mocked(packingListApi.get).mockResolvedValue(PL as never)
     vi.mocked(billingApi.list).mockResolvedValue({
       data: [BILLING],
@@ -86,32 +120,83 @@ describe('MyShipmentDetail — zones (A3)', () => {
     } as never)
   })
 
-  it('loads the packing list by id (not the dead /v1/track route)', async () => {
-    renderPage()
-    expect(await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })).toBeInTheDocument()
+  it('loads a single-packing-list container directly and shows cartons without accordion friction', async () => {
+    renderPage('/my-shipments/cont1')
+    expect(await screen.findByRole('heading', { name: 'Container MSCU1234567' })).toBeInTheDocument()
+    expect(packingListApi.list).toHaveBeenCalledWith({ container_id: 'cont1', limit: 100 })
     expect(packingListApi.get).toHaveBeenCalledWith('pl1')
-  })
 
-  it('renders hero with status badge, the stepper hint, and the carton rows', async () => {
-    renderPage()
-    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
-
-    // Appears in the hero badge and again as a stepper stage label
     expect(screen.getAllByText('In transit').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/container is at sea/i)).toBeInTheDocument()
-
-    // Cartons zone
     expect(screen.getByText('My cartons')).toBeInTheDocument()
-    expect(screen.getByText('SHX-00001')).toBeInTheDocument()
+    expect(await screen.findByText('SHX-00001')).toBeInTheDocument()
     expect(screen.getByText('Electronics (mixed)')).toBeInTheDocument()
-    // One compact row per carton (FD-27): weight and volume on the row's own line.
     expect(screen.getByRole('list', { name: 'Cartons' }).querySelectorAll('li')).toHaveLength(2)
     expect(screen.getByText(/0\.030 CBM/)).toBeInTheDocument()
   })
 
+  it('shows each packing list nested inside a multi-packing-list container with expand/collapse controls', async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [
+        { ...PL, items: undefined },
+        { ...PL2, items: undefined },
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+    vi.mocked(packingListApi.get).mockImplementation(async (id) => (id === 'pl2' ? PL2 : PL) as never)
+
+    renderPage('/my-shipments/cont1')
+    expect(await screen.findByRole('heading', { name: 'Container MSCU1234567' })).toBeInTheDocument()
+    expect(screen.getByText('Packing lists (2)')).toBeInTheDocument()
+    expect(screen.getByText('3 cartons · 0.171 CBM across this container')).toBeInTheDocument()
+
+    // First packing list starts expanded; second starts collapsed
+    expect(await screen.findByText('SHX-00001')).toBeInTheDocument()
+    expect(screen.queryByText('SHX-00003')).toBeNull()
+
+    // Expand second packing list to see its cartons and supplier details
+    const pl2Toggle = screen.getByRole('button', { name: /PL-20260416-002/ })
+    expect(pl2Toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(pl2Toggle)
+    expect(pl2Toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText('SHX-00003')).toBeInTheDocument()
+    expect(screen.getByText('LED floodlights')).toBeInTheDocument()
+    expect(screen.getByText(/Guangzhou Lighting Co\./)).toBeInTheDocument()
+
+    // Collapse all hides every packing list's cartons
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(screen.queryByText('SHX-00001')).toBeNull()
+    expect(screen.queryByText('SHX-00003')).toBeNull()
+  })
+
+  it('supports legacy packing-list id links (e.g. Global Search) and pre-expands that packing list inside its container', async () => {
+    vi.mocked(packingListApi.list).mockImplementation(async (params) => {
+      if (params?.container_id === 'cont1') {
+        return {
+          data: [
+            { ...PL, items: undefined },
+            { ...PL2, items: undefined },
+          ],
+          meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+        } as never
+      }
+      return {
+        data: [],
+        meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } },
+      } as never
+    })
+    vi.mocked(packingListApi.get).mockImplementation(async (id) => (id === 'pl2' ? PL2 : PL) as never)
+
+    renderPage('/my-shipments/pl2')
+    expect(await screen.findByRole('heading', { name: 'Container MSCU1234567' })).toBeInTheDocument()
+    // pl2 was the linked list, so it starts expanded while pl1 starts collapsed
+    expect(await screen.findByText('SHX-00003')).toBeInTheDocument()
+    expect(screen.queryByText('SHX-00001')).toBeNull()
+  })
+
   it('shows the billing summary and routes the pay CTA to the billing detail', async () => {
-    renderPage()
-    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
 
     await waitFor(() => expect(screen.getByText('₦50,656')).toBeInTheDocument())
     expect(screen.getByText('₦100,008')).toBeInTheDocument()
@@ -125,10 +210,9 @@ describe('MyShipmentDetail — zones (A3)', () => {
       data: [{ ...BILLING, outstanding_ngn: '0', amount_due_ngn: '0', total_paid_ngn: '100008', payment_status: 'paid' }],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
-    renderPage()
-    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
 
-    // Total and Paid both read ₦100,008 when fully settled
     await waitFor(() => expect(screen.getAllByText('₦100,008').length).toBeGreaterThanOrEqual(2))
     expect(screen.queryByRole('button', { name: /pay outstanding/i })).toBeNull()
   })
@@ -138,15 +222,15 @@ describe('MyShipmentDetail — zones (A3)', () => {
       data: [],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } },
     } as never)
-    renderPage()
-    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
 
     expect(await screen.findByText(/no bill yet for this shipment/i)).toBeInTheDocument()
   })
 
   it('file-a-claim prompt routes to the claim wizard', async () => {
-    renderPage()
-    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    renderPage('/my-shipments/cont1')
+    await screen.findByRole('heading', { name: 'Container MSCU1234567' })
 
     await userEvent.click(screen.getByRole('button', { name: /file a claim/i }))
     expect(await screen.findByText('File claim wizard')).toBeInTheDocument()
