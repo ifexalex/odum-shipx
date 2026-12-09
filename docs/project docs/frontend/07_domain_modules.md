@@ -2439,4 +2439,8 @@ A customer with multiple packing lists in the same container previously saw one 
 - `pages/customer/customer.module.css`: added `.plGroupList`, `.plAccordion*`, `.plChevron*`, `.plDocsWrap`, and `.plToggleAll` styles using design tokens (focus ring inherited from `Pressable`'s `--shadow-focus-ring`).
 - **Tests:** `containerGroups.test.ts` (3), `MyShipments.test.tsx` (13), `MyShipmentDetail.test.tsx` (7).
 
+## Implementation notes — sign-up for a customer staff already created (journey audit CU-10, Phase 2c, 2026-12-09)
+
+- `pages/auth/RegisterScreen.tsx`: the confirmation adds that a customer whose shipping company already has their details is sent a link to set up their account, to the phone or email on file. No flow change: the API answers every case with the same `202` (a phone already on file was a `409`, which the page showed as an error). Test: `RegisterScreen.test.tsx`.
+- The invite page (`/invite/:token`) needs no change: accepting with the email already on the record now works (CU-06, backend).
 

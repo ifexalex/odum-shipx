@@ -508,3 +508,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — journey audit Phase 2a (2026-12-09)
 
 - **`shared/packing_list_visibility.py`** (new): `CUSTOMER_VISIBLE_STATUSES` and `customer_can_see(status)`. A customer sees approved packing lists and the ones waiting for approval; drafts and rejected lists stay hidden (CU-12, JD-6 A). Three services read it, so the rule lives once: the packing list service (list filter and detail 404), search (customer shipment results) and the excel service (packing list and loading receipt documents). See `08_api_packing_list.md`.
+## `shared/` changes — journey audit Phase 2c (2026-12-09)
+
+- **`shared/invites.has_recent_invite(tenant_id, customer_id, within)`** (new): a live invite created within `within`. The public sign-up's claim link (CU-10) is skipped while one exists, because every re-issue invalidates the previous link and sends another message. See `07_api_tenant_management.md`.
+
