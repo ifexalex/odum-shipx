@@ -1,50 +1,52 @@
 /**
- * 10.2 — Customer Shipment Detail (audit gap A3, prototype customer-screens.jsx
- * CustomerShipmentDetail).
+ * 10.2 — Customer Container Shipment Detail.
  *
- * Content zones per the prototype: hero (reference + status), tracking stepper,
- * my-cartons table, billing summary with pay CTA, and the file-a-claim prompt.
- * The prototype's Documents zone is deferred (AUDIT_GAPS.md — needs a
- * customer-visible document-scope decision).
+ * Shows a single container (status, tracking stepper, release note, consolidated billing, and
+ * damage-claim prompt) with every packing list the customer has in that container nested inside
+ * (carton items + per-packing-list bilingual documents).
  *
- * Data flow (ground-truth fix, 2026-07-12): a customer "shipment" is their
- * packing list. This page previously fetched /v1/track/{code} — a route that
- * doesn't exist anywhere (every load 404'd) and was keyed by packing-list
- * reference besides. Now: /my-shipments/:code carries the packing-list id →
- * GET /v1/packing-lists/{id} (customer-own enforced server-side) supplies the
- * cartons + container status; billing comes from the customer's own billing
- * list matched by container.
+ * Route resolution (`/my-shipments/:code`):
+ * - Primary: `:code` is a `container_id` → `GET /v1/packing-lists?container_id=:code` (customer-own
+ *   enforced server-side) lists every packing list in the container, and each packing list's cartons
+ *   are hydrated via `GET /v1/packing-lists/{id}`.
+ * - Legacy / Global Search fallback: if `:code` is a `packing_list.id`, falls back to
+ *   `GET /v1/packing-lists/:code`, resolves its `container_id`, loads any sibling packing lists in
+ *   the same container, and pre-expands that packing list.
  */
-import { useQuery } from '@tanstack/react-query'
-import { useMemo, type JSX } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { useMemo, useState, type JSX } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { billingApi, paymentClaimApi, type Billing } from '../../api/billing'
 import { liveInvoiceByContainer } from '../../api/billingRules'
 import { billingKeys, packingListKeys } from '../../api/keys'
-import { packingListApi } from '../../api/packingList'
+import { packingListApi, type PackingList, type PackingListItem } from '../../api/packingList'
 import { STALE_30S } from '../../lib/queryClient'
-import { Banner, Button, Card, Icon, Kvp, Mono, StatusBadge, LinesSkeleton, PageSkeleton, EmptyState } from '../../design/components'
+import {
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  Kvp,
+  LinesSkeleton,
+  Mono,
+  PageSkeleton,
+  Pressable,
+  StatusBadge,
+} from '../../design/components'
 import { SectionHead } from '../../shell/SectionHead'
 import { CustomerStepper } from './CustomerStepper'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
-import { formatCbm, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
+import { formatCbm, formatDate, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
 import { arrivalLabel } from './shipmentStage'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { DetailPage } from '../../shell/DetailPage'
 import { ShipmentDocumentsCard } from '../shared/ShipmentDocumentsCard'
-import { formatDate } from '../../lib/format'
 
-// Ground truth: api/tracking.ts's ContainerStatus (services/tracking + the
-// `container` table) — the 9 real values. This map previously used fictional
-// keys ('active', 'packed', 'arrived_ng', 'partially_released') that never
-// matched a real container status, so every lookup fell through to the
-// literal fallback string; combined with the detail endpoint not returning
-// container_status at all (see repository.py fix), the badge always showed
-// "Preparing" regardless of the container's actual state.
-// Customer-friendly "where is it now" hint per status (prototype's green banner).
+// Customer-friendly "where is it now" hint per container status.
 const STATUS_HINT: Record<string, string> = {
   loading: 'Your cartons are being received and packed at the China warehouse.',
   sealed: 'The container is sealed and awaiting vessel departure.',
@@ -56,21 +58,172 @@ const STATUS_HINT: Record<string, string> = {
   fully_released: 'This shipment is complete. Thanks for shipping with us!',
 }
 
+interface ResolvedContainerShipment {
+  packingLists: PackingList[]
+  focusedPlId: string | null
+  preloadedById: Record<string, PackingList>
+}
+
 function fmtNgn(value: number): string {
   return formatNgn(value)
 }
 
+function CartonRows({ items }: { items: readonly PackingListItem[] }): JSX.Element {
+  if (items.length === 0) {
+    return <EmptyState compact title="No cartons recorded yet" />
+  }
+  return (
+    <ul className={styles.cartonList} aria-label="Cartons">
+      {items.map((item) => {
+        const kg = item.weight_actual_kg ?? item.weight_dispatch_kg
+        return (
+          <li key={item.id} className={styles.cartonRow}>
+            <span className={styles.cartonTag}>
+              <Mono>{item.carton_tag ?? item.tracking_code ?? '—'}</Mono>
+            </span>
+            <span className={styles.cartonDesc}>{item.description}</span>
+            <span className={styles.cartonMetrics}>
+              {[kg ? `${formatKg(kg)} kg` : null, item.cbm ? `${formatCbm(item.cbm)} CBM` : null]
+                .filter(Boolean)
+                .join(' · ') || '—'}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+async function resolveContainerShipment(
+  code: string,
+  requestedListId: string | null,
+): Promise<ResolvedContainerShipment> {
+  // 1. Primary path: `:code` is a container_id — fetch all of the customer's packing lists in it.
+  if (typeof packingListApi.list === 'function') {
+    try {
+      const byContainer = await packingListApi.list({ container_id: code, limit: 100 })
+      if (byContainer?.data && byContainer.data.length > 0) {
+        return {
+          packingLists: byContainer.data,
+          focusedPlId: requestedListId,
+          preloadedById: {},
+        }
+      }
+    } catch {
+      // Fall through: `:code` may be a packing list id (e.g. from search or a legacy bookmark).
+    }
+  }
+
+  // 2. Fallback path: `:code` is a packing_list.id — load it, then gather any sibling lists in the container.
+  const pl = await packingListApi.get(code)
+  const preloadedById: Record<string, PackingList> = { [pl.id]: pl }
+
+  if (pl.container_id && typeof packingListApi.list === 'function') {
+    try {
+      const siblings = await packingListApi.list({ container_id: pl.container_id, limit: 100 })
+      if (siblings?.data && siblings.data.length > 0) {
+        const hasSelf = siblings.data.some((row) => row.id === pl.id)
+        return {
+          packingLists: hasSelf ? siblings.data : [pl, ...siblings.data],
+          focusedPlId: requestedListId ?? pl.id,
+          preloadedById,
+        }
+      }
+    } catch {
+      // Non-fatal: still render the single packing list we resolved.
+    }
+  }
+
+  return {
+    packingLists: [pl],
+    focusedPlId: requestedListId ?? pl.id,
+    preloadedById,
+  }
+}
+
 export function MyShipmentDetail(): JSX.Element {
   const { code } = useParams<{ code: string }>()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { data: pl = null, isLoading: loading, error: loadError } = useQuery({
-    queryKey: packingListKeys.detail(code ?? ''),
-    queryFn: () => packingListApi.get(code!),
+  const requestedListId = searchParams.get('list')
+
+  const {
+    data: resolved = null,
+    isLoading: loading,
+    error: loadError,
+  } = useQuery({
+    queryKey: packingListKeys.lookup({ container_view: code ?? '', list: requestedListId }),
+    queryFn: () => resolveContainerShipment(code!, requestedListId),
     enabled: !!code,
     staleTime: STALE_30S,
   })
-  // Names this record in the breadcrumb once loaded (FD-46).
-  useBreadcrumbLabel(pl?.reference ?? code)
+
+  const summaryLists = useMemo(() => resolved?.packingLists ?? [], [resolved])
+
+  // Hydrate full detail (including `items[]`) for each packing list in the container.
+  const detailQueries = useQueries({
+    queries: summaryLists.map((summary) => {
+      const preloaded = resolved?.preloadedById[summary.id]
+      const hasItems = Boolean(preloaded) || Array.isArray(summary.items)
+      return {
+        queryKey: packingListKeys.detail(summary.id),
+        queryFn: () => packingListApi.get(summary.id),
+        enabled: !hasItems && typeof packingListApi.get === 'function',
+        initialData: preloaded ?? (Array.isArray(summary.items) ? summary : undefined),
+        staleTime: STALE_30S,
+      }
+    }),
+  })
+
+  const packingLists = useMemo(
+    () =>
+      summaryLists.map((summary, idx) => {
+        const hydrated = detailQueries[idx]?.data
+        return hydrated ? { ...summary, ...hydrated } : summary
+      }),
+    [summaryLists, detailQueries],
+  )
+
+  const primaryPl = packingLists[0] ?? null
+  const containerId = primaryPl?.container_id ?? null
+  const containerNumber =
+    packingLists.find((pl) => pl.container_number)?.container_number ?? null
+
+  // Names this container in the breadcrumb once loaded (FD-46).
+  useBreadcrumbLabel(containerNumber ?? primaryPl?.reference ?? code)
+
+  // Expanded state for multi-packing-list accordions (keyed by container code so switching resets cleanly).
+  const [expandedOverride, setExpandedOverride] = useState<{
+    scope: string
+    ids: string[]
+  } | null>(null)
+  const scopeKey = `${code ?? ''}:${resolved?.focusedPlId ?? ''}`
+  const defaultExpandedId =
+    (resolved?.focusedPlId && packingLists.some((pl) => pl.id === resolved.focusedPlId)
+      ? resolved.focusedPlId
+      : primaryPl?.id) ?? null
+
+  const expandedIds = useMemo(() => {
+    if (expandedOverride && expandedOverride.scope === scopeKey) {
+      return new Set(expandedOverride.ids)
+    }
+    return new Set(defaultExpandedId ? [defaultExpandedId] : [])
+  }, [expandedOverride, scopeKey, defaultExpandedId])
+
+  function togglePackingList(plId: string): void {
+    const next = new Set(expandedIds)
+    if (next.has(plId)) next.delete(plId)
+    else next.add(plId)
+    setExpandedOverride({ scope: scopeKey, ids: Array.from(next) })
+  }
+
+  function toggleAllPackingLists(): void {
+    const allOpen = packingLists.length > 0 && packingLists.every((pl) => expandedIds.has(pl.id))
+    setExpandedOverride({
+      scope: scopeKey,
+      ids: allOpen ? [] : packingLists.map((pl) => pl.id),
+    })
+  }
 
   const error = loadError
     ? loadError instanceof ApiError
@@ -78,8 +231,7 @@ export function MyShipmentDetail(): JSX.Element {
       : 'Could not load this shipment.'
     : null
 
-  // Billing is non-fatal — the page renders without it, so this query's error
-  // is deliberately not surfaced.
+  // Billing is non-fatal — the page renders without it, so this query's error is deliberately not surfaced.
   const { data: billingPage, isError: billingError } = useQuery({
     queryKey: billingKeys.lookup({ limit: 100 }),
     queryFn: () => billingApi.list({ limit: 100 }),
@@ -87,17 +239,12 @@ export function MyShipmentDetail(): JSX.Element {
   })
   const billing: Billing[] | null = billingPage?.data ?? (billingError ? [] : null)
 
-  // The live (newest non-cancelled, else newest cancelled) billing record for this shipment's container.
+  // The live (newest non-cancelled, else newest cancelled) billing record for this container.
   const shipmentBilling = useMemo(() => {
-    if (!pl || !billing) return null
-    return liveInvoiceByContainer(billing).get(pl.container_id) ?? null
-  }, [pl, billing])
+    if (!containerId || !billing) return null
+    return liveInvoiceByContainer(billing).get(containerId) ?? null
+  }, [containerId, billing])
 
-  // A pending "I've made this payment" claim means the outstanding amount
-  // may already be on its way — the Pay CTA must not invite a duplicate
-  // payment while one is in flight (see MyBillingDetail.tsx's matching fix).
-  // Keyed under billingKeys.detail(id) so it shares the slot MyBillingDetail
-  // and the staff BillingDetail already use for the same billing's claims.
   const { data: paymentClaims = [] } = useQuery({
     queryKey: [...billingKeys.detail(shipmentBilling?.id ?? ''), 'payment-claims'],
     queryFn: () => paymentClaimApi.listForBilling(shipmentBilling!.id),
@@ -108,7 +255,7 @@ export function MyShipmentDetail(): JSX.Element {
 
   if (loading) return <PageSkeleton kind="detail" label="Loading your shipment" />
 
-  if (error || !pl) {
+  if (error || !primaryPl) {
     return (
       <div className={styles.page}>
         <PageHeader title="Shipment" />
@@ -117,45 +264,70 @@ export function MyShipmentDetail(): JSX.Element {
     )
   }
 
-  const status = pl.container_status ?? 'loading'
-  const totalCbm = Number(pl.total_cbm)
-  // What can still be paid on it: 0 once settled, waived or carried over to a newer invoice (CU-03).
+  const status =
+    packingLists.find((pl) => pl.container_status)?.container_status ?? 'loading'
+  const totalCartons = packingLists.reduce((sum, pl) => sum + Number(pl.carton_count ?? 0), 0)
+  const totalCbm = packingLists.reduce((sum, pl) => sum + Number(pl.total_cbm ?? 0), 0)
   const outstanding = shipmentBilling ? Number(shipmentBilling.amount_due_ngn ?? 0) : 0
-  const shipDate = pl.ship_date ?? pl.container_ship_date ?? null
-  const etaDate = pl.estimated_arrival_date ?? pl.container_eta ?? null
-  // Expected, delayed or arrived, by the container's real stage (FD-27).
-  const arrival = arrivalLabel(pl.container_status, etaDate, todayIso())
+  const shipDate =
+    packingLists.find((pl) => pl.ship_date ?? pl.container_ship_date)?.ship_date ??
+    packingLists.find((pl) => pl.container_ship_date)?.container_ship_date ??
+    null
+  const etaDate =
+    packingLists.find((pl) => pl.estimated_arrival_date ?? pl.container_eta)
+      ?.estimated_arrival_date ??
+    packingLists.find((pl) => pl.container_eta)?.container_eta ??
+    null
+  const arrival = arrivalLabel(status, etaDate, todayIso())
+  const isMultiList = packingLists.length > 1
+  const allExpanded = isMultiList && packingLists.every((pl) => expandedIds.has(pl.id))
+
+  const pageTitle = containerNumber
+    ? `Container ${containerNumber}`
+    : primaryPl.reference
+      ? `Shipment ${primaryPl.reference}`
+      : 'Shipment'
 
   return (
     <DetailPage
       header={
         <PageHeader
-          title={pl.reference ? `Shipment ${pl.reference}` : 'Shipment'}
-          status={<StatusBadge kind="container" status={status} audience="customer" />}
+          title={pageTitle}
+          status={
+            <>
+              <StatusBadge kind="container" status={status} audience="customer" />
+              {!isMultiList && primaryPl.status === 'pending_approval' && (
+                <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
+              )}
+            </>
+          }
           meta={[
-            pl.container_number ? (
-              <>
-                Container <Mono color="var(--color-ink)">{pl.container_number}</Mono>
-              </>
-            ) : (
-              'Awaiting container assignment'
-            ),
-            plural(pl.carton_count, 'carton'),
+            isMultiList
+              ? plural(packingLists.length, 'packing list')
+              : primaryPl.reference
+                ? (
+                    <>
+                      Packing list <Mono color="var(--color-ink)">{primaryPl.reference}</Mono>
+                    </>
+                  )
+                : null,
+            plural(totalCartons, 'carton'),
+            `${formatCbm(totalCbm)} CBM`,
             shipDate && `Shipped ${formatDate(shipDate)}`,
             arrival && (arrival.detail ? `${arrival.label}: ${arrival.detail}` : arrival.label),
           ]}
         />
       }
     >
-      <ReleaseNoteCard containerId={pl.container_id} />
+      {containerId && <ReleaseNoteCard containerId={containerId} />}
 
-      <ShipmentDocumentsCard packingList={pl} canShareWhatsApp={false} />
+      {!isMultiList && <ShipmentDocumentsCard packingList={primaryPl} canShareWhatsApp={false} />}
 
       {/* Tracking */}
       <Card padding="large">
-        <SectionHead title="Tracking" sub="Where your cargo is right now" />
+        <SectionHead title="Tracking" sub="Where your container is right now" />
         <div style={{ height: 20 }} />
-        <CustomerStepper containerStatus={pl.container_status ?? null} />
+        <CustomerStepper containerStatus={status} />
         {STATUS_HINT[status] && (
           <div className={styles.statusHint}>
             <Icon name="ship" size={18} color="var(--color-primary)" />
@@ -165,39 +337,98 @@ export function MyShipmentDetail(): JSX.Element {
       </Card>
 
       <div className={styles.detailGrid}>
-        {/* My cartons */}
-        <Card padding="none">
-          <div className={styles.cardHeader}>
+        {/* Packing lists & cartons */}
+        {!isMultiList ? (
+          <Card padding="none">
+            <div className={styles.cardHeader}>
+              <SectionHead
+                title="My cartons"
+                sub={`${plural(totalCartons, 'carton')} · ${formatCbm(totalCbm)} CBM total`}
+              />
+            </div>
+            {detailQueries[0]?.isLoading && !Array.isArray(primaryPl.items) ? (
+              <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
+                <LinesSkeleton label="Loading cartons" />
+              </div>
+            ) : (
+              <CartonRows items={primaryPl.items ?? []} />
+            )}
+          </Card>
+        ) : (
+          <Card padding="default">
             <SectionHead
-              title="My cartons"
-              sub={`${pl.carton_count} carton${pl.carton_count === 1 ? '' : 's'} · ${formatCbm(totalCbm)} CBM total`}
+              title={`Packing lists (${packingLists.length})`}
+              sub={`${plural(totalCartons, 'carton')} · ${formatCbm(totalCbm)} CBM across this container`}
+              action={
+                <Pressable className={styles.plToggleAll} onClick={toggleAllPackingLists}>
+                  {allExpanded ? 'Collapse all' : 'Expand all'}
+                </Pressable>
+              }
             />
-          </div>
-          {/* One compact row per carton (FD-27): the table became a card per carton on a phone, which does not
-              scale to fifty cartons. */}
-          {pl.items.length === 0 ? (
-            <EmptyState compact title="No cartons recorded yet" />
-          ) : (
-            <ul className={styles.cartonList} aria-label="Cartons">
-              {pl.items.map((item) => {
-                const kg = item.weight_actual_kg ?? item.weight_dispatch_kg
+            <div style={{ height: 12 }} />
+            <div className={styles.plGroupList}>
+              {packingLists.map((pl, idx) => {
+                const isOpen = expandedIds.has(pl.id)
+                const isDetailLoading =
+                  Boolean(detailQueries[idx]?.isLoading) && !Array.isArray(pl.items)
+                const plLabel = pl.reference ?? pl.id.slice(0, 8)
+                const metaParts = [
+                  pl.supplier_name ? `Supplier: ${pl.supplier_name}` : null,
+                  pl.created_at ? `Booked ${formatDate(pl.created_at)}` : null,
+                ].filter(Boolean)
                 return (
-                  <li key={item.id} className={styles.cartonRow}>
-                    <span className={styles.cartonTag}>
-                      <Mono>{item.carton_tag ?? item.tracking_code ?? '—'}</Mono>
-                    </span>
-                    <span className={styles.cartonDesc}>{item.description}</span>
-                    <span className={styles.cartonMetrics}>
-                      {[kg ? `${formatKg(kg)} kg` : null, item.cbm ? `${formatCbm(item.cbm)} CBM` : null]
-                        .filter(Boolean)
-                        .join(' · ') || '—'}
-                    </span>
-                  </li>
+                  <div key={pl.id} className={styles.plAccordion}>
+                    <Pressable
+                      className={styles.plAccordionHeader}
+                      aria-expanded={isOpen}
+                      onClick={() => togglePackingList(pl.id)}
+                    >
+                      <span className={styles.plAccordionLeft}>
+                        <span className={styles.plAccordionTitleRow}>
+                          <Mono color="var(--color-ink)" style={{ fontWeight: 700 }}>
+                            {plLabel}
+                          </Mono>
+                          {pl.status === 'pending_approval' && (
+                            <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
+                          )}
+                        </span>
+                        {metaParts.length > 0 && (
+                          <span className={styles.plAccordionMeta}>{metaParts.join(' · ')}</span>
+                        )}
+                      </span>
+                      <span className={styles.plAccordionRight}>
+                        <span>
+                          {plural(pl.carton_count ?? 0, 'carton')} · {formatCbm(pl.total_cbm ?? 0)} CBM
+                        </span>
+                        <span
+                          className={[styles.plChevron, isOpen ? styles.plChevronOpen : '']
+                            .filter(Boolean)
+                            .join(' ')}
+                        >
+                          <Icon name="chevright" size={16} color="var(--color-ink-4)" />
+                        </span>
+                      </span>
+                    </Pressable>
+                    {isOpen && (
+                      <div className={styles.plAccordionBody}>
+                        {isDetailLoading ? (
+                          <div style={{ padding: 'var(--space-4) var(--space-5)' }}>
+                            <LinesSkeleton label={`Loading cartons for ${plLabel}`} />
+                          </div>
+                        ) : (
+                          <CartonRows items={pl.items ?? []} />
+                        )}
+                        <div className={styles.plDocsWrap}>
+                          <ShipmentDocumentsCard packingList={pl} canShareWhatsApp={false} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )
               })}
-            </ul>
-          )}
-        </Card>
+            </div>
+          </Card>
+        )}
 
         {/* Billing summary */}
         <Card padding="default">
@@ -229,9 +460,6 @@ export function MyShipmentDetail(): JSX.Element {
                 label="Shipping cost"
                 value={<Mono>{fmtNgn(Number(shipmentBilling.subtotal_ngn))}</Mono>}
               />
-              {/* Itemized by real description, not a lump "Misc fees" line —
-                  see MyBillingDetail.tsx's matching fix and
-                  frontend/07_domain_modules.md. */}
               {shipmentBilling.misc_fees.map((fee, i) => (
                 <Kvp
                   key={i}
@@ -256,7 +484,6 @@ export function MyShipmentDetail(): JSX.Element {
               <Kvp
                 label="Outstanding"
                 value={
-                  // Money in ink; red only for an amount still owed (FD-27).
                   <Mono color={outstanding > 0 ? 'var(--color-error)' : undefined}>
                     {fmtNgn(outstanding)}
                   </Mono>
@@ -320,7 +547,7 @@ export function MyShipmentDetail(): JSX.Element {
           variant="secondary"
           size="sm"
           icon="plus"
-          onClick={() => navigate(`/my-claims/new?shipment_id=${encodeURIComponent(pl.id)}`)}
+          onClick={() => navigate(`/my-claims/new?shipment_id=${encodeURIComponent(primaryPl.id)}`)}
         >
           File a claim
         </Button>

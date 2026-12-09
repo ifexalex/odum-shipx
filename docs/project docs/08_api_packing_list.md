@@ -23,14 +23,14 @@ services/packing_list/
 | Method | Path | Roles |
 |---|---|---|
 | POST | `/v1/packing-lists` | china_office_staff |
-| GET | `/v1/packing-lists` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own only) |
+| GET | `/v1/packing-lists` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own, `pending_approval`/`approved` only) |
 | GET | `/v1/packing-lists/{id}` | same as list |
 | PUT | `/v1/packing-lists/{id}` | china_office_staff (only in draft status) |
 | PATCH | `/v1/packing-lists/{id}/approve` | china_office_staff, tenant_admin (not the creator) |
 | PATCH | `/v1/packing-lists/{id}/reject` | china_office_staff, tenant_admin |
 | POST | `/v1/packing-lists/bulk-approve` | china_office_staff, tenant_admin |
 | POST | `/v1/packing-lists/bulk-reject` | china_office_staff, tenant_admin |
-| GET | `/v1/containers/{id}/packing-lists` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own only) |
+| GET | `/v1/containers/{id}/packing-lists` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own, `pending_approval`/`approved` only) |
 
 ## State Machine
 
@@ -70,6 +70,12 @@ draft → pending_approval → approved
 
 ### Customer Access
 - Customers see only their own packing lists: `WHERE tenant_id = :tid AND customer_id = :customer_id`
+- …and only in a status a customer may see: `pending_approval` (shown as "Being checked") and `approved`
+  (`shared/packing_list_visibility.py`, owner decision JD-6 A, 2026-12-09). Drafts and rejected lists are left
+  out of the list and its count, a `?status=draft|rejected` filter matches nothing, and the detail route answers
+  404 for them. The same rule applies to search and to the packing list's documents (PDF, image).
+- A customer receives an allowlisted view (`customer_packing_list()`), not the staff row. See "Customers see only
+  approved and pending packing lists" below for the field lists.
 
 ## Filtering & Pagination
 
@@ -125,7 +131,8 @@ draft → pending_approval → approved
 
 ## Customer contact on list responses (2026-08-30)
 
-`customer_phone` is returned alongside `customer_name` wherever a customer appears as a row:
+`customer_phone` is returned alongside `customer_name` wherever a customer appears as a row (to staff; since
+2026-12-09 a customer's own view leaves it out, see CU-12 below):
 `get_customer_summaries` (manifest customer table) and the packing-list detail/list queries
 (`services/packing_list/repository.py`). The joins on `customer` already existed — only the name was
 being selected.
@@ -375,3 +382,54 @@ expanded into N rows; as of 2026-11-25 it stays **one row with one `carton_tag` 
 - **Loading-date shared tracking code (`ENG-3`):** Tracking codes are anchored on each item's effective loading date (`COALESCE(item.loading_date, pl.loading_date, fallback_delivery_date)`). All items loaded on the same day share **one tracking code** (`{TENANT}-TRK-YYYYMMDD-NNN`) even when delivered across multiple days, while each line item keeps its own distinct `carton_tag`.
 - **Automatic Loading Receipt on approval (`ENG-4`):** Both single `PATCH /v1/packing-lists/{id}/approve` and `POST /v1/packing-lists/bulk-approve` atomically stamp `loading_receipt_number` (`LR-YYYYMMDD-NNN`) and `loaded_at = NOW()` inside `tenant_transaction`.
 - **Tests:** `tests/unit/test_transit_and_documents.py`.
+
+## Customers see only approved and pending packing lists (journey audit CU-12, 2026-12-09)
+
+Owner decision **JD-6 A**: a customer sees their approved packing lists and the ones waiting for approval
+(labelled "Being checked" in the portal). Drafts and rejected lists stay hidden.
+
+### Ground-truth gaps found
+
+- **Every status reached the customer.** `list_packing_lists` and `get_packing_list` scoped a customer to their
+  own records but never filtered by status, so drafts and rejected lists appeared as active shipments while the
+  portal's empty state said shipments appear "once approved". Search (`services/search`) and the packing list's
+  documents (`GET /v1/packing-lists/{id}/pdf`, `/image`, `/documents`, `/loading-receipt/pdf`,
+  `/loading-receipt/image`) had the same gap.
+- **The customer was sent the staff row.** The detail carried `approval_comments`, `created_by_name`,
+  `approved_by_name`, `rejected_by_name`, and on each item `on_hold` and `hold_reason`.
+
+### What changed
+
+- [x] `shared/packing_list_visibility.py`: `CUSTOMER_VISIBLE_STATUSES = ("pending_approval", "approved")` and
+  `customer_can_see(status)`, the one rule used by the packing list service, search and the document exports.
+- [x] List (`GET /v1/packing-lists`, `GET /v1/containers/{id}/packing-lists`): a customer's filters gain
+  `statuses`, applied in SQL as `status = ANY(...)` by `_packing_list_predicates`, so the rows and
+  `total_count` agree. It is ANDed with any `?status=`, so asking for `draft` returns nothing rather than widening
+  the set.
+- [x] Detail (`GET /v1/packing-lists/{id}`): a customer's own draft or rejected list answers **404**
+  (`RESOURCE_NOT_FOUND`), as if it did not exist; another customer's list still answers 403 as before.
+- [x] Search: a customer's shipment results add `pl.status = ANY(...)`, so a hidden list's reference, container
+  or tracking code finds nothing.
+- [x] Documents: `_assert_customer_sees_packing_list` (`services/excel/service.py`) adds the status check to the
+  ownership check for the packing list and loading receipt PDF and image routes and the documents summary; a
+  hidden list is 404. (The xlsx export and WhatsApp share are staff-only already.)
+- [x] **Wire format, customers only:** list rows and the detail are projected through `customer_packing_list()`
+  (`services/packing_list/service.py`). An allowlist, so a column added later stays staff-only until someone
+  decides otherwise:
+  - Packing list: `id, reference, status, customer_id, customer_name, container_id, container_number,
+    container_status, container_eta, container_ship_date, vessel_name, voyage_number, shipping_line, origin,
+    destination, arrival_warehouse_name, loading_date, delivery_date, delivery_date_mode, ship_date,
+    estimated_arrival_date, loading_receipt_number, loaded_at, supplier_name, supplier_phone, remarks, created_at,
+    updated_at, carton_count, package_count, package_mix, total_cbm, total_weight_kg` (+ `items` on the detail).
+  - Item: `id, description, quantity, package_unit, bale_type, bale_no, carton_tag, tracking_code, cbm,
+    length_cm, width_cm, height_cm, weight_dispatch_kg, weight_actual_kg, received_date, loading_date,
+    declared_value_usd, declared_value_cny, declared_value_currency, delivery_note_number,
+    original_receipt_number, created_at`.
+  - Left out for customers: `tenant_id, manifest_id, approval_comments, approved_by, approved_at, rejected_by,
+    rejected_at, created_by, created_by_name, approved_by_name, rejected_by_name, customer_phone,
+    customer_whatsapp, container_parcel_number`; on items `packing_list_id, on_hold, hold_reason, batch_ref,
+    delivery_zone, quantity_raw`. `remarks` stays: it is printed on the customer's loading receipt already.
+  - Staff responses are unchanged.
+- [x] **Tests:** `tests/unit/test_packing_list_customer_view.py` (12; pins both field lists exactly),
+  `tests/db/test_packing_list_customer_view.py` (12; list, count, detail, search against the real schema).
+

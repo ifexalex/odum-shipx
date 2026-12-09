@@ -36,7 +36,7 @@ services/excel/
 | Method | Path | Roles | Description |
 |---|---|---|---|
 | GET | `/v1/packing-lists/{id}/export` | china_office_staff, tenant_admin, nigeria_office_staff | Export single packing list (`?format=xlsx\|csv`) |
-| GET | `/v1/packing-lists/{id}/pdf` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own only) | Branded A4 PDF; 5-min presigned URL; EXPORT audit |
+| GET | `/v1/packing-lists/{id}/pdf` | china_office_staff, tenant_admin, nigeria_office_staff, customer (own only, `pending_approval`/`approved` only; a draft or rejected list is 404, JD-6 A, 2026-12-09) | Branded A4 PDF; 5-min presigned URL; EXPORT audit |
 | GET | `/v1/billing/{id}/pdf` | nigeria_office_staff, tenant_admin, customer (own only) | **The invoice** (FD-39, 2026-11-21): branded A4 PDF; 5-min link; EXPORT audit |
 | GET | `/v1/manifests/{id}/pdf` | platform_admin, tenant_admin, china_office_staff, nigeria_office_staff | **The manifest** (FD-39): branded A4 PDF; 5-min link; EXPORT audit |
 | GET | `/v1/release-notes/{id}/pdf` | nigeria_office_staff, tenant_admin, warehouse_attendant, customer (own only) | Branded A4 PDF with QR code; 5-min presigned URL; EXPORT audit |
@@ -745,3 +745,12 @@ Both imports (`POST /v1/packing-lists/import`, the manifest import) check the st
   - `GET /v1/packing-lists/{id}/image?lang=en|zh` and `GET /v1/packing-lists/{id}/loading-receipt/image?lang=zh|en` rasterize single-page documents at 200 DPI PNG with fast `compress_level=1` encoding; any document spanning `> 1` page skips rasterization and returns `422 MULTIPAGE_IMAGE_DISABLED`.
   - Packing List and Loading Receipt PDFs/PNGs are cached in object storage under `{tenant_id}/exports/cache/{pl_id}/{doc_type}_{lang}_{fingerprint}.{ext}` (keyed on a SHA-256 fingerprint of template version, branding, packing list, and items), and tenant logo bytes are cached in memory for 5 minutes keyed on `(tenant_id, logo_key)`. Repeat downloads and WhatsApp shares skip re-rendering and return a fresh presigned URL directly.
 - **WhatsApp Media Sharing (`POST /v1/packing-lists/{id}/share-whatsapp`):** Staff can send either `loading_receipt` or `packing_list` in `zh` or `en` via Meta Cloud API. Single-page documents are sent with an `image` header; multi-page documents skip image generation and attach the `document` (PDF) header with an explanatory notice. All routes are registered in `services/excel/handler.py`, `shared/http_routing.py`, and `infrastructure/aws/modules/api-gateway/main.tf`.
+
+## Customers get documents only for packing lists they may see (journey audit CU-12, 2026-12-09)
+
+- [x] `_assert_customer_sees_packing_list` (`services/excel/service.py`) wraps the customer ownership check for
+  every packing list document a customer can open: `GET /v1/packing-lists/{id}/pdf`, `/image`, `/documents`,
+  `/loading-receipt/pdf` and `/loading-receipt/image`. A customer's own draft or rejected list answers 404, the
+  same as one that does not exist (`shared/packing_list_visibility.py`, owner decision JD-6 A). Staff are
+  unaffected. Tests: `tests/unit/test_packing_list_customer_view.py::TestDocumentsApplyTheRule`.
+

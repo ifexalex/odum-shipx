@@ -7,6 +7,8 @@ import { apiDownloadFile, apiRequest, apiRequestList, type ExportFormat } from '
 // like created_by/approved_by/approval_comments below aren't in the
 // documented response model but are real, present on every response, and
 // load-bearing for the self-approval-hiding rule (08_api_packing_list.md).
+// A customer is sent an allowlisted view instead (journey audit CU-12, 2026-12-09): the fields marked
+// "staff only" below are absent from it, so they are optional here.
 export type PackingListStatus = 'draft' | 'pending_approval' | 'approved' | 'rejected'
 export type DeliveryDateMode = 'same_day' | 'multiple_days'
 export type DocumentLang = 'en' | 'zh'
@@ -60,7 +62,8 @@ export interface ApprovalCommentEntry {
 
 export interface PackingList {
   id: string
-  tenant_id: string
+  /** Staff only. */
+  tenant_id?: string
   reference?: string | null
   container_id: string
   container_number: string | null
@@ -98,15 +101,16 @@ export interface PackingList {
   total_cbm: string
   total_weight_kg: string
   carton_count: number
-  created_by: string | null
+  // Staff only: who wrote, approved or rejected the list, and the review comments.
+  created_by?: string | null
   created_by_name?: string | null
-  approved_by: string | null
+  approved_by?: string | null
   approved_by_name?: string | null
-  approved_at: string | null
-  rejected_by: string | null
+  approved_at?: string | null
+  rejected_by?: string | null
   rejected_by_name?: string | null
-  rejected_at: string | null
-  approval_comments: ApprovalCommentEntry[] | null
+  rejected_at?: string | null
+  approval_comments?: ApprovalCommentEntry[] | null
   created_at: string
   updated_at: string
 }

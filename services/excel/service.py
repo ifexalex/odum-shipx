@@ -23,6 +23,7 @@ from shared.audit import log_audit
 from shared.cbm_rate import apply_min_cbm, get_min_cbm_per_item
 from shared.db import tenant_transaction
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError, ValidationError
+from shared.packing_list_visibility import customer_can_see
 from shared.phone import dial_code_for_country, normalize_phone
 from shared.providers import get_storage_provider
 
@@ -812,6 +813,13 @@ def _assert_customer_owns(tenant_id: str, customer_user_id: str | None, owner_id
             raise ResourceNotFoundError(entity, entity_id)
 
 
+def _assert_customer_sees_packing_list(tenant_id: str, customer_user_id: str | None, pl: dict[str, Any], pl_id: str) -> None:
+    """A customer reads documents only for their own packing lists, in a status a customer may see (JD-6)."""
+    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    if customer_user_id and not customer_can_see(pl.get("status")):
+        raise ResourceNotFoundError("packing_list", pl_id)
+
+
 def _stem(brand: pdf_theme.Brand, kind: str, reference: object) -> str:
     return f"{_safe_name(brand.name)}_{kind}_{_safe_name(str(reference or ''))}"
 
@@ -880,7 +888,7 @@ def export_packing_list_pdf(
     pl = repo.get_packing_list_for_export(tenant_id, pl_id)
     if not pl:
         raise ResourceNotFoundError("packing_list", pl_id)
-    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    _assert_customer_sees_packing_list(tenant_id, customer_user_id, pl, pl_id)
     _assert_packing_list_approved(pl)
     branding = repo.get_tenant_branding(tenant_id)
     brand = _brand(tenant_id, branding=branding)
@@ -932,7 +940,7 @@ def export_packing_list_image(
     pl = repo.get_packing_list_for_export(tenant_id, pl_id)
     if not pl:
         raise ResourceNotFoundError("packing_list", pl_id)
-    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    _assert_customer_sees_packing_list(tenant_id, customer_user_id, pl, pl_id)
     _assert_packing_list_approved(pl)
     branding = repo.get_tenant_branding(tenant_id)
     brand = _brand(tenant_id, branding=branding)
@@ -985,7 +993,7 @@ def export_loading_receipt_pdf(
     pl = repo.get_packing_list_for_export(tenant_id, pl_id)
     if not pl:
         raise ResourceNotFoundError("packing_list", pl_id)
-    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    _assert_customer_sees_packing_list(tenant_id, customer_user_id, pl, pl_id)
     _assert_loading_receipt_ready(pl)
     branding = repo.get_tenant_branding(tenant_id)
     brand = _brand(tenant_id, branding=branding)
@@ -1037,7 +1045,7 @@ def export_loading_receipt_image(
     pl = repo.get_packing_list_for_export(tenant_id, pl_id)
     if not pl:
         raise ResourceNotFoundError("packing_list", pl_id)
-    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    _assert_customer_sees_packing_list(tenant_id, customer_user_id, pl, pl_id)
     _assert_loading_receipt_ready(pl)
     branding = repo.get_tenant_branding(tenant_id)
     brand = _brand(tenant_id, branding=branding)
@@ -1089,7 +1097,7 @@ def get_packing_list_documents(
     pl = repo.get_packing_list_for_export(tenant_id, pl_id)
     if not pl:
         raise ResourceNotFoundError("packing_list", pl_id)
-    _assert_customer_owns(tenant_id, customer_user_id, pl.get("customer_id"), "packing_list", pl_id)
+    _assert_customer_sees_packing_list(tenant_id, customer_user_id, pl, pl_id)
 
     items = repo.get_items_for_packing_list(tenant_id, pl_id)
     branding = repo.get_tenant_branding(tenant_id)

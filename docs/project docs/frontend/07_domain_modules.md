@@ -666,7 +666,7 @@ Prototype 16.12's "Account closed" page is now real, and it covers the 403 `TENA
 
 ## Implementation notes — audit gap A3: Customer Shipment Detail (2026-07-12)
 
-`MyShipmentDetail` rebuilt to prototype 10.2's zones (hero / tracking stepper + status hint / my-cartons / billing summary with Pay CTA / file-a-claim prompt; Documents zone deferred per AUDIT_GAPS). The rebuild surfaced that the page had **never worked**: it fetched `/v1/track/{code}` — no such route exists in API Gateway, the backend handlers, or `local_server.py` (the real public route is `GET /v1/shipments/{code}?phone=`) — so every load 404'd into the error banner; the same dead path broke the public `/track` page (`publicTrackingApi.lookup` corrected). Data flow now: `/my-shipments/:code` carries the packing-list id (MyShipments navigates with `pl.id`, not `pl.reference`), the page loads `GET /v1/packing-lists/{id}` (customer-own enforced in `get_packing_list`) for cartons + container status, and matches the customer's own `billingApi.list()` by `container_id` for the billing card. Pay CTA routes to the existing `/my-billing/{id}` pay panel. `CustShell` now declares the `sxapp` container-query context (the customer shell previously had none, so customer-page container queries silently never applied).
+`MyShipmentDetail` rebuilt to prototype 10.2's zones (hero / tracking stepper + status hint / my-cartons / billing summary with Pay CTA / file-a-claim prompt; Documents zone deferred per AUDIT_GAPS). The rebuild surfaced that the page had **never worked**: it fetched `/v1/track/{code}` — no such route exists in API Gateway, the backend handlers, or `local_server.py` (the real public route is `GET /v1/shipments/{code}?phone=`) — so every load 404'd into the error banner; the same dead path broke the public `/track` page (`publicTrackingApi.lookup` corrected). ~~Data flow now: `/my-shipments/:code` carries the packing-list id (MyShipments navigates with `pl.id`, not `pl.reference`), the page loads `GET /v1/packing-lists/{id}` (customer-own enforced in `get_packing_list`) for cartons + container status~~ *(superseded 2026-12-09, PR #277: `/my-shipments/:code` now carries `container_id` as the primary identifier and loads `GET /v1/packing-lists?container_id={code}&limit=100` with per-list detail hydration, keeping `GET /v1/packing-lists/{id}` as a backwards-compatible fallback for legacy / Global Search links — see below)*, and matches the customer's own `billingApi.list()` by `container_id` for the billing card. Pay CTA routes to the existing `/my-billing/{id}` pay panel. `CustShell` now declares the `sxapp` container-query context (the customer shell previously had none, so customer-page container queries silently never applied).
 
 ## Implementation notes — audit gap A5: advance-status confirmation (2026-07-12)
 
@@ -2415,6 +2415,29 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 - e2e `customer-refund-request.spec.ts` is rewritten for the new flow, with a seeded waiting refund for Ngozi on INV-A-001.
 
 **Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
+
+## Implementation notes — customers see approved and pending packing lists (journey audit CU-12, Phase 2a, 2026-12-09)
+
+Owner decision JD-6 A. The API now sends a customer only their `pending_approval` and `approved` packing lists, through an allowlisted view (`08_api_packing_list.md`).
+
+- **Wire format (customers only):** customer list rows and the detail no longer carry `approval_comments`, `created_by_name`, `approved_by_name`, `rejected_by_name`, `customer_phone`, `customer_whatsapp`, `container_parcel_number`, the `*_by`/`*_at` actor columns, `tenant_id` or `manifest_id`; items no longer carry `on_hold`, `hold_reason`, `batch_ref`, `delivery_zone`, `quantity_raw` or `packing_list_id`. No customer page read any of them. `api/packingList.ts`: the staff-only header fields (`tenant_id`, `created_by`, `approved_by`, `approved_at`, `rejected_by`, `rejected_at`, `approval_comments`) are now optional on the shared `PackingList` type, since a customer response lacks them.
+- `design/status.ts`: `packingList.pending_approval` gains the customer label **"Being checked"**.
+- `pages/customer/MyShipments.tsx`: an active card shows a "Being checked" badge beside the container badge while its packing list waits for approval. The empty state now says cargo appears "once our team has prepared your packing list" (it said "once approved", which was never true and is now not the rule).
+- `pages/customer/MyShipmentDetail.tsx`: the same badge in the page header.
+- **Tests:** `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
+
+## Implementation notes — customer shipments grouped by container (PR #277, 2026-12-09)
+
+A customer with multiple packing lists in the same container previously saw one active card (and one Past shipments row) per packing list, repeating the container number, status, and consolidated container invoice total on each card. Shipments are now grouped by container on the list and nested inside the container detail page:
+
+- `pages/customer/containerGroups.ts`: `groupShipmentsByContainer()` groups packing lists by `container_id` (falling back to `pl:<id>` when unassigned), sums `totalCartons` and `totalCbm`, tracks earliest `bookedAt` and `latestAt`, and builds `/my-shipments/${containerId}` links. `packingListSummaryLabel()` formats 1, 2–3, and 4+ packing-list reference summaries.
+- `pages/customer/MyShipments.tsx`: renders one card per active container (container number as the primary link, packing-list summary subtitle, summed cartons/CBM, container-level KPI counts, and one consolidated live invoice total) and one row per completed container in **Past shipments**.
+- `pages/customer/MyShipmentDetail.tsx`:
+  - Resolves `/my-shipments/:code` primarily by `container_id` via customer-scoped `GET /v1/packing-lists?container_id=:code&limit=100` (`packingListKeys.lookup(...)`) and hydrates each packing list's `items[]` via `useQueries` (`packingListKeys.detail(id)`).
+  - Backwards-compatible fallback: if `:code` is a `packing_list.id` (legacy bookmarks or Global Search links), falls back to `packingListApi.get(code)`, loads sibling packing lists in the same `container_id`, and pre-expands the targeted list.
+  - Single-packing-list containers render **My cartons** and `<ShipmentDocumentsCard>` directly with zero extra clicks. Multi-packing-list containers render **Packing lists (N)** with collapsible `Pressable` panels (reference, supplier, booking date, carton/CBM subtotals, cartons list, per-list `<ShipmentDocumentsCard>`) and an **Expand all / Collapse all** `Pressable` control.
+- `pages/customer/customer.module.css`: added `.plGroupList`, `.plAccordion*`, `.plChevron*`, `.plDocsWrap`, and `.plToggleAll` styles using design tokens (focus ring inherited from `Pressable`'s `--shadow-focus-ring`).
+- **Tests:** `containerGroups.test.ts` (3), `MyShipments.test.tsx` (13), `MyShipmentDetail.test.tsx` (7).
 
 ## Implementation notes — a new phone or WhatsApp number is confirmed by code (journey audit CU-22, Phase 2d, 2026-12-09)
 

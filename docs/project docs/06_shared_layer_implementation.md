@@ -505,6 +505,10 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/customer_notifications.py`** (new): `get_customer_contact` and `notify_customer`, one place to message a customer about their own record (channels plus bell). It never raises, so a notification failure cannot undo the money action that caused it. Used by `services/refunds`. Seven modules still hold their own copy of the contact lookup (billing, claims, notification, packing_list, payment_release, and the storage-reminder and release-expiry jobs); moving them here is a follow-up.
 - **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `refund_bank_details_received`, `refund_approved`, `refund_credited`, `refund_paid` and `refund_rejected`: messages about the customer's own money, sent whatever their marketing consent.
 
+## `shared/` changes — journey audit Phase 2a (2026-12-09)
+
+- **`shared/packing_list_visibility.py`** (new): `CUSTOMER_VISIBLE_STATUSES` and `customer_can_see(status)`. A customer sees approved packing lists and the ones waiting for approval; drafts and rejected lists stay hidden (CU-12, JD-6 A). Three services read it, so the rule lives once: the packing list service (list filter and detail 404), search (customer shipment results) and the excel service (packing list and loading receipt documents). See `08_api_packing_list.md`.
+
 ## `shared/` changes — journey audit Phase 2d (migration 111, 2026-12-09)
 
 - **`shared/pickup_code`** also secures the code that confirms a customer's new phone or WhatsApp number (CU-22): the same six digits, HMAC and constant-time check, bound to `contact_change:{row id}` instead of a release note id. No code change beyond the docstring.
