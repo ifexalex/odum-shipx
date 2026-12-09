@@ -11,6 +11,7 @@ number ranks above partial matches.
 from typing import Any
 
 from shared.db import execute_with_tenant
+from shared.packing_list_visibility import CUSTOMER_VISIBLE_STATUSES
 
 # Matches a customer by name, and (for roles allowed to look people up by number) by phone or WhatsApp. `{c}` is the
 # customer table's alias in the query it is spliced into; the pattern parameters are bound, never interpolated.
@@ -59,7 +60,15 @@ def search_containers(tenant_id: str, text: str, pattern: str, limit: int) -> li
 def search_shipments(
     tenant_id: str, text: str, pattern: str, digits: str, limit: int, *, customer_id: str | None, by_name: bool, by_phone: bool
 ) -> list[dict[str, Any]]:
-    """Packing lists: by reference, container number, a carton's tracking code or tag, and (staff) the customer."""
+    """Packing lists: by reference, container number, a carton's tracking code or tag, and (staff) the customer.
+
+    A customer finds only the packing lists they may see at all: approved, or waiting for approval (JD-6).
+    """
+    params = _params(tenant_id, text, pattern, digits, limit, customer_id)
+    visible = ""
+    if customer_id:
+        visible = " AND pl.status = ANY(%(visible_statuses)s)"
+        params["visible_statuses"] = list(CUSTOMER_VISIBLE_STATUSES)
     return execute_with_tenant(
         tenant_id,
         f"""
@@ -68,7 +77,7 @@ def search_shipments(
         FROM packing_list pl
         LEFT JOIN customer cu ON cu.id = pl.customer_id AND cu.tenant_id = pl.tenant_id
         LEFT JOIN container co ON co.id = pl.container_id AND co.tenant_id = pl.tenant_id
-        WHERE pl.tenant_id = %(tenant)s{_own("pl", customer_id)}
+        WHERE pl.tenant_id = %(tenant)s{_own("pl", customer_id)}{visible}
           AND (pl.reference ILIKE %(pattern)s ESCAPE '\\'
                OR co.container_number ILIKE %(pattern)s ESCAPE '\\'
                OR EXISTS (
@@ -79,7 +88,7 @@ def search_shipments(
         ORDER BY is_exact DESC, pl.created_at DESC
         LIMIT %(limit)s
         """,
-        _params(tenant_id, text, pattern, digits, limit, customer_id),
+        params,
     )
 
 

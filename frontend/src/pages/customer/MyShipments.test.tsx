@@ -99,6 +99,20 @@ describe('MyShipments — all active shipments render, not just the latest', () 
     expect(billingApi.listForCustomer).not.toHaveBeenCalled()
   })
 
+  // JD-6 A: a packing list waiting for approval reaches the customer, labelled "Being checked"; an approved one
+  // carries no such label. Drafts and rejected lists never arrive (the API leaves them out).
+  it('labels a packing list waiting for approval as being checked', async () => {
+    vi.mocked(packingListApi.list).mockResolvedValue({
+      data: [{ ...shipment('pl1', 'PL-001', 'loading'), status: 'pending_approval' }, shipment('pl2', 'PL-002', 'loading')],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 2 } },
+    } as never)
+
+    renderPage()
+
+    expect(await screen.findByText('PL-001')).toBeInTheDocument()
+    expect(screen.getAllByText('Being checked')).toHaveLength(1)
+  })
+
   it('renders a card for every active shipment, not just the first', async () => {
     vi.mocked(packingListApi.list).mockResolvedValue({
       data: [

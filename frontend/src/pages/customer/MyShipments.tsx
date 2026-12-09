@@ -229,6 +229,9 @@ export function MyShipments(): JSX.Element {
                           {shipment.container_status && (
                             <StatusBadge kind="container" status={shipment.container_status} audience="customer" />
                           )}
+                          {shipment.status === 'pending_approval' && (
+                            <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
+                          )}
                         </div>
                         <div className={styles.activeCardMeta}>
                           Container <Mono color="var(--color-ink-2)">{shipment.container_number ?? '—'}</Mono>
@@ -334,7 +337,7 @@ export function MyShipments(): JSX.Element {
           <EmptyState
             icon="ship"
             title="No shipments yet"
-            body="Your cargo will appear here once your packing list has been approved."
+            body="Your cargo appears here once our team has prepared your packing list."
           />
         </Card>
       )}

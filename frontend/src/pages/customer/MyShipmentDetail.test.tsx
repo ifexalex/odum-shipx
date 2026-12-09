@@ -109,6 +109,19 @@ describe('MyShipmentDetail — zones (A3)', () => {
     expect(screen.getByText(/0\.030 CBM/)).toBeInTheDocument()
   })
 
+  it('labels a packing list waiting for approval as being checked (JD-6)', async () => {
+    vi.mocked(packingListApi.get).mockResolvedValue({ ...PL, status: 'pending_approval' } as never)
+    renderPage()
+    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    expect(screen.getByText('Being checked')).toBeInTheDocument()
+  })
+
+  it('shows no "being checked" label on an approved packing list', async () => {
+    renderPage()
+    await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })
+    expect(screen.queryByText('Being checked')).not.toBeInTheDocument()
+  })
+
   it('shows the billing summary and routes the pay CTA to the billing detail', async () => {
     renderPage()
     await screen.findByRole('heading', { name: 'Shipment PL-20260415-001' })

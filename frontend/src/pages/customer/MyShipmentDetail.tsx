@@ -131,7 +131,12 @@ export function MyShipmentDetail(): JSX.Element {
       header={
         <PageHeader
           title={pl.reference ? `Shipment ${pl.reference}` : 'Shipment'}
-          status={<StatusBadge kind="container" status={status} audience="customer" />}
+          status={
+            <>
+              <StatusBadge kind="container" status={status} audience="customer" />
+              {pl.status === 'pending_approval' && <StatusBadge kind="packingList" status="pending_approval" audience="customer" />}
+            </>
+          }
           meta={[
             pl.container_number ? (
               <>
