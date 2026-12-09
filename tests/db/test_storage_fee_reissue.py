@@ -131,8 +131,19 @@ class TestStorageFeeAfterReissue:
         assert _fees(admin, billing_id) == [(10, Decimal("5000.00"))], "4 left on the parent + 6 on the split child"
 
     def test_carried_over_source_invoice_accrues_no_storage_fees(self, admin, world):
+        from services.billing import repository as billing_repo
+        from tests.db.support import INVOICE_PREFIX, _invoice_data
+
         source_id = _make_invoice(admin, world)
-        target_id = _make_invoice(admin, world)
+        target_inv, created = billing_repo.create_invoice(
+            world["tenant"],
+            _invoice_data(world["tenant"], world["customers"][0], world["containers"][1], "100000.00"),
+            INVOICE_PREFIX,
+            [],
+            [],
+        )
+        assert created
+        target_id = str(target_inv["id"])
         _insert_note(admin, world, source_id, days_ago=25, cartons=10, status="active")
         with admin.cursor() as cur:
             cur.execute(

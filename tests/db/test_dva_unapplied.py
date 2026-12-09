@@ -119,11 +119,21 @@ class TestQuoteBookkeeping:
         assert _rows(admin, "SELECT active_split_code FROM customer_virtual_account WHERE id = %s", (dva,))[0][0] is None
 
     def test_partially_paid_carried_over_invoice_refuses_direct_payment(self, admin, world):
+        from services.billing import repository as billing_repo
         from services.payment_release import repository as repo
         from services.payment_release.repository import BillingNotPayableError
+        from tests.db.support import INVOICE_PREFIX, _invoice_data
 
         source_id = _make_invoice(admin, world)
-        target_id = _make_invoice(admin, world)
+        target_inv, created = billing_repo.create_invoice(
+            world["tenant"],
+            _invoice_data(world["tenant"], world["customers"][0], world["containers"][1], "100000.00"),
+            INVOICE_PREFIX,
+            [],
+            [],
+        )
+        assert created
+        target_id = str(target_inv["id"])
         with admin.cursor() as cur:
             cur.execute("UPDATE billing SET status = 'partially_paid' WHERE id = %s", (source_id,))
             cur.execute(
