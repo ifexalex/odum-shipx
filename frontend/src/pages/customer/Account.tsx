@@ -364,7 +364,8 @@ function PrivacyTab({
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', margin: 'var(--space-2) 0 var(--space-3)', lineHeight: 'var(--leading-body)' }}>
               Permanently erase your personal data — name, phone, email and address. Your{' '}
               <strong>billing and shipment records are kept</strong> as required by law, but they will no longer be
-              linked to you. <strong>This cannot be undone.</strong>
+              linked to you. <strong>This cannot be undone.</strong> You can delete your account once your goods are
+              collected, your invoices are paid, and any damage claims or refunds are closed.
             </p>
             {!showDelete ? (
               <Button variant="danger-ghost" icon="suspend" onClick={() => setShowDelete(true)}>

@@ -2455,3 +2455,8 @@ A customer with multiple packing lists in the same container previously saw one 
 - `pages/customer/MyShipmentDetail.tsx`: at the warehouse the hint follows the customer's stage (pay to get your release note / bring your release note and pickup code / you have collected).
 - **Tests:** `PublicTrack.test.tsx`, `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`, `statusRegistry.test.ts`.
 
+
+## Implementation notes — deleting the account while things are open (journey audit CU-15, Phase 3c, 2026-12-09)
+
+- `pages/customer/Account.tsx` (Privacy tab): the "Delete my account" text now says the account can be deleted once goods are collected, invoices paid and claims or refunds closed. A refusal (422 `ACCOUNT_HAS_OPEN_ITEMS`) shows the API's message, which names what is open, in the existing error banner. No wire change beyond the new rule id (it replaces `CUSTOMER_HAS_UNPAID_BALANCE`, which the frontend never matched on).
+- **Tests:** `Account.test.tsx`.

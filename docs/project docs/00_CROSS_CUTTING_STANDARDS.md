@@ -585,6 +585,8 @@ anonymised_at → NOW()
 
 The UUID shell is retained for FK integrity. All API reads still return the anonymised record with PII stripped.
 
+**A customer's own request is refused while anything is still open (journey audit CU-15, owner decision JD-7 A, 2026-12-09):** 422 `rule_id: ACCOUNT_HAS_OPEN_ITEMS` while the customer has an unpaid balance (the earlier `CUSTOMER_HAS_UNPAID_BALANCE` rule, now folded in), goods not yet collected (an approved or pending packing list whose customer stage is not `complete`, the same rule as My shipments), a damage claim not `resolved`/`closed`, or a refund not `processed`/`applied_as_credit`/`rejected`. The message names them, e.g. "Your account can't be deleted yet: you have an unpaid balance, goods not yet collected (container MSCU1234567), an open damage claim (DC-…) and a refund still being processed. You can delete it once these are settled." Nothing is erased. Staff erasure (a tenant handling a legal request) is not blocked. Query: `repository.customer_open_items`. Erasing someone the tenant still holds goods or money for would leave staff unable to contact or verify them, and pickup codes could no longer be sent (`07_api_tenant_management.md`).
+
 ### 11.3 Data Portability (Art. 20)
 
 `GET /v1/customers/{id}/export` (tenant_admin or the customer themselves) returns a JSON bundle with the customer's full data: billing summary, shipments, claims, and exported_at timestamp.

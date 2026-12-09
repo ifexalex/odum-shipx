@@ -847,6 +847,64 @@ def customer_has_unpaid_balance(tenant_id: str, customer_id: str) -> bool:
     return bool(rows)
 
 
+# Claim and refund statuses that are still being worked on (journey audit CU-15, JD-7). Fixed values, no user input.
+_OPEN_CLAIM_STATUSES = ("filed", "under_inspection", "inspection_complete", "pending_resolution")
+_OPEN_REFUND_STATUSES = ("pending_review", "accounts_reviewed", "pending_approval", "approved")
+
+
+def customer_open_items(tenant_id: str, customer_id: str) -> dict[str, list[str]]:
+    """What still ties a customer to the tenant, for the erasure guard (journey audit CU-15, owner decision JD-7 A).
+
+    Returns:
+        ``shipments``: container numbers holding goods the customer has not collected: an approved or pending
+        packing list whose customer stage is not ``complete`` (``services.packing_list.service.customer_stage``).
+        ``claims``: references of damage claims not yet resolved or closed.
+        ``refunds``: ids of refunds not yet paid, credited or rejected.
+    """
+    from services.packing_list.repository import CUSTOMER_STAGE_COLUMNS
+    from services.packing_list.service import customer_stage
+
+    params = {"tenant_id": tenant_id, "customer_id": customer_id}
+    lists = execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT ct.container_number, ct.status AS container_status,
+               {CUSTOMER_STAGE_COLUMNS}
+        FROM packing_list pl
+        JOIN container ct ON ct.id = pl.container_id AND ct.tenant_id = pl.tenant_id
+        WHERE pl.tenant_id = %(tenant_id)s
+          AND pl.customer_id = %(customer_id)s
+          AND pl.status IN ('pending_approval', 'approved')
+        ORDER BY ct.container_number
+        """,
+        params,
+    )
+    shipments = list(dict.fromkeys(str(r["container_number"]) for r in lists if customer_stage(r) != "complete"))
+    claims = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE(reference, id::text) AS ref FROM damage_claim
+        WHERE tenant_id = %(tenant_id)s AND customer_id = %(customer_id)s AND status = ANY(%(statuses)s)
+        ORDER BY created_at
+        """,
+        {**params, "statuses": list(_OPEN_CLAIM_STATUSES)},
+    )
+    refunds = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT id::text AS id FROM refund_request
+        WHERE tenant_id = %(tenant_id)s AND customer_id = %(customer_id)s AND status = ANY(%(statuses)s)
+        ORDER BY created_at
+        """,
+        {**params, "statuses": list(_OPEN_REFUND_STATUSES)},
+    )
+    return {
+        "shipments": shipments,
+        "claims": [str(r["ref"]) for r in claims],
+        "refunds": [str(r["id"]) for r in refunds],
+    }
+
+
 def get_customer_credit_exposure(tenant_id: str, customer_id: str) -> dict[str, Any]:
     """The customer's open invoice balance and outstanding carryover, each debt counted once (``shared.credit_exposure``)."""
     return dict(customer_credit_exposure(tenant_id, customer_id))

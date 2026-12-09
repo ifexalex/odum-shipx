@@ -2853,3 +2853,9 @@ the log.
 - `tests/unit/test_tracking.py`: the status mapping test now includes `picked_up`.
 - Frontend: `PublicTrack.test.tsx` (each of the seven stages: label, stepper position, every date; first date wins), `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
 
+
+## Journey audit Phase 3c: erasure refused while goods, claims or refunds are open (CU-15 / JD-7, 2026-12-09)
+
+- **`tests/db/test_erasure_blockers.py`** (21, real schema): goods on the way and at the warehouse block; collected goods, a finished container and a rejected list do not; each open claim status blocks and `resolved`/`closed` do not; each open refund status blocks and `processed`/`applied_as_credit`/`rejected` do not; one message names the unpaid balance, the container, both claims and the refund count; nothing open erases; staff erasure is not blocked.
+- **`tests/unit/test_erasure_blockers.py`** (10): the wording for one and many of each kind, joining with "and", only the customer's own request is checked, and nothing is erased when it is refused.
+- Frontend: `Account.test.tsx` (+1): the Privacy tab says when deletion is possible and shows the API's list of open items.
