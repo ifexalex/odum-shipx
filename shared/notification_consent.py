@@ -37,6 +37,10 @@ ACCOUNT_EVENTS: frozenset[str] = frozenset(
         "registration_existing_account",
         # The code that lets the customer's own collector take their goods; without it the pickup cannot happen.
         "pickup_code_issued",
+        # The code that confirms a new phone or WhatsApp number (journey audit CU-22), and the notice to the old
+        # contacts that the number changed: a customer cannot opt out of being told someone changed their number.
+        "contact_change_code",
+        "contact_changed",
     }
 )
 

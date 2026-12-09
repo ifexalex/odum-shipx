@@ -281,6 +281,7 @@ def anonymise_customer(
         _erase_login_identity(tenant_id, login)
 
     repo.delete_unconsumed_invites_for_customer(tenant_id, customer_id)
+    repo.delete_contact_changes_for_customer(tenant_id, customer_id)
     repo.anonymise_customer_record(tenant_id, customer_id)
     log_audit(
         tenant_id=tenant_id,

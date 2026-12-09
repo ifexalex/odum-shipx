@@ -10,11 +10,11 @@ Scope rules:
 
 import json
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from shared.credit_exposure import customer_credit_exposure, debt_moved_sql
-from shared.db import execute_transaction, execute_with_tenant, execute_write_with_tenant
+from shared.db import execute_transaction, execute_with_tenant, execute_write_with_tenant, execute_write_with_tenant_many
 from shared.platform_audit import (
     insert_platform_audit as insert_platform_audit,  # re-exported: callers use repo.insert_platform_audit
 )
@@ -1720,4 +1720,80 @@ def update_onboarding_request(request_id: str, fields: dict[str, Any]) -> dict[s
         PLATFORM_TENANT_ID,
         f"UPDATE tenant_onboarding_request SET {', '.join(sets)} WHERE id = %(id)s RETURNING *",
         params,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Customer phone / WhatsApp changes confirmed by code (journey audit CU-22, migration 111)
+# ---------------------------------------------------------------------------
+
+
+def replace_pending_contact_change(
+    tenant_id: str, change_id: str, customer_id: str, field: str, new_value: str, code_hash: str, expires_at: datetime
+) -> dict[str, Any] | None:
+    """Drop the customer's pending change, if any, and store this one. Call inside `tenant_transaction`."""
+    execute_write_with_tenant_many(
+        tenant_id,
+        "DELETE FROM customer_contact_change WHERE tenant_id = %s AND customer_id = %s AND consumed_at IS NULL RETURNING id",
+        (tenant_id, customer_id),
+    )
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO customer_contact_change (id, tenant_id, customer_id, field, new_value, code_hash, expires_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        RETURNING id, field, new_value, expires_at, created_at
+        """,
+        (change_id, tenant_id, customer_id, field, new_value, code_hash, expires_at),
+    )
+
+
+def get_pending_contact_change(tenant_id: str, customer_id: str) -> dict[str, Any] | None:
+    """The customer's unconsumed change, expired or not, or None."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT id, field, new_value, code_hash, expires_at, failed_attempts, created_at
+        FROM customer_contact_change
+        WHERE tenant_id = %s AND customer_id = %s AND consumed_at IS NULL
+        LIMIT 1
+        """,
+        (tenant_id, customer_id),
+    )
+    return rows[0] if rows else None
+
+
+def record_failed_contact_change_attempt(tenant_id: str, change_id: str) -> int | None:
+    """Count one wrong code; return the new count, or None if the change was consumed or removed meanwhile."""
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_contact_change SET failed_attempts = failed_attempts + 1
+        WHERE tenant_id = %s AND id = %s AND consumed_at IS NULL
+        RETURNING failed_attempts
+        """,
+        (tenant_id, change_id),
+    )
+    return int(row["failed_attempts"]) if row else None
+
+
+def delete_contact_changes_for_customer(tenant_id: str, customer_id: str) -> None:
+    """Remove every number change the customer asked for, applied or not: each row holds a phone number (erasure)."""
+    execute_write_with_tenant_many(
+        tenant_id,
+        "DELETE FROM customer_contact_change WHERE tenant_id = %s AND customer_id = %s RETURNING id",
+        (tenant_id, customer_id),
+    )
+
+
+def consume_contact_change(tenant_id: str, change_id: str) -> dict[str, Any] | None:
+    """Mark the change applied, once: None if it was already consumed or removed (a concurrent confirm)."""
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_contact_change SET consumed_at = NOW()
+        WHERE tenant_id = %s AND id = %s AND consumed_at IS NULL
+        RETURNING id
+        """,
+        (tenant_id, change_id),
     )

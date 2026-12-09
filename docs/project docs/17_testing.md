@@ -2853,3 +2853,17 @@ the log.
 - `tests/unit/test_tracking.py`: the status mapping test now includes `picked_up`.
 - Frontend: `PublicTrack.test.tsx` (each of the seven stages: label, stepper position, every date; first date wins), `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
 
+## Journey audit Phase 2d: a new phone or WhatsApp number is confirmed by code (CU-22, 2026-12-09)
+
+- **`tests/unit/test_customer_contact_change.py`** (18):
+  - Routes: the customer requests a code and confirms it (own record checked through `get_customer`); staff get 403; another customer's record gets 404; a malformed body (`field: email`, missing value, extra key) gets 422.
+  - Profile PATCH: a customer's new phone gets 422 `CONTACT_CHANGE_NEEDS_CODE` and nothing is saved; staff still save a new number; an unchanged number is dropped; clearing WhatsApp passes.
+  - Request guards: `CONTACT_UNCHANGED`; `VERIFICATION_UNAVAILABLE` without a pepper, with nothing stored.
+  - Messages: both events are `ACCOUNT_EVENTS`; `verification_code` is masked in the log; `contact_change_code` is not retryable; EN and ZH texts fill every placeholder.
+- **`tests/db/test_customer_contact_change.py`** (13, real Postgres as the application role, migration 111):
+  - The right code changes the phone; nothing changes before; only the hash is stored; the code goes by SMS to the new number; the notice goes by SMS to the old number and by email.
+  - A used code does not work twice; a WhatsApp change leaves the phone alone.
+  - Five wrong codes end the change (with "N tries left"); an expired code is refused; a new request replaces the last; a second code within a minute is refused; another customer's phone is refused at request and at confirm; a code that could not be sent leaves nothing pending.
+  - The PATCH guard against the real row; another tenant reads no rows (RLS); erasure deletes the customer's rows.
+- **Frontend:** `Account.test.tsx` (+4): a new phone sends a code and saves only on confirm; a wrong code shows under the field and the change stays pending; clearing WhatsApp saves without a code; two new numbers at once are refused.
+

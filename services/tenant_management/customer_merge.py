@@ -21,7 +21,8 @@ from .users import _revoke_login
 
 logger = logging.getLogger(__name__)
 
-# Every table with a `customer_id REFERENCES customer(id)` FK (verified against migrations/).
+# Every table with a `customer_id REFERENCES customer(id)` FK (verified against migrations/), except
+# customer_contact_change (migration 111), whose rows are deleted rather than moved.
 _CUSTOMER_CHILD_TABLES: tuple[str, ...] = (
     "packing_list",
     "billing",
@@ -151,6 +152,14 @@ def merge_customers(
                 {"tid": tenant_id, "source": source_customer_id, "target": target_customer_id},
             )
             moved_counts[tbl] = len(cur.fetchall())
+
+        # The duplicate's number changes (CU-22) are not carried over: a pending code belongs to the login that asked
+        # for it, and every row holds a phone number the anonymised duplicate must not keep.
+        cur.execute(
+            "DELETE FROM customer_contact_change WHERE tenant_id = %(tid)s AND customer_id = %(source)s RETURNING id",
+            {"tid": tenant_id, "source": source_customer_id},
+        )
+        cur.fetchall()
 
         # 2. Handle portal login transfer & contact backfill on target
         target_sets: list[str] = []

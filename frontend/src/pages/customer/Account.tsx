@@ -3,7 +3,8 @@
  *
  * Three tabs:
  *  - Profile: contact info; name/email locked (Cognito Username is immutable),
- *    phone/whatsapp editable via customer self-service PATCH.
+ *    a new phone/whatsapp number is confirmed by a code texted to it (CU-22);
+ *    clearing WhatsApp saves via the self-service PATCH.
  *  - Notifications: channel consent toggles → customer.notification_consent.
  *  - Privacy (GDPR/NDPR): data export download, consent summary, and
  *    Delete-my-account (anonymise; requires typing DELETE).
@@ -14,7 +15,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
-import { customersApi, type Customer } from '../../api/tenantManagement'
+import { customersApi, type ContactChangeField, type ContactChangeRequested, type Customer } from '../../api/tenantManagement'
 import { useSession } from '../../auth/useSession'
 import { OWN_CUSTOMER_KEY, useOwnCustomer } from '../../hooks/useCustomers'
 import { Avatar, Badge, Banner, Button, Card, Field, Icon, PhoneField, ToggleSwitch, RadioGroup, LinesSkeleton } from '../../design/components'
@@ -53,23 +54,95 @@ const CHANNELS = [
 // Profile tab
 // ---------------------------------------------------------------------------
 
+const NUMBER_LABEL: Record<ContactChangeField, string> = { phone: 'phone number', whatsapp: 'WhatsApp number' }
+
+function errorText(err: unknown, fallback: string): string {
+  if (!(err instanceof ApiError)) return fallback
+  return err.fieldErrors?.find((f) => f.field === 'code')?.message ?? err.message
+}
+
+/**
+ * Contact info. A new phone or WhatsApp number is confirmed by a code sent by SMS to that number before it is
+ * saved, and the old number and the email are told (journey audit CU-22). Clearing WhatsApp saves at once: messages
+ * fall back to the phone already on file.
+ */
 function ProfileTab({ customer, onSaved }: { customer: Customer; onSaved: (c: Customer) => void }): JSX.Element {
   const [phone, setPhone] = useState(customer.phone ?? '')
   const [whatsapp, setWhatsapp] = useState(customer.whatsapp ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState<ContactChangeRequested | null>(null)
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState<string | null>(null)
 
-  const dirty = phone !== (customer.phone ?? '') || whatsapp !== (customer.whatsapp ?? '')
+  const phoneChanged = phone !== (customer.phone ?? '')
+  const whatsappChanged = whatsapp !== (customer.whatsapp ?? '')
+  const dirty = phoneChanged || whatsappChanged
+
+  function discard(): void {
+    setPhone(customer.phone ?? '')
+    setWhatsapp(customer.whatsapp ?? '')
+    setPending(null)
+    setCode('')
+    setCodeError(null)
+    setError(null)
+  }
+
+  async function sendCode(field: ContactChangeField, value: string): Promise<void> {
+    const requested = await customersApi.requestContactChange(customer.id, { field, value })
+    setPending(requested)
+    setCode('')
+    setCodeError(null)
+  }
 
   async function handleSave(): Promise<void> {
     setSaving(true)
     setError(null)
     try {
-      const updated = await customersApi.update(customer.id, { phone, whatsapp })
-      onSaved(updated)
-      toast.success('Contact details saved')
+      if (whatsappChanged && whatsapp === '') {
+        onSaved(await customersApi.update(customer.id, { whatsapp: '' }))
+        if (!phoneChanged) toast.success('WhatsApp number removed. Messages go to your phone number.')
+      }
+      if (phoneChanged && whatsappChanged && whatsapp !== '') {
+        setError('Change one number at a time. Confirm your new phone number first, then your WhatsApp number.')
+        return
+      }
+      if (phoneChanged) await sendCode('phone', phone)
+      else if (whatsappChanged && whatsapp !== '') await sendCode('whatsapp', whatsapp)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not update your profile.')
+      setError(errorText(err, 'Could not update your profile.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleConfirm(): Promise<void> {
+    if (!pending) return
+    setSaving(true)
+    setCodeError(null)
+    try {
+      const updated = await customersApi.confirmContactChange(customer.id, code.trim())
+      const label = NUMBER_LABEL[pending.field]
+      setPending(null)
+      setCode('')
+      onSaved(updated)
+      toast.success(`Your ${label} is updated`)
+    } catch (err) {
+      setCodeError(errorText(err, 'Could not confirm the code.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleResend(): Promise<void> {
+    if (!pending) return
+    setSaving(true)
+    setCodeError(null)
+    try {
+      await sendCode(pending.field, pending.field === 'phone' ? phone : whatsapp)
+      toast.success('A new code is on its way')
+    } catch (err) {
+      setCodeError(errorText(err, 'Could not send a new code.'))
     } finally {
       setSaving(false)
     }
@@ -96,7 +169,10 @@ function ProfileTab({ customer, onSaved }: { customer: Customer; onSaved: (c: Cu
       <div className={styles.profileBody}>
         {error && <div style={{ marginBottom: 'var(--space-4)' }}><Banner variant="error" title="Update failed">{error}</Banner></div>}
 
-        <SectionHead title="Contact info" sub="Name and email are locked once an account is created. Phone and WhatsApp can be updated anytime." />
+        <SectionHead
+          title="Contact info"
+          sub="Name and email are locked once an account is created. A new phone or WhatsApp number is confirmed with a code we text to it."
+        />
         <div style={{ height: 12 }} />
         <div className={styles.twoCol}>
           <Field label="Full name" name="name" icon="lock" value={customer.name ?? ''} disabled />
@@ -110,25 +186,57 @@ function ProfileTab({ customer, onSaved }: { customer: Customer; onSaved: (c: Cu
           />
         </div>
         <div className={styles.twoCol}>
-          <PhoneField label="Phone number" name="phone" required value={phone} onChange={setPhone} />
+          <PhoneField label="Phone number" name="phone" required value={phone} onChange={setPhone} disabled={pending !== null} />
           <PhoneField
             label="WhatsApp number"
             name="whatsapp"
             optional
             value={whatsapp}
             onChange={setWhatsapp}
+            disabled={pending !== null}
             helper="Leave blank to use your phone number."
           />
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-2)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--color-line-soft)' }}>
-          <Button variant="ghost" disabled={!dirty || saving} onClick={() => { setPhone(customer.phone ?? ''); setWhatsapp(customer.whatsapp ?? '') }}>
-            Discard
-          </Button>
-          <Button variant="primary" icon="check" loading={saving} disabled={!dirty} onClick={() => void handleSave()}>
-            Update profile
-          </Button>
-        </div>
+        {pending ? (
+          <div style={{ marginTop: 'var(--space-2)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--color-line-soft)' }}>
+            <Banner variant="info" title={`Confirm your new ${NUMBER_LABEL[pending.field]}`}>
+              We texted a code to {pending.sent_to_masked}. Enter it below. Your {NUMBER_LABEL[pending.field]} changes
+              once it is confirmed.
+            </Banner>
+            <div style={{ maxWidth: 240, marginTop: 'var(--space-3)' }}>
+              <Field
+                label="Code"
+                name="verification_code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                error={codeError ?? undefined}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)' }}>
+              <Button variant="ghost" disabled={saving} onClick={discard}>
+                Cancel
+              </Button>
+              <Button variant="secondary" disabled={saving} onClick={() => void handleResend()}>
+                Send a new code
+              </Button>
+              <Button variant="primary" icon="check" loading={saving} disabled={code.trim().length === 0} onClick={() => void handleConfirm()}>
+                Confirm
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-2)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--color-line-soft)' }}>
+            <Button variant="ghost" disabled={!dirty || saving} onClick={discard}>
+              Discard
+            </Button>
+            <Button variant="primary" icon="check" loading={saving} disabled={!dirty} onClick={() => void handleSave()}>
+              Update profile
+            </Button>
+          </div>
+        )}
       </div>
     </Card>
   )

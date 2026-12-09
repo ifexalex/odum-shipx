@@ -167,6 +167,11 @@
     {
       "key": "impersonation_session_id",
       "value": ""
+    },
+    {
+      "key": "customer_user_id",
+      "value": "",
+      "description": "tenant_user id of the customer login linked to customer_id (customer self-service requests)"
     }
   ],
   "item": [
@@ -6053,7 +6058,8 @@
                 "customers",
                 "{{customer_id}}"
               ]
-            }
+            },
+            "description": "Staff: any field. Customer (own record): `phone`, `whatsapp`, `delivery_address`, `notification_consent`, `locale` only. Since 2026-12-09 (CU-22) a customer's `phone`/`whatsapp` may only repeat the number on file or clear `whatsapp`; a new number is 422 `CONTACT_CHANGE_NEEDS_CODE` (use Request Contact Change)."
           }
         },
         {
@@ -6120,6 +6126,91 @@
               ]
             },
             "description": "Export all personal data held for a customer (GDPR Art. 20 — Right to Portability).\n\nReturns a machine-readable JSON object containing:\n- `customer`: profile data\n- `billing_summary`: invoice history\n- `shipments`: shipment tracking records\n- `claims`: damage/missing/seized item claims\n- `exported_at`: ISO timestamp\n\nRequires: `tenant_admin` role."
+          },
+          "response": []
+        },
+        {
+          "name": "Request Contact Change (customer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "customer"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{customer_user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"field\": \"phone\",\n  \"value\": \"08169760253\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/customers/{{customer_id}}/contact-change",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "customers",
+                "{{customer_id}}",
+                "contact-change"
+              ]
+            },
+            "description": "A customer asks to change their own phone or WhatsApp number (journey audit CU-22). A six-digit code goes by SMS to the new number; nothing changes until it is confirmed.\n\nBody: `field` (`phone` | `whatsapp`), `value`.\n\n200 `{field, sent_to_masked, expires_at}`. 422 `CONTACT_UNCHANGED`, `CODE_RECENTLY_SENT` (under 60 s), `VERIFICATION_UNAVAILABLE`, `CODE_NOT_SENT`; 409 if another customer has the phone. Customer only, own record (staff 403). Use only the team test number in live tests."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm Contact Change (customer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "customer"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{customer_user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"048213\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/customers/{{customer_id}}/contact-change/confirm",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "customers",
+                "{{customer_id}}",
+                "contact-change",
+                "confirm"
+              ]
+            },
+            "description": "Apply the pending phone/WhatsApp change with the code (10-minute expiry, 5 attempts). The old number (SMS) and the email are told.\n\n200 the updated customer. 422 `NO_PENDING_CHANGE`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, or `VALIDATION_ERROR` \"That code is not right. N tries left.\"; 409 if another customer took the number meanwhile."
           },
           "response": []
         }

@@ -78,6 +78,15 @@ export interface CustomerStats {
   shipments: number
 }
 
+export type ContactChangeField = 'phone' | 'whatsapp'
+
+export interface ContactChangeRequested {
+  field: ContactChangeField
+  /** The new number, masked: `+23480****678`. */
+  sent_to_masked: string
+  expires_at: string
+}
+
 export const customersApi = {
   list: (params: CustomerListParams = {}) =>
     apiRequestList<Customer>({
@@ -112,6 +121,17 @@ export const customersApi = {
    */
   invite: (id: string) =>
     apiRequest<CustomerInvite>({ method: 'POST', path: `/v1/customers/${id}/invite` }),
+
+  /**
+   * A customer asks to change their own phone or WhatsApp number (journey audit CU-22). A code goes by SMS to
+   * the new number; nothing changes until `confirmContactChange` gets it.
+   */
+  requestContactChange: (id: string, body: { field: ContactChangeField; value: string }) =>
+    apiRequest<ContactChangeRequested>({ method: 'POST', path: `/v1/customers/${id}/contact-change`, body }),
+
+  /** Apply the pending number change with the code; returns the updated customer. */
+  confirmContactChange: (id: string, code: string) =>
+    apiRequest<Customer>({ method: 'POST', path: `/v1/customers/${id}/contact-change/confirm`, body: { code } }),
 
   /** Set or reset a customer's per-customer credit limit and payment terms (tenant_admin only, TC-04). */
   updateCredit: (id: string, body: { credit_limit_ngn: number | null; credit_terms_days: number | null }) =>
