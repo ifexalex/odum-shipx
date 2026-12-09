@@ -30,6 +30,11 @@ from .activation import (
     issue_activation,
     resend_activation,
 )
+from .contact_change import (
+    confirm_contact_change,
+    drop_unchanged_contact_fields,
+    request_contact_change,
+)
 from .customer_merge import (
     merge_customers,
 )
@@ -179,6 +184,7 @@ __all__ = [
     "anonymise_customer",
     "cancel_scheduled_suspension",
     "configure_payout_account",
+    "confirm_contact_change",
     "create_charge_type",
     "create_container_capacity",
     "create_customer",
@@ -194,6 +200,7 @@ __all__ = [
     "delete_container_capacity",
     "delete_customer_note",
     "delete_scheduled_report",
+    "drop_unchanged_contact_fields",
     "export_customer_data",
     "get_activation_preview",
     "get_admin_dashboard",
@@ -248,6 +255,7 @@ __all__ = [
     "reactivate_tenant",
     "reactivate_user",
     "repo",
+    "request_contact_change",
     "request_plan_upgrade",
     "request_tenant_data_export",
     "resend_activation",

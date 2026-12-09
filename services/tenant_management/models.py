@@ -589,6 +589,23 @@ class AcceptCustomerInviteRequest(BaseModel):
     password: str = Field(min_length=8)
 
 
+class RequestContactChangeRequest(BaseModel):
+    """Body for POST /v1/customers/{id}/contact-change: the number a customer wants, before it is confirmed (CU-22)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: Literal["phone", "whatsapp"]
+    value: str = Field(min_length=4, max_length=32)
+
+
+class ConfirmContactChangeRequest(BaseModel):
+    """Body for POST /v1/customers/{id}/contact-change/confirm: the code sent to the new number (CU-22)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=6, max_length=12)
+
+
 class ActivateAccountRequest(BaseModel):
     """Body for POST /v1/activate/{token} — a provisioned staff/admin sets their
     own password via the ShipX activation link."""

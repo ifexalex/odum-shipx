@@ -504,3 +504,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/customer_notifications.py`** (new): `get_customer_contact` and `notify_customer`, one place to message a customer about their own record (channels plus bell). It never raises, so a notification failure cannot undo the money action that caused it. Used by `services/refunds`. Seven modules still hold their own copy of the contact lookup (billing, claims, notification, packing_list, payment_release, and the storage-reminder and release-expiry jobs); moving them here is a follow-up.
 - **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `refund_bank_details_received`, `refund_approved`, `refund_credited`, `refund_paid` and `refund_rejected`: messages about the customer's own money, sent whatever their marketing consent.
+
+## `shared/` changes — journey audit Phase 2d (migration 111, 2026-12-09)
+
+- **`shared/pickup_code`** also secures the code that confirms a customer's new phone or WhatsApp number (CU-22): the same six digits, HMAC and constant-time check, bound to `contact_change:{row id}` instead of a release note id. No code change beyond the docstring.
+- **`shared/tenant_data.TENANT_TABLES`** gains `customer_contact_change` (after `customer_invite`), with `code_hash` omitted from exports.
+- **`shared/notification_consent.ACCOUNT_EVENTS`** gains `contact_change_code` and `contact_changed`: a customer cannot opt out of a code they asked for, or of being told their number changed.

@@ -850,6 +850,14 @@ Sent by `services/payment_release/service.py::_issue_pickup_code` through `enque
 
 **Secrets never reach `notification_log`.** `log_queued` passes template data and the rendered body through `redact_secrets`, which masks any `_SECRET_TEMPLATE_KEYS` value (`pickup_code`) in both, so a tenant admin reading the log sees "••••••". A failed `pickup_code_issued` row **cannot be retried** (`422 NOTIFICATION_NOT_RETRYABLE`): the code is not kept, so a retry would send a mask. The remedy is to send a new code from the release note. Also new: the staff in-app event `pickup_code_locked` (to `nigeria_office_staff` and `tenant_admin`).
 
+## `contact_change_code` and `contact_changed` (2026-12-09, journey audit CU-22)
+
+A customer's new phone or WhatsApp number is confirmed with a code (`07_api_tenant_management.md`, "Customer phone / WhatsApp change by code").
+
+- **`contact_change_code`**: sent by `services/tenant_management/contact_change.py::request_contact_change` through `enqueue_notification` on **SMS only**, to the new number (a WhatsApp number too), with no `customer_id`. Like `pickup_code_issued`, it has no WhatsApp template: an OTP would need a Meta authentication template. Template data: `verification_code`, `minutes`. `verification_code` is in `_SECRET_TEMPLATE_KEYS`, so `notification_log` holds "••••••", and the event is in `_NOT_RETRYABLE_EVENTS` (the customer asks for a new code). If the SMS cannot be queued (the tenant turned SMS off, no queue), the request fails with `CODE_NOT_SENT` and nothing stays pending.
+- **`contact_changed`**: sent on confirm by **SMS** to the old phone (and to the old WhatsApp number when that is what changed) and by **email**, in the customer's language. Template data: `field_label` ("phone number" / "WhatsApp number", or 电话号码 / WhatsApp 号码), `new_number_masked`. Email subject "A contact number on your account was changed", with a lead paragraph telling the customer to get in touch if they did not make the change.
+- Both are `ACCOUNT_EVENTS` (`shared/notification_consent.py`): sent whatever the customer's message preferences. EN and ZH SMS templates exist for both.
+
 ## `payment_due` is not sent for a ₦0 invoice (2026-11-19)
 
 When credit covers an invoice in full, no `payment_due` SMS/WhatsApp/email is enqueued (it read "NGN 0.00 due"); the customer gets the in-app bell only. See `11_api_billing.md`.

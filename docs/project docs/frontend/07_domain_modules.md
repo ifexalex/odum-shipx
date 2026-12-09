@@ -223,7 +223,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 **`MyBillingDetail` shows release notes indirectly** — customer sees their payment history and outstanding balance but doesn't see a list of their release notes on this page. They see release notes (shipments) via `MyShipments` (`/my-shipments`).
 
-**`Account` page is read-only** — customer name and email come from session (JWT claims). There is no `GET /v1/customers/me` endpoint; the customer's customer_id is not in the JWT. Staff can update customer profiles via `PATCH /v1/customers/{id}`.
+~~**`Account` page is read-only** — customer name and email come from session (JWT claims). There is no `GET /v1/customers/me` endpoint; the customer's customer_id is not in the JWT. Staff can update customer profiles via `PATCH /v1/customers/{id}`.~~ Superseded by the 10.7 rewrite (the customer's own record comes from `GET /v1/customers`) and, for phone and WhatsApp, by the code confirmation below (CU-22, 2026-12-09).
 
 **`routes.test.tsx` updated** — two test assertions changed from `getByText('/my-shipments')` (RouteStub path text) to `getAllByText('My Shipments')` (real page heading + nav link), since the page now renders the real `MyShipments` component.
 
@@ -574,7 +574,7 @@ The prototype's Step 1 customer/container picker cards and 5.2 create form need 
 Cross-checked against the prototype's section/subsection map (Section N HTML titles). Landed in one pass, all backend-ready unless noted:
 
 - **1.2/1.3/1.4 Auth trio** — `RegisterScreen`, `ForgotPasswordScreen`, `ResetPasswordScreen` (new, on a shared `AuthShell` extracted from LoginScreen). `CognitoClient` gains `forgotPassword`, `confirmForgotPassword`, `completeNewPassword` + a `NewPasswordRequiredError` signIn challenge path; LoginScreen's dead "Forgot password?"/"Register here" links wired. **Ground-truth divergences (deliberate):** registration has *no password fields* — the backend provisions Cognito and emails a temporary password (first sign-in then routes through `/reset-password?first=1`); forgot-password emails a *code*, not a link.
-- **10.7 Customer Account** — full 3-tab rewrite (`Account.tsx`): Profile (phone/whatsapp self-service; name/email locked), Notifications (channel-consent toggles → `notification_consent`), Privacy (JSON export download, consent summary, typed-DELETE erasure that logs out on success). Backend widened for self-service (see `07_api_tenant_management.md` note — includes the customer-list PII-scoping security fix).
+- **10.7 Customer Account** — full 3-tab rewrite (`Account.tsx`): Profile (phone/whatsapp self-service, confirmed by a texted code since 2026-12-09 (CU-22); name/email locked), Notifications (channel-consent toggles → `notification_consent`), Privacy (JSON export download, consent summary, typed-DELETE erasure that logs out on success). Backend widened for self-service (see `07_api_tenant_management.md` note — includes the customer-list PII-scoping security fix).
 - **7.2 BillingDetail misc-charges** — `AddChargeModal` (presets from charge types w/ default-amount pre-fill + total-impact banner), id'd charge rows with tenant_admin remove (unpaid only). New `billingApi.listMiscCharges/addMiscCharge/deleteMiscCharge`. **B8 (2026-07-13):** when a configured charge type is picked, the modal now sends `charge_type_id` so the charge is attributed to that type for §4.4 usage counts (free-form "other" stays unattributed).
 - **5.3 Container Documents tab** — `DocumentsTab` in `ContainerDetail` (list, presigned-S3-POST upload modal, short-lived download links). New `containerDocumentsApi` + `uploadToPresignedPost` in `api/tracking.ts`.
 - **7.4 Carryover Ledger** — new `/billing/carryovers` page: status chips, outstanding totals, tenant_admin exempt modal.
@@ -2415,4 +2415,10 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 - e2e `customer-refund-request.spec.ts` is rewritten for the new flow, with a seeded waiting refund for Ngozi on INV-A-001.
 
 **Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
+
+## Implementation notes — a new phone or WhatsApp number is confirmed by code (journey audit CU-22, Phase 2d, 2026-12-09)
+
+- **`pages/customer/Account.tsx` Profile tab:** "Update profile" no longer saves a new number. It calls `customersApi.requestContactChange` (`POST /v1/customers/{id}/contact-change`) for the changed number, then shows "Confirm your new phone number" with the masked number the code went to, a Code field (`autoComplete="one-time-code"`), Cancel, "Send a new code" and Confirm (`customersApi.confirmContactChange`). The number fields are locked while a code is pending. A wrong code shows under the field ("That code is not right. N tries left."). Clearing WhatsApp still saves at once through the PATCH. Two new numbers at once are refused: "Change one number at a time."
+- **`api/tenantManagement.ts`:** new `ContactChangeField`, `ContactChangeRequested {field, sent_to_masked, expires_at}`, and the two client methods.
+- **Wire change:** a customer's `PATCH /v1/customers/{id}` with a new `phone` or `whatsapp` is now 422 `CONTACT_CHANGE_NEEDS_CODE` (staff unaffected).
 
