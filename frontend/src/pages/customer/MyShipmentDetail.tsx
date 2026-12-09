@@ -33,6 +33,7 @@ import {
   LinesSkeleton,
   Mono,
   PageSkeleton,
+  Pressable,
   StatusBadge,
 } from '../../design/components'
 import { SectionHead } from '../../shell/SectionHead'
@@ -353,13 +354,9 @@ export function MyShipmentDetail(): JSX.Element {
               title={`Packing lists (${packingLists.length})`}
               sub={`${plural(totalCartons, 'carton')} · ${formatCbm(totalCbm)} CBM across this container`}
               action={
-                <button
-                  type="button"
-                  className={styles.plToggleAll}
-                  onClick={toggleAllPackingLists}
-                >
+                <Pressable className={styles.plToggleAll} onClick={toggleAllPackingLists}>
                   {allExpanded ? 'Collapse all' : 'Expand all'}
-                </button>
+                </Pressable>
               }
             />
             <div style={{ height: 12 }} />
@@ -375,8 +372,7 @@ export function MyShipmentDetail(): JSX.Element {
                 ].filter(Boolean)
                 return (
                   <div key={pl.id} className={styles.plAccordion}>
-                    <button
-                      type="button"
+                    <Pressable
                       className={styles.plAccordionHeader}
                       aria-expanded={isOpen}
                       onClick={() => togglePackingList(pl.id)}
@@ -408,7 +404,7 @@ export function MyShipmentDetail(): JSX.Element {
                           <Icon name="chevright" size={16} color="var(--color-ink-4)" />
                         </span>
                       </span>
-                    </button>
+                    </Pressable>
                     {isOpen && (
                       <div className={styles.plAccordionBody}>
                         {isDetailLoading ? (
