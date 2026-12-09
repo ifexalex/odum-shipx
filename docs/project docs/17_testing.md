@@ -2835,6 +2835,13 @@ the log.
   - Search: a customer finds only the visible lists, and a hidden list's tracking code finds nothing; staff find every status.
 - Frontend: `MyShipments.test.tsx` (a pending list shows "Being checked", an approved one does not) and `MyShipmentDetail.test.tsx` (the same on the detail header).
 
+## Customer shipments grouped by container (PR #277, 2026-12-09)
+
+- **`frontend/src/pages/customer/containerGroups.test.ts`** (3): grouping multiple packing lists by `container_id` with summed cartons/CBM, unassigned `pl:<id>` fallback, and 1 / 2–3 / 4+ packing-list summary labels.
+- **`frontend/src/pages/customer/MyShipments.test.tsx`** (13): multi-packing-list container renders one active card with summed cartons/CBM and one consolidated invoice total, container-level KPI counts, and one row per completed container in Past shipments.
+- **`frontend/src/pages/customer/MyShipmentDetail.test.tsx`** (7): single-list container renders cartons and documents directly; multi-list container renders collapsible packing-list panels with Expand all / Collapse all; legacy `packing_list.id` route falls back, loads sibling lists in the same container, and pre-expands the targeted list.
+- Guardrails verified: `src/design/buttonRules.test.ts` (`Pressable` used for accordion/toggle controls), `src/design/rawValues.test.ts` (shared `--shadow-focus-ring` token), `src/api/queryKeyOwnership.test.ts` (`packingListKeys.lookup`).
+
 ## Journey audit Phase 2b: public tracking stages and the customer's own stage (CU-07, CU-11, 2026-12-09)
 
 - **`tests/unit/test_tracking_stages.py`** (18):
