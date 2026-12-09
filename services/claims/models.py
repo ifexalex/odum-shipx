@@ -62,6 +62,8 @@ class FileDamageClaimRequest(BaseModel):
     container_id: str
     cartons_affected: int | list[str | int] = Field(default=0)
     description: str = Field(min_length=1)
+    # Staff only: why a claim after the tenant's claim window is accepted (JD-5). Ignored for customers and on time.
+    late_reason: str | None = Field(default=None, max_length=1000)
 
 
 class StartInspectionRequest(BaseModel):

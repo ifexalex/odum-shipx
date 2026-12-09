@@ -21,6 +21,7 @@ import { billingApi, paymentClaimApi, type Billing } from '../../api/billing'
 import { liveInvoiceByContainer } from '../../api/billingRules'
 import { billingKeys, packingListKeys } from '../../api/keys'
 import { packingListApi, type PackingList, type PackingListItem } from '../../api/packingList'
+import { useClaimPolicy } from '../../hooks/useClaims'
 import { STALE_30S } from '../../lib/queryClient'
 import {
   Banner,
@@ -40,6 +41,7 @@ import { CustomerStepper } from './CustomerStepper'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
+import { claimWindowCopy } from './claimWindow'
 import { arrivalLabel } from './shipmentStage'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
@@ -145,6 +147,7 @@ export function MyShipmentDetail(): JSX.Element {
   const { code } = useParams<{ code: string }>()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { data: claimPolicy } = useClaimPolicy()
   const requestedListId = searchParams.get('list')
 
   const {
@@ -540,7 +543,7 @@ export function MyShipmentDetail(): JSX.Element {
         <div style={{ flex: 1 }}>
           <div className={styles.claimPromptTitle}>Notice damage when your cargo arrives?</div>
           <div className={styles.claimPromptSub}>
-            File a claim within 7 days of receiving your shipment — we inspect and respond quickly.
+            {claimWindowCopy(claimPolicy?.window_days)}. We inspect and respond quickly.
           </div>
         </div>
         <Button

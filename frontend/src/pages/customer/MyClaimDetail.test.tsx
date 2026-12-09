@@ -22,6 +22,7 @@ const CLAIM: Claim = {
   description: 'Two cartons arrived soaked.',
   inspection_method: 'customer_evidence',
   cartons_affected: ['T-0001', 'T-0002'],
+  filed_late: false,
   upload_urls: null,
   created_at: '2026-11-10T10:00:00Z',
   evidence: [

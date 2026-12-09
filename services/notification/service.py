@@ -121,7 +121,7 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
         "{company_name}: 提醒：提货单 {reference_number}（共 {carton_count} 件）待提货，免费仓储还剩 {days_remaining} 天。"
     ),
     "storage_final_reminder": (
-        "{company_name}: 最后提醒：提货单 {reference_number}（共 {carton_count} 件）免费仓储明日结束，明日起将产生仓储费。"
+        "{company_name}: 最后提醒：提货单 {reference_number}（共 {carton_count} 件）免费仓储今日结束，明日起将产生仓储费。"
     ),
     "release_note_expired": "{company_name}: 提货单 {reference_number} 已于 {valid_until} 过期，请联系我们重新签发。",
     "refund_awaiting_choice": (

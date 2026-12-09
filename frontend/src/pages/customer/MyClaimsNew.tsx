@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { claimsApi, presignedUploadApi, type FileDamageClaimInput } from '../../api/claims'
+import { CLAIMABLE_CONTAINER_STATUSES } from '../../api/claimsRules'
 import { packingListApi, type PackingList } from '../../api/packingList'
 import { type UploadedEvidence } from '../nigeria/EvidenceUploader'
 import { Banner, Button, Check, Field, Select, LinesSkeleton } from '../../design/components'
@@ -30,9 +31,8 @@ import { plural } from '../../lib/format'
 
 type Step = 'details' | 'evidence' | 'review'
 
-// Mirrors services/claims/service.py's `_PRE_ARRIVAL_STATUSES` complement —
-// a claim can only be filed once the container has physically arrived.
-const ARRIVED_STATUSES: ReadonlySet<string> = new Set(['arrived', 'customs_clearance', 'cleared', 'at_warehouse', 'fully_released'])
+// A claim can only be filed once the container has physically arrived.
+const ARRIVED_STATUSES: ReadonlySet<string> = new Set(CLAIMABLE_CONTAINER_STATUSES)
 
 export function MyClaimsNew(): JSX.Element {
   const navigate = useNavigate()

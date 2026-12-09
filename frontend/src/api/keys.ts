@@ -100,6 +100,7 @@ export const claimKeys = {
   all: ['claims'] as const,
   list: (params?: Record<string, unknown>) => [...claimKeys.all, 'list', params ?? {}] as const,
   stats: () => [...claimKeys.all, 'stats'] as const,
+  policy: () => [...claimKeys.all, 'policy'] as const,
   detail: (id: string) => [...claimKeys.all, 'detail', id] as const,
   /**
    * A FLAT one-shot read, for a page that needs the whole set as a lookup

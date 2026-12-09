@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { withQuery } from '../../test/queryWrapper'
 import { billingApi } from '../../api/billing'
+import { claimsApi } from '../../api/claims'
 import { packingListApi } from '../../api/packingList'
 import { useSession } from '../../auth/useSession'
 import { MyShipments } from './MyShipments'
@@ -22,6 +23,10 @@ vi.mock('../../api/billing', async (importOriginal) => {
   return { ...original, billingApi: { ...original.billingApi, list: vi.fn(), listForCustomer: vi.fn(), summary: vi.fn() } }
 })
 vi.mock('../../auth/useSession')
+vi.mock('../../api/claims', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/claims')>()
+  return { ...original, claimsApi: { ...original.claimsApi, policy: vi.fn() } }
+})
 
 function shipment(id: string, reference: string, status: string) {
   return {
@@ -229,6 +234,16 @@ describe('MyShipments wording and emphasis (FD-27)', () => {
       meta: { pagination: { has_more: false, next_cursor: null, total_count: billing.length } },
     } as never)
   }
+
+  it("states the tenant's claim window, not a fixed 7 days (journey audit CU-13)", async () => {
+    vi.mocked(claimsApi.policy).mockResolvedValue({ window_days: 10, starts: 'pickup' })
+    withShipments([shipment('pl1', 'PL-001', 'at_warehouse')])
+
+    renderPage()
+
+    expect(await screen.findByText('Report damage within 10 days of collecting your goods')).toBeInTheDocument()
+    expect(screen.queryByText(/within 7 days of delivery/)).not.toBeInTheDocument()
+  })
 
   it('counts shipments by stage, not all as on the way', async () => {
     withShipments([

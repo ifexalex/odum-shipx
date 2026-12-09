@@ -771,3 +771,10 @@ Journey audit Phase 1c, owner decision JD-3 (follows migration 109's carryover i
 - Index `idx_refund_request_tenant_billing` on `refund_request (tenant_id, billing_id) WHERE billing_id IS NOT NULL` backing `GET /v1/refunds?billing_id=...` and overpayment cap queries.
 - No RLS change: the table's tenant policy covers the columns.
 - Downgrade drops the index and both columns.
+
+## Migration 112 — claim window and release note validity policies (journey audit Phase 3a, 2026-12-09)
+
+- **`damage_claim.late_reason TEXT`**, `CHECK (late_reason IS NULL OR char_length(btrim(late_reason)) BETWEEN 1 AND 1000)`. Why staff accepted a claim after the tenant's claim window (CU-13, JD-5 A); `NULL` means the claim was on time. Customers never see it.
+- **`tenant_policy_history.policy_key`** CHECK (`tenant_policy_history_policy_key_check`, from migration 079) also allows `claims` and `release_note`. Their defaults live in `shared.tenant_policies.POLICY_DEFAULTS`, so no rows are written.
+- No RLS change: both tables keep their tenant policies.
+- Downgrade deletes `claims` / `release_note` rows from `tenant_policy_history` and `tenant_config`, restores the five-key CHECK and drops the column.

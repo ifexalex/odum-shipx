@@ -897,3 +897,7 @@ Six new customer events, sent through `shared/customer_notifications.notify_cust
 - **WhatsApp:** the six templates are new. Until the owner submits them to Meta once (`scripts/create_wa_templates.py`, see `whatsapp_templates.md`), a WhatsApp send fails and falls back to SMS, so customers still get the message.
 - **Bell:** a customer with a portal login also gets a bell entry (entity `refund_request`). Staff get `refund_choice_received` in their bell (target `nigeria_office_staff`) when a customer answers; it carries no bank detail.
 
+
+## Storage reminder timing and wording (journey audit Phase 3a, CU-18, 2026-12-09)
+
+`storage_final_reminder` now goes on the last free day for every grace period, not on a separately configured day (`16_scheduled_jobs.md`). Its text says so: English "has 1 day of free storage remaining. Storage fees begin tomorrow." (unchanged); the Chinese SMS said free storage ends tomorrow (免费仓储明日结束) and now says it ends today (免费仓储今日结束), matching the email. No template, variable or channel changed.
