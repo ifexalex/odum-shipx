@@ -273,7 +273,20 @@ export function MyShipmentDetail(): JSX.Element {
                   </Banner>
                 </div>
               )}
-              {outstanding > 0 && !pendingClaim && (
+              {shipmentBilling.carried_over_to && (
+                <div className={styles.payCtaWrap}>
+                  <Banner variant="info" title="Balance moved">
+                    What you owed here was added to{' '}
+                    <Link to={`/my-billing/${shipmentBilling.carried_over_to.billing_id}`}>
+                      {shipmentBilling.carried_over_to.invoice_number
+                        ? `invoice ${shipmentBilling.carried_over_to.invoice_number}`
+                        : 'a newer invoice'}
+                    </Link>
+                    . Pay it there.
+                  </Banner>
+                </div>
+              )}
+              {outstanding > 0 && !pendingClaim && !shipmentBilling.carried_over_to && (
                 <div className={styles.payCtaWrap}>
                   <Button
                     variant="accent"

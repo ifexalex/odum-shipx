@@ -174,6 +174,11 @@ export interface Billing {
   pending_payment_claims_count?: number
   has_resolved_dispute?: boolean
   released_with_outstanding: boolean
+  /**
+   * Set once a carryover moved this invoice's debt onto another invoice (journey audit CU-08). The balance stays on
+   * this invoice, but it can no longer take a payment: pay, record and quote against `carried_over_to` instead.
+   */
+  carried_over_to?: { billing_id: string; invoice_number: string | null } | null
   billed_at: string | null
   // Set once a release note is issued for this billing's container — used to
   // compute the 14-day storage-fee grace-period countdown.

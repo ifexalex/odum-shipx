@@ -421,3 +421,7 @@ No policy change: still `platform_only` (migration 074). The new partial index `
 ## Support sessions borrow no tenant user (migration 106, 2026-12-08)
 
 No policy change: `impersonation_session` stays `platform_only`. A session's tenant requests run under the tenant's RLS scope as before, with user `00000000-0000-4000-8000-00000000c0de` (`shared/support_session.SUPPORT_USER_ID`), which has no `tenant_user` row; nothing in RLS keys on the user.
+
+## DVA unapplied receipts (migration 107, 2026-12-08)
+
+`dva_unapplied_receipt`: tenant isolation, `FORCE`d, the same `tenant_isolation` policy as `customer_virtual_account` (the tenant's own rows, or the `PLATFORM` scope). `logistics_app`: `SELECT, INSERT, UPDATE, DELETE` (`DELETE` is required by 90-day tenant offboarding cleanup in `data_cleanup._delete_tenant`, which deletes every table in `TENANT_TABLES` as `logistics_app`); `TRUNCATE` revoked.

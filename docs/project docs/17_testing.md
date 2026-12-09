@@ -2701,3 +2701,29 @@ the log.
 - `tests/unit/test_purge_environment_entra_users.py` (+4, 2026-12-06): `docker-entrypoint.sh purge-entra` passes the script the right flags (stub `python`), and the purge action gives the job no dashed argument (`az --args` rejects them).
 - Frontend (2026-12-07): `auth/SessionProvider.test.tsx` (+2: a restored token with no ShipX company signs out, revokes the cookie and never stays `loading`; a failed `completeLogin` revokes the cookie), `auth/jwt.test.ts` (+1: the no-company message).
 - `tests/unit/test_purge_environment_entra_users.py` (+3, 2026-12-07): a directory-role holder is kept in `orphans` mode and in teardown even when the database names it; a user whose roles cannot be read is kept.
+
+## Journey audit Phase 0: DVA receipts, storage fees on re-issued notes, carried-over invoices (2026-12-08)
+
+- **`tests/unit/test_dva_unapplied.py`** (12 tests): CU-01. Covers:
+  - An unquoted transfer is held and alerts once; a redelivered one holds nothing.
+  - A full transfer clears the quote and points the DVA back at the tenant's subaccount.
+  - A partial transfer keeps the quote for the rest with no fee; the rest then settles it.
+  - The share of an invoice that refuses is held, and the others are still credited.
+  - Money left after invoices settled elsewhere is held.
+  - BYO keeps ODUM's split; a failed reroute still records the payment.
+- **`tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`** (3): CU-08. A cancelled invoice (`BR-PAY-INIT-001`) and a carried-over one (`BR-PAY-INIT-006`) are refused before any checkout or quote.
+- **`tests/unit/test_scheduled_jobs.py`** (2 new): storage grace counts from the chain's root.
+- **`tests/unit/test_money_reconciliation.py`** (2): the report's rows; a failing tenant becomes an `error` row.
+- **Real Postgres, as the application role:**
+  - `tests/db/test_storage_fee_reissue.py` (6): CU-02. Covers:
+    - A re-issued parent and its re-issue bill the cartons once, and nothing is billed once the re-issue is collected.
+    - A re-issue does not restart grace.
+    - An expired note that was split but not re-issued still bills its own cartons.
+    - A re-issued note cannot be re-issued again, even once its re-issue expired.
+    - A split child does not block re-issuing the expired parent.
+  - `tests/db/test_dva_unapplied.py` (5): unique per transfer; held and `<id>:<n>` payments count as seen; partial quote kept with no fee; split cleared.
+  - `tests/db/test_money_reconciliation.py` (3): a receipt no invoice took is listed and a paid one is not; a day billed for both parent and re-issue is an overcharge; a day before the re-issue is not listed.
+  - `tests/db/test_carried_over_to.py` (2): the single read, the staff list and the customer's list agree on `carried_over_to`.
+- **Teardown:** `tests/db/conftest.py` deletes `pickup_record` before `release_note`.
+- **Frontend:** `billingRules.test.ts` (no recording on a carried-over invoice) and `MyBillingDetail.test.tsx` ("This balance was moved" with a link, no Pay).
+- **Run locally:** all `tests/db` and `tests/tenant_isolation` (355 passed, 11 skipped) were run against a scratch Postgres 17 migrated to 107 with the CI job's environment.

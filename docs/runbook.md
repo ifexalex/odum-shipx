@@ -1415,3 +1415,32 @@ AWS, in this order, so nobody is locked out:
 * **Rolling back** with `rollback-azure.yml` reactivates an inactive revision as before. A revision from before PR #268 (2026-12-08) references the removed `impersonation-secret` and cannot be reactivated; redeploy an older tag instead.
 * **"Could not deactivate …" warning in the deploy log.** The deploy carried on. If the following `terraform apply` then fails on a secret still in use, deactivate the named revision with `az containerapp revision deactivate` once and re-run the deploy.
 
+## Money left behind by the journey audit Phase 0 leaks (2026-12-08)
+
+Phase 0 stops three leaks:
+- **CU-01:** DVA transfers with no pending quote vanished.
+- **CU-02:** storage fees were charged on expired notes that had been re-issued.
+- **CU-08:** card and DVA payments were refused as `carryover_already_applied` after the customer paid.
+
+Fixing the code does not repair what already happened. To list it, run once per environment after the deploy:
+
+```bash
+az containerapp exec -g shipx-dev-rg -n shipx-dev-api \
+  --command "python3 scripts/reconcile_money_phase0.py --out /tmp/phase0.csv"
+```
+
+The script is read-only. It prints counts per kind, writes a CSV, and exits 1 if any tenant's check failed (an `error` row). Read the CSV from the same container.
+
+| `kind` | What it is | What to do |
+|---|---|---|
+| `gateway_receipt` | Paystack took the money (a `platform_fee_ledger` row), but no `payment_record` and no held receipt covers it. | Confirm the transaction in the Paystack dashboard. Then record the payment against the right invoice, with the reference in the note, or refund it through Paystack. If it was refused because a carryover moved the debt, pay the target invoice. |
+| `storage_fee` | A day's storage fee on an invoice billing an expired note after it was re-issued. `overcharge_ngn` is charged minus what the cartons held that day come to. Notes still in grace count as held, so the estimate errs low. | Where every storage fee on the invoice is an overcharge, waive them (`POST /v1/billing/{id}/storage-fees/waive`). That route waives all of an invoice's storage fees, so where only some days are overcharged, credit the customer `overcharge_ngn` instead. Tell the customer either way. |
+| `error` | That tenant's check failed (`detail` is the exception type). | Re-run. If it repeats, check the tenant's data with the logs (ids only). |
+
+Each correction is a person's decision with an audit trail. The script never applies one. Agree each one with the owner before applying it.
+
+**Held DVA transfers from now on.** These are `dva_unapplied_receipt` rows with `status = 'open'`. Staff and the tenant admin get "Bank transfer received but not applied", with the amount, the Paystack reference and the reason, linked to the invoice (or the customer when there was no quote). Apply the money (record the payment, reference in the note) or return it, then set `status = 'resolved'`, `resolved_at`, `resolved_by` and `resolution_note`. There is no UI yet: automatic allocation waits on owner decision JD-1.
+
+**A customer says a second transfer to the same account was not applied.** Look for an open receipt with their `gateway_transaction_id`. Since Phase 0, a partial transfer keeps the quote, so the rest settles on its own.
+
+**A DVA shows `active_split_code` after its quote settled.** Paystack refused the reroute to the tenant's subaccount. The log line has `dva=<id>`. A later transfer will split by the stale share, sending everything above it to ODUM (checked in Paystack test mode, 2026-12-08). Re-issue a quote or reattach the subaccount with `POST /dedicated_account/split`.

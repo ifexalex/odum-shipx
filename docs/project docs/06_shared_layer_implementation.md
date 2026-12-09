@@ -490,3 +490,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — plan prices from one source (migration 096, 2026-12-03)
 
 - **`shared/tier_limits.get_all_plan_pricing()`**: each tier's `{name, version, monthly_price_usd, monthly_price_ngn, description}` from its active plan version (an annual price counts a twelfth; `monthly_price_ngn` is `None` without a naira price). Falls back to `DEFAULT_PLAN_CATALOG` only when the read fails. The `plan_pricing` setting is no longer read (`PLAN_PRICING_SETTING_KEY` kept for migration history) and `_read_setting` is gone again (it had been restored only for that setting).
+
+## `shared/` changes — journey audit Phase 0 (migration 107, 2026-12-08)
+
+- **`shared/tenant_data.TENANT_TABLES`** gains `dva_unapplied_receipt` (after `payment_record`), so a tenant export carries its held DVA transfers and tenant deletion removes them.

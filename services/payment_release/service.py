@@ -1675,9 +1675,9 @@ def reissue_release_note(
                     rule_id="PAYMENT_REQUIRED",
                 )
 
-        if repo.has_active_child_release_note(tenant_id, note_id):
+        if repo.has_reissue_child(tenant_id, note_id):
             raise BusinessRuleViolationError(
-                "This expired release note has already been re-issued.",
+                "This expired release note has already been re-issued. Re-issue the newer note instead.",
                 rule_id="RELEASE_NOTE_ALREADY_REISSUED",
             )
 
@@ -2093,6 +2093,32 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
 # ---------------------------------------------------------------------------
 
 
+def _refuse_unpayable_invoice(tenant_id: str, billing: dict[str, Any]) -> None:
+    """Refuse to start a card checkout or a transfer quote on an invoice that cannot take the payment.
+
+    Checked before any money moves: once the gateway has the customer's money, a refusal
+    in `record_payment` only leaves staff a manual refund. Messages name the invoice
+    number, never its id.
+
+    Raises:
+        BusinessRuleViolationError: The invoice is cancelled or waived (BR-PAY-INIT-001), or a
+            carryover moved its debt onto another invoice (BR-PAY-INIT-006, journey audit CU-08).
+    """
+    label = billing.get("invoice_number") or "This invoice"
+    if billing["status"] in {"cancelled", "waived"}:
+        raise BusinessRuleViolationError(
+            f"{label} is {billing['status']} and cannot take a payment.",
+            rule_id="BR-PAY-INIT-001",
+        )
+    moved_to = repo.get_carryover_target(tenant_id, str(billing["id"]))
+    if moved_to is not None:
+        target = moved_to.get("invoice_number") or "a newer invoice"
+        raise BusinessRuleViolationError(
+            f"The balance on {label} was moved to {target}. Pay that invoice instead.",
+            rule_id="BR-PAY-INIT-006",
+        )
+
+
 def initialize_online_payment(
     tenant_id: str,
     billing_id: str,
@@ -2121,11 +2147,7 @@ def initialize_online_payment(
     if not customer or str(customer["id"]) != str(billing["customer_id"]):
         raise InsufficientPermissionsError(action="initialize_online_payment", required_role="owner")
 
-    if billing["status"] in {"cancelled", "waived"}:
-        raise BusinessRuleViolationError(
-            f"This billing record is '{billing['status']}' and cannot accept payments.",
-            rule_id="BR-PAY-INIT-001",
-        )
+    _refuse_unpayable_invoice(tenant_id, billing)
 
     outstanding = Decimal(str(billing["balance_ngn"]))
     if outstanding <= 0:
@@ -2374,11 +2396,7 @@ def create_dva_quote(
             raise ResourceNotFoundError("billing", b_id)
         if str(billing["customer_id"]) != customer_id:
             raise InsufficientPermissionsError(action="create_dva_quote", required_role="owner")
-        if billing["status"] in {"cancelled", "waived"}:
-            raise BusinessRuleViolationError(
-                f"Billing {b_id} is '{billing['status']}' and cannot accept payments.",
-                rule_id="BR-PAY-INIT-001",
-            )
+        _refuse_unpayable_invoice(tenant_id, billing)
         bal = Decimal(str(billing["balance_ngn"]))
         if bal <= 0:
             raise BusinessRuleViolationError(
@@ -2591,6 +2609,11 @@ def process_dva_webhook_payment(
             ledger_status = "split_tampered"
             ledger_notes = "Enterprise BYO-Paystack split mismatch"
             suppress_auto_release = True
+        elif not is_full_quoted_transfer and actual_fee > 0:
+            # BYO-Paystack's standing split takes ODUM's fee on every transfer, including partial ones;
+            # never credit the tenant for money Paystack already routed to ODUM.
+            remaining_credit = max(Decimal("0.00"), amount_ngn - actual_fee)
+            ledger_notes = "Partial BYO-Paystack DVA transfer; standing split fee stripped from invoice credit"
 
     recorded = repo.record_platform_fee_ledger(
         {
@@ -2618,11 +2641,31 @@ def process_dva_webhook_payment(
             channel="dva",
         )
 
+    # Every transfer ends as a payment or as a held receipt with a staff alert, never as a log line (journey audit
+    # CU-01). Where held money goes automatically waits on owner decision JD-1.
     if not billing_ids:
-        logger.warning("DVA payment %s for tenant=%s has no pending_billing_ids", gateway_tx_id, tenant_id)
+        _hold_unapplied_dva_receipt(
+            dva_row,
+            gateway_tx_id=gateway_tx_id,
+            payment_reference=payment_reference,
+            amount_ngn=amount_ngn,
+            reason="no_quote",
+            detail="The account had no pending quote when this transfer arrived.",
+        )
         return None
 
+    # Subtract anything already applied or held on an earlier delivery before a mid-loop crash so a Paystack retry
+    # neither double-credits the remaining invoices nor drops a refused share.
+    already_recorded = repo.dva_transfer_recorded_ngn(tenant_id, gateway_tx_id)
+    if already_recorded > Decimal("0.00"):
+        remaining_credit = max(Decimal("0.00"), remaining_credit - already_recorded)
+        if remaining_credit <= Decimal("1.00"):
+            logger.info("DVA payment %s already applied; redelivery ignored", gateway_tx_id)
+            return None
+
     last_result: dict[str, Any] | None = None
+    refusals: list[str] = []
+    refused_ngn = Decimal("0.00")
     for idx, b_id in enumerate(billing_ids):
         if remaining_credit <= 0:
             break
@@ -2634,27 +2677,186 @@ def process_dva_webhook_payment(
             continue
         apply_amt = min(remaining_credit, bal) if idx < len(billing_ids) - 1 else remaining_credit
         sub_tx_id = gateway_tx_id if idx == 0 else f"{gateway_tx_id}:{idx}"
-        res = process_webhook_payment(
-            tenant_id=tenant_id,
-            billing_id=b_id,
-            amount_ngn=apply_amt,
-            payment_method="paystack",
-            payment_reference=payment_reference,
-            gateway_transaction_id=sub_tx_id,
-            request_id=request_id,
-            suppress_auto_release=suppress_auto_release,
-        )
+        try:
+            res = process_webhook_payment(
+                tenant_id=tenant_id,
+                billing_id=b_id,
+                amount_ngn=apply_amt,
+                payment_method="paystack",
+                payment_reference=payment_reference,
+                gateway_transaction_id=sub_tx_id,
+                request_id=request_id,
+                suppress_auto_release=suppress_auto_release,
+            )
+        except BusinessRuleViolationError as exc:
+            # One refused invoice (cancelled meanwhile, or its debt carried over) must not strand the rest. Its share is
+            # held for staff rather than passed on to the next invoice as an overpayment.
+            logger.warning("DVA payment %s refused by billing %s: %s", gateway_tx_id, b_id, exc.message)
+            refusals.append(exc.message)
+            refused_share = min(remaining_credit, bal)
+            refused_ngn += refused_share
+            remaining_credit -= refused_share
+            continue
         if res is not None:
             last_result = res
         remaining_credit -= apply_amt
 
-    if last_result is not None and dva_row.get("id"):
-        try:
-            repo.clear_customer_dva_quote(tenant_id, str(dva_row["id"]))
-        except Exception:
-            logger.exception("Failed to clear pending quote on DVA %s", dva_row.get("id"))
+    unapplied_ngn = remaining_credit + refused_ngn
+    if unapplied_ngn > Decimal("0.00"):
+        _hold_unapplied_dva_receipt(
+            dva_row,
+            gateway_tx_id=gateway_tx_id,
+            payment_reference=payment_reference,
+            amount_ngn=unapplied_ngn,
+            reason="invoice_not_payable" if refusals else "invoices_settled",
+            detail="; ".join(refusals) or "The quoted invoices had nothing left to pay.",
+            billing_id=primary_billing_id,
+        )
+
+    # Always settle the pending quote (and detach a stale Paystack flat split) whenever a quoted transfer arrives, even
+    # if all quoted invoices were already settled elsewhere or refused; otherwise the stale quote and flat split stay
+    # pinned on the DVA forever.
+    if dva_row.get("id"):
+        # Carry the fee forward when no fee was collected on this part (S1 partial) or always on BYO-Paystack (where
+        # ODUM's standing split deducts the fee on every inbound transfer).
+        remaining_fee = expected_fee if (mode == "byo_paystack" or collected_fee <= Decimal("0.00")) else Decimal("0.00")
+        _settle_dva_quote(
+            tenant_id,
+            dva_row,
+            billing_ids,
+            fully_paid=is_full_quoted_transfer,
+            remaining_fee_ngn=remaining_fee,
+        )
 
     return last_result
+
+
+def _settle_dva_quote(
+    tenant_id: str,
+    dva_row: dict[str, Any],
+    billing_ids: list[str],
+    *,
+    fully_paid: bool,
+    remaining_fee_ngn: Decimal = Decimal("0.00"),
+) -> None:
+    """After a quoted transfer: close the quote, or keep it open for what is still owed, and route the account home.
+
+    A full transfer closes the quote. A partial one keeps the quote open for whichever quoted invoices are still
+    payable (skipping settled, cancelled, waived, or carried-over invoices), carrying forward ``remaining_fee_ngn``
+    when the verification fee was not yet collected (S1) or applies to every transfer (E1 standing split). Either way
+    an ODUM-managed quote's flat split comes off.
+    """
+    dva_id = str(dva_row["id"])
+    try:
+        remaining: list[tuple[str, Decimal]] = []
+        if not fully_paid:
+            for b_id in billing_ids:
+                billing = repo.get_billing_by_id(tenant_id, b_id)
+                if not billing:
+                    continue
+                if str(billing.get("status") or "") in {"cancelled", "waived"}:
+                    continue
+                if repo.get_carryover_target(tenant_id, b_id) is not None:
+                    continue
+                bal = Decimal(str(billing["balance_ngn"]))
+                if bal > 0:
+                    remaining.append((b_id, bal))
+        left = sum((bal for _, bal in remaining), Decimal("0.00"))
+        if fully_paid or left <= Decimal("1.00"):
+            repo.clear_customer_dva_quote(tenant_id, dva_id)
+        else:
+            repo.keep_customer_dva_quote_remaining(tenant_id, dva_id, [b for b, _ in remaining], left, fee_ngn=remaining_fee_ngn)
+    except Exception:
+        logger.exception("Failed to settle the pending quote on DVA %s", dva_id)
+    _route_dva_to_tenant(tenant_id, dva_row)
+
+
+def _route_dva_to_tenant(tenant_id: str, dva_row: dict[str, Any]) -> None:
+    """Point an ODUM-managed DVA back at the tenant's subaccount once its quote's split has done its job.
+
+    A quote attaches a flat split that pays the tenant the quoted invoice subtotal and keeps the rest for ODUM. Left
+    attached, every later transfer was split the same way: the tenant got the old subtotal and ODUM the remainder,
+    while the fee ledger recorded no fee (journey audit CU-01). An ODUM-managed DVA is created with no split, so simply
+    removing it would settle everything to ODUM; it is routed to the tenant's subaccount instead. The next quote
+    attaches a fresh split. Enterprise (BYO Paystack) accounts keep ODUM's standing split, so they are left alone.
+    """
+    if str(dva_row.get("provider_mode")) != "odum_managed" or not dva_row.get("active_split_code"):
+        return
+    from shared.observability import record_failure
+
+    from . import paystack
+
+    dva_id = str(dva_row["id"])
+    try:
+        ps_cfg = repo.get_tenant_paystack_config(tenant_id) or {}
+        subaccount = str(ps_cfg.get("subaccount_code") or "")
+        secret_key = paystack.get_platform_paystack_secret()
+        if not subaccount or not secret_key:
+            logger.warning("DVA %s keeps its quote split: no tenant subaccount or platform key to route it to", dva_id)
+            record_failure("dva_split_detach")
+            return
+        paystack.attach_dva_split(secret_key, account_number=str(dva_row["account_number"]), subaccount=subaccount)
+        repo.clear_customer_dva_split(tenant_id, dva_id)
+    except Exception:
+        # The money already arrived; a failed re-route only matters for the next unquoted transfer, which is held and
+        # alerted on anyway. The next quote attaches a fresh split regardless.
+        logger.exception("Failed to route DVA %s back to the tenant subaccount", dva_id)
+        record_failure("dva_split_detach")
+
+
+def _hold_unapplied_dva_receipt(
+    dva_row: dict[str, Any],
+    *,
+    gateway_tx_id: str,
+    payment_reference: str,
+    amount_ngn: Decimal,
+    reason: str,
+    detail: str,
+    billing_id: str | None = None,
+) -> None:
+    """Keep a DVA transfer that could not go on an invoice, and tell Nigeria staff and the tenant admin.
+
+    A redelivered webhook neither holds the money twice (unique per transfer) nor alerts twice. A redelivery of a
+    transfer that was already paid onto an invoice, whose quote has since closed, is recognised and skipped.
+    """
+    tenant_id = str(dva_row["tenant_id"])
+    if reason == "no_quote" and repo.dva_transfer_seen(tenant_id, gateway_tx_id):
+        logger.info("DVA payment %s already handled; redelivery ignored", gateway_tx_id)
+        return
+    held = repo.insert_dva_unapplied_receipt(
+        tenant_id,
+        {
+            "customer_id": str(dva_row["customer_id"]),
+            "virtual_account_id": str(dva_row["id"]) if dva_row.get("id") else None,
+            "gateway_transaction_id": gateway_tx_id,
+            "payment_reference": payment_reference,
+            "amount_ngn": amount_ngn,
+            "reason": reason,
+            "detail": detail,
+        },
+    )
+    if held is None:
+        return
+    logger.warning("DVA payment %s held unapplied for tenant=%s: reason=%s", gateway_tx_id, tenant_id, reason)
+    from shared.staff_notifications import notify_staff
+
+    entity_type, entity_id = ("billing", billing_id) if billing_id else ("customer", str(dva_row["customer_id"]))
+    for role in ("nigeria_office_staff", "tenant_admin"):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="webhook_payment_unapplied",
+                entity_type=entity_type,
+                entity_id=entity_id,
+                title="Bank transfer received but not applied",
+                body=(
+                    f"A DVA transfer of NGN {amount_ngn:,.2f} (ref {payment_reference}) could not be put on an invoice: "
+                    f"{detail} Apply it by recording the payment on the right invoice, or return it."
+                ),
+                target_role=role,
+            )
+        except Exception:
+            logger.exception("Failed to notify %s of unapplied DVA payment %s", role, gateway_tx_id)
 
 
 # ---------------------------------------------------------------------------

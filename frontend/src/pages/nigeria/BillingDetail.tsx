@@ -307,6 +307,17 @@ export function BillingDetail(): JSX.Element {
                 automatically after 30 minutes or when you exit.
               </Banner>
             )}
+            {billing.carried_over_to && (
+              <Banner variant="info" title="Balance carried over">
+                The remaining balance on this invoice was moved to{' '}
+                <RecordLink to={`/billing/${billing.carried_over_to.billing_id}`}>
+                  {billing.carried_over_to.invoice_number
+                    ? `invoice ${billing.carried_over_to.invoice_number}`
+                    : 'a newer invoice'}
+                </RecordLink>
+                . Record payments on that invoice instead.
+              </Banner>
+            )}
             {billing._active_disputes.some((d) => !isTerminalDisputeStatus(d.status)) && (
               <Banner variant="warning" title="Active CBM dispute">
                 A customer measurement dispute is open on this invoice. Review or resolve it below
