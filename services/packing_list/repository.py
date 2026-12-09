@@ -441,6 +441,29 @@ def insert_packing_list_items(tenant_id: str, items: list[dict[str, Any]]) -> li
     return list(rows)
 
 
+# Where the customer's own goods are, beyond the container's status (journey audit CU-11). `pl` is the packing list.
+#   release_note_issued: the customer has a release note on this container (issued once paid, or on credit).
+#   collected:           every tracking row of this list's cartons says they were picked up (record_pickup sets
+#                        `picked_up` once the customer has collected all their cartons; `released` comes with the
+#                        container's own release).
+# Fixed SQL, no user input; the service turns them into `customer_stage`.
+_CUSTOMER_STAGE_COLUMNS = """
+               EXISTS (
+                   SELECT 1 FROM release_note rn
+                   WHERE rn.tenant_id = pl.tenant_id
+                     AND rn.customer_id = pl.customer_id
+                     AND rn.container_id = pl.container_id
+                     AND rn.status IN ('active', 'picked_up')
+               ) AS release_note_issued,
+               COALESCE((
+                   SELECT bool_and(st.status IN ('picked_up', 'released'))
+                   FROM packing_list_item pli_c
+                   JOIN shipment_tracking st
+                     ON st.tenant_id = pl.tenant_id AND st.tracking_code = pli_c.tracking_code
+                   WHERE pli_c.packing_list_id = pl.id
+               ), FALSE) AS collected"""
+
+
 def get_packing_list_by_id(tenant_id: str, pl_id: str) -> dict[str, Any] | None:
     # Ground-truth fix: this query never joined `container`, so the detail
     # response had no container_number/container_status at all — the customer
@@ -468,7 +491,9 @@ def get_packing_list_by_id(tenant_id: str, pl_id: str) -> dict[str, Any] | None:
                w.name AS arrival_warehouse_name,
                tu_a.full_name AS approved_by_name,
                tu_r.full_name AS rejected_by_name,
-               tu_c.full_name AS created_by_name
+               tu_c.full_name AS created_by_name,"""
+        + _CUSTOMER_STAGE_COLUMNS
+        + """
         FROM packing_list pl
         LEFT JOIN customer c
                ON c.id = pl.customer_id AND c.tenant_id = pl.tenant_id
@@ -592,7 +617,7 @@ def list_packing_lists(
                COALESCE(agg.package_count, 0)   AS package_count,
                COALESCE(agg.package_mix, '{{}}'::jsonb) AS package_mix,
                COALESCE(agg.total_cbm, 0)       AS total_cbm,
-               COALESCE(agg.total_weight_kg, 0) AS total_weight_kg
+               COALESCE(agg.total_weight_kg, 0) AS total_weight_kg,{_CUSTOMER_STAGE_COLUMNS}
         FROM packing_list pl
         LEFT JOIN container c
                ON c.id = pl.container_id AND c.tenant_id = pl.tenant_id

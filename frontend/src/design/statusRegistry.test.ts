@@ -19,6 +19,7 @@ const UNIONS: Array<[file: string, type: string, kind: StatusKind]> = [
   ['api/billing.ts', 'CarryoverStatus', 'carryover'],
   ['api/billing.ts', 'PaymentClaimStatus', 'paymentClaim'],
   ['api/packingList.ts', 'PackingListStatus', 'packingList'],
+  ['api/packingList.ts', 'CustomerStage', 'customerStage'],
   ['api/claims.ts', 'DamageClaimStatus', 'claim'],
   ['api/claims.ts', 'MissingItemStatus', 'missingItem'],
   ['api/claims.ts', 'SeizedItemStatus', 'seizedItem'],

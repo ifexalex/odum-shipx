@@ -21,6 +21,20 @@ class TrackingStage(StrEnum):
     picked_up = "picked_up"
 
 
+# The stages public tracking reports, in the order a shipment passes through them (journey audit CU-07). The
+# tracking page's stepper uses the same list (`PUBLIC_STAGE_ORDER` in frontend/src/api/customer.ts), and a test keeps
+# the two equal. `packed` is not here: no container status maps to it, so no shipment ever reports it.
+PUBLIC_TRACKING_STAGES: tuple[TrackingStage, ...] = (
+    TrackingStage.received_china,
+    TrackingStage.in_transit,
+    TrackingStage.arrived_nigeria,
+    TrackingStage.customs_clearance,
+    TrackingStage.cleared,
+    TrackingStage.ready_for_pickup,
+    TrackingStage.picked_up,
+)
+
+
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------

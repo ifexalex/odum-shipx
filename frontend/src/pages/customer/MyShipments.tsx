@@ -12,10 +12,11 @@ import { SectionHead } from '../../shell/SectionHead'
 import { useSession } from '../../auth/useSession'
 import { useCustomerBillingSummary } from '../../hooks/useBilling'
 import { CustomerStepper } from './CustomerStepper'
-import { groupShipmentsByContainer, packingListSummaryLabel } from './containerGroups'
+import { groupShipmentsByContainer, packingListSummaryLabel, stagedGroup } from './containerGroups'
 import styles from './MyShipments.module.css'
 import { formatCbm, formatDate, formatNgn, formatNgnCompact, plural, todayIso } from '../../lib/format'
-import { activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
+import { ACTIVE_STAGES, activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
+import { ShipmentStatusBadge } from './ShipmentStatusBadge'
 import { PageHeader } from '../../shell/PageHeader'
 
 function fmtNgn(val: string | number | null | undefined): string {
@@ -85,10 +86,10 @@ export function MyShipments(): JSX.Element {
   // Split containers into active and past
   const { active: activeContainers, past: pastContainers } = useMemo(() => {
     const active = containers.filter((c) => {
-      const stage = shipmentStage(c.containerStatus)
-      return stage === 'in_transit' || stage === 'ready_for_pickup'
+      const stage = shipmentStage(stagedGroup(c))
+      return stage !== null && ACTIVE_STAGES.has(stage)
     })
-    const past = containers.filter((c) => shipmentStage(c.containerStatus) === 'complete')
+    const past = containers.filter((c) => shipmentStage(stagedGroup(c)) === 'complete')
     return { active, past }
   }, [containers])
 
@@ -123,7 +124,7 @@ export function MyShipments(): JSX.Element {
         meta={[
           `Hello ${name}`,
           // By stage, not "5 on the way" counting ones already waiting at the warehouse (FD-27).
-          activeSummary(activeContainers.map((c) => c.containerStatus)),
+          activeSummary(activeContainers.map(stagedGroup)),
           `${pastContainers.length} completed`,
           outstandingTotal > 0 && `${fmtNgn(outstandingTotal)} outstanding`,
         ]}
@@ -223,7 +224,7 @@ export function MyShipments(): JSX.Element {
                             </Mono>
                           </Link>
                           {group.containerStatus && (
-                            <StatusBadge kind="container" status={group.containerStatus} audience="customer" />
+                            <ShipmentStatusBadge shipment={stagedGroup(group)} />
                           )}
                           {group.packingLists.some((pl) => pl.status === 'pending_approval') && (
                             <StatusBadge kind="packingList" status="pending_approval" audience="customer" />
@@ -257,7 +258,7 @@ export function MyShipments(): JSX.Element {
 
                   {/* Stepper */}
                   <div className={styles.stepperWrap}>
-                    <CustomerStepper containerStatus={group.containerStatus ?? null} />
+                    <CustomerStepper containerStatus={group.containerStatus ?? null} collected={shipmentStage(stagedGroup(group)) === 'complete'} />
                   </div>
 
                   {/* Stats row */}
@@ -312,7 +313,7 @@ export function MyShipments(): JSX.Element {
                 cells: [
                   <Mono key="ctn">{group.containerNumber ?? '—'}</Mono>,
                   <Mono key="pl">{plCell}</Mono>,
-                  <StatusBadge key="status" kind="container" status={group.containerStatus ?? 'fully_released'} audience="customer" />,
+                  <ShipmentStatusBadge key="status" shipment={stagedGroup(group)} />,
                   <Mono key="cartons">{group.totalCartons}</Mono>,
                   <span key="date" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-3)' }}>
                     {formatDate(group.bookedAt)}

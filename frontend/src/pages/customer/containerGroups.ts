@@ -1,4 +1,4 @@
-import type { PackingList } from '../../api/packingList'
+import type { CustomerStage, PackingList } from '../../api/packingList'
 import { plural } from '../../lib/format'
 
 export interface CustomerContainerShipment {
@@ -23,6 +23,24 @@ export interface CustomerContainerShipment {
   latestAt: string
   /** Route path to the container detail view (falls back to packing list id if unassigned). */
   href: string
+  /**
+   * The customer's own stage for this container (CU-11), the least advanced of its packing lists' `customer_stage`:
+   * the container is not "collected" while one of their lists is still waiting. Null when the API sent none.
+   */
+  customerStage: CustomerStage | null
+}
+
+const STAGE_ORDER: readonly CustomerStage[] = ['in_transit', 'awaiting_payment', 'ready_for_pickup', 'complete']
+
+function lessAdvanced(a: CustomerStage | null, b: CustomerStage | null | undefined): CustomerStage | null {
+  if (!b) return a
+  if (!a) return b
+  return STAGE_ORDER.indexOf(b) < STAGE_ORDER.indexOf(a) ? b : a
+}
+
+/** A container group in the shape the stage helpers in `shipmentStage.ts` read. */
+export function stagedGroup(group: CustomerContainerShipment): Pick<PackingList, 'container_status' | 'customer_stage'> {
+  return { container_status: group.containerStatus, customer_stage: group.customerStage }
 }
 
 /**
@@ -62,6 +80,7 @@ export function groupShipmentsByContainer(
         bookedAt: pl.created_at,
         latestAt: pl.created_at,
         href: containerId ? `/my-shipments/${containerId}` : `/my-shipments/${pl.id}`,
+        customerStage: pl.customer_stage ?? null,
       }
       byKey.set(key, group)
       order.push(group)
@@ -69,6 +88,7 @@ export function groupShipmentsByContainer(
     }
 
     existing.packingLists.push(pl)
+    existing.customerStage = lessAdvanced(existing.customerStage, pl.customer_stage)
     if (Number.isFinite(cartons)) existing.totalCartons += cartons
     if (Number.isFinite(cbm)) existing.totalCbm += cbm
     if (!existing.containerNumber && pl.container_number) existing.containerNumber = pl.container_number

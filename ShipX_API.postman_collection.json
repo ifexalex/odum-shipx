@@ -6453,7 +6453,7 @@
                 }
               ]
             },
-            "description": "Public endpoint — no auth required. Customer looks up shipment by tracking code + phone number.\n\nThe phone is normalised to E.164 before matching (fixed 2026-11-02). Customer phones are stored E.164 and this previously compared ONE exact string, so a local-format number never matched. Note this very request used phone=08012345678 — it would have returned 404 against a customer stored as +2348012345678. Both the normalised and the raw form are now accepted.\n\nResponse (FD-28): tracking_code, current_stage, company_name, brand_color (the tenant's #rrggbb brand colour or null), stage_history, estimated_stages."
+            "description": "GET /v1/shipments/{tracking_code}?phone= — public tracking, no JWT; the phone must match the customer's. `current_stage` and every `stage_history[].stage` are TrackingStage values in order: received_china, in_transit, arrived_nigeria, customs_clearance, cleared, ready_for_pickup, picked_up. `stage_history` is oldest first and starts with received_china dated from the tracking row (CU-07, 2026-12-09)."
           }
         },
         {
@@ -6831,7 +6831,7 @@
                 }
               ]
             },
-            "description": "GET /v1/packing-lists — staff see every status. A customer sees only their own packing lists in `pending_approval` (shown as \"Being checked\") or `approved` (JD-6 A, 2026-12-09); `?status=draft|rejected` returns nothing for them, and each row is the customer view (no staff names, approval comments or internal fields; see 08_api_packing_list.md)."
+            "description": "GET /v1/packing-lists — staff see every status. A customer sees only their own packing lists in `pending_approval` (shown as \"Being checked\") or `approved` (JD-6 A, 2026-12-09); `?status=draft|rejected` returns nothing for them, and each row is the customer view (no staff names, approval comments or internal fields; see 08_api_packing_list.md). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
           }
         },
         {
@@ -6863,7 +6863,7 @@
                 "{{packing_list_id}}"
               ]
             },
-            "description": "GET /v1/packing-lists/{id} — staff get the full record. A customer gets their own list only if it is `pending_approval` or `approved` (a draft or rejected one is 404), as the customer view: no `approval_comments`, staff names, or item `on_hold`/`hold_reason` (CU-12, 2026-12-09)."
+            "description": "GET /v1/packing-lists/{id} — staff get the full record. A customer gets their own list only if it is `pending_approval` or `approved` (a draft or rejected one is 404), as the customer view: no `approval_comments`, staff names, or item `on_hold`/`hold_reason` (CU-12, 2026-12-09). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
           }
         },
         {

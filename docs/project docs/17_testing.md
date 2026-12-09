@@ -2842,6 +2842,17 @@ the log.
 - **`frontend/src/pages/customer/MyShipmentDetail.test.tsx`** (7): single-list container renders cartons and documents directly; multi-list container renders collapsible packing-list panels with Expand all / Collapse all; legacy `packing_list.id` route falls back, loads sibling lists in the same container, and pre-expands the targeted list.
 - Guardrails verified: `src/design/buttonRules.test.ts` (`Pressable` used for accordion/toggle controls), `src/design/rawValues.test.ts` (shared `--shadow-focus-ring` token), `src/api/queryKeyOwnership.test.ts` (`packingListKeys.lookup`).
 
+## Journey audit Phase 2b: public tracking stages and the customer's own stage (CU-07, CU-11, 2026-12-09)
+
+- **`tests/unit/test_tracking_stages.py`** (18):
+  - The frontend's `PUBLIC_STAGE_ORDER` (read from `frontend/src/api/customer.ts`) equals `PUBLIC_TRACKING_STAGES`; every shipment status and every container event maps into it; `packed` is never reported.
+  - `_stage_history`: `received_china` dated from the tracking row, an event for it wins, older raw statuses are translated, no row date adds nothing.
+  - `customer_stage` for every container status, with and without a release note or collection.
+  - `record_pickup` writes the pickup event before it moves the tracking rows.
+- **`tests/db/test_customer_tracking_stage.py`** (8, real schema): the customer's stage through the list and detail (awaiting payment, ready with a release note, a cancelled note does not count, collected while the container waits, in transit); the pickup event lands once on the customer's rows only; public tracking reports only public stages, each dated, starting with `received_china` at the row's creation.
+- `tests/unit/test_tracking.py`: the status mapping test now includes `picked_up`.
+- Frontend: `PublicTrack.test.tsx` (each of the seven stages: label, stepper position, every date; first date wins), `shipmentStage.test.ts`, `ShipmentStatusBadge.test.tsx`, `MyShipments.test.tsx`, `MyShipmentDetail.test.tsx`.
+
 ## Journey audit Phase 2d: a new phone or WhatsApp number is confirmed by code (CU-22, 2026-12-09)
 
 - **`tests/unit/test_customer_contact_change.py`** (18):

@@ -13,7 +13,7 @@
 import { useState, type FormEvent, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
-import { PUBLIC_STAGE_ORDER, publicTrackingApi, stageLabelFor, type PublicTrackingResult } from '../../api/customer'
+import { PUBLIC_STAGE_ORDER, publicTrackingApi, stageLabelFor, type PublicStage, type PublicTrackingResult } from '../../api/customer'
 import { loginUrlFor } from '../../auth/returnPath'
 import { Banner, Button, Field, KolaMark, Mono, PhoneField, ShipxWordmark, Stepper } from '../../design/components'
 import { ThemeProvider } from '../../design/ThemeProvider'
@@ -24,10 +24,11 @@ import styles from './PublicTrack.module.css'
 const SIGN_IN_FOR_DETAILS = loginUrlFor('/my-shipments')
 
 function TrackingResult({ result }: { result: PublicTrackingResult }): JSX.Element {
-  const currentIndex = PUBLIC_STAGE_ORDER.indexOf(result.current_stage as (typeof PUBLIC_STAGE_ORDER)[number])
-  // The date each stage was reached, from the latest event for it.
+  const currentIndex = PUBLIC_STAGE_ORDER.indexOf(result.current_stage as PublicStage)
+  // The date each stage was first reached. The history is oldest first; a later event for the same stage (the
+  // container's own release after this customer already collected) must not move the date.
   const reachedOn = new Map<string, string>()
-  for (const event of result.stage_history) reachedOn.set(event.stage, event.occurred_at)
+  for (const event of result.stage_history) if (!reachedOn.has(event.stage)) reachedOn.set(event.stage, event.occurred_at)
   const notes = result.stage_history.filter((event) => event.notes).slice(-3).reverse()
 
   return (
