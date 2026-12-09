@@ -2461,3 +2461,8 @@ A customer with multiple packing lists in the same container previously saw one 
 - **`api/tenantManagement.ts`:** new `ContactChangeField`, `ContactChangeRequested {field, sent_to_masked, expires_at}`, and the two client methods.
 - **Wire change:** a customer's `PATCH /v1/customers/{id}` with a new `phone` or `whatsapp` is now 422 `CONTACT_CHANGE_NEEDS_CODE` (staff unaffected).
 
+## Implementation notes — sign-up for a customer staff already created (journey audit CU-10, Phase 2c, 2026-12-09)
+
+- `pages/auth/RegisterScreen.tsx`: the confirmation adds that a customer whose shipping company already has their details is sent a link to set up their account, to the phone or email on file. No flow change: the API answers every case with the same `202` (a phone already on file was a `409`, which the page showed as an error). Test: `RegisterScreen.test.tsx`.
+- The invite page (`/invite/:token`) needs no change: accepting with the email already on the record now works (CU-06, backend).
+

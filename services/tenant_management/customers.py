@@ -6,7 +6,7 @@ Split out of ``service.py`` (audit BE-13); ``service`` re-exports every public f
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from shared.app_urls import MissingBaseUrlError, invite_url, login_url
@@ -406,6 +406,31 @@ def _notify_account_exists(tenant_id: str, email: str, name: str | None, request
         logger.warning("registration_existing_account notification failed: %s", exc)
 
 
+# A sign-up that finds a staff-created record re-sends its claim link at most this often (journey audit CU-10).
+SIGNUP_INVITE_COOLDOWN = timedelta(minutes=15)
+
+
+def _invite_to_claim_record(tenant_id: str, customer_id: str, request_id: str) -> None:
+    """Send a staff-created customer with no login the link to claim their own record (journey audit CU-10).
+
+    The link goes to the contacts already on the record (`issue_customer_invite`), never to what the registrant
+    typed, so a stranger who types someone else's phone or email learns nothing and gains nothing. Skipped while a
+    recent invite is still live (`SIGNUP_INVITE_COOLDOWN`), so the public form cannot flood a customer or keep
+    breaking their link. Best effort: the sign-up answer does not depend on it.
+    """
+    from shared.invites import has_recent_invite
+
+    try:
+        if has_recent_invite(tenant_id, customer_id, SIGNUP_INVITE_COOLDOWN):
+            return
+        issue_customer_invite(tenant_id, customer_id, actor_id=None, request_id=request_id)
+    except (BusinessRuleViolationError, ResourceNotFoundError) as exc:
+        # Raced with an invite acceptance or an erasure: nothing left to claim.
+        logger.info("No claim link for customer %s: %s", customer_id, exc)
+    except Exception as exc:
+        logger.warning("Claim link for customer %s could not be sent: %s", customer_id, exc)
+
+
 SELF_REGISTRATION_CONFIG_KEY = "self_registration"
 
 
@@ -490,6 +515,9 @@ def self_register_customer(
       - Tenant must be active
       - An email that already has an account (in this tenant's customer table, or in the identity
         provider) creates nothing and is answered like a new one
+      - An email or phone matching a record staff created, with no login, creates nothing either: the
+        record's own contacts get the link to claim it (`_invite_to_claim_record`, journey audit CU-10)
+      - A phone matching a customer with a login creates nothing; their email on file is told
 
     Ground-truth fix: this previously wrote the Cognito sub directly into
     `customer.user_id`, a column with FOREIGN KEY REFERENCES tenant_user(id)
@@ -527,7 +555,12 @@ def self_register_customer(
 
     existing = repo.get_customer_by_email(tenant_id, req.email)
     if existing:
-        _notify_account_exists(tenant_id, req.email, existing.get("name"), request_id)
+        if existing.get("user_id"):
+            _notify_account_exists(tenant_id, req.email, existing.get("name"), request_id)
+        else:
+            # Staff created this customer and they have no login yet: send the claim link (CU-10). Telling them
+            # to "sign in" was a dead end.
+            _invite_to_claim_record(tenant_id, str(existing["id"]), request_id)
         return
 
     if repo.find_user_across_tenants(email=req.email):
@@ -538,8 +571,15 @@ def self_register_customer(
     phone = normalize_phone(req.phone, dial_code)
     whatsapp = normalize_phone(req.whatsapp, dial_code) if req.whatsapp else None
 
-    if phone and repo.get_customer_by_phone(tenant_id, phone):
-        raise DuplicateResourceError("customer", req.phone)
+    # A phone already on file answers like everything else (CU-10). It was a 409 from this public endpoint, which
+    # blocked the sign-up and confirmed the number belongs to a customer.
+    same_phone = repo.get_customer_by_phone(tenant_id, phone) if phone else None
+    if same_phone:
+        if not same_phone.get("user_id"):
+            _invite_to_claim_record(tenant_id, str(same_phone["id"]), request_id)
+        elif same_phone.get("email"):
+            _notify_account_exists(tenant_id, str(same_phone["email"]), same_phone.get("name"), request_id)
+        return
 
     # Provision Cognito user (sends temp-password email via Cognito)
     cognito = get_identity_provider()
@@ -822,7 +862,10 @@ def accept_customer_invite(
         raise ResourceNotFoundError("customer_invite", token)
     if customer.get("user_id"):
         raise BusinessRuleViolationError("Customer already has an account", rule_id="CUSTOMER_ALREADY_HAS_ACCOUNT")
-    if repo.get_customer_by_email(tenant_id, req.email):
+    # The invited record usually already carries this email (staff entered it), so a match on the invited customer
+    # is expected. Only another customer's email, or one with a login anywhere, is taken (journey audit CU-06).
+    same_email = repo.get_customer_by_email(tenant_id, req.email)
+    if same_email and str(same_email["id"]) != customer_id:
         raise DuplicateResourceError("customer", req.email)
     if repo.find_user_across_tenants(email=req.email):
         raise DuplicateResourceError("customer", req.email)

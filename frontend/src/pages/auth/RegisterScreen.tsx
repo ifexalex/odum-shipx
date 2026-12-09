@@ -102,7 +102,8 @@ export function RegisterScreen(): JSX.Element {
           <p className={styles.formSub} style={{ marginBottom: 'var(--space-6)' }}>
             We&apos;ve sent a message to <strong>{email}</strong>. If this is your first time, it has a{' '}
             <strong>temporary password</strong>: sign in with it and you&apos;ll be asked to choose your own.
-            If you already have an account, it tells you so, with a link to sign in.
+            If you already have an account, it tells you so, with a link to sign in. If your shipping company
+            already has your details, we send a link to set up your account to the phone or email they have for you.
           </p>
           <Banner variant="info" title="Didn't receive the email?">
             Check your spam folder. A temporary password expires in 7 days.
