@@ -938,6 +938,12 @@ The Azure analogue of `deploy.yml`, gated `vars.DEPLOY_CLOUD == 'azure'`. Same p
 `_deploy-azure-env.yml` per environment, in one job (so order is guaranteed and a failure stops
 everything after it):
 
+0. **Deactivate idle revisions** (2026-12-08, master plan 7.324): reads the RG and the API / Entra claims app names
+   from the existing state (`terraform output`, changes nothing; a first deploy skips), then deactivates every
+   active revision of those two Multiple-mode apps that takes 0% traffic, never the latest. Deploys without
+   Blue-Green (dev) never did this, so every past revision stayed active (dev had six per app), billed, and pinned the
+   secrets it referenced, which makes Azure refuse to remove a container-app secret and would fail the apply.
+   Deactivated revisions stay in history; `rollback-azure.yml` reactivates one. A failed deactivation is a warning.
 1. **`terraform apply`** (`init` + `apply -var-file=environments/<env>.tfvars -auto-approve`) —
    **always first**, reconciling infra + state before anything ships, and emitting the infra
    outputs (RG, ACR, migrate-job, api URL) the later steps consume. A no-op when nothing changed;
@@ -1208,6 +1214,12 @@ which RLS correctly forbids the app role from doing.
 The CI password is a throwaway value for an ephemeral container, committed
 deliberately and marked as such in the workflow; it is not a secret and never
 reaches a deployed environment.
+
+## Smoke tests could not see a missing signing secret (2026-12-07)
+
+Every Azure deploy passed its smoke step while no environment had the impersonation, step-up or sign-in cookie secret: impersonation and every step-up answered 500 (impersonation audit IM-01, IM-07). `.github/actions/smoke-test` gains the input `require-signing-secrets` (default `"false"`; `"true"` on both Azure API calls in `_deploy-azure-env.yml`). When on, it requires `GET /health` to report `"signing_secrets": "configured"` and sends a support-session token signed with a random key to `/v1/packing-lists`, which must get 401: a 503 means the API could not load the impersonation secret. Needs no credentials. AWS health has no such field, so AWS runs leave it off. A real start-and-end session check needs a platform admin token, which CI does not hold; `tests/db/test_support.py` covers that path.
+
+**Since 2026-12-08 (impersonation audit Phase 3, ADR-016)** support sessions have no token and no secret, so the forged-token check is gone; the step is now "Signing secrets — set" and checks only that `/health` reports `"signing_secrets": "configured"` (step-up and sign-in cookie secrets).
 
 ## Smoke tests could not see a broken database credential (2026-11-09)
 

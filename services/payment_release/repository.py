@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from shared.credit_exposure import OWED_INVOICE_SQL, customer_credit_exposure
 from shared.db import (
     execute_transaction,
     execute_with_tenant,
@@ -233,24 +234,37 @@ def record_platform_fee_ledger(data: dict[str, Any]) -> dict[str, Any] | None:
     ``channel`` defaults to ``dva`` and ``card_fee_ngn`` to 0 (migration 098). Returns the row, or None when the
     gateway transaction was already recorded.
     """
-    params = {"channel": "dva", "card_fee_ngn": 0, **data}
+    params = {"channel": "dva", "card_fee_ngn": 0, "customer_credit_ngn": None, **data}
     return execute_write_with_tenant(
         PLATFORM_TENANT_ID,
         """
         INSERT INTO platform_fee_ledger (
             tenant_id, billing_id, gateway_transaction_id, provider_mode, channel,
             invoice_amount_ngn, expected_fee_ngn, collected_fee_ngn, card_fee_ngn,
-            paystack_subaccount_code, status, notes
+            paystack_subaccount_code, status, notes, customer_credit_ngn
         ) VALUES (
             %(tenant_id)s, %(billing_id)s, %(gateway_transaction_id)s, %(provider_mode)s, %(channel)s,
             %(invoice_amount_ngn)s, %(expected_fee_ngn)s, %(collected_fee_ngn)s, %(card_fee_ngn)s,
-            %(paystack_subaccount_code)s, %(status)s, %(notes)s
+            %(paystack_subaccount_code)s, %(status)s, %(notes)s, %(customer_credit_ngn)s
         )
         ON CONFLICT (gateway_transaction_id) DO NOTHING
         RETURNING *
         """,
         params,
     )
+
+
+def get_fee_ledger_for_transfer(gateway_transaction_id: str) -> dict[str, Any] | None:
+    """The platform fee ledger row for a gateway transaction (PLATFORM scope), or None if none was written."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT tenant_id, expected_fee_ngn, collected_fee_ngn, status, customer_credit_ngn
+        FROM platform_fee_ledger WHERE gateway_transaction_id = %s
+        """,
+        (gateway_transaction_id,),
+    )
+    return rows[0] if rows else None
 
 
 def get_tenant_company_name(tenant_id: str) -> str | None:
@@ -282,6 +296,138 @@ def clear_customer_dva_quote(tenant_id: str, dva_id: str) -> None:
         RETURNING id
         """,
         (tenant_id, dva_id),
+    )
+
+
+def keep_customer_dva_quote_remaining(
+    tenant_id: str,
+    dva_id: str,
+    billing_ids: list[str],
+    remaining_ngn: Decimal,
+    *,
+    fee_ngn: Decimal = Decimal("0.00"),
+) -> None:
+    """Keep a partly paid quote open for what its invoices still owe.
+
+    ``fee_ngn`` carries forward the verification fee when no fee was collected on the first part (ODUM-managed), or
+    always on BYO-Paystack where ODUM's standing split takes the fee on every inbound transfer. Before journey audit
+    CU-01 the quote was cleared after the first transfer and the rest of the money was then dropped.
+    """
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET pending_billing_ids = %s::jsonb,
+            pending_invoice_subtotal_ngn = %s,
+            pending_verification_fee_ngn = %s,
+            pending_total_ngn = %s,
+            updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (json.dumps(billing_ids), remaining_ngn, fee_ngn, remaining_ngn + fee_ngn, tenant_id, dva_id),
+    )
+
+
+def clear_customer_dva_split(tenant_id: str, dva_id: str) -> None:
+    """Forget the quote's split once the account is routed back to the tenant (so the next quote attaches a new one)."""
+    execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE customer_virtual_account
+        SET active_split_code = NULL, updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s
+        RETURNING id
+        """,
+        (tenant_id, dva_id),
+    )
+
+
+def dva_transfer_seen(tenant_id: str, gateway_transaction_id: str) -> bool:
+    """Whether a DVA transfer was already handled: paid onto an invoice (in whole or part) or held as unapplied.
+
+    The webhook pays a multi-invoice transfer as ``<id>``, ``<id>:1``, ``<id>:2``…, so the payment check matches on the
+    part before the colon.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1 FROM payment_record
+        WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
+        UNION ALL
+        SELECT 1 FROM dva_unapplied_receipt
+        WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
+        LIMIT 1
+        """,
+        {"tenant_id": tenant_id, "tx": gateway_transaction_id},
+    )
+    return bool(rows)
+
+
+def dva_transfer_recorded_ngn(tenant_id: str, gateway_transaction_id: str) -> Decimal:
+    """How much of a DVA transfer is already accounted for: paid onto invoices (every ``<id>[:part]``) or held."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE((
+                   SELECT SUM(amount_ngn) FROM payment_record
+                   WHERE tenant_id = %(tenant_id)s AND split_part(gateway_transaction_id, ':', 1) = %(tx)s
+               ), 0)
+             + COALESCE((
+                   SELECT SUM(amount_ngn) FROM dva_unapplied_receipt
+                   WHERE tenant_id = %(tenant_id)s AND gateway_transaction_id = %(tx)s
+               ), 0) AS recorded_ngn
+        """,
+        {"tenant_id": tenant_id, "tx": gateway_transaction_id},
+    )
+    return Decimal(str(rows[0]["recorded_ngn"])) if rows else Decimal("0.00")
+
+
+def list_payable_invoices_oldest_first(tenant_id: str, customer_id: str) -> list[dict[str, Any]]:
+    """The customer's invoices a transfer can pay, oldest first (owner decision JD-1).
+
+    Left out: anything not owed (cancelled, waived, paid, overpaid, or no balance), an invoice whose debt a carryover
+    moved onto another (the target is listed instead), and one under an open CBM dispute (its amount may change).
+    """
+    return execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT b.id::text AS id, b.invoice_number, b.balance_ngn
+        FROM billing b
+        WHERE b.tenant_id = %(tenant_id)s
+          AND b.customer_id = %(customer_id)s
+          AND {OWED_INVOICE_SQL}
+          AND NOT EXISTS (
+              SELECT 1 FROM cbm_dispute d
+              WHERE d.tenant_id = b.tenant_id AND d.billing_id = b.id
+                AND d.status NOT IN ('closed', 'resolved_adjusted', 'resolved_no_change', 'rejected')
+          )
+        ORDER BY COALESCE(b.billed_at, b.created_at), b.created_at, b.id
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id},
+    )
+
+
+def insert_dva_unapplied_receipt(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Hold a DVA transfer (or the part of one) that could not go on an invoice.
+
+    Returns:
+        The new row, or None when this transfer is already held (a redelivered webhook).
+    """
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO dva_unapplied_receipt (
+            tenant_id, customer_id, virtual_account_id, gateway_transaction_id,
+            payment_reference, amount_ngn, reason, detail
+        ) VALUES (
+            %(tenant_id)s, %(customer_id)s, %(virtual_account_id)s, %(gateway_transaction_id)s,
+            %(payment_reference)s, %(amount_ngn)s, %(reason)s, %(detail)s
+        )
+        ON CONFLICT (tenant_id, gateway_transaction_id) DO NOTHING
+        RETURNING id, amount_ngn, reason
+        """,
+        {"tenant_id": tenant_id, **data},
     )
 
 
@@ -525,6 +671,7 @@ class RecordedPayment:
     payment: dict[str, Any]
     billing: dict[str, Any]
     overpayment_ngn: Decimal
+    overpayment_refund_id: str | None = None
 
 
 _MANUAL_PAYMENT_COLUMNS = (
@@ -559,6 +706,7 @@ def record_payment(
     tolerance: Decimal,
     receipt_prefix: str | None = None,
     gateway_transaction_id: str | None = None,
+    overpayment_choice: str | None = None,
 ) -> RecordedPayment | None:
     """Record one payment against an invoice, atomically.
 
@@ -579,6 +727,9 @@ def record_payment(
             next receipt number. ``None`` for a gateway payment, which has none.
         gateway_transaction_id: Set for gateway payments; a repeat delivery of
             the same id is ignored.
+        overpayment_choice: ``customer_choice`` for the overpayment refund this
+            payment opens, if any (``credit_next_shipment`` for what is left of
+            an unquoted DVA transfer, owner decision JD-1). None leaves it open.
 
     Returns:
         The result, or ``None`` when ``gateway_transaction_id`` was already
@@ -605,17 +756,34 @@ def record_payment(
         prior_status = str(locked["status"])
         if prior_status in {"cancelled", "waived"}:
             raise BillingNotPayableError(prior_status)
-        if prior_status == "released_with_outstanding":
+        # Check unconditionally (not only for released_with_outstanding): a partially_paid invoice whose remaining
+        # carryover was applied to a newer invoice must also refuse direct payments (journey audit CU-08).
+        cur.execute(
+            """
+            SELECT 1 FROM carryover_ledger
+            WHERE tenant_id = %s AND source_billing_id = %s AND status = 'applied'
+            LIMIT 1
+            """,
+            (tenant_id, billing_id),
+        )
+        if cur.fetchone() is not None:
+            raise BillingNotPayableError("carryover_already_applied")
+
+        if norm_gw_id is not None:
+            # Serialize concurrent quoted (<tx>:<idx>) vs oldest-first (<tx>:<billing_id>) deliveries on this locked
+            # invoice so the same DVA transfer can never pay the same invoice twice under different suffixes.
+            base_tx = norm_gw_id.split(":", 1)[0]
             cur.execute(
                 """
-                SELECT 1 FROM carryover_ledger
-                WHERE tenant_id = %s AND source_billing_id = %s AND status = 'applied'
+                SELECT 1 FROM payment_record
+                WHERE tenant_id = %s AND billing_id = %s
+                  AND split_part(gateway_transaction_id, ':', 1) = %s
                 LIMIT 1
                 """,
-                (tenant_id, billing_id),
+                (tenant_id, billing_id, base_tx),
             )
             if cur.fetchone() is not None:
-                raise BillingNotPayableError("carryover_already_applied")
+                return None
 
         receipt_number = None
         if receipt_prefix is not None:
@@ -708,16 +876,23 @@ def record_payment(
         excess_after = max(paid_after - total, Decimal("0"))
         excess_before = max(paid_after - amount_ngn - total, Decimal("0"))
         overpayment = excess_after - excess_before
+        overpayment_refund_id: str | None = None
         if billing_row["status"] == "overpaid" and overpayment > tolerance:
+            # When the caller sets an explicit overpayment_choice (e.g. JD-1 unquoted DVA surplus
+            # locked to credit_next_shipment), stamp customer_choice_at so JD-3 does not re-open a
+            # bank-transfer switch form on top of it. When choice is None, it waits for the customer.
             cur.execute(
                 """
                 INSERT INTO refund_request (
-                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status
+                    tenant_id, customer_id, billing_id, refund_type, amount_ngn, reason, status,
+                    customer_choice, customer_choice_at
                 )
                 VALUES (
                     %(tenant_id)s, %(customer_id)s, %(billing_id)s, 'overpayment',
-                    %(amount)s, %(reason)s, 'pending_review'
+                    %(amount)s, %(reason)s, 'pending_review',
+                    %(choice)s, CASE WHEN %(choice)s IS NOT NULL THEN NOW() ELSE NULL END
                 )
+                RETURNING id
                 """,
                 {
                     "tenant_id": tenant_id,
@@ -725,12 +900,21 @@ def record_payment(
                     "billing_id": billing_id,
                     "amount": overpayment,
                     "reason": f"Overpayment on invoice {billing_row.get('invoice_number') or billing_id}",
+                    "choice": overpayment_choice,
                 },
             )
+            inserted_refund = cur.fetchone()
+            if inserted_refund is not None:
+                overpayment_refund_id = str(inserted_refund["id"])
         else:
             overpayment = Decimal("0")
 
-        return RecordedPayment(payment=dict(payment_row), billing=dict(billing_row), overpayment_ngn=overpayment)
+        return RecordedPayment(
+            payment=dict(payment_row),
+            billing=dict(billing_row),
+            overpayment_ngn=overpayment,
+            overpayment_refund_id=overpayment_refund_id,
+        )
 
 
 def mark_billing_released_with_outstanding(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
@@ -758,6 +942,30 @@ def mark_billing_released_with_outstanding(tenant_id: str, billing_id: str) -> d
 # ---------------------------------------------------------------------------
 # Carryover ledger — tenant RLS scope
 # ---------------------------------------------------------------------------
+
+
+def get_carryover_target(tenant_id: str, source_billing_id: str) -> dict[str, Any] | None:
+    """The invoice an applied carryover moved this invoice's debt onto, or None.
+
+    Returns ``{"billing_id", "invoice_number"}``. `record_payment` refuses a payment on the
+    source invoice once this exists, so a checkout or transfer quote must be refused before
+    any money moves (journey audit CU-08).
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT co.target_billing_id AS billing_id, tb.invoice_number
+        FROM carryover_ledger co
+        LEFT JOIN billing tb ON tb.id = co.target_billing_id AND tb.tenant_id = co.tenant_id
+        WHERE co.tenant_id = %s AND co.source_billing_id = %s AND co.status = 'applied'
+        ORDER BY co.applied_at DESC NULLS LAST
+        LIMIT 1
+        """,
+        (tenant_id, source_billing_id),
+    )
+    if not rows:
+        return None
+    return {"billing_id": str(rows[0]["billing_id"]), "invoice_number": rows[0].get("invoice_number")}
 
 
 def has_active_carryover_for_billing(tenant_id: str, source_billing_id: str) -> bool:
@@ -1259,15 +1467,29 @@ def update_parent_release_note_after_split(
     )
 
 
-def has_active_child_release_note(tenant_id: str, parent_note_id: str) -> bool:
-    """Return True if an active or picked_up child note already exists for parent_note_id."""
+def has_reissue_child(tenant_id: str, parent_note_id: str) -> bool:
+    """Return True if parent_note_id has already been reissued (any reissue that was not cancelled).
+
+    A reissue is a child created after the parent's ``valid_until``; a split child is
+    created on or before it (split needs an unexpired parent), so split children do
+    not count. An expired reissue counts too: that reissue is what gets reissued next,
+    never the original again, or the storage job would bill the same cartons on two
+    live notes (journey audit CU-02).
+    """
     rows = execute_with_tenant(
         tenant_id,
         """
-        SELECT 1 FROM release_note
-        WHERE tenant_id = %s
-          AND parent_release_note_id = %s
-          AND status IN ('active', 'picked_up')
+        SELECT 1
+        FROM release_note child
+        JOIN release_note parent
+          ON parent.id = child.parent_release_note_id AND parent.tenant_id = child.tenant_id
+        WHERE child.tenant_id = %s
+          AND child.parent_release_note_id = %s
+          AND child.status <> 'cancelled'
+          AND (
+              parent.valid_until IS NULL
+              OR (child.created_at AT TIME ZONE 'UTC')::date > parent.valid_until
+          )
         LIMIT 1
         """,
         (tenant_id, parent_note_id),
@@ -1290,6 +1512,100 @@ def get_active_release_note_packages_released(tenant_id: str, billing_id: str) -
         (tenant_id, billing_id),
     )
     return int(rows[0]["total"]) if rows else 0
+
+
+def has_unreissued_expired_release_note(tenant_id: str, billing_id: str) -> bool:
+    """Return True if this billing has an expired release note with uncollected cartons that has not been reissued.
+
+    Prevents ``_auto_issue_release_note`` from issuing a duplicate root note for already-collected cartons or
+    reintroducing CU-02 double storage billing when a credit release note expired before payment arrived.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1
+        FROM release_note rn
+        WHERE rn.tenant_id = %s
+          AND rn.billing_id = %s
+          AND rn.status = 'expired'
+          AND NOT EXISTS (
+              SELECT 1 FROM release_note reissue
+              WHERE reissue.tenant_id = rn.tenant_id
+                AND reissue.parent_release_note_id = rn.id
+                AND reissue.status <> 'cancelled'
+                AND (
+                    rn.valid_until IS NULL
+                    OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                )
+          )
+          AND rn.total_cartons > COALESCE((
+              SELECT SUM(pr.cartons_count)
+              FROM pickup_record pr
+              WHERE pr.tenant_id = rn.tenant_id AND pr.release_note_id = rn.id
+          ), 0)
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return bool(rows)
+
+
+def get_expired_picked_up_cartons(tenant_id: str, billing_id: str) -> int:
+    """Total cartons collected on expired release notes for this billing that were never reissued."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT COALESCE(SUM(pr.cartons_count), 0) AS total
+        FROM pickup_record pr
+        JOIN release_note rn
+          ON rn.id = pr.release_note_id AND rn.tenant_id = pr.tenant_id
+        WHERE rn.tenant_id = %s
+          AND rn.billing_id = %s
+          AND rn.status = 'expired'
+          AND NOT EXISTS (
+              SELECT 1 FROM release_note reissue
+              WHERE reissue.tenant_id = rn.tenant_id
+                AND reissue.parent_release_note_id = rn.id
+                AND reissue.status <> 'cancelled'
+                AND (
+                    rn.valid_until IS NULL
+                    OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                )
+          )
+        """,
+        (tenant_id, billing_id),
+    )
+    return int(rows[0]["total"]) if rows else 0
+
+
+def list_paid_billings_for_container(tenant_id: str, container_id: str) -> list[dict[str, Any]]:
+    """Paid or overpaid invoices for a container, checked for deferred auto-release on arrival at warehouse."""
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT id::text AS id, invoice_number, status
+        FROM billing
+        WHERE tenant_id = %s
+          AND container_id = %s
+          AND status IN ('paid', 'overpaid')
+        ORDER BY created_at ASC, id ASC
+        """,
+        (tenant_id, container_id),
+    )
+
+
+def has_split_tampered_ledger_for_billing(tenant_id: str, billing_id: str) -> bool:
+    """Return True if any payment for this billing was flagged ``split_tampered`` (suppresses deferred auto-release)."""
+    rows = execute_with_tenant(
+        PLATFORM_TENANT_ID,
+        """
+        SELECT 1 FROM platform_fee_ledger
+        WHERE tenant_id = %s AND billing_id = %s AND status = 'split_tampered'
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return bool(rows)
 
 
 def set_pickup_code(tenant_id: str, note_id: str, code_hash: str | None) -> dict[str, Any] | None:
@@ -1628,7 +1944,7 @@ def update_shipment_tracking_for_customer(
 
 
 def get_customer_credit_snapshot(tenant_id: str, customer_id: str) -> dict[str, Any]:
-    """Return customer's per-customer credit limit/terms plus current exposure."""
+    """The customer's credit limit and terms, and their exposure (``shared.credit_exposure``, each debt once)."""
     cust_rows = execute_with_tenant(
         tenant_id,
         """
@@ -1640,34 +1956,11 @@ def get_customer_credit_snapshot(tenant_id: str, customer_id: str) -> dict[str, 
         (tenant_id, customer_id),
     )
     cust = cust_rows[0] if cust_rows else {}
-    billing_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(GREATEST(balance_ngn, 0)), 0) AS unpaid_billing_ngn
-        FROM billing
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
-        """,
-        (tenant_id, customer_id),
-    )
-    carryover_rows = execute_with_tenant(
-        tenant_id,
-        """
-        SELECT COALESCE(SUM(carryover_amount_ngn), 0) AS active_carryover_ngn
-        FROM carryover_ledger
-        WHERE tenant_id = %s
-          AND customer_id = %s
-          AND status = 'outstanding'
-        """,
-        (tenant_id, customer_id),
-    )
     return {
         "customer_name": cust.get("name"),
         "credit_limit_ngn": cust.get("credit_limit_ngn"),
         "credit_terms_days": cust.get("credit_terms_days"),
-        "unpaid_billing_ngn": (billing_rows[0]["unpaid_billing_ngn"] if billing_rows else 0) or 0,
-        "active_carryover_ngn": (carryover_rows[0]["active_carryover_ngn"] if carryover_rows else 0) or 0,
+        **customer_credit_exposure(tenant_id, customer_id),
     }
 
 

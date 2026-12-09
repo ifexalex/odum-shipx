@@ -259,7 +259,7 @@ export const routeTable: RouteDef[] = [
   { path: '/my-release-notes/:id', allow: ['customer'], title: 'Release note', layout: 'customer', parent: '/my-release-notes', crumb: 'Release note' },
   { path: '/my-billing/:id/payment-success', allow: ['customer'], title: 'Payment received', layout: 'customer', parent: '/my-billing/:id', crumb: 'Payment received' },
   { path: '/payment-failed', allow: ['customer'], title: 'Payment failed', layout: 'customer', parent: '/my-billing', crumb: 'Payment failed' },
-  { path: '/my-billing/:id/refund-request', allow: ['customer'], title: 'Request a refund', layout: 'customer', parent: '/my-billing/:id', crumb: 'Request a refund' },
+  { path: '/my-refunds/:id', allow: ['customer'], title: 'Refund', layout: 'customer', parent: '/my-billing', crumb: 'Refund' },
   { path: '/my-claims', allow: ['customer'], title: 'My claims', layout: 'customer', crumb: 'Claims' },
   { path: '/my-claims/new', allow: ['customer'], title: 'New claim', layout: 'customer', parent: '/my-claims', crumb: 'New claim' },
   { path: '/my-claims/:id', allow: ['customer'], title: 'Claim', layout: 'customer', parent: '/my-claims', crumb: 'Claim' },

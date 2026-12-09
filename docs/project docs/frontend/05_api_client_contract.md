@@ -90,7 +90,7 @@ interface RequestOptions {
 }
 
 async function apiRequest<T>(opts: RequestOptions): Promise<T> {
-  // 1. attach Authorization: Bearer <token>, and X-Token-Type: impersonation if active
+  // 1. attach Authorization: Bearer <token>, and X-Support-Session: <id> on non-/v1/platform/ paths during a support session (since 2026-12-08; X-Token-Type retired)
   // 2. attach Idempotency-Key if provided
   // 3. on 401: try silent refresh once, replay request once, else throw AuthExpiredError
   // 4. on non-2xx: throw a typed ApiError (parsed RFC7807 body)

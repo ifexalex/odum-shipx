@@ -2626,6 +2626,14 @@ Found by running them: **a real bug** (invoice generation set a used credit to `
 - `tests/db/test_maintenance_announcements.py` (Phase 3b, real database): the state query (current and next, a cancelled window ignored), the no-overlap constraint, the notice sweep posting one announcement, cancelling withdrawing it, targeting by plan and tenant with reads and counts, a tenant unable to write another tenant's read, the email sweep sending once.
 - Frontend (Phase 3b): `operations/OperationsMaintenance.test.tsx` (4), `OperationsAnnouncements.test.tsx` (4), `shell/MaintenanceBanner.test.tsx` (read-only strip, a window within a day, notices dismissed and read), `shell/TenantBlockedScreen.test.tsx` (the window's message, the app let back in when maintenance ends).
 - `tests/unit/test_platform_admin_phase3c.py` (Phase 3c, 20 tests): a live session passes and is cached, an ended one is refused, a cached answer is used, no session id is refused, a failed lookup fails closed (503), ending evicts and records who ended it; the start body needs a reason and the reason and ticket are stored and audited; the cross-tenant list; the lookup's email sources (users and customers, case-insensitive) and reference sources (shipments, invoices, release notes), tenant and record types only, masked audit, no match, too short refused before counting; route permissions (ending and listing for every role, starting and lookup for support).
+- `tests/unit/test_impersonation_phase0.py` (impersonation audit Phase 0, 2026-12-07, 21 tests): each purpose gets its own secret, a deployed runtime refuses a missing or short one with 503 and never logs the value, the provider-named impersonation secret, a Lambda counts as deployed; step-up no longer follows the impersonation secret, the sign-in cookie never falls back to the public client id; start writes nothing without a secret, writes session and audit in one transaction, fails on a failed audit write, and its token verifies; verification never reads the secret for a non-HS256 token, is a quiet None for a forged or expired one, 503 for a missing secret or a failed lookup; the container `/health` reports `signing_secrets`, a check that cannot complete is 503, and the smoke step's forged token gets 401.
+- `tests/db/test_support.py` (+3 on 2026-12-07): a real session signs, verifies, reads as the tenant admin, is refused a write and stops verifying once ended, with nothing mocked; a start without a secret and a start whose audit write fails each leave no session row. These found that `tests/conftest.py` mocks `_check_impersonation_session` everywhere but `tests/db/`, which is why no test had noticed a deployed stack could not sign (audit IM-07).
+- `tests/unit/test_impersonation_phase1.py` (impersonation audit Phase 1, 2026-12-07, 47 tests): start needs step-up and is never stored for idempotent replay; bulk ends audit and evict each session in one transaction (a failed audit ends nothing); a disabled admin's sessions are ended by directory id or subject, best effort; both liveness reads require an active starter; masking and export refusal only in a session; `get_tenant_context` binds and clears the session and refuses exports; log lines carry `support_session_id`; `log_audit` routes a session's rows to the platform log; the Postgres limiter counts only `postgres` policies, keeps the flag through overrides and fails open. `tests/conftest.py` gains an autouse `_no_support_session` reset.
+- `tests/unit/test_impersonation_phase2.py` (impersonation audit Phase 2, 2026-12-07, 24 tests): route templating; `record_access` writes only for a verified session, never raises and counts a failed write; `list_access`; the dispatch hook records after the handler; the access route (read role, 404 for a non-UUID id) and the end route's `reason` (`abandoned`, `manual`, 422 otherwise); log lines carry `impersonated_by`; the start returns names; metering and the tenant traffic limit skip a session; `scripts/local_server.py` (loaded by `importlib`) refuses a forged support token with 401, passes a verified one's claims and answers 503 when the store is down.
+- `tests/db/test_support.py` (+3 on 2026-12-07, Phase 2): a session's requests are recorded and listed with templated routes; deleting a session deletes its record; the start returns the tenant's and both people's names.
+- Frontend (Phase 2): `shell/SupportSessionExit.test.tsx` (2, 2026-12-08: in a data router under StrictMode with lazy routes, exit from a tenant-only page lands on Tenant 360, not the role home; the return path lapses after five seconds), `auth/supportSession.test.tsx` (6: the reload marker and ending an abandoned session), `shell/ImpersonationBanner.test.tsx` (names; never exits on its own), `tenant360/SupportTab.test.tsx` (the pages-opened dialog). e2e `e2e/flows/impersonation.spec.ts` now starts a real session through step-up on the local stack, exits to Tenant 360 and reads the session's pages (IM-07, browser part).
+- **Impersonation audit Phase 3 (2026-12-08, ADR-016): a session is the admin's token plus `X-Support-Session`.** `tests/support_sessions.py` (new helper: `support_event(method, path, session_id=, claims=)` builds a platform admin's request carrying the header; `live_session(tenant, owner)` patches `impersonation_sessions.get_live` and the tenant-active check). `tests/unit/test_auth.py`: the header from a platform admin on a tenant path gives a read-only Tenant Admin context for the support identity, a write is refused, an export is refused, an ended/unknown/non-UUID session is 401 `SUPPORT_SESSION_ENDED`, another admin's session is 401 with a `not_session_owner` event, a failed lookup is 503, the header is ignored on `/v1/platform/` and from tenant users, old `impersonated_by` claims are ignored, a session needs no `tenant_user` row and skips the tenant traffic limit. `test_auth_verify.py`: OIDC only. `test_impersonation_phase0/1/2.py`, `test_platform_admin_phase3c.py` (`_live_support_session`, `get_live`) and `test_platform_admin_phase5a.py` rewritten against the header; phase 0 asserts no runtime needs `IMPERSONATION_SECRET`; phase 2 asserts `record_access` records only a session verified this request and the start returns no `target_user_name`. `tests/db/test_support.py` (rewritten, real database): a real session reads as support, stores `target_user_id` NULL, refuses a write and ends; another admin's session is refused. Frontend: `api/client.test.ts` (the header on tenant paths only; `SUPPORT_SESSION_ENDED` exits, any other 401 refreshes), `auth/SessionProvider.test.tsx` (the admin token stays and keeps refreshing under the overlay; exit and expiry clear the session id), `auth/supportSession.test.tsx` (`supportSessionView`), `auth/jwt.test.ts` (impersonation claims on a token are ignored), `PlatformTenantDetail.test.tsx` (Impersonate hidden when `support_sessions_available` is false), `cache-isolation.test.tsx`; e2e `impersonation.spec.ts` waits for a tenant read carrying `X-Support-Session`.
+- `tests/db/test_support.py` (+7 on 2026-12-07, Phase 1): a disabled starter's session stops verifying; disabling ends and audits; a suspension audits each session it ends; a session's audit lands in `platform_audit_log`, not `audit_log`; the `rate_limit_window` upsert counts, resets an ended window and forgets; the Postgres limiter refuses past the limit; the cleanup purges ended windows only.
 - `tests/db/test_support.py` (Phase 3c, real database): a session's reason and ticket stored, listed across tenants, live then refused after ending; the lookup's five queries on the real tables, matching a sign-in and a customer email and returning only tenant fields.
 - Frontend (Phase 3c): `support/SupportSessions.test.tsx` (2), `support/SupportLookup.test.tsx` (2), `tenant360/ImpersonateModal.test.tsx`, `tenant360/SupportTab.test.tsx` (reason and ticket), `shell/AppSidebar.test.tsx` (the Support area).
 - `tests/unit/test_platform_admin_phase4a.py` (Phase 4a, 31 tests): limits from the subscribed version, the tier's active one, or the static default on a failed read, three reads in bulk; a change without a price change made at once and carrying tenants, a price (or currency or cycle) change going to `plan_price_change` approval, no change refused, the executor keeping tenants and refusing a stale request, retire-insert-move in one transaction; monthly equivalents and renewal dates; the tenant lifecycle moving the subscription; invoice rules, numbering, overdue, paying and voiding only an issued one; MRR, ARR and churn arithmetic; route permissions (finance reads revenue, cannot record invoices), validation before step-up.
@@ -2693,3 +2701,123 @@ the log.
 - `tests/unit/test_purge_environment_entra_users.py` (+4, 2026-12-06): `docker-entrypoint.sh purge-entra` passes the script the right flags (stub `python`), and the purge action gives the job no dashed argument (`az --args` rejects them).
 - Frontend (2026-12-07): `auth/SessionProvider.test.tsx` (+2: a restored token with no ShipX company signs out, revokes the cookie and never stays `loading`; a failed `completeLogin` revokes the cookie), `auth/jwt.test.ts` (+1: the no-company message).
 - `tests/unit/test_purge_environment_entra_users.py` (+3, 2026-12-07): a directory-role holder is kept in `orphans` mode and in teardown even when the database names it; a user whose roles cannot be read is kept.
+
+## Journey audit Phase 0: DVA receipts, storage fees on re-issued notes, carried-over invoices (2026-12-08)
+
+- **`tests/unit/test_dva_unapplied.py`** (12 tests): CU-01. Covers:
+  - An unquoted transfer is held and alerts once; a redelivered one holds nothing.
+  - A full transfer clears the quote and points the DVA back at the tenant's subaccount.
+  - A partial transfer keeps the quote for the rest with no fee; the rest then settles it.
+  - The share of an invoice that refuses is held, and the others are still credited.
+  - Money left after invoices settled elsewhere is held.
+  - BYO keeps ODUM's split; a failed reroute still records the payment.
+- **`tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`** (3): CU-08. A cancelled invoice (`BR-PAY-INIT-001`) and a carried-over one (`BR-PAY-INIT-006`) are refused before any checkout or quote.
+- **`tests/unit/test_scheduled_jobs.py`** (2 new): storage grace counts from the chain's root.
+- **`tests/unit/test_money_reconciliation.py`** (2): the report's rows; a failing tenant becomes an `error` row.
+- **Real Postgres, as the application role:**
+  - `tests/db/test_storage_fee_reissue.py` (6): CU-02. Covers:
+    - A re-issued parent and its re-issue bill the cartons once, and nothing is billed once the re-issue is collected.
+    - A re-issue does not restart grace.
+    - An expired note that was split but not re-issued still bills its own cartons.
+    - A re-issued note cannot be re-issued again, even once its re-issue expired.
+    - A split child does not block re-issuing the expired parent.
+  - `tests/db/test_dva_unapplied.py` (5): unique per transfer; held and `<id>:<n>` payments count as seen; partial quote kept with no fee; split cleared.
+  - `tests/db/test_money_reconciliation.py` (3): a receipt no invoice took is listed and a paid one is not; a day billed for both parent and re-issue is an overcharge; a day before the re-issue is not listed.
+  - `tests/db/test_carried_over_to.py` (2): the single read, the staff list and the customer's list agree on `carried_over_to`.
+- **Teardown:** `tests/db/conftest.py` deletes `pickup_record` before `release_note`.
+- **Frontend:** `billingRules.test.ts` (no recording on a carried-over invoice) and `MyBillingDetail.test.tsx` ("This balance was moved" with a link, no Pay).
+- **Run locally:** all `tests/db` and `tests/tenant_isolation` (355 passed, 11 skipped) were run against a scratch Postgres 17 migrated to 107 with the CI job's environment.
+
+## Journey audit Phase 1a: unquoted DVA transfers, release notes on online payments, credit exposure (2026-12-08)
+
+- **`tests/unit/test_dva_unapplied.py`** (rewritten, 23 tests). The repository is an in-memory book of invoices, payments by gateway id, held receipts and fee ledger rows, so redelivery and crash recovery run for real.
+  - **Unquoted:**
+    - The fee is taken and billed to the tenant; the oldest invoice is paid first.
+    - One receipt names every invoice and the fee.
+    - The surplus becomes credit and staff are told.
+    - With nothing to pay, the whole transfer is held with no fee; a transfer below the fee is held.
+    - An invoice cancelled after it was listed is skipped.
+    - The E1 flat fee is taken by ODUM's standing split.
+  - **Redelivery:**
+    - A redelivery does nothing.
+    - A redelivery after a crash finishes with the first credit.
+    - A held transfer is held once.
+    - A pre-108 ledger row is left alone once seen.
+  - **Quoted:**
+    - Full, partial, and the rest of a partial.
+    - A bundle pays each invoice under `<tx>` / `<tx>:1`.
+    - Change under ₦1 rides on the last quoted invoice.
+    - What the quote cannot use goes to the oldest other invoice, or is held.
+    - A refused quoted invoice does not strand the others.
+    - E1 keeps its split; a tampered E1 split holds the release.
+- **`tests/unit/test_gateway_payment_release.py`** (17): JD-2 and CU-04.
+  - A paid invoice issues its release note as `SYSTEM_ACTOR`; part payments and tampered splits issue nothing.
+  - Staff are asked only when issuing failed.
+  - The receipt and the staff notice are sent; a DVA part sends none of its own; a duplicate delivery does nothing.
+  - `overpayment_choice` reaches `record_payment`.
+  - `_auto_issue_release_note` reports each reason.
+- **`tests/unit/test_paystack_dva.py`:** `split_unquoted_transfer` at the ₦500 minimum, at 2% (with the rounding kobo), and at the ₦2,000 cap. A transfer below the fee pays nothing; E1 takes its flat fee. The DVA ledger, bundle and tamper tests moved to `test_dva_unapplied.py`. `test_process_webhook_payment_honors_suppress_auto_release` also checks that no note is issued.
+- **`tests/unit/test_message_overage.py::TestDvaFees`** (3): the `dva_fee` line text, singular and plural; the month closes from the 2nd.
+- **`tests/db/test_dva_allocation.py`** (7, real Postgres as the application role):
+  - Payable invoices: oldest first, leaving out cancelled, paid, carried-over and disputed invoices, and other customers'.
+  - The amount already recorded for a transfer, across parts and held receipts.
+  - The credit stored on the fee ledger; an overpayment refund defaulting to credit.
+  - **End to end:** an unquoted ₦51,000 pays ₦20,000 + ₦30,000 to two invoices with a `billed_to_tenant` ₦1,000 fee, and a redelivery changes nothing.
+  - `close_dva_fees` charges November's two billed fees once (not December's, not a collected one).
+  - NS-03: a released-on-credit debt counts once, before and after its carryover is applied.
+- **Migration 108:** downgrade and upgrade tested on the scratch Postgres 17.
+
+## Journey audit Phase 1b: what a customer owes, counted once (CU-03, 2026-12-08)
+
+- **`tests/unit/test_customer_billing_summary.py`** (15):
+  - `amount_due_ngn`: the balance on an owed invoice; 0 on a cancelled, waived, paid, overpaid or carried-over one, and on a negative balance.
+  - `GET /v1/billing/summary`: a customer gets their own totals whatever `customer_id` they pass; a customer with no profile gets zeroes; staff name the customer, and without one get `422`; the route serves it.
+  - Receivables: an invoice released on credit counts once against the credit limit (₦5,000, not ₦10,000, under an ₦8,000 limit).
+- **`tests/unit/test_list_exports.py`:** the overdue fragment now leaves out an invoice whose debt moved (aliased and unaliased).
+- **`tests/db/test_customer_billing_summary.py`** (8, real Postgres as the application role). One customer has an open invoice that took a ₦5,000 carryover, a part-paid invoice, a cancelled one, a waived one with a payment, and the carried-over source. Every figure agrees on ₦21,000 owed:
+  - The summary: 4 invoices, 2 open, ₦25,000 billed, ₦5,000 paid, ₦21,000 due.
+  - Each invoice's `amount_due_ngn` adds up to the summary; a cancelled invoice keeps its raw `outstanding_ngn`.
+  - Billing stats `outstanding_ngn`, the overdue filter and count, receivables buckets and debtor, the admin dashboard's outstanding and overdue KPIs, and the receivables report's open balance and top debtor.
+- **Frontend:**
+  - `MyBilling.test.tsx`: totals from the summary past the first page; a cancelled card reads "Cancelled: nothing to pay"; a carried-over card names its target.
+  - `MyShipments.test.tsx`: a cancelled invoice on the page is not owed; the live invoice wins over an older cancelled one.
+  - `MyBillingDetail.test.tsx`: a cancelled invoice has a banner and no Pay; the carried-over fixture carries `amount_due_ngn: '0'`.
+  - `InvoiceBreakdown.test.tsx`: Outstanding is ₦0 on cancelled, waived and carried-over invoices; an overpaid invoice keeps its negative balance.
+  - `billingRules.test.ts`: `liveInvoiceByContainer`.
+
+## Journey audit Phase 1c: the customer completes their refund (CU-05 / JD-3, CU-09, 2026-12-08)
+
+- **`tests/unit/test_refund_customer_choice.py`** (29):
+  - `choose_refund`:
+    - Credit: no bank fields.
+    - Bank: stored through the repository. The audit masks the bank fields, the confirmation carries only the last four digits, and the returned view is masked.
+    - Another customer's refund → 404. A reviewed, already answered or rejected refund → 409. A lost race → 409.
+    - The route is customer-only (staff → 403). Staff calling the service directly get 404 and nothing is recorded.
+    - Model validation: bank details required for a bank refund, refused for credit, and 10 digits.
+  - The customer list is forced to the caller's own `customer_id`, has no bank details and passes `billing_id`. A customer with no profile gets an empty list.
+  - `awaiting_customer` across states.
+  - `customer_choice_at` is stamped when a customer files, and when staff file with a choice. A staff refund with no choice waits.
+  - Outcome notifications:
+    - approve as bank → `refund_approved`;
+    - approve as credit → `refund_credited`;
+    - process → `refund_paid` with `payout_reference`;
+    - reject → `refund_rejected` with the reason;
+    - a failed debt check at review → `refund_rejected`; a passed one sends nothing.
+  - The debt check reads `customer_credit_exposure`.
+- **`tests/db/test_refund_customer_choice.py`** (4, real Postgres as the application role):
+  - The choice is stored once, with the account columns encrypted.
+  - A reviewed refund refuses a choice.
+  - The list filters by `billing_id` and customer.
+  - The debt check equals the credit exposure (₦40,000 with a carried-over invoice counted once).
+- **Notifications:** `tests/unit/test_notification_consent.py` covers the five new events (every event in the template maps is classified). `scripts/create_wa_templates.py` checks each body's placeholders against `WA_TEMPLATE_PARAMS` when it runs; it passed for the five new bodies.
+- **Coverage floor:** `services/refunds` rises from 40.7 % to 73.9 % (`pyproject.toml`).
+- **Frontend:**
+  - `MyRefund.test.tsx` (7);
+  - `RefundList.test.tsx` (6);
+  - `MyBillingDetail.test.tsx`: a refund action only while one waits; the banner and list;
+  - `MyBilling.test.tsx`: all refunds, waiting first;
+  - `RefundDetail.test.tsx` (+2);
+  - `breadcrumbs.test.tsx`.
+- **e2e:** `customer-refund-request.spec.ts` now answers the seeded waiting refund (Ngozi, INV-A-001, ₦5,000; `scripts/seed.py`) with bank details. Not run in this change (needs `make stack`).
+- **Typecheck fix:** four staff-side `Billing` fixtures gained `amount_due_ngn` (Phase 1b left `tsc -b` failing; vitest does not typecheck).
+

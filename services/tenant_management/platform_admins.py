@@ -7,6 +7,7 @@ changes or disables their own account here, and the last active owner cannot be 
 import logging
 from typing import Any
 
+from shared import support_session
 from shared.exceptions import (
     BusinessRuleViolationError,
     DuplicateResourceError,
@@ -38,7 +39,12 @@ def get_me(ctx: TenantContext) -> dict[str, Any]:
     row = prepo.get_platform_user(ctx.platform_user_id)
     if row is None:
         raise ResourceNotFoundError("platform_user", ctx.platform_user_id)
-    return {**_public(row), "permissions": sorted(p.value for p in permissions_for(row["role"]))}
+    return {
+        **_public(row),
+        "permissions": sorted(p.value for p in permissions_for(row["role"])),
+        # Whether "Impersonate" is offered on this deployment (impersonation audit Phase 3, IMD-6 (a): not on AWS).
+        "support_sessions_available": support_session.available(),
+    }
 
 
 def list_admins() -> list[dict[str, Any]]:
@@ -115,6 +121,8 @@ def update_admin(
     if updated is None:
         raise ResourceNotFoundError("platform admin", platform_user_id)
     evict_platform_caller(target.get("subject"))
+    if changes.get("status") == "disabled":
+        _end_support_sessions(target, ctx, ip_address)
 
     before = {k: target[k] for k in changes}
     if "role" in changes:
@@ -160,6 +168,27 @@ def _cut_off(target: dict[str, Any]) -> None:
     """
     _for_each_provider(target, "disable_user")
     _for_each_provider(target, "global_sign_out")
+
+
+def _end_support_sessions(target: dict[str, Any], ctx: TenantContext, ip_address: str | None) -> None:
+    """End the support sessions a disabled admin left open (impersonation audit IM-05).
+
+    Best effort: a disabled admin's sign-in is refused on its next request, and so is the session, whose liveness also
+    requires an active starter (``shared.impersonation_sessions.LIVE_CONDITION``), so a failure here leaves nothing
+    usable.
+    """
+    from . import impersonation
+
+    try:
+        impersonation.end_all_sessions_by_admin(
+            str(target["id"]),
+            target.get("subject"),
+            actor_id=ctx.user_id,
+            ended_by=ctx.platform_user_id,
+            ip_address=ip_address,
+        )
+    except Exception as exc:
+        logger.warning("Ending a disabled admin's support sessions failed: %s", type(exc).__name__)
 
 
 def _providers() -> list[Any]:

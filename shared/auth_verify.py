@@ -7,12 +7,11 @@ the same verification in-process before dispatching. Both call
 :func:`build_authorizer_claims`, which returns the flat, Cognito-shaped claims
 dict that ``shared.auth.get_tenant_context`` expects at
 ``requestContext.authorizer`` (keys: ``sub``, ``custom:tenant_id``,
-``cognito:groups``, plus the impersonation markers when present).
+``cognito:groups``).
 
-Token types accepted, in order:
-  1. An OIDC RS256 JWT verified against a JWKS endpoint (Cognito today; Entra
-     once ``OIDC_JWKS_URL`` / ``OIDC_AUDIENCE`` point at it).
-  2. A ShipX HS256 impersonation token (validated + checked live in the DB).
+One token type is accepted: an OIDC RS256 JWT verified against a JWKS endpoint (Cognito or Entra). Until 2026-12-08 a
+ShipX HS256 support-session token was accepted too; a support session is now the platform admin's own token plus the
+``X-Support-Session`` header, checked in ``shared.auth.get_tenant_context`` (impersonation audit Phase 3, IMD-4 (b)).
 
 Environment variables:
   OIDC_JWKS_URL   — JWKS endpoint; falls back to COGNITO_JWKS_URL.
@@ -133,51 +132,13 @@ class _NotVerifiedError(Exception):
 def oidc_rejection_reason(token: str) -> str:
     """Say why :func:`verify_oidc_jwt` refuses ``token``: the error class and message, never a claim value.
 
-    For a refusal that needs explaining in the logs (a failed step-up). Not on the request path: every request whose
-    token is an impersonation token is refused by the OIDC check first, and that is expected.
+    For a refusal that needs explaining in the logs (a failed step-up). Not on the request path.
     """
     try:
         _decode_with(token, _jwks_url(), _audience(), _issuer())
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
     return "verifies"
-
-
-def verify_impersonation(token: str) -> dict[str, Any] | None:
-    """Return claims if ``token`` is a valid, still-active ShipX impersonation
-    token, else None.
-
-    Validates the HS256 signature, confirms the impersonation session has not
-    been ended or expired in the DB, and verifies that the token's tenant, user,
-    role, and platform_admin claims match the authoritative DB session row.
-    """
-    try:
-        from services.tenant_management.impersonation import (
-            get_active_session,
-            verify_impersonation_token,
-        )
-
-        claims = verify_impersonation_token(token)
-        if "impersonated_by" not in claims or "session_id" not in claims:
-            return None
-
-        session = get_active_session(claims["session_id"])
-        if not session:
-            logger.warning("Impersonation session %s is not active", claims["session_id"])
-            return None
-        if (
-            str(session.get("target_tenant_id") or "") != str(claims.get("tenant_id") or "")
-            or str(session.get("target_user_id") or "") != str(claims.get("sub") or "")
-            or str(session.get("platform_admin_id") or "") != str(claims.get("impersonated_by") or "")
-            or str(session.get("target_role") or "tenant_admin") != str(claims.get("role") or "")
-            or not bool(session.get("read_only", True))
-        ):
-            logger.warning("Impersonation session %s claim mismatch — rejecting token", claims["session_id"])
-            return None
-        return claims
-    except Exception as exc:
-        logger.debug("Impersonation token verification failed: %s", exc)
-        return None
 
 
 def _oidc_claims_to_context(claims: dict[str, Any]) -> dict[str, Any]:
@@ -199,47 +160,13 @@ def _oidc_claims_to_context(claims: dict[str, Any]) -> dict[str, Any]:
     return context
 
 
-def _impersonation_claims_to_context(claims: dict[str, Any]) -> dict[str, Any]:
-    """Project impersonation claims into the authorizer-context shape.
-
-    Emits both Cognito (`custom:tenant_id`, `cognito:groups`) and Entra
-    (`oid`, `tenant_id`, `role`, `groups`) keys so impersonation works identically
-    regardless of `CLOUD_PROVIDER`, and passes the impersonation markers through
-    for fail-closed read-only enforcement.
-    """
-    sub = claims.get("sub", "")
-    tenant_id = claims.get("tenant_id", "")
-    role = claims.get("role", "tenant_admin")
-    return {
-        "sub": sub,
-        "oid": sub,
-        "tenant_id": tenant_id,
-        "role": role,
-        "custom:tenant_id": tenant_id,
-        "cognito:groups": f"{tenant_id}:{role}",
-        "impersonated_by": claims.get("impersonated_by", ""),
-        "session_id": claims.get("session_id", ""),
-        "read_only": "true",
-    }
-
-
 def build_authorizer_claims(token: str) -> dict[str, Any] | None:
     """Verify a bearer token and return the authorizer-context claims, or None.
 
-    Tries an OIDC JWT first, then a ShipX impersonation token. The returned dict
-    is the flat, Cognito-shaped claims structure that
-    ``shared.auth.get_tenant_context`` reads from ``requestContext.authorizer``.
-    Returns None when the token is missing/invalid so the caller denies (401).
+    The returned dict is the flat claims structure that ``shared.auth.get_tenant_context`` reads from
+    ``requestContext.authorizer``. Returns None when the token is missing/invalid so the caller denies (401).
     """
     if not token:
         return None
-
     oidc_claims = verify_oidc_jwt(token)
-    if oidc_claims:
-        return _oidc_claims_to_context(oidc_claims)
-
-    impersonation_claims = verify_impersonation(token)
-    if impersonation_claims:
-        return _impersonation_claims_to_context(impersonation_claims)
-
-    return None
+    return _oidc_claims_to_context(oidc_claims) if oidc_claims else None

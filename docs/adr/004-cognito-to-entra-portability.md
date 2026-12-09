@@ -73,7 +73,7 @@ Mapping lives in **one place** behind a small `claims_adapter` (keyed on
 `CLOUD_PROVIDER`) so `shared/auth.py` reads logical fields (`user_id`, `tenant_id`,
 `roles`, `role`, `email`) regardless of cloud. The authorizer already tries multiple
 token types (Cognito JWT + ShipX impersonation token) — add an Entra verifier as a
-third, which is exactly what enables the dual-run cutover below.
+third, which is exactly what enables the dual-run cutover below. *(The ShipX impersonation token was retired 2026-12-08, ADR-016.)*
 
 > **Addendum (2026-10-11) — the cloud-group claim-shape gap.** The original plan assumed the
 > Entra `groups` claim could be emitted as `{tenant_id}:{role}` **display names** via a
@@ -119,6 +119,8 @@ third, which is exactly what enables the dual-run cutover below.
 ### C. Unaffected
 The **impersonation token** is ShipX's own HS256 JWT (already provider-agnostic via
 `SecretsProvider`, ADR-less) — not a Cognito token, so Cognito→Entra does not touch it.
+*(Superseded 2026-12-08 by ADR-016: there is no impersonation token; a support session is the admin's own
+provider token plus `X-Support-Session`.)*
 RLS, tenant scoping, and every `@require_roles` check read the logical context, so they
 are unaffected once the claim adapter is in place.
 

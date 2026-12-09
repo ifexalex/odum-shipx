@@ -1,6 +1,6 @@
 import { type JSX } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { presignedUploadApi, type Claim, type ClaimEvidenceFile, type DamageClaimStatus } from '../../api/claims'
 import { claimKeys } from '../../api/keys'
@@ -96,6 +96,23 @@ function Outcome({ claim }: { claim: Claim }): JSX.Element | null {
         <>
           <Kvp label="Refund status" value={customerRefundLabel(refund.status)} />
           {refund.amount_ngn !== null && <Kvp label="Refund amount" value={<Mono>{formatNgn(refund.amount_ngn)}</Mono>} />}
+          <Kvp
+            label="Refund details"
+            divider={false}
+            value={
+              <Link to={`/my-refunds/${refund.id}`}>
+                {refund.awaiting_customer ? 'Choose how to get your refund' : 'View refund details'}
+              </Link>
+            }
+          />
+          {refund.awaiting_customer && (
+            <div style={{ marginTop: 'var(--space-3)' }}>
+              <Banner variant="info" title="Answer needed">
+                Choose credit on your next invoice or enter your bank account so our team can process this refund.{' '}
+                <Link to={`/my-refunds/${refund.id}`}>Choose how to get it back</Link>
+              </Banner>
+            </div>
+          )}
         </>
       )}
     </Card>

@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from shared import support_session
 from shared.observability import record_failure
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,15 @@ def log_audit(
         before_state: Dict snapshot of the entity before the change (optional).
         after_state: Dict snapshot of the entity after the change (optional).
         ip_address: Source IP address from the request (optional).
+
+    During a support session the record goes to the platform audit log instead, under the platform admin who started
+    the session (``_log_support_activity``): the tenant's log shows only its own users, and an action support took is
+    never attributed to the Tenant Admin whose role the session borrowed (impersonation audit IM-08, IMD-1).
     """
+    session = support_session.current()
+    if session is not None:
+        _log_support_activity(session, tenant_id, entity_type, entity_id, action, before_state, after_state, ip_address)
+        return
     try:
         import json
 
@@ -150,3 +159,36 @@ def log_audit(
                 "action": action,
             },
         )
+
+
+def _log_support_activity(
+    session: support_session.SupportSession,
+    tenant_id: str,
+    entity_type: str,
+    entity_id: str,
+    action: str,
+    before_state: dict[str, Any] | None,
+    after_state: dict[str, Any] | None,
+    ip_address: str | None,
+) -> None:
+    """Record a support session's tenant audit event in the platform audit log. Never raises, like ``log_audit``."""
+    from shared.platform_audit import PlatformAuditAction, insert_platform_audit
+
+    try:
+        insert_platform_audit(
+            action=PlatformAuditAction.SUPPORT_SESSION_ACTIVITY,
+            actor_id=session.impersonated_by,
+            target_tenant_id=tenant_id,
+            details={
+                "session_id": session.session_id,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "action": action,
+            },
+            ip_address=ip_address,
+            before_state=_mask_sensitive(before_state),
+            after_state=_mask_sensitive(after_state),
+        )
+    except Exception as exc:
+        # insert_platform_audit has already counted the failure (audit_write); the caller's operation goes on.
+        logger.warning("Failed to write support session audit record: %s", type(exc).__name__)

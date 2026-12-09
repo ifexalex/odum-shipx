@@ -381,6 +381,7 @@ Re-issues an expired release note with a fresh 14-day validity window.
 - Sets `parent_release_note_id = original note id` and `valid_until = today + 14 days`.
 - The original expired note is preserved for audit purposes.
 - Publishes `ReleaseNoteReissued` event.
+- A note that was already re-issued is refused (422): "This expired release note has already been re-issued. Re-issue the newer note instead." A re-issue child is a non-cancelled child created after the parent's `valid_until` (`repository.has_reissue_child`); a split child, made while the parent was active, does not count.
 
 Response: the new release note (same shape as `GET /v1/release-notes/{id}`).
 
@@ -596,3 +597,98 @@ With single-tag multi-quantity packing-list items (`08_api_packing_list.md`), on
   - `GET /v1/release-notes/credit-requests` (`nigeria_office_staff`, `tenant_admin`): Lists credit release requests (filterable by `status` and `billing_id`).
   - `POST /v1/release-notes/credit-requests/{id}/approve` (`tenant_admin`): Generates the credit release note under the approving admin's identity, links `release_note_id`, marks the request `approved`, audits (noting `self_approved` when requester == approver), and notifies staff.
   - `POST /v1/release-notes/credit-requests/{id}/reject` (`tenant_admin`): Requires `decision_notes` (reason), marks the request `rejected`, audits, and notifies staff.
+
+## Journey audit Phase 0: no lost transfers, no double storage fees, no paying a moved debt (migration 107, 2026-12-08)
+
+Journey audit CU-01, CU-02 and CU-08. Branch `fix/journey-audit-phase0`.
+
+**Ground-truth gaps found (2026-12-08).**
+1. **CU-01: a DVA transfer with no pending quote vanished.** It wrote a `platform_fee_ledger` row and returned, so there was no payment and no alert, and the invoice still showed as owed. Two ways in: a customer reusing the saved account number, and the second half of a partial payment, because a partial transfer cleared the quote.
+2. **CU-01: a quote's flat split stayed on the DVA after the quote settled.** Checked in Paystack test mode on 2026-12-08: a flat split with a ₦5,000 subaccount share on an ₦8,000 charge gave the subaccount exactly ₦5,000 and the integration ₦3,000, less ₦220 in fees. Paystack refused a ₦3,000 charge under that split: "The minimum payment amount for this transaction is NGN 5,000". So a later transfer to the same DVA sent everything above the stale share to ODUM, not the tenant. Test-mode dedicated NUBAN is not enabled on the business, so the DVA endpoint itself (`/dedicated_account/split`) was not exercised live; the reroute is covered by unit tests.
+3. **CU-08: a carried-over invoice still offered payment.** Card checkout and the DVA quote both accepted an invoice whose debt a carryover had moved elsewhere. `record_payment` then refused the gateway's money (`carryover_already_applied`) after the customer had paid.
+4. **CU-02** (storage fees on re-issued notes): see `16_scheduled_jobs.md`. The re-issue guard had two faults:
+   - It refused when the note had any `active` or `picked_up` child. A split child made while the note was active counted, so a split note that later expired could not be re-issued.
+   - A re-issue that had itself expired did not count, so the original could be re-issued a second time and its cartons billed on two notes.
+   `repository.has_reissue_child` replaces it.
+
+**Refusing an unpayable invoice up front** (`service._refuse_unpayable_invoice`). It is checked before any money moves, in `POST /v1/payments/{billing-id}/initialize` and for each invoice in a DVA quote:
+
+| Rule | When | Message |
+|---|---|---|
+| `BR-PAY-INIT-001` | The invoice is `cancelled` or `waived` | "{invoice} is {status} and cannot take a payment." |
+| `BR-PAY-INIT-006` | An applied carryover moved its debt (`repository.get_carryover_target`) | "The balance on {invoice} was moved to {target}. Pay that invoice instead." |
+
+Both answer 422. `BR-PAY-INIT-003` keeps its meaning: no email on the profile.
+
+**Every DVA transfer ends as a payment or a held receipt** (`process_dva_webhook_payment`):
+- ~~**No pending quote:** the transfer is held in `dva_unapplied_receipt` with reason `no_quote`.~~ Superseded by Phase 1a (JD-1, below): it pays the oldest unpaid invoices.
+- **An invoice in the quote refuses the payment:** for example it was cancelled or carried over since the quote. The other invoices are still credited. ~~Its share is held with reason `invoice_not_payable`.~~ Since Phase 1a its share goes to the oldest unpaid invoices, and is held as `invoice_not_payable` only when they refuse too.
+- ~~**Money left after the quoted invoices are paid:** the rest is held with reason `invoices_settled`.~~ Since Phase 1a it goes to the oldest unpaid invoices, and is held as `no_open_invoice` only when there are none.
+- **Alert:** each new held receipt alerts `nigeria_office_staff` and `tenant_admin` once (`webhook_payment_unapplied`, "Bank transfer received but not applied"). Log lines carry only ids and amounts.
+- **Redelivery:** a redelivered webhook is a no-op. `dva_transfer_seen` checks `payment_record` (by transaction id) and the receipts, and the insert is `ON CONFLICT DO NOTHING`.
+- **Applying a held receipt:** a person does it. Since Phase 1a (JD-1) money is held only when nothing can take it: `no_open_invoice`, `below_fee`, or `invoice_not_payable`.
+
+**The quote after a transfer** (`_settle_dva_quote`):
+- Always runs whenever a quoted transfer arrives (even if all quoted invoices were already settled elsewhere or refused), so stale quotes and flat splits never stay pinned on the DVA.
+- **Full transfer** (₦1 or less left, or no payable quoted invoices remaining): the quote is cleared.
+- **Partial transfer:** the quote stays open for whichever quoted invoices are still payable (excluding settled, cancelled, waived, and carried-over invoices). On ODUM-managed (S1), if no fee was collected on the first part, `pending_verification_fee_ngn` carries forward so splitting a transfer cannot bypass the fee. On BYO-Paystack (E1), Paystack's standing split deducts ODUM's fee on every transfer, so the actual split fee is stripped from invoice credit on partial transfers too and `pending_verification_fee_ngn` carries forward.
+
+**Split routing after a quote** (`_route_dva_to_tenant`, ODUM-managed only):
+- Once a quote settles or is partly paid, the DVA is pointed back at the tenant's subaccount (`paystack.attach_dva_split(subaccount=…)`) and `customer_virtual_account.active_split_code` is cleared. A later transfer then reaches the tenant whole.
+- If Paystack refuses (or subaccount/key is missing), it is logged and emits `record_failure("dva_split_detach")`, while the payment still stands.
+- BYO-Paystack (E1) DVAs keep ODUM's standing split.
+
+**Wire format:** no route added. Invoice responses gain `carried_over_to` (`11_api_billing.md`).
+
+**Repair:** `scripts/reconcile_money_phase0.py` lists what the leaks left behind and changes nothing (`docs/runbook.md`).
+
+Covered by `tests/unit/test_dva_unapplied.py`, `tests/unit/test_card_checkout.py::TestRefuseUnpayableInvoice`, `tests/db/test_dva_unapplied.py`, `tests/unit/test_money_reconciliation.py` and `tests/db/test_money_reconciliation.py`.
+
+## Journey audit Phase 1a: unquoted transfers, release notes and receipts on online payments (migration 108, 2026-12-08)
+
+Owner decisions JD-1 (A, with the fee billed to the tenant) and JD-2 (A), 2026-12-08. Fixes the rest of CU-01, CU-04 and NS-03. Branch `fix/journey-audit-phase1a`.
+
+**A DVA transfer with no quote** (`process_dva_webhook_payment`, JD-1):
+- **Fee:** the standard verification fee is taken as if the transfer had been quoted. `paystack.split_unquoted_transfer` finds the largest subtotal the transfer would have paid, so credit + fee = transfer to the kobo. For example, ₦51,000 is ₦50,000 credit plus a ₦1,000 fee.
+- **ODUM-managed:** the whole transfer settled to the tenant's subaccount, so ODUM's fee could not come out through Paystack. The fee ledger row is `billed_to_tenant` (`collected_fee_ngn` 0). The month's fees become one `dva_fee` usage charge on the tenant's next ShipX invoice (`07_api_tenant_management.md`).
+- **BYO-Paystack (E1):** ODUM's standing split takes its flat fee. It is verified as for a quote, and a mismatch is `split_tampered` (the release waits and the platform is alerted).
+- **Where the credit goes:** to the customer's oldest unpaid invoices (`repository.list_payable_invoices_oldest_first`), by `billed_at`, then `created_at`. Left out are cancelled, waived, paid and overpaid invoices, invoices whose debt a carryover moved, and invoices under an open CBM dispute.
+- **Leftover:** the last invoice takes whatever remains. The surplus becomes its overpayment refund with `customer_choice = 'credit_next_shipment'`, and Nigeria staff get `dva_transfer_credit`.
+- **Held, no fee:**
+  - `no_open_invoice`: nothing is owed.
+  - `below_fee`: the transfer is no larger than the fee (₦500 S1, ₦1,200 E1).
+  - `invoice_not_payable`: every invoice refused.
+
+**What a quote cannot use** goes the same way, with no second fee: money left after the quoted invoices were settled elsewhere, and the share of a quoted invoice that refuses. Change of ₦1 or less rides on the last quoted invoice.
+
+**Redelivery and crash recovery:**
+- `platform_fee_ledger.customer_credit_ngn` (migration 108) stores the transfer's credit at the first delivery.
+- Each delivery applies only `credit − dva_transfer_recorded_ngn` (payments under `<tx>[:part]` plus held receipts). So a redelivery after a crash finishes the job with the same credit and no second fee, and one after success does nothing.
+- Payment ids:
+  - Quoted invoices: `<tx>` and `<tx>:<n>`, as before.
+  - Oldest-first payments: `<tx>:<billing id>`, one per invoice per transfer.
+- A ledger row written before 108 (no credit stored) keeps the Phase 0 rule: once seen, done.
+
+**Release note on a gateway payment** (`process_webhook_payment`, JD-2, CU-04):
+- A card or DVA payment that leaves the invoice `paid` or `overpaid` issues the release note the way a staff-confirmed payment does (`_auto_issue_release_note`: the default warehouse, and the pickup code is sent).
+- The actor is `SYSTEM_ACTOR`: audit `actor_role = "system"`, `issued_by` NULL. It can never authorise a release on credit.
+- Skips that need no one are silent: `not_at_warehouse` (goods not there yet), `nothing_to_release`, `not_paid`. When issuing fails, Nigeria staff get `release_note_needs_staff` ("Paid online: issue the release note for INV-…").
+- A split that did not settle (`suppress_auto_release`) issues nothing. The split guard has already alerted.
+
+**Receipt and staff notice** (CU-04):
+- Every gateway payment sends the customer a receipt. It reuses `payment_claim_confirmed` ("Your payment of NGN … has been confirmed"), whose WhatsApp template is already approved.
+- The email details carry `invoices` and, for an unquoted transfer, `verification_fee_ngn`. Customers with a portal account also get "Payment received" in their bell.
+- Nigeria staff get `online_payment_received`.
+- A DVA transfer spread over several invoices sends one receipt for all of them (`process_webhook_payment(notify=False)` per part).
+- `payment_claim_confirmed` is an operational event (`shared/notification_consent.py`), so the receipt goes whatever the customer's message preferences, as other payment messages do.
+
+**Customer page copy.** The DVA panel now says the account number stays the customer's, and that a transfer made without a new quote pays the oldest invoices first, less the fee, with any surplus becoming credit.
+
+**Credit exposure counted each debt once** (NS-03, `shared/credit_exposure.py`):
+- **Before:** the credit-release request and the customer credit summary added every open invoice's balance to every outstanding carryover. A released-on-credit invoice's balance is the same debt as its carryover, so it counted twice.
+- **The flag:** the Approvals inbox could therefore flag "exceeds credit limit" on a request within it.
+- **Now:** open invoices whose debt a carryover carries (`outstanding` or `applied`) are left out of the invoice sum. That debt is counted once, as the carryover or on the target invoice. Both readers use the one query.
+
+**Wire format:** no route added. `process_webhook_payment`'s internal result gains `invoice_number`, `overpayment_ngn` and `auto_release_note`.
+
+Covered by `tests/unit/test_dva_unapplied.py` (rewritten: in-memory books, so redelivery and crash recovery run for real), `tests/unit/test_gateway_payment_release.py`, `tests/unit/test_paystack_dva.py` (fee split), `tests/unit/test_message_overage.py::TestDvaFees` and `tests/db/test_dva_allocation.py`.

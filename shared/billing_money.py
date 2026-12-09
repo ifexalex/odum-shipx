@@ -209,6 +209,53 @@ def settle_overpayment_refund(
                updated_at = NOW()
           FROM locked
          WHERE b.tenant_id = %(tenant_id)s AND b.id = locked.id
+        RETURNING b.*, locked.settle_amount AS settled_ngn
+        """,
+        {
+            "tenant_id": tenant_id,
+            "id": billing_id,
+            "amount": amount_ngn,
+            "tol": tolerance,
+        },
+    )
+
+
+def restore_overpayment_refund(
+    tenant_id: str,
+    billing_id: str,
+    amount_ngn: Decimal,
+    tolerance: Decimal = TOLERANCE,
+) -> dict[str, Any] | None:
+    """Reverse ``settle_overpayment_refund`` when an approved refund is rejected before payout.
+
+    Adds ``amount_ngn`` back to ``billing.amount_paid_ngn`` and recomputes ``status`` over the
+    four money statuses (flipping ``paid`` back to ``overpaid``), so rejecting an ``approved``
+    overpayment or CBM-correction refund never strands customer funds or blocks re-issuing.
+    """
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        WITH locked AS (
+            SELECT id, total_ngn, amount_paid_ngn
+            FROM billing
+            WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+            FOR UPDATE
+        )
+        UPDATE billing b
+           SET amount_paid_ngn = b.amount_paid_ngn + %(amount)s,
+               status = CASE
+                   WHEN b.status IN ('unpaid', 'partially_paid', 'paid', 'overpaid') THEN
+                       CASE
+                           WHEN ABS(b.total_ngn - (b.amount_paid_ngn + %(amount)s)) <= %(tol)s THEN 'paid'
+                           WHEN b.total_ngn - (b.amount_paid_ngn + %(amount)s) < -%(tol)s THEN 'overpaid'
+                           WHEN (b.amount_paid_ngn + %(amount)s) > 0 THEN 'partially_paid'
+                           ELSE 'unpaid'
+                       END
+                   ELSE b.status
+               END,
+               updated_at = NOW()
+          FROM locked
+         WHERE b.tenant_id = %(tenant_id)s AND b.id = locked.id
         RETURNING b.*
         """,
         {
@@ -244,7 +291,7 @@ def adjust_billing_and_refund_overpayment(
         raise RuntimeError(f"billing {billing_id} not found in tenant")
     overpayment = new_overpayment(billing, total_delta)
     if overpayment > 0:
-        create_overpayment_refund(
+        refund = create_overpayment_refund(
             tenant_id,
             billing,
             overpayment,
@@ -252,4 +299,6 @@ def adjust_billing_and_refund_overpayment(
             refund_type=refund_type,
             requested_by=requested_by,
         )
+        if refund and refund.get("id"):
+            billing = {**billing, "_overpayment_refund_id": str(refund["id"]), "_overpayment_ngn": overpayment}
     return billing, overpayment

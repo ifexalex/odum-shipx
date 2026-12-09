@@ -26,6 +26,7 @@ Implement the Billing Lambda service: auto-billing on customs clearance, CBM-bas
 | PATCH | `/v1/billing/disputes/{id}/reject` | nigeria_office_staff, tenant_admin |
 | PATCH | `/v1/billing/{id}/cancel` | tenant_admin, nigeria_office_staff |
 | PATCH | `/v1/billing/{id}/apply-carryover` | tenant_admin, nigeria_office_staff |
+| GET | `/v1/billing/summary` | tenant_admin, nigeria_office_staff (`?customer_id=` required, else `422`), customer (always their own; any `customer_id` is ignored) — one customer's totals over all their invoices: `{invoice_count, open_invoice_count, total_billed_ngn, total_paid_ngn, amount_due_ngn}` (journey audit CU-03, see notes below) |
 | GET | `/v1/billing/payments` | tenant_admin, nigeria_office_staff — recent payments across all billings (`?limit=`, default 8, max 50); feeds the §6.1 dashboard "Recent payments" table (P2-5) |
 | POST | `/v1/billing` | tenant_admin, nigeria_office_staff — generate invoices for a cleared container (see below) |
 | POST | `/v1/billing/{id}/charges` | tenant_admin, nigeria_office_staff |
@@ -276,6 +277,7 @@ Billing status values (migration 017 adds `cancelled` to existing CHECK constrai
 - [x] Billing cancel endpoint guards: unpaid status, no payments, no active release notes (migration 017)
 - [x] Apply carryover endpoint: PATCH /billing/{id}/apply-carryover links an outstanding carryover to a billing and adds its amount to the total (guards: billing not cancelled/waived; carryover must be outstanding and same customer)
 - [x] `GET /v1/billing?sort=&direction=` — `invoice_number`/`billed_at`, wired to BillingList's `sortable: true` columns (previously dead UI)
+- [x] `GET /v1/billing/summary` — a customer's totals over all invoices; cancelled, waived and carried-over invoices owe nothing; every invoice carries `amount_due_ngn` (journey audit CU-03)
 
 **Ground-truth gap found while auditing log coverage (2026-09-07):** two money-affecting writes had no `log_audit()` call. `handle_payment_due` (the EventBridge-triggered function that creates the invoice itself) was completely unaudited — the one real billing-money write with zero trail. `reject_dispute` was the one CBM-dispute status transition not logged (acknowledge/escalate/resolve all were). Both now log (`entity_type="billing"`/`"cbm_dispute"`). Fixing `handle_payment_due` also surfaced a separate, more serious bug — see `02_shared_utilities.md`'s `log_audit` write-up: passing a non-UUID `actor_id` placeholder for a system-triggered action silently fails the insert entirely (caught here, and in the pre-existing `payment_release/service.py::process_webhook_payment`, which had the same bug). Full account in `07_api_tenant_management.md`'s "Tenant Activity Log" section.
 
@@ -360,3 +362,35 @@ Unbilled invoices (no `billed_at`) now sort last in both directions, and paging 
 ### Invoice PDF (FD-39, 2026-11-21)
 
 `GET /v1/billing/{id}/pdf` (excel service; nigeria_office_staff, tenant_admin, customer own only → 404 otherwise) returns `{filename, download_url, expires_in_seconds: 300, ...}`: the branded invoice (line items, totals, how to pay). It replaces `GET /v1/billing/{id}/export?format=pdf`, a landscape table of column names; `?format=pdf` on the export is now 422. See `19_excel_import_export.md` "PDF documents".
+
+## Implementation notes — an invoice says where its carried-over debt went (journey audit CU-08, 2026-12-08)
+
+**Wire format.** `GET /v1/billing/{billing-id}/detail`, `GET /v1/billing` and `GET /v1/billing/{customer-id}` gain `carried_over_to: {billing_id, invoice_number} | null`. It names the invoice an applied carryover moved this one's debt to; when several apply, the newest wins. `services/billing/repository._BILLING_ROW_SELECT` reads it with a `LEFT JOIN LATERAL` on `carryover_ledger`. `get_billing_by_id`, `list_billing_all` and `list_billing_for_customer` all use that select. `GET /v1/billing/{customer-id}` used to have its own query. It now also fills `customer_name`, `customer_phone`, `customer_email` and `pending_payment_claims_count`, which that route returned as null or 0, so it matches the single read.
+
+**Ground-truth gap.** `balance_ngn` is generated, so the source invoice of a carryover keeps showing its balance after the debt moves. It looked payable, but `record_payment` refuses it (`carryover_already_applied`). Online payment and DVA quotes now refuse it up front (`BR-PAY-INIT-006`, `13_api_payment_release.md`). The frontend hides payment on it and links to the target (`frontend/07_domain_modules.md`).
+
+~~**Still open (Phase 1, CU-03):** customer totals still count the source invoice's balance.~~ Closed by Phase 1b, below.
+
+## Implementation notes — what a customer owes, counted once (journey audit CU-03, Phase 1b, 2026-12-08)
+
+**Ground-truth gap.** The customer pages added up `outstanding_ngn` (the raw `balance_ngn`) over the first page of `GET /v1/billing`. That counted a cancelled invoice, a waived one and a carried-over one as owed, missed every invoice past the 50th, and on My shipments took the *oldest* invoice per container (a `Map.set` over a newest-first list), often the cancelled one a reissue replaced. Staff figures had the narrower version of the same bug: `GET /v1/billing/stats` `outstanding_ngn`, the overdue count and filter, receivables ageing, the admin dashboard's outstanding and overdue KPIs, and the receivables report counted a carried-over debt on both invoices.
+
+**One definition of "owed"** (`shared/credit_exposure.py`): `OWED_STATUSES_SQL` (`unpaid`, `partially_paid`, `released_with_outstanding`), `debt_moved_sql(alias)` (an applied carryover moved the debt to another invoice) and `OWED_INVOICE_SQL` (owed status, balance > 0, debt not moved). The customer summary, the DVA allocation (`list_payable_invoices_oldest_first`), billing stats, `overdue_condition`, receivables, the admin dashboard and the receivables report all use it.
+
+**Wire format.**
+
+- Every billing read (`GET /v1/billing`, `/{customer-id}`, `/{billing-id}/detail`) gains `amount_due_ngn`: what can still be paid on the invoice. It is the balance while the invoice is owed, else `0` (cancelled, waived, paid, overpaid, or `carried_over_to` set). `outstanding_ngn` is unchanged (the raw balance) so staff screens and the overpayment note keep it.
+- New `GET /v1/billing/summary`, SQL-computed over all the customer's invoices:
+  - `invoice_count`: invoices not cancelled.
+  - `open_invoice_count`: invoices with something due.
+  - `total_billed_ngn`: totals of invoices not cancelled or waived, less any carried-over amount added to them (the moved debt is in both the source and the target total, so it is counted once).
+  - `total_paid_ngn`: paid on invoices not cancelled (a waived invoice's payment counts).
+  - `amount_due_ngn`: the sum of every invoice's `amount_due_ngn`.
+- `GET /v1/billing/stats` `outstanding_ngn` and `overdue`, and the `overdue=true` list filter, leave out an invoice whose debt moved.
+- `GET /v1/billing/receivables` leaves such invoices out of the buckets and debtors. A debtor's `over_limit` counts a released-on-credit invoice once (its balance is the same debt as its outstanding carryover), as `shared/credit_exposure` does.
+
+**Code.** `services/billing/repository.get_customer_billing_summary`, `service.get_customer_billing_summary` (customer force-scoped like `list_billing`) and `service._amount_due`, the `summary` route in `handler._dispatch`, `GET /v1/billing/summary` in the API Gateway route map. `services/tenant_management/dashboard.py` and `reports.py` got the moved-debt exclusion.
+
+**Not changed:** the tenant report's billing totals (`tenant_management/repository.get_tenant_report_data`) still sum every invoice's balance. The refund debt check (`refunds/repository.get_unpaid_billing_totals_for_customer`) still counts only `unpaid`/`partially_paid`; Phase 1c reviews it with the refund flow.
+
+**Tests.** `tests/unit/test_customer_billing_summary.py`, `tests/db/test_customer_billing_summary.py` (one customer with every case, all figures agree on ₦21,000), and `tests/unit/test_list_exports.py` (overdue fragment).

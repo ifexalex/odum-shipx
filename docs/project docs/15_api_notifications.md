@@ -866,3 +866,34 @@ When credit covers an invoice in full, no `payment_due` SMS/WhatsApp/email is en
   underscores), and the editors say so; the old WhatsApp preview showed that name as if it were the message and is gone.
 - A Starter tenant (no `custom_notification_templates`, #221) cannot save its own wording, so its customers always get
   ShipX's defaults or the built-in text.
+
+## Online payment receipts and staff notices (journey audit Phase 1a, 2026-12-08)
+
+- **Customer receipt** for every card or DVA payment. It reuses `payment_claim_confirmed` (SMS "Your payment of NGN {amount_ngn} has been confirmed"; the WhatsApp template is already approved), so no new Meta template is needed.
+  - The email details carry `invoices` and, for a transfer with no quote, `verification_fee_ngn`.
+  - One receipt per DVA transfer, however many invoices it paid.
+  - Customers with a portal account also get "Payment received" in their bell (entity `billing`).
+- **Staff bell events** (`notify_staff`, target `nigeria_office_staff`):
+  - `online_payment_received`: every gateway payment.
+  - `release_note_needs_staff`: an online payment paid the invoice, but the release note could not be issued automatically.
+  - `dva_transfer_credit`: an unquoted transfer paid every unpaid invoice, and the surplus became an overpayment refund set to credit.
+
+## Refund messages to the customer (journey audit Phase 1c, 2026-12-08)
+
+Six new customer events, sent through `shared/customer_notifications.notify_customer`. Each has SMS and email copy in English and Chinese, a WhatsApp template name (`_zh` for Chinese), an entry in `WA_TEMPLATE_PARAMS`, and localized EN/ZH portal bell text. All six are operational (`shared/notification_consent.py`).
+
+| Event | Sent when | SMS (English) |
+|---|---|---|
+| `refund_awaiting_choice` | an automatic refund opens awaiting the customer's choice (`customer_choice_at IS NULL`) | "You have a refund of NGN {amount_ngn}. Sign in to your portal to choose credit on your next invoice or enter your bank account." |
+| `refund_bank_details_received` | the customer chose a bank refund (`PATCH /v1/refunds/{id}/customer-choice`) or staff updated bank details (`PATCH /v1/refunds/{id}/bank-details`) | "Your refund of NGN {amount_ngn} will be paid to your {bank_name} account ending {account_ending} once approved. If you did not give these details, contact us now." |
+| `refund_approved` | approved as a bank refund | "Your refund of NGN {amount_ngn} was approved. We will tell you when it is paid to your bank." |
+| `refund_credited` | approved as credit | "NGN {amount_ngn} is now credit on your account and will come off your next invoice." |
+| `refund_paid` | paid out (`processed`) | "Your refund of NGN {amount_ngn} was paid. Transfer reference: {payout_reference}." |
+| `refund_rejected` | rejected by staff, or by the debt check at review | "Your refund of NGN {amount_ngn} was not approved. Reason: {reason}" |
+
+- Each SMS is prefixed with `{company_name}:`.
+- The email detail labels add `amount_ngn` ("Amount (NGN)"), `account_ending` ("Account ending") and `payout_reference` ("Transfer reference").
+- `account_ending` is the last four digits only; the full account number is never put in a message.
+- **WhatsApp:** the six templates are new. Until the owner submits them to Meta once (`scripts/create_wa_templates.py`, see `whatsapp_templates.md`), a WhatsApp send fails and falls back to SMS, so customers still get the message.
+- **Bell:** a customer with a portal login also gets a bell entry (entity `refund_request`). Staff get `refund_choice_received` in their bell (target `nigeria_office_staff`) when a customer answers; it carries no bank detail.
+

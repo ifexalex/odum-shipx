@@ -654,7 +654,7 @@ CREATE INDEX idx_onboarding_request_email ON tenant_onboarding_request(lower(con
 - [x] rate_history table created with RLS (migration 025) — append-only audit trail of rate changes
 - [x] notification_log table created with RLS (migration 027) — persists every outbound notification; columns: id, tenant_id, event_type, channel (sms|email|whatsapp), recipient_masked, recipient_name, customer_id, status (queued|sent|delivered|read|failed|**suppressed** — added by migration 064), provider, provider_message_id, gateway_response JSONB, error_detail, retry_of (self-FK), template_data JSONB, created_at, updated_at; indexes on (tenant_id, created_at), status, channel, customer_id, provider_message_id
 - [x] `notification_log.locale` VARCHAR(5) added (migration 043). `get_log_for_fallback` had always selected this column so a fallback SMS renders in the recipient's language, but it was never created — every WhatsApp→SMS fallback raised `UndefinedColumn` and no SMS was ever queued. Nullable: rows written before the migration have no recorded locale and `trigger_sms_fallback` coalesces to `en`.
-- [x] impersonation_session table created (migration 028, platform-scoped, no RLS) — platform admin support sessions; columns: id, platform_admin_id, target_tenant_id FK, target_user_id, target_role, read_only, started_at, expires_at, ended_at, end_reason; indexes for active session lookup and by admin/tenant
+- [x] impersonation_session table created (migration 028, platform-scoped, no RLS) — platform admin support sessions; columns: id, platform_admin_id, target_tenant_id FK, target_user_id (nullable since migration 106), target_role, read_only, started_at, expires_at, ended_at, end_reason; indexes for active session lookup and by admin/tenant
 - [x] customer.locale added (migration 029, `VARCHAR(10) NOT NULL DEFAULT 'en'`) — BCP-47 locale forwarded by scheduled jobs (storage_reminders, release_expiry) to `enqueue_notification` so notification Lambdas select the correct template language
 
 - [x] Migration 064 (2026-11-15): `notification_log_status_check` now also allows `suppressed`, recording a message held back by the customer's notification preferences (`shared/notification_consent.py`), with the reason in `error_detail`. The downgrade refuses while any `suppressed` row exists rather than rewrite history. No other schema change in audit Phase 2: `customer.consent_given_at` already existed and now also means "preferences recorded".
@@ -694,3 +694,80 @@ One row per credit an invoice used: `id`, `tenant_id`, `billing_id` → billing,
 ## Migration 071 — encrypted columns are TEXT (2026-11-19)
 
 `refund_request.account_number` (was VARCHAR(50)), `refund_request.account_name` (VARCHAR(255)) and `pickup_record.id_number` (VARCHAR(100)) are TEXT. `encrypt_field` output is `base64(wrapped key || Fernet token)`, about 264 characters for 10 digits against an in-memory KMS and more against real KMS / Key Vault, so every encrypted write would have failed with `StringDataRightTruncation` in any environment with encryption on (local dev stores plaintext, which hid it). No rewrite of rows. Applied to the local dev database on 2026-11-19.
+
+## Migration 103 — failed support-session starts closed (2026-12-07)
+
+Data only, no schema change. `impersonation_session` rows that have a `reason` (written by the migration-087 code), are still open (`ended_at IS NULL`) and have no `platform_audit_log` `IMPERSONATION_START` row naming them were left by starts that failed after inserting the row (impersonation audit IM-02). Each is closed at its own `started_at` with `end_reason = 'start_failed'`. Older rows without a reason are left alone (before migration 045 the start audit failed silently even for working sessions). Downgrade is a no-op. The start path now signs first and writes the session and its audit row in one transaction, so no new such row can appear.
+
+## Migration 104 — `rate_limit_window` (2026-12-07)
+
+Rate-limit counters for `shared/rate_limit.py` when `RATE_LIMIT_BACKEND=postgres` (impersonation audit IM-18, owner decision IMD-7, ADR-015). Azure runs without Redis, so until this table every limit failed open there.
+
+| Column | Type | Notes |
+|---|---|---|
+| `key` | TEXT PRIMARY KEY | `{policy}:{first 32 hex of sha256(identifier)}`; 1–200 characters. No email, tracking code or address. |
+| `count` | INTEGER NOT NULL | ≥ 0; events in the current window. |
+| `window_ends_at` | TIMESTAMPTZ NOT NULL | Indexed (`idx_rate_limit_window_ends`) for the purge. |
+
+One `INSERT … ON CONFLICT (key) DO UPDATE` counts an event and restarts a window that has ended. The daily `data_cleanup` job deletes ended rows (`_purge_rate_limit_windows`). Only the guessing policies are counted here (`RateLimit.postgres`). In `shared/tenant_data.NOT_TENANT_DATA` (no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT, UPDATE, DELETE`, `TRUNCATE` revoked (`05c`).
+
+## Migration 105 — `support_session_access` (2026-12-07)
+
+What a support (impersonation) session opened, one row per request (impersonation audit IM-09). Written by `shared/support_session.record_access` after each handler; read by `GET /v1/platform/impersonation/{id}/access`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | BIGSERIAL PRIMARY KEY | Tie-break for rows in the same instant. |
+| `session_id` | UUID NOT NULL | FK → `impersonation_session(id)` `ON DELETE CASCADE`. |
+| `method` | TEXT NOT NULL | `CHECK` in `GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE`. |
+| `route` | TEXT NOT NULL | 1–300 characters; ids replaced by `{id}`, no query string, so no tracking code, phone or email is stored. |
+| `status` | SMALLINT NOT NULL | 100–599. |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
+
+Index `idx_support_session_access_session (session_id, created_at)`. In `shared/tenant_data.NOT_TENANT_DATA` (reached through the session, no tenant column). RLS: `platform_only`, `FORCE`d; `logistics_app` has `SELECT, INSERT` only (append-only: `UPDATE`, `DELETE`, `TRUNCATE` revoked) (`05c`).
+
+## Migration 106 — support sessions borrow no tenant user (2026-12-08)
+
+Impersonation audit Phase 3 (IMD-4 (b), IMD-5 (b), ADR-016). A session reads as a support identity, not one of the tenant's users, and has no token.
+
+- `impersonation_session.target_user_id` drops `NOT NULL`. New sessions leave it NULL; older rows keep the user they borrowed. `target_role` stays `tenant_admin`.
+- Data: every live session (`ended_at IS NULL AND expires_at > now()`) is ended with `end_reason = 'session_model_changed'`, and one `IMPERSONATION_END` row per session is written to `platform_audit_log` (`actor_id` NULL; `details` `{session_id, end_reason, started_by}`), because their tokens are no longer accepted.
+- Downgrade sets `''` where NULL, then restores `NOT NULL`. Ended sessions stay ended.
+
+## Migration 107 — `dva_unapplied_receipt` (2026-12-08)
+
+Journey audit CU-01 (Phase 0). There is one row per inbound transfer to a customer's DVA that the webhook could not put on an invoice, or for the part of one it could not. Written by `services/payment_release/repository.insert_dva_unapplied_receipt` from `process_dva_webhook_payment` (`13_api_payment_release.md`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PRIMARY KEY | `gen_random_uuid()`. |
+| `tenant_id` | UUID NOT NULL | FK → `tenant(id)` `ON DELETE CASCADE`. |
+| `customer_id` | UUID NOT NULL | FK → `customer(id)` `ON DELETE CASCADE`. |
+| `virtual_account_id` | UUID | FK → `customer_virtual_account(id)` `ON DELETE SET NULL`. |
+| `gateway_transaction_id` | TEXT NOT NULL | 1–200 characters; the Paystack transaction id. |
+| `payment_reference` | TEXT | Paystack reference. |
+| `amount_ngn` | NUMERIC(14,2) NOT NULL | `> 0`; what was not applied. |
+| `reason` | TEXT NOT NULL | `no_quote`, `invoices_settled` or `invoice_not_payable`. |
+| `detail` | TEXT | Non-PII note (e.g. which invoice refused). |
+| `status` | TEXT NOT NULL | `open` (default) or `resolved`; `CHECK (status = 'open' OR resolved_at IS NOT NULL)`. |
+| `resolved_at`, `resolved_by`, `resolution_note` | | Set by whoever applied or returned the money. |
+| `created_at`, `updated_at` | TIMESTAMPTZ NOT NULL | Default `now()`. |
+
+`UNIQUE (tenant_id, gateway_transaction_id)`: a redelivered webhook holds nothing twice. Index `idx_dva_unapplied_receipt_open (tenant_id, status, created_at)`. In `shared/tenant_data.TENANT_TABLES` (exported and deleted with the tenant). RLS in `05c`.
+
+## Migration 108 — unquoted DVA transfers (2026-12-08)
+
+Journey audit Phase 1a, owner decision JD-1.
+- `platform_fee_ledger.customer_credit_ngn NUMERIC(14,2)` (NULL or ≥ 0): what the transfer was worth to the customer's invoices, which is the transfer less the fee it carried. It is written at the first delivery, and a redelivery resumes from it. NULL on earlier rows.
+- `usage_charge.kind` adds `dva_fee`: one row per tenant and month for that month's `billed_to_tenant` fees (`quantity` = transfers, `unit_price_minor` 0, `amount_minor` = the fees in kobo).
+- `dva_unapplied_receipt.reason` adds `no_open_invoice` and `below_fee`. The Phase 0 reasons stay valid for existing rows.
+- Downgrade: deletes `dva_fee` charges (invoices keep their line-item copy), maps the new reasons to `no_quote`, and drops the column.
+
+## Migration 110 — the customer's refund choice and billing index (2026-12-08)
+
+Journey audit Phase 1c, owner decision JD-3 (follows migration 109's carryover indexes from Phase 1b).
+- `refund_request.customer_choice_at TIMESTAMPTZ NULL`: when the customer chose credit or a bank refund. While it is NULL and the refund is `pending_review`, the refund waits for the customer (`awaiting_customer` in the API). A customer can set it once: `repository.record_customer_choice` updates only `WHERE status = 'pending_review' AND customer_choice_at IS NULL`. A refund the customer files themselves, a staff refund with an explicit choice, or an unquoted DVA surplus credit (JD-1) is stamped at creation.
+- `refund_request.settled_billing_ngn NUMERIC(12, 2) NULL`: exact overpayment deduction applied to `billing.amount_paid_ngn` on approval, reversed atomically if an `approved` refund is rejected before disbursement.
+- Index `idx_refund_request_tenant_billing` on `refund_request (tenant_id, billing_id) WHERE billing_id IS NOT NULL` backing `GET /v1/refunds?billing_id=...` and overpayment cap queries.
+- No RLS change: the table's tenant policy covers the columns.
+- Downgrade drops the index and both columns.

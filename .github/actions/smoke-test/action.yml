@@ -20,6 +20,13 @@ inputs:
     description: "Maximum acceptable response time in seconds for the health probe"
     required: false
     default: "2.0"
+  require-signing-secrets:
+    description: >-
+      "true" on Azure: the health body must report signing_secrets=configured (impersonation audit IM-01, IM-07).
+      AWS health has no such field. Until 2026-12-08 a forged support-session token also had to get 401; support
+      sessions no longer have a token (impersonation audit Phase 3, IMD-4 (b)).
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -63,6 +70,22 @@ runs:
           fi
         done
         exit "$failed"
+
+    - name: Signing secrets — set
+      if: inputs.require-signing-secrets == 'true'
+      shell: bash
+      env:
+        API_BASE: ${{ inputs.api-base-url }}
+        HEALTH_PATH: ${{ inputs.health-path }}
+      run: |
+        set -euo pipefail
+        signing=$(curl -sf --max-time 15 "${API_BASE}${HEALTH_PATH}" | jq -r '.signing_secrets // "absent"')
+        echo "health signing_secrets: ${signing}"
+        if [ "$signing" != "configured" ]; then
+          echo "FAIL: the step-up or sign-in cookie secret is not set on this deployment."
+          echo "      Terraform generates them (container_app module); look for signing_secret_missing in the logs."
+          exit 1
+        fi
 
     - name: Database reachability — public DB-backed route must not 5xx
       shell: bash

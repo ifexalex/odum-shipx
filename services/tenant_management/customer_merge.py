@@ -36,6 +36,7 @@ _CUSTOMER_CHILD_TABLES: tuple[str, ...] = (
     "carryover_ledger",
     "customer_invite",
     "payment_claim",
+    "dva_unapplied_receipt",
     "credit_release_request",
     "customer_note",
 )

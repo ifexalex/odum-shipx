@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { billingApi, type Billing, type PaymentStatus } from '../../api/billing'
-import { canGenerateInvoices } from '../../api/billingRules'
+import { canGenerateInvoices, isCarriedOver } from '../../api/billingRules'
 import { billingKeys } from '../../api/keys'
 import { formatNgnCompact, formatDate, formatNgn } from '../../lib/format'
 import { STALE_5_MIN } from '../../lib/queryClient'
@@ -64,7 +64,7 @@ function rowAction(b: Billing, openBilling: (b: Billing, modal?: OpenModalTarget
       </Button>
     )
   }
-  if (b.payment_status === 'unpaid' || b.payment_status === 'partially_paid') {
+  if ((b.payment_status === 'unpaid' || b.payment_status === 'partially_paid') && !isCarriedOver(b)) {
     return (
       <Button variant="secondary" size="sm" icon="coin" mutates={false}
         onClick={(e) => { e.stopPropagation(); openBilling(b, 'payment') }}>

@@ -108,6 +108,10 @@ GET    /v1/refunds                         → refunds Lambda
 GET    /v1/refunds/{id}                    → refunds Lambda
 PATCH  /v1/refunds/{id}/review             → refunds Lambda
 PATCH  /v1/refunds/{id}/approve            → refunds Lambda
+PATCH  /v1/refunds/{id}/process            → refunds Lambda
+PATCH  /v1/refunds/{id}/reject             → refunds Lambda
+PATCH  /v1/refunds/{id}/customer-choice    → refunds Lambda   (journey audit Phase 1c, 2026-12-08)
+PATCH  /v1/refunds/{id}/bank-details       → refunds Lambda   (staff-audited pre-payout update, 2026-12-09)
 
 POST   /v1/uploads/presigned-url           → claims Lambda
 
@@ -231,6 +235,7 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 - Routes added 2026-12-01 (platform audit Phase 5a): `GET /v1/platform/audit-log/export`, `GET /v1/platform/security-events`, `GET /v1/platform/security-events/summary` → `tenant_management`.
 - Routes added 2026-12-01 (platform audit Phase 5b): `GET /v1/platform/data-requests`, `GET /v1/platform/onboarding-requests/pipeline`, `GET|POST /v1/platform/onboarding-requests/{id}/notes` → `tenant_management`.
 - Routes added 2026-12-01 (platform audit Phase 5c): `GET /v1/platform/notification-templates`, `PUT|DELETE /v1/platform/notification-templates/{event}/{channel}`, `DELETE /v1/tenant/notification-templates/{event}/{channel}` → `tenant_management`.
+- Route added 2026-12-07 (impersonation audit Phase 2, IM-09): `GET /v1/platform/impersonation/{id}/access` → `tenant_management`. Recording the pages a session opens happens in the shared dispatch, which Lambda does not use, and support tokens still cannot pass the native JWT authorizer on AWS (IM-12, Phase 3). Since 2026-12-08 (Phase 3, IMD-6) support sessions are Azure-only: AWS answers 422 `SUPPORT_SESSIONS_UNAVAILABLE` and the console hides them, so `X-Support-Session` is deliberately not added to the CORS `allow_headers`.
 
 **Tenant logo routes (FD-29, 2026-11-21):** `POST /v1/tenant/config/logo/upload-url`, `PUT /v1/tenant/config/logo` and `DELETE /v1/tenant/config/logo` → `tenant_management` (added to `infrastructure/aws/modules/api-gateway/main.tf`). JWT-authorised like the other tenant-admin routes; the handler asserts `tenant_admin`.
 

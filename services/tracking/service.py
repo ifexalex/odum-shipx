@@ -529,6 +529,14 @@ def update_container_status(
                     "Failed to enqueue ContainerArrived notification for customer %s",
                     customer["id"],
                 )
+        # Deferred auto-release (journey audit CU-04 / JD-2): customers who paid online when invoiced at `cleared`
+        # get their QR release notes automatically as soon as the container reaches the warehouse.
+        try:
+            from services.payment_release.service import auto_issue_release_notes_for_container
+
+            auto_issue_release_notes_for_container(tenant_id, container_id, request_id=request_id)
+        except Exception:
+            logger.exception("Deferred auto-release check failed for container %s", container_id)
 
     # Generic "your shipment status changed" notification for the other
     # customer-visible pipeline transitions. `at_warehouse` has its own

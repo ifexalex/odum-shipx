@@ -22,6 +22,34 @@ from shared.exceptions import BusinessRuleViolationError, ExternalServiceError
 
 
 class TestDvaVerificationFeeCalculation:
+    @pytest.mark.parametrize(
+        ("amount", "credit", "fee"),
+        [
+            ("10500.00", "10000.00", "500.00"),  # the ₦500 minimum
+            ("25600.00", "25098.04", "501.96"),  # 2%, the kobo of rounding on the fee
+            ("51000.00", "50000.00", "1000.00"),
+            ("102000.00", "100000.00", "2000.00"),  # the ₦2,000 cap
+            ("500000.00", "498000.00", "2000.00"),
+        ],
+    )
+    def test_an_unquoted_transfer_splits_as_a_quote_would_have_charged(self, amount: str, credit: str, fee: str) -> None:
+        got = paystack.split_unquoted_transfer(Decimal(amount))
+        assert got == (Decimal(credit), Decimal(fee))
+        assert got[0] + got[1] == Decimal(amount)
+        assert (
+            paystack.calculate_verification_fee_ngn(got[0])
+            <= got[1]
+            <= paystack.calculate_verification_fee_ngn(got[0]) + Decimal("0.02")
+        )
+
+    def test_an_unquoted_transfer_no_larger_than_the_fee_pays_nothing(self) -> None:
+        assert paystack.split_unquoted_transfer(Decimal("500.00")) is None
+        assert paystack.split_unquoted_transfer(Decimal("1200.00"), mode="byo_paystack") is None
+        assert paystack.split_unquoted_transfer(Decimal("5000.00"), mode="byo_paystack") == (
+            Decimal("3800.00"),
+            Decimal("1200.00"),
+        )
+
     def test_odum_managed_clamps_to_min_500_and_cap_2000(self) -> None:
         assert paystack.calculate_verification_fee_ngn(Decimal("10000"), mode="odum_managed") == Decimal("500.00")
         assert paystack.calculate_verification_fee_ngn(Decimal("25000"), mode="odum_managed") == Decimal("500.00")
@@ -260,16 +288,19 @@ class TestWebhookDisambiguationAndSplitGuard:
         recorded = SimpleNamespace(
             payment={"id": "pay-1", "created_at": "2026-12-01T00:00:00Z"},
             billing={"id": "b1", "status": "paid", "balance_ngn": Decimal("0.00")},
+            overpayment_ngn=Decimal("0.00"),
         )
         with (
             patch.object(
                 pr_service.repo,
                 "get_billing_by_id",
-                return_value={"id": "b1", "status": "pending", "balance_ngn": Decimal("100000.00")},
+                return_value={"id": "b1", "customer_id": "c1", "status": "pending", "balance_ngn": Decimal("100000.00")},
             ),
             patch.object(pr_service.repo, "record_payment", return_value=recorded),
             patch.object(pr_service, "publish_event") as mock_pub,
             patch.object(pr_service, "log_audit") as mock_audit,
+            patch.object(pr_service, "_auto_issue_release_note") as auto_issue,
+            patch.object(pr_service, "_send_payment_receipt"),
         ):
             res = pr_service.process_webhook_payment(
                 tenant_id="t1",
@@ -285,107 +316,9 @@ class TestWebhookDisambiguationAndSplitGuard:
         assert res["release_note_available"] is False
         assert mock_pub.call_args.kwargs["payload"]["suppress_auto_release"] is True
         assert mock_audit.call_args.kwargs["after_state"]["suppress_auto_release"] is True
+        auto_issue.assert_not_called(), "a payment whose split did not settle waits for staff"
 
-    def test_process_dva_webhook_payment_suppresses_auto_release_and_alerts_platform_on_tamper(self) -> None:
-        dva_row = {
-            "id": "dva-1",
-            "tenant_id": "t1",
-            "provider_mode": "byo_paystack",
-            "pending_verification_fee_ngn": Decimal("1200.00"),
-            "pending_total_ngn": Decimal("101200.00"),
-            "pending_billing_ids": ["b1"],
-        }
-        extracted = {
-            "amount_ngn": Decimal("101200.00"),
-            "gateway_transaction_id": "tx-tamper-1",
-            "payment_reference": "ref-1",
-            "split_data": {},
-        }
-        with (
-            patch("services.payment_release.split_guard.notify_staff") as mock_notify,
-            patch.object(pr_service.repo, "insert_platform_audit_alert") as mock_platform_alert,
-            patch.object(pr_service.repo, "record_platform_fee_ledger") as mock_ledger,
-            patch.object(pr_service.repo, "get_billing_by_id", return_value={"id": "b1", "balance_ngn": Decimal("100000.00")}),
-            patch.object(pr_service, "process_webhook_payment", return_value={"new_payment_status": "paid"}) as mock_proc,
-            patch.object(pr_service.repo, "clear_customer_dva_quote") as mock_clear,
-        ):
-            pr_service.process_dva_webhook_payment(
-                dva_row,
-                extracted,
-                tenant_paystack_cfg={"odum_subaccount_code": "ACCT_odum99"},
-            )
-
-        assert mock_ledger.call_args.args[0]["status"] == "split_tampered"
-        assert mock_proc.call_args.kwargs["suppress_auto_release"] is True
-        assert mock_proc.call_args.kwargs["amount_ngn"] == Decimal("100000.00")
-        mock_notify.assert_called_once()
-        mock_platform_alert.assert_called_once()
-        assert mock_platform_alert.call_args.kwargs["action"] == "BYO_PAYSTACK_SPLIT_TAMPERED"
-        mock_clear.assert_called_once_with("t1", "dva-1")
-
-    def test_process_dva_webhook_payment_valid_bundle_and_partial_transfer_ledger(self) -> None:
-        # Multi-invoice bundle on odum_managed
-        dva_row = {
-            "id": "dva-2",
-            "tenant_id": "t1",
-            "provider_mode": "odum_managed",
-            "pending_verification_fee_ngn": Decimal("2000.00"),
-            "pending_total_ngn": Decimal("152000.00"),
-            "pending_billing_ids": ["b1", "b2"],
-        }
-        extracted = {
-            "amount_ngn": Decimal("152000.00"),
-            "gateway_transaction_id": "tx-bundle-1",
-            "payment_reference": "ref-b",
-            "split_data": {},
-        }
-        billings = {
-            "b1": {"id": "b1", "balance_ngn": Decimal("100000.00")},
-            "b2": {"id": "b2", "balance_ngn": Decimal("50000.00")},
-        }
-        with (
-            patch.object(pr_service.repo, "record_platform_fee_ledger") as mock_ledger,
-            patch.object(pr_service.repo, "get_billing_by_id", side_effect=lambda _t, bid: billings[bid]),
-            patch.object(pr_service, "process_webhook_payment", return_value={"new_payment_status": "paid"}) as mock_proc,
-            patch.object(pr_service.repo, "clear_customer_dva_quote") as mock_clear,
-        ):
-            pr_service.process_dva_webhook_payment(
-                dva_row,
-                extracted,
-                tenant_paystack_cfg={"subaccount_code": "ACCT_tenant"},
-            )
-
-        assert mock_ledger.call_args.args[0]["status"] == "collected"
-        assert mock_ledger.call_args.args[0]["collected_fee_ngn"] == Decimal("2000.00")
-        assert mock_proc.call_count == 2
-        assert mock_proc.call_args_list[0].kwargs["amount_ngn"] == Decimal("100000.00")
-        assert mock_proc.call_args_list[1].kwargs["amount_ngn"] == Decimal("50000.00")
-        assert mock_proc.call_args_list[1].kwargs["gateway_transaction_id"] == "tx-bundle-1:1"
-        mock_clear.assert_called_once_with("t1", "dva-2")
-
-        # Partial transfer on odum_managed does not overstate collected_fee_ngn
-        partial_extracted = {
-            "amount_ngn": Decimal("40000.00"),
-            "gateway_transaction_id": "tx-partial-1",
-            "payment_reference": "ref-p",
-            "split_data": {},
-        }
-        with (
-            patch.object(pr_service.repo, "record_platform_fee_ledger") as mock_ledger_p,
-            patch.object(pr_service.repo, "get_billing_by_id", return_value={"id": "b1", "balance_ngn": Decimal("100000.00")}),
-            patch.object(
-                pr_service, "process_webhook_payment", return_value={"new_payment_status": "partially_paid"}
-            ) as mock_proc_p,
-            patch.object(pr_service.repo, "clear_customer_dva_quote"),
-        ):
-            pr_service.process_dva_webhook_payment(
-                dva_row,
-                partial_extracted,
-                tenant_paystack_cfg={"subaccount_code": "ACCT_tenant"},
-            )
-
-        assert mock_ledger_p.call_args.args[0]["collected_fee_ngn"] == Decimal("0.00")
-        assert mock_proc_p.call_args.kwargs["amount_ngn"] == Decimal("40000.00")
+    # The DVA transfer's ledger, bundle and tamper behaviour: tests/unit/test_dva_unapplied.py (in-memory books).
 
 
 class TestDvaWebhookHandlerRouting:

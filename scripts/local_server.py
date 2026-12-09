@@ -80,7 +80,18 @@ os.environ.setdefault("ALLOWED_ORIGINS", ",".join(_FRONTEND_ORIGINS))
 CORS(
     app,
     origins=_FRONTEND_ORIGINS,
-    allow_headers=["Content-Type", "X-Tenant-ID", "X-Role", "X-User-ID", "Idempotency-Key", "Authorization", "X-Step-Up-Token"],
+    allow_headers=[
+        "Content-Type",
+        "X-Tenant-ID",
+        "X-Role",
+        "X-User-ID",
+        "Idempotency-Key",
+        "Authorization",
+        "X-Step-Up-Token",
+        # Names the support session on tenant requests (impersonation audit Phase 3). Unlisted, the browser's preflight
+        # refuses every tenant request in a session; the container app echoes requested headers instead.
+        "X-Support-Session",
+    ],
     supports_credentials=True,
 )
 
@@ -253,24 +264,9 @@ def _build_event() -> dict:
     if auth_header.startswith("Bearer "):
         claims = _decode_jwt_claims(auth_header.removeprefix("Bearer "))
 
-    if claims is not None and "impersonated_by" in claims and "session_id" in claims:
-        # ShipX impersonation token (services/tenant_management/impersonation.py).
-        # Mirror the production REQUEST authorizer (services/authorizer/handler.py):
-        # its claims are tenant_id/role (not custom:tenant_id/cognito:groups), so
-        # synthesise the Cognito-shaped claims get_tenant_context() expects and
-        # pass the impersonation markers through for read-only enforcement.
-        # Signature is NOT verified — same bypass posture as the paths below.
-        imp_tenant_id = claims.get("tenant_id", DEFAULT_TENANT_ID)
-        imp_role = claims.get("role", "tenant_admin")
-        claims_out = {
-            "sub": claims.get("sub", DEFAULT_USER_ID),
-            "custom:tenant_id": imp_tenant_id,
-            "cognito:groups": f"{imp_tenant_id}:{imp_role}",
-            "impersonated_by": claims.get("impersonated_by", ""),
-            "session_id": claims.get("session_id", ""),
-            "read_only": "true",
-        }
-    elif claims is not None:
+    # A support session has no token of its own (impersonation audit Phase 3, IMD-4 (b)): the admin's identity below
+    # plus the X-Support-Session header, which shared.auth.get_tenant_context checks exactly as in the cloud.
+    if claims is not None:
         # Real Cognito-via-Moto login (frontend/src/auth/CognitoClient.ts).
         # A raw ID token's cognito:groups is a real JSON list — API Gateway's
         # HTTP API v2 JWT authorizer flattens it to a comma-joined string

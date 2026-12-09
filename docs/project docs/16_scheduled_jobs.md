@@ -141,11 +141,18 @@ For each release_note with status = 'active' AND valid_until IS NOT NULL AND val
   Notify customer with template_id = 'release_note_expired'
 ```
 
+### Which notes are billed, and from when (journey audit CU-02, 2026-12-08)
+
+- **Expired note already re-issued:** it is no longer billed. "Re-issued" means a non-cancelled child note created, by UTC date, after the parent's `valid_until`. Its cartons are billed on the new note. Before this the job billed both the expired parent and the re-issued child, so the cartons were charged twice, and after collection the parent kept charging.
+- **Split parent:** an `active` split parent is still billed for what it holds. A split shrinks the parent, so no carton is billed twice.
+- **Grace:** it runs from the root of the note's chain (`storage_started_at`, a recursive CTE over `parent_release_note_id`). Neither a re-issue nor a split restarts the free days. `_storage_start` falls back to the note's own `created_at`.
+- **Fees already charged:** `scripts/reconcile_money_phase0.py` lists the overcharge per fee day (`docs/runbook.md`).
+
 ## Full Business-Logic Audit Hardening (2026-11-23)
 
 - `dispute_escalation.py`: queries `status IN ('investigating', 'under_review')`, atomically transitions to `'escalated_china'` with a status CAS guard, and joins `tenant_user_role` for multi-role staff notifications.
 - `sla_check.py`: queries `status IN ('submitted', 'open') AND acknowledged_at IS NULL AND sla_breached_at IS NULL`, atomically stamps `sla_breached_at = NOW()` (migration 072), passes `actor_id=None` to `log_audit`, and joins `tenant_user_role`.
-- `storage_fee.py`: includes `'active'` and `'expired'` release notes with uncollected cartons, excludes `'cancelled'`/`'waived'` invoices, aggregates split release notes per `billing_id` before inserting `storage_fee_log`, and uses UTC dates.
+- `storage_fee.py`: includes `'active'` and `'expired'` release notes with uncollected cartons, excludes `'cancelled'`/`'waived'` invoices, aggregates split release notes per `billing_id` before inserting `storage_fee_log`, and uses UTC dates. (2026-12-08: an expired note that was re-issued is no longer included. See "Which notes are billed" above.)
 - `storage_reminders.py`: excludes `'cancelled'`/`'waived'` invoices and uses UTC dates.
 
 ## Acceptance Criteria
@@ -219,3 +226,6 @@ After the tenant deletions, the daily job calls `purge_security_events(180)` (mi
 
 **Each deletion is now recorded (Phase 5b, 2026-12-01).** After deleting a tenant the job writes `TENANT_DATA_DELETED` to the platform audit log (actor none, the tenant's id and offboarding time in its details); the Data requests view lists it. ~~It called `log_audit(tenant_id="PLATFORM", entity_type="tenant", action="DELETE")`~~: `audit_log.tenant_id` is a UUID foreign key to `tenant`, so that insert always failed silently and no deletion was ever recorded.
 
+## `subscription_billing` closes billed-to-tenant DVA fees (journey audit Phase 1a, migration 108, 2026-12-08)
+
+`invoicing.run` now also calls `usage_billing.close_dva_fees()` after the message-overage close. From the 2nd of a month it adds one `dva_fee` usage charge per tenant for the previous month's `billed_to_tenant` fee ledger rows (unquoted DVA transfers, owner decision JD-1). The period or usage invoice then takes it. The job result gains `dva_fee_months_closed`. Idempotent: `usage_charge` is unique per tenant, kind and month.

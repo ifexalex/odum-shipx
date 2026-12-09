@@ -7,6 +7,7 @@ carryover/credit application, and billing recalculation on dispute resolution.
 import json
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,6 +15,7 @@ from typing import Any
 
 from shared.audit import log_audit
 from shared.cbm_rate import compute_cbm_charge, get_cbm_rate_config
+from shared.customer_notifications import notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -546,6 +548,60 @@ def get_billing_for_customer(
     return [_enrich_billing(tenant_id, row) for row in rows]
 
 
+def get_customer_billing_summary(tenant_id: str, ctx: Any, customer_id: str | None = None) -> dict[str, Any]:
+    """One customer's billing totals over all their invoices (``GET /v1/billing/summary``, journey audit CU-03).
+
+    The customer pages used to add up the first page of the invoice list, so they counted cancelled, waived and
+    carried-over invoices as owed and missed everything past the 50th invoice.
+
+    Args:
+        tenant_id: The tenant.
+        ctx: The caller. A customer always gets their own totals; any ``customer_id`` they pass is ignored.
+        customer_id: Whose totals, for staff. Required for staff.
+
+    Raises:
+        ValidationError: Staff called without ``customer_id``.
+    """
+    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+        customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
+        if not customer:
+            return _summary_response({})
+        customer_id = str(customer["id"])
+    elif not customer_id:
+        raise ValidationError("customer_id is required", field_errors={"customer_id": "required"})
+    else:
+        try:
+            uuid.UUID(customer_id)
+        except ValueError as exc:
+            raise ValidationError("Invalid customer_id", field_errors={"customer_id": "must be a valid UUID"}) from exc
+    return _summary_response(repo.get_customer_billing_summary(tenant_id, customer_id))
+
+
+def _summary_response(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "invoice_count": int(row.get("invoice_count") or 0),
+        "open_invoice_count": int(row.get("open_invoice_count") or 0),
+        "settled_invoice_count": int(row.get("settled_invoice_count") or 0),
+        "total_billed_ngn": str(row.get("total_billed_ngn") or 0),
+        "total_paid_ngn": str(row.get("total_paid_ngn") or 0),
+        "amount_due_ngn": str(row.get("amount_due_ngn") or 0),
+    }
+
+
+_OWED_STATUSES = frozenset({"unpaid", "partially_paid", "released_with_outstanding"})
+
+
+def _amount_due(row: dict[str, Any]) -> Decimal:
+    """What the customer can still pay on this invoice: its balance, or 0 when it owes nothing in its own right.
+
+    Mirrors ``shared.credit_exposure.OWED_INVOICE_SQL``: 0 when cancelled, waived, paid or overpaid, or when a
+    carryover moved the debt onto another invoice (CU-03, CU-08). ``outstanding_ngn`` stays the raw balance.
+    """
+    if row.get("status") not in _OWED_STATUSES or row.get("carried_over_to_billing_id"):
+        return Decimal("0")
+    return max(Decimal(str(row.get("balance_ngn") or 0)), Decimal("0"))
+
+
 def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Attach nested data and compute derived response fields."""
     billing_id = str(row["id"])
@@ -605,10 +661,22 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "total_due_ngn": row["total_ngn"],
         "total_paid_ngn": row["amount_paid_ngn"],
         "outstanding_ngn": row["balance_ngn"],
+        # What can still be paid on this invoice: 0 when cancelled, waived, settled or carried over (CU-03).
+        "amount_due_ngn": _amount_due(row),
         "payment_status": row["status"],
         "pending_payment_claims_count": int(row.get("pending_payment_claims_count") or 0),
         "has_resolved_dispute": bool(resolved_dispute),
         "released_with_outstanding": row.get("released_with_outstanding", False),
+        # Set once a carryover moved this invoice's debt onto another invoice: the balance above
+        # stays (a generated column) but this invoice can no longer take a payment (CU-08).
+        "carried_over_to": (
+            {
+                "billing_id": str(row["carried_over_to_billing_id"]),
+                "invoice_number": row.get("carried_over_to_invoice_number"),
+            }
+            if row.get("carried_over_to_billing_id")
+            else None
+        ),
         "billed_at": row.get("billed_at"),
         "payments": [
             {
@@ -815,7 +883,7 @@ def delete_misc_charge(
     try:
         # Re-checks the invoice is still unpaid under its row lock, deletes the
         # charge and takes exactly that amount off the total, in one transaction.
-        repo.delete_misc_charge_from_billing(tenant_id, charge_id, billing_id, required_status="unpaid")
+        updated_billing = repo.delete_misc_charge_from_billing(tenant_id, charge_id, billing_id, required_status="unpaid")
     except repo.BillingStatusConflict as exc:
         raise BusinessRuleViolationError(
             "Misc charges can only be removed from unpaid billing records",
@@ -834,6 +902,17 @@ def delete_misc_charge(
         before_state={"billing_id": billing_id, "amount_ngn": str(amount_ngn)},
         ip_address=ip_address,
     )
+    if isinstance(updated_billing, dict):
+        refund_id = updated_billing.pop("_overpayment_refund_id", None)
+        overpayment_ngn = updated_billing.pop("_overpayment_ngn", None)
+        if refund_id and overpayment_ngn and billing.get("customer_id"):
+            notify_customer_refund_awaiting_choice(
+                tenant_id,
+                str(billing["customer_id"]),
+                refund_id,
+                overpayment_ngn,
+                about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -918,7 +997,19 @@ def waive_storage_fees(
         ip_address=ip_address,
     )
 
-    return _enrich_billing(tenant_id, {**billing, **dict(updated)})
+    updated_dict = dict(updated)
+    refund_id = updated_dict.pop("_overpayment_refund_id", None)
+    overpayment_ngn = updated_dict.pop("_overpayment_ngn", None)
+    if refund_id and overpayment_ngn and billing.get("customer_id"):
+        notify_customer_refund_awaiting_choice(
+            tenant_id,
+            str(billing["customer_id"]),
+            refund_id,
+            overpayment_ngn,
+            about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+        )
+
+    return _enrich_billing(tenant_id, {**billing, **updated_dict})
 
 
 # ---------------------------------------------------------------------------
@@ -1714,7 +1805,7 @@ def resolve_dispute(
             # Re-price the invoice, refund any new overpayment, and move the dispute
             # to resolved_adjusted in one transaction; a dispute already resolved by
             # someone else re-prices nothing.
-            updated, _, _ = repo.resolve_dispute_with_adjustment(
+            updated, updated_billing, overpayment = repo.resolve_dispute_with_adjustment(
                 tenant_id,
                 dispute_id,
                 str(billing["id"]),
@@ -1754,6 +1845,18 @@ def resolve_dispute(
             },
             request_id=request_id,
         )
+        if isinstance(updated_billing, dict):
+            refund_id = updated_billing.pop("_overpayment_refund_id", None)
+            updated_billing.pop("_overpayment_ngn", None)
+            if refund_id and overpayment and overpayment > 0 and billing.get("customer_id"):
+                notify_customer_refund_awaiting_choice(
+                    tenant_id,
+                    str(billing["customer_id"]),
+                    refund_id,
+                    overpayment,
+                    about=f"invoice {billing.get('invoice_number')}" if billing.get("invoice_number") else None,
+                    request_id=request_id,
+                )
     else:
         if is_terminal:
             extra["resolution_notes"] = req.resolution_notes

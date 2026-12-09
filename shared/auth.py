@@ -9,17 +9,18 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from shared import providers, rate_limit
+from shared import providers, rate_limit, support_session
 from shared.distributed_cache import DistributedCache
 from shared.exceptions import (
     AuthenticationRequiredError,
     PlatformMfaRequiredError,
     ResourceNotFoundError,
     ServiceUnavailableError,
+    SupportSessionEndedError,
     TenantOffboardedError,
     TenantSuspendedError,
 )
-from shared.logging_config import bind_log_context
+from shared.logging_config import bind_log_context, bind_support_session
 from shared.platform_identity import is_platform_pool_token, token_shows_mfa
 from shared.platform_identity import mfa_required as platform_mfa_required
 from shared.providers import get_claims_mapper
@@ -54,25 +55,72 @@ def _check_maintenance_mode(method: str = "GET") -> None:
     maintenance.check_request(method)
 
 
-def _check_impersonation_session(session_id: str | None) -> None:
-    """Refuse an impersonation token whose session was ended or has expired (platform audit Phase 3c).
+_PLATFORM_ROUTE_PREFIX = "/v1/platform"
 
-    Fails closed: when the session cannot be looked up, the request is refused with 503.
+
+def _live_support_session(session_id: str, platform_user_id: str) -> str:
+    """The tenant a caller's support session reads, after checking it is live and theirs (impersonation audit Phase 3).
+
+    Raises:
+        SupportSessionEndedError: (401) the session does not exist, has ended or expired, its starter is no longer
+            active, or another admin started it.
+        ServiceUnavailableError: (503, fail closed) the session cannot be looked up.
     """
-    from shared import impersonation_sessions
+    import uuid
 
-    if not session_id:
-        raise AuthenticationRequiredError()
+    from shared import impersonation_sessions, security_events
+
     try:
-        live = impersonation_sessions.is_live(session_id)
+        uuid.UUID(session_id)
+    except ValueError as exc:
+        raise SupportSessionEndedError() from exc
+    try:
+        live = impersonation_sessions.get_live(session_id)
     except Exception as exc:
-        logger.warning("Impersonation session check failed: %s", type(exc).__name__)
+        logger.warning("Support session check failed: %s", type(exc).__name__)
         raise ServiceUnavailableError("Could not verify the support session. Try again shortly.") from exc
-    if not live:
-        from shared import security_events
-
+    if live is None:
         security_events.record("ended_session_token", detail={"session_id": session_id})
-        raise AuthenticationRequiredError()
+        raise SupportSessionEndedError()
+    if live.platform_user_id != platform_user_id:
+        logger.warning("Refused support session %s: the caller did not start it", session_id)
+        security_events.record("permission_refused", detail={"session_id": session_id, "reason": "not_session_owner"})
+        raise SupportSessionEndedError()
+    return live.tenant_id
+
+
+def _support_session_context(event: dict[str, Any], session_id: str, subject: str, platform_user_id: str) -> TenantContext:
+    """The context of a request made in a support session: the session's tenant, read as the support identity.
+
+    Owner decisions IMD-4 (b) and IMD-5 (b), 2026-12-08: the platform admin's own verified sign-in plus the session
+    they started, never a token of its own, and never one of the tenant's users. Read-only, no exports, no maintenance
+    check, no tenant traffic limit or tenant MFA policy (none of them are the tenant's), and the tenant must be active.
+    """
+    tenant_id = _live_support_session(session_id, platform_user_id)
+    _check_tenant_active(tenant_id)
+    ctx = TenantContext(
+        tenant_id=tenant_id,
+        user_id=support_session.SUPPORT_USER_ID,
+        role=UserRole.TENANT_ADMIN,
+        roles=frozenset({UserRole.TENANT_ADMIN}),
+        impersonated_by=subject,
+        session_id=session_id,
+        read_only=True,
+    )
+    bind_log_context(tenant_id=ctx.tenant_id, user_id=ctx.user_id)
+    bind_support_session(session_id, subject)
+    # Before the refusals below, so a refused write or export is recorded on the session too (IM-09).
+    support_session.mark_verified(support_session.SupportSession(session_id=session_id, impersonated_by=subject))
+    http = event.get("requestContext", {}).get("http", {})
+    assert_not_read_only(ctx, http.get("method", "") or event.get("httpMethod", ""))
+    # Nor may a session take the tenant's data away as a file (impersonation audit IM-06, IMD-2).
+    support_session.refuse_export(str(http.get("path") or event.get("rawPath") or event.get("path") or ""))
+    return ctx
+
+
+def _request_path(event: dict[str, Any]) -> str:
+    http = (event.get("requestContext") or {}).get("http") or {}
+    return str(http.get("path") or event.get("rawPath") or event.get("path") or "")
 
 
 def evict_maintenance_cache() -> None:
@@ -96,10 +144,9 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
         custom:tenant_id  → tenant_id
         cognito:groups    → comma-separated list of "{tenant_id}:{role}" strings
 
-    Impersonation tokens additionally carry:
-        impersonated_by   → platform_admin user_id
-        session_id        → impersonation_session.id
-        read_only         → "true"
+    Support sessions (impersonation audit Phase 3, IMD-4 (b)): a platform admin's request to a tenant route that names
+    a session in ``X-Support-Session`` reads that session's tenant, read-only, as ``support_session.SUPPORT_USER_ID``
+    (``_support_session_context``). The header is ignored on platform routes and from anyone but a platform admin.
     """
     try:
         authorizer: dict[str, Any] = event.get("requestContext", {}).get("authorizer", {})
@@ -157,27 +204,18 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
         logger.warning("Failed to parse JWT claims: %s", exc)
         raise AuthenticationRequiredError() from exc
 
-    impersonated_by: str | None = claims.get("impersonated_by") or None
-    imp_session_id: str | None = claims.get("session_id") or None
-    # Fail closed: any impersonation session is strictly read-only regardless of
-    # whether the `read_only` claim was explicitly set to "true".
-    read_only = bool(impersonated_by)
-    if impersonated_by:
-        _check_impersonation_session(imp_session_id)
-
     # Tenant suspension check, 15s distributed (Redis) cache — see
     # _tenant_status_cache; not in-memory, and not 60s.
     if tenant_id != PLATFORM_TENANT_ID:
-        if not impersonated_by:
-            http = (event.get("requestContext") or {}).get("http") or {}
-            _check_maintenance_mode(str(http.get("method") or event.get("httpMethod") or "GET"))
+        http = (event.get("requestContext") or {}).get("http") or {}
+        _check_maintenance_mode(str(http.get("method") or event.get("httpMethod") or "GET"))
         _check_tenant_active(tenant_id)
         # A token is a signed claim that was true when it was issued. Without this a
         # deactivated user, an erased customer, or a demoted admin keeps their old
         # access until the token expires.
         if db_role is None:
             checked = _check_user_active(user_id, tenant_id)
-            if checked is not None and not impersonated_by:
+            if checked is not None:
                 active_primary, active_roles = checked
                 user_id = _canonical_user_id(user_id)
                 if active_roles:
@@ -189,12 +227,12 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
                     )
         # One tenant's traffic must not be able to starve the others: API Gateway's throttle is shared by
         # all of them. Counted only for a request that got this far, so a revoked token costs the tenant nothing.
+        # A support session's reading never gets here: it is not the tenant's traffic (impersonation audit IM-19).
         rate_limit.hit(rate_limit.TENANT, tenant_id)
         # Tenant MFA policy enforcement (Phase 3, TC-13, D6) — active when TENANT_MFA_ENFORCEMENT=true.
-        if not impersonated_by:
-            from services.tenant_management.security import check_tenant_mfa_policy
+        from services.tenant_management.security import check_tenant_mfa_policy
 
-            check_tenant_mfa_policy(tenant_id, roles, claims, providers.AUTH_PROVIDER)
+        check_tenant_mfa_policy(tenant_id, roles, claims, providers.AUTH_PROVIDER)
 
     # A platform-group token is not enough on its own: the caller must be an active admin in the platform directory,
     # whose role then decides what they may do (platform audit Phase 1, C-28). Fail-closed on a lookup failure.
@@ -211,6 +249,9 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
             str(claims.get("email") or claims.get("preferred_username") or "") or None,
             str(claims.get("name") or "") or None,
         )
+        support_session_id = support_session.requested_session_id(event)
+        if support_session_id and not _request_path(event).startswith(_PLATFORM_ROUTE_PREFIX):
+            return _support_session_context(event, support_session_id, user_id, platform_user_id)
         http = event.get("requestContext", {}).get("http", {})
         _assert_platform_write_outside_console(
             platform_role, http.get("method", "") or event.get("httpMethod", ""), http.get("path", "")
@@ -221,9 +262,6 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
         user_id=user_id,
         role=role,
         roles=roles,
-        impersonated_by=impersonated_by,
-        session_id=imp_session_id,
-        read_only=read_only,
         platform_user_id=platform_user_id,
         platform_role=platform_role,
         platform_pool=platform_pool,
@@ -235,15 +273,9 @@ def get_tenant_context(event: dict[str, Any]) -> TenantContext:
     # handler entry point, which also calls clear_log_context() first so a
     # reused Lambda execution environment cannot leak the previous request.
     bind_log_context(tenant_id=ctx.tenant_id, user_id=ctx.user_id)
-
-    # Central read-only enforcement for impersonation sessions.
-    # Checked here — the single chokepoint — so individual write handlers never
-    # need to call assert_not_read_only() and cannot accidentally omit it.
-    # EventBridge/SQS events have no requestContext.http.method and never carry
-    # impersonation tokens, so ctx.read_only is always False for those paths.
-    if ctx.read_only:
-        http_method = event.get("requestContext", {}).get("http", {}).get("method", "") or event.get("httpMethod", "")
-        assert_not_read_only(ctx, http_method)
+    # Always bound, so a request outside a session never inherits one from a reused execution context. A session's
+    # requests return from _support_session_context, which binds the session and enforces read-only and no exports.
+    bind_support_session(None, None)
 
     return ctx
 

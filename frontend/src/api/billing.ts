@@ -169,11 +169,23 @@ export interface Billing {
   storage_fees_ngn: string | number
   total_due_ngn: string
   total_paid_ngn: string
+  /** The raw balance (total − paid). Stays on a cancelled, waived or carried-over invoice: not what is owed. */
   outstanding_ngn: string
+  /**
+   * What the customer can still pay on this invoice (journey audit CU-03): the balance while it is owed, else "0" —
+   * cancelled, waived, paid, overpaid, or carried over to another invoice. Use this, not `outstanding_ngn`, for
+   * "owed" figures and to decide whether to offer payment.
+   */
+  amount_due_ngn: string
   payment_status: PaymentStatus
   pending_payment_claims_count?: number
   has_resolved_dispute?: boolean
   released_with_outstanding: boolean
+  /**
+   * Set once a carryover moved this invoice's debt onto another invoice (journey audit CU-08). The balance stays on
+   * this invoice, but it can no longer take a payment: pay, record and quote against `carried_over_to` instead.
+   */
+  carried_over_to?: { billing_id: string; invoice_number: string | null } | null
   billed_at: string | null
   // Set once a release note is issued for this billing's container — used to
   // compute the 14-day storage-fee grace-period countdown.
@@ -237,6 +249,10 @@ export interface BillingListParams {
   created_before?: string
   /** Only invoices owed for over 30 days: what the list's "Overdue" stat opens (FD-18). */
   overdue?: boolean
+  /** Only invoices with an unpaid balance not moved by carryover (matches summary open_invoice_count). */
+  open_only?: boolean
+  /** Only invoices settled or waived (excludes cancelled and unpaid carried-over source invoices). */
+  settled_only?: boolean
   /** Only invoices with a pending customer bank-transfer payment claim awaiting review. */
   has_pending_claim?: boolean
   cursor?: string
@@ -288,6 +304,24 @@ export interface TenantReport {
     cbm_rate_usd: string
     dollar_rate: string
   }>
+}
+
+/**
+ * One customer's totals over all their invoices, from GET /v1/billing/summary (journey audit CU-03). SQL-computed, so
+ * it is right past the first page of invoices. Cancelled and waived invoices bill nothing; a carried-over debt counts
+ * once, on the invoice it moved to.
+ */
+export interface CustomerBillingSummary {
+  /** Invoices that were not cancelled. */
+  invoice_count: number
+  /** Invoices with something still due. */
+  open_invoice_count: number
+  /** Invoices settled (paid, overpaid, or waived), excluding cancelled and carried-over unpaid sources. */
+  settled_invoice_count?: number
+  total_billed_ngn: string
+  total_paid_ngn: string
+  /** Owed now: the sum of every invoice's `amount_due_ngn`. */
+  amount_due_ngn: string
 }
 
 /** Tenant-wide billing aggregates from GET /v1/billing/stats (SQL-computed). */
@@ -420,6 +454,15 @@ export const billingApi = {
    *  SQL-computed so it stays correct as billing grows past a single page. */
   stats: () => apiRequest<BillingStats>({ method: 'GET', path: '/v1/billing/stats' }),
 
+  /** One customer's billing totals over all their invoices (CU-03). A customer always gets their own; staff pass
+   *  `customerId`. */
+  summary: (customerId?: string) =>
+    apiRequest<CustomerBillingSummary>({
+      method: 'GET',
+      path: '/v1/billing/summary',
+      query: customerId ? { customer_id: customerId } : undefined,
+    }),
+
   /** Period report aggregates for the TenantReports page — tenant-admin only,
    *  SQL-computed (revenue, CBM, by-status, top customers, per-container). */
   report: (params: { created_after?: string; created_before?: string } = {}) =>
@@ -465,6 +508,8 @@ export const billingApi = {
       new_payment_status?: string
       outstanding_ngn?: string
       release_note_available?: boolean
+      auto_release_note?: { id: string; release_note_number?: string | null } | null
+      auto_release_skipped_reason?: string | null
     }>({
       method: 'POST',
       path: `/v1/payments/${billingId}/verify`,

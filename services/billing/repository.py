@@ -24,6 +24,7 @@ from shared.billing_money import (
     adjust_billing_and_refund_overpayment,
     lock_billing,
 )
+from shared.credit_exposure import OWED_INVOICE_SQL, debt_moved_sql
 from shared.db import (
     execute_with_tenant,
     execute_write_with_tenant,
@@ -36,6 +37,8 @@ from shared.tenant_context import PLATFORM_TENANT_ID
 
 # Owed for over 30 days: a fixed SQL fragment (no input), shared with the invoice list's `overdue` filter.
 _OVERDUE = overdue_condition()
+# Debt an applied carryover moved onto another invoice: counted there, so left out of the unaliased stats sum.
+_DEBT_MOVED = debt_moved_sql("")
 
 logger = logging.getLogger(__name__)
 
@@ -504,6 +507,33 @@ def has_resolved_dispute(tenant_id: str, billing_id: str) -> bool:
     return bool(rows)
 
 
+#: The invoice row every read returns: the invoice, its container and customer, the pending
+#: payment claims, and where its debt went if a carryover moved it to another invoice. Once a
+#: carryover is applied the source invoice still shows its balance (a generated column) but can
+#: no longer take a payment, so readers use ``carried_over_to_*`` to show it as moved and refuse
+#: to start a checkout on it (journey audit CU-08). Static SQL: no caller input reaches it.
+_BILLING_ROW_SELECT = """
+        SELECT b.*, c.container_number,
+               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
+               (
+                   SELECT COUNT(*)::int FROM payment_claim pc
+                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
+               ) AS pending_payment_claims_count,
+               moved.target_billing_id AS carried_over_to_billing_id,
+               moved.invoice_number AS carried_over_to_invoice_number
+        FROM billing b
+        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
+        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        LEFT JOIN LATERAL (
+            SELECT co.target_billing_id, tb.invoice_number
+            FROM carryover_ledger co
+            LEFT JOIN billing tb ON tb.id = co.target_billing_id AND tb.tenant_id = co.tenant_id
+            WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id AND co.status = 'applied'
+            ORDER BY co.applied_at DESC NULLS LAST
+            LIMIT 1
+        ) moved ON TRUE"""
+
+
 def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     """Fetch one billing row by its own id, joined the same way as list_billing_all.
 
@@ -514,16 +544,8 @@ def get_billing_by_id(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
     """
     rows = execute_with_tenant(
         tenant_id,
-        """
-        SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
-               (
-                   SELECT COUNT(*)::int FROM payment_claim pc
-                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
-               ) AS pending_payment_claims_count
-        FROM billing b
-        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
-        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        f"""
+        {_BILLING_ROW_SELECT}
         WHERE b.tenant_id = %s AND b.id = %s
         LIMIT 1
         """,
@@ -553,15 +575,7 @@ def list_billing_all(
     where_clause, extra = billing_filter(tenant_id, filters)
 
     base = f"""
-        SELECT b.*, c.container_number,
-               cu.name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
-               (
-                   SELECT COUNT(*)::int FROM payment_claim pc
-                   WHERE pc.tenant_id = b.tenant_id AND pc.billing_id = b.id AND pc.status = 'pending'
-               ) AS pending_payment_claims_count
-        FROM billing b
-        LEFT JOIN container c  ON c.id  = b.container_id  AND c.tenant_id  = b.tenant_id
-        LEFT JOIN customer  cu ON cu.id = b.customer_id   AND cu.tenant_id = b.tenant_id
+        {_BILLING_ROW_SELECT}
         WHERE {where_clause}
     """
     query, params = build_paginated_query(base, cursor, limit, sort_field=f"b.{sort_field}", sort_direction=sort_direction)
@@ -614,7 +628,8 @@ def get_container_billing(
             COALESCE(SUM(b.total_ngn), 0)                      AS billed,
             COALESCE(SUM(b.amount_paid_ngn), 0)                AS collected,
             COALESCE(SUM(GREATEST(b.balance_ngn, 0)) FILTER (
-                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')), 0) AS outstanding,
+                WHERE b.status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')
+                  AND NOT {debt_moved_sql("b")}), 0) AS outstanding,
             -- Averages kept at the columns' own 4 places, not AVG's 16.
             COALESCE(ROUND(AVG(NULLIF(b.cbm_rate_usd, 0)), 4), 0)      AS cbm_rate_usd,
             COALESCE(ROUND(AVG(NULLIF(b.exchange_rate_ngn, 0)), 4), 0) AS dollar_rate
@@ -790,13 +805,17 @@ def get_billing_stats(tenant_id: str) -> dict[str, Any]:
     Computed in SQL over the whole table (not a fetched page) so the figures
     stay correct as billing grows to tens of thousands — the frontend used to
     sum a capped `limit: 500` sample, which silently under-reported past 500.
+    ``outstanding_ngn`` leaves out an invoice whose debt a carryover moved onto
+    another: that debt is in the other invoice's balance (journey audit CU-03).
     """
     rows = execute_with_tenant(
         tenant_id,
         """
         SELECT
             COALESCE(SUM(GREATEST(balance_ngn, 0)) FILTER (
-                WHERE status NOT IN ('paid', 'overpaid', 'waived', 'cancelled')), 0) AS outstanding_ngn,
+                WHERE status NOT IN ('paid', 'overpaid', 'waived', 'cancelled') AND NOT """
+        + _DEBT_MOVED
+        + """), 0) AS outstanding_ngn,
             COALESCE(SUM(amount_paid_ngn) FILTER (
                 WHERE status <> 'cancelled' AND billed_at >= date_trunc('month', now())), 0) AS paid_this_month_ngn,
             COUNT(*) FILTER (WHERE """
@@ -836,36 +855,54 @@ def get_billing_stats(tenant_id: str) -> dict[str, Any]:
     return result
 
 
+_CUSTOMER_SUMMARY_SQL = f"""
+    SELECT
+        COUNT(*) FILTER (WHERE b.status <> 'cancelled')                                    AS invoice_count,
+        COUNT(*) FILTER (WHERE {OWED_INVOICE_SQL})                                         AS open_invoice_count,
+        COUNT(*) FILTER (WHERE b.status IN ('paid', 'overpaid', 'waived'))                 AS settled_invoice_count,
+        COALESCE(SUM(b.total_ngn - COALESCE(moved_in.amount_ngn, 0))
+                 FILTER (WHERE b.status NOT IN ('cancelled', 'waived')), 0)                AS total_billed_ngn,
+        COALESCE(SUM(b.amount_paid_ngn) FILTER (WHERE b.status <> 'cancelled'), 0)         AS total_paid_ngn,
+        COALESCE(SUM(b.balance_ngn) FILTER (WHERE {OWED_INVOICE_SQL}), 0)                  AS amount_due_ngn
+    FROM billing b
+    LEFT JOIN LATERAL (
+        SELECT SUM(co.carryover_amount_ngn) AS amount_ngn
+        FROM carryover_ledger co
+        WHERE co.tenant_id = b.tenant_id AND co.target_billing_id = b.id AND co.status = 'applied'
+    ) moved_in ON TRUE
+    WHERE b.tenant_id = %(tenant_id)s AND b.customer_id = %(customer_id)s
+"""
+
+
+def get_customer_billing_summary(tenant_id: str, customer_id: str) -> dict[str, Any]:
+    """One customer's billing totals over all their invoices, each naira counted once (journey audit CU-03).
+
+    * ``total_billed_ngn``: what was billed on live invoices (not cancelled or waived). Debt a carryover moved onto
+      a newer invoice is in both invoices' totals, so the moved amount is taken off the newer one.
+    * ``total_paid_ngn``: paid on invoices that were not cancelled.
+    * ``amount_due_ngn`` / ``open_invoice_count``: what is still owed, on invoices that can take a payment
+      (``shared.credit_exposure.OWED_INVOICE_SQL``).
+    """
+    rows = execute_with_tenant(tenant_id, _CUSTOMER_SUMMARY_SQL, {"tenant_id": tenant_id, "customer_id": customer_id})
+    return rows[0] if rows else {}
+
+
 def list_billing_for_customer(
     tenant_id: str,
     customer_id: str,
     container_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    if container_id:
-        return execute_with_tenant(
-            tenant_id,
-            """
-            SELECT b.*, c.container_number
-            FROM billing b
-            LEFT JOIN container c ON c.id = b.container_id AND c.tenant_id = b.tenant_id
-            WHERE b.tenant_id    = %s
-              AND b.customer_id  = %s
-              AND b.container_id = %s
-            ORDER BY b.created_at DESC
-            """,
-            (tenant_id, customer_id, container_id),
-        )
+    """A customer's invoices, newest first, joined the same way as ``get_billing_by_id`` (so ``carried_over_to`` is set)."""
+    container_filter = "AND b.container_id = %s" if container_id else ""
+    params: tuple[str, ...] = (tenant_id, customer_id, container_id) if container_id else (tenant_id, customer_id)
     return execute_with_tenant(
         tenant_id,
-        """
-        SELECT b.*, c.container_number
-        FROM billing b
-        LEFT JOIN container c ON c.id = b.container_id AND c.tenant_id = b.tenant_id
-        WHERE b.tenant_id   = %s
-          AND b.customer_id = %s
+        f"""
+        {_BILLING_ROW_SELECT}
+        WHERE b.tenant_id = %s AND b.customer_id = %s {container_filter}
         ORDER BY b.created_at DESC
         """,
-        (tenant_id, customer_id),
+        params,
     )
 
 

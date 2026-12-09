@@ -2,8 +2,11 @@
 
 BR-SF-001 / BR-SF-002 / BR-SF-003:
   For each tenant with storage_fee.enabled = true:
-    For each active release_note past the grace period:
+    For each live release_note past the grace period:
       Charge daily_fee_per_carton_ngn × unreleased carton count.
+      The grace period runs from the first note of a split/reissue chain, so a
+      reissue never restarts it, and an expired note that was reissued is not
+      billed: its uncollected cartons are on the reissued note (journey audit CU-02).
       Insert storage_fee_log (idempotent via UNIQUE(billing_id, accrual_date)).
       Add fee to billing.total_ngn.
       Publish StorageFeeAccrued event.
@@ -114,20 +117,12 @@ def _process_tenant(tenant_id: str) -> int:
                 record_failure("scheduled_job_step")
         else:
             try:
-                overdue_notes = []
-                for n in billing_notes:
-                    created_at = n["created_at"]
-                    created_date = created_at.date() if hasattr(created_at, "date") else created_at
-                    if (today - created_date).days > grace_period:
-                        overdue_notes.append(n)
+                overdue_notes = [n for n in billing_notes if (today - _storage_start(n)).days > grace_period]
                 if not overdue_notes:
                     continue
                 total_cartons = sum(int(n["total_cartons"]) for n in overdue_notes)
                 total_picked = sum(_sum_cartons_picked(tenant_id, str(n["id"])) for n in overdue_notes)
-                oldest = min(
-                    overdue_notes,
-                    key=lambda n: n["created_at"].date() if hasattr(n["created_at"], "date") else n["created_at"],
-                )
+                oldest = min(overdue_notes, key=_storage_start)
                 combined_note = {
                     **oldest,
                     "total_cartons": total_cartons,
@@ -157,10 +152,7 @@ def _accrue_for_note(
 
     Returns True if a fee was inserted, False otherwise.
     """
-    created_at = note["created_at"]
-    created_date = created_at.date() if hasattr(created_at, "date") else created_at
-
-    days_since = (today - created_date).days
+    days_since = (today - _storage_start(note)).days
     if days_since <= grace_period:
         return False
 
@@ -261,20 +253,70 @@ def _get_storage_fee_config(tenant_id: str, as_of_date: date | None = None) -> d
     return resolve_policy_for_date(tenant_id, "storage_fee", as_of_date=as_of_date)
 
 
+def _storage_start(note: dict[str, Any]) -> date:
+    """The day a note's cartons started their free-storage period.
+
+    ``storage_started_at`` is the first note of the note's split/reissue chain; a row
+    without it (older callers, tests) falls back to the note's own ``created_at``.
+    """
+    started = note.get("storage_started_at") or note["created_at"]
+    return started.date() if isinstance(started, datetime) else started
+
+
 def _get_active_release_notes(tenant_id: str) -> list[dict[str, Any]]:
+    """The notes whose uncollected cartons are still in the warehouse, with their chain's start.
+
+    An expired note that has been reissued is left out: the reissue carries its
+    uncollected cartons, and pickups are recorded against the reissue, so billing
+    both charged those cartons twice and then kept charging the parent after the
+    goods were collected (journey audit CU-02). A reissue is told apart from a split
+    child by date: a split needs an unexpired parent, so it is created on or before
+    the parent's ``valid_until``; a reissue needs an expired one, so it comes after.
+    """
     return execute_with_tenant(
         tenant_id,
         """
+        WITH RECURSIVE chain AS (
+            SELECT id, created_at AS storage_started_at
+            FROM release_note
+            WHERE tenant_id = %(tenant_id)s AND parent_release_note_id IS NULL
+            UNION ALL
+            SELECT child.id, chain.storage_started_at
+            FROM release_note child
+            JOIN chain ON child.parent_release_note_id = chain.id
+            WHERE child.tenant_id = %(tenant_id)s
+        )
         SELECT rn.id, rn.billing_id, rn.customer_id, rn.container_id,
-               rn.total_cartons, rn.created_at
+               rn.total_cartons, rn.created_at,
+               COALESCE(chain.storage_started_at, rn.created_at) AS storage_started_at
         FROM release_note rn
         JOIN billing b
           ON b.id = rn.billing_id AND b.tenant_id = rn.tenant_id
-        WHERE rn.tenant_id = %s
+        LEFT JOIN chain ON chain.id = rn.id
+        WHERE rn.tenant_id = %(tenant_id)s
           AND rn.status IN ('active', 'expired')
           AND b.status NOT IN ('cancelled', 'waived')
+          AND NOT EXISTS (
+              SELECT 1 FROM carryover_ledger co
+              WHERE co.tenant_id = b.tenant_id
+                AND co.source_billing_id = b.id
+                AND co.status = 'applied'
+          )
+          AND NOT (
+              rn.status = 'expired'
+              AND EXISTS (
+                  SELECT 1 FROM release_note reissue
+                  WHERE reissue.tenant_id = rn.tenant_id
+                    AND reissue.parent_release_note_id = rn.id
+                    AND reissue.status <> 'cancelled'
+                    AND (
+                        rn.valid_until IS NULL
+                        OR (reissue.created_at AT TIME ZONE 'UTC')::date > rn.valid_until
+                    )
+              )
+          )
         """,
-        (tenant_id,),
+        {"tenant_id": tenant_id},
     )
 
 

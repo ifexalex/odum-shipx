@@ -537,7 +537,7 @@ class TestPaymentReleaseHardeningGuards:
             patch("services.payment_release.service.tenant_transaction", return_value=nullcontext()),
             patch("services.payment_release.service.repo.lock_release_note", return_value=expired_note),
             patch("services.payment_release.service.repo.lock_billing", return_value={"status": "paid", "balance_ngn": "0"}),
-            patch("services.payment_release.service.repo.has_active_child_release_note", return_value=True),
+            patch("services.payment_release.service.repo.has_reissue_child", return_value=True),
         ):
             with pytest.raises(BusinessRuleViolationError, match="already been re-issued"):
                 pr_svc.reissue_release_note(TENANT_ID, "note-1", USER_ID, _ctx())
@@ -550,7 +550,7 @@ class TestPaymentReleaseHardeningGuards:
             patch("services.payment_release.service.tenant_transaction", return_value=nullcontext()),
             patch("services.payment_release.service.repo.lock_release_note", return_value=expired_note),
             patch("services.payment_release.service.repo.lock_billing", return_value={"status": "paid", "balance_ngn": "0"}),
-            patch("services.payment_release.service.repo.has_active_child_release_note", return_value=False),
+            patch("services.payment_release.service.repo.has_reissue_child", return_value=False),
             patch("services.payment_release.service.repo.get_picked_carton_tags", return_value=["TAG-1", "TAG-2"]),
         ):
             with pytest.raises(BusinessRuleViolationError, match="already been picked up"):
@@ -565,7 +565,7 @@ class TestPaymentReleaseHardeningGuards:
             patch("services.payment_release.service.tenant_transaction", return_value=nullcontext()),
             patch("services.payment_release.service.repo.lock_release_note", return_value=untagged_note),
             patch("services.payment_release.service.repo.lock_billing", return_value={"status": "paid", "balance_ngn": "0"}),
-            patch("services.payment_release.service.repo.has_active_child_release_note", return_value=False),
+            patch("services.payment_release.service.repo.has_reissue_child", return_value=False),
             patch("services.payment_release.service.repo.sum_cartons_picked_for_release_note", return_value=3),
         ):
             with pytest.raises(BusinessRuleViolationError, match="already been picked up"):

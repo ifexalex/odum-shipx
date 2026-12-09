@@ -28,10 +28,13 @@ from typing import Any
 
 from flask import Flask, Response, request
 
+from shared import signing_secrets
 from shared.auth_verify import build_authorizer_claims
 from shared.client_ip import came_through_front_door, front_door_required, resolve_edge_client_ip
+from shared.exceptions import ServiceUnavailableError
 from shared.http_routing import invoke_handler, is_public_route, resolve_service
 from shared.logging_config import bind_log_context, clear_log_context, setup_logging
+from shared.responses import error_response
 
 setup_logging()
 logger = logging.getLogger("shipx_http_app")
@@ -114,8 +117,15 @@ def _json_response(status: int, payload: dict[str, Any]) -> Response:
 
 @app.route("/health")
 def health() -> Response:
-    """Container liveness/readiness probe — unauthenticated, no DB dependency."""
-    return _json_response(200, {"status": "ok", "server": "shipx-container"})
+    """Container liveness/readiness probe — unauthenticated, no DB dependency.
+
+    ``signing_secrets`` says whether the step-up and sign-in cookie secrets are set (impersonation audit
+    IM-01): the post-deploy smoke check requires ``configured``. Only the word is public, never which one is missing;
+    the first request that needs it logs ``signing_secret_missing`` with the name. The status stays 200 either way, so
+    a missing secret fails the deploy, not the running app.
+    """
+    signing = "missing" if signing_secrets.missing() else "configured"
+    return _json_response(200, {"status": "ok", "server": "shipx-container", "signing_secrets": signing})
 
 
 @app.route(
@@ -149,7 +159,12 @@ def dispatch(path: str) -> Response:
     public = is_public_route(method, full_path)
     claims: dict[str, Any] | None = None
     if not public:
-        claims = build_authorizer_claims(_bearer_token())
+        try:
+            claims = build_authorizer_claims(_bearer_token())
+        except ServiceUnavailableError as exc:
+            # Fail closed with the reason (a support session that cannot be checked, a missing signing secret), not
+            # the 500 an uncaught error would give.
+            return _to_flask_response(error_response(exc, instance=full_path))
         if claims is None:
             return _json_response(401, {"error": "Unauthorized"})
 

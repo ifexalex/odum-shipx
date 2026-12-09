@@ -1,7 +1,7 @@
 """Platform admin audit, Phase 3c: accountable impersonation and the platform lookup (C-23, C-25, PA-14, PA-22, D5).
 
-Every support session states a reason; every platform admin sees the live ones and may end any; an ended session's
-token stops working. The lookup says which tenant holds an email, tracking code, invoice or release note, and nothing
+Every support session states a reason; every platform admin sees the live ones and may end any; an ended session
+stops working on its next request. The lookup says which tenant holds an email, tracking code, invoice or release note, and nothing
 about the record itself.
 """
 
@@ -12,8 +12,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
-from shared.auth import _check_impersonation_session as real_check_impersonation_session  # before conftest stubs it
-from shared.exceptions import AuthenticationRequiredError, ServiceUnavailableError, ValidationError
+from shared.auth import _live_support_session
+from shared.exceptions import ServiceUnavailableError, SupportSessionEndedError, ValidationError
 from shared.tenant_context import TenantContext, UserRole
 
 SUBJECT = "00000000-0000-0000-0000-00000000000a"
@@ -31,7 +31,7 @@ def _platform(role: str = "owner") -> TenantContext:
 
 
 # ---------------------------------------------------------------------------
-# An ended session's token stops working
+# An ended session stops working
 # ---------------------------------------------------------------------------
 
 
@@ -46,28 +46,37 @@ class TestLiveSession:
     def test_a_live_session_passes_and_is_cached(self, cache):
         from shared import impersonation_sessions
 
-        with patch("shared.db.execute_with_tenant", return_value=[{"live": 1}]) as read:
-            assert impersonation_sessions.is_live(SESSION_ID) is True
-        assert "ended_at IS NULL AND expires_at > NOW()" in read.call_args.args[1]
-        cache.set.assert_called_once_with(SESSION_ID, "1")
+        row = {"target_tenant_id": TENANT_ID, "platform_user_id": PLATFORM_USER}
+        with patch("shared.db.execute_with_tenant", return_value=[row]) as read:
+            assert _live_support_session(SESSION_ID, PLATFORM_USER) == TENANT_ID
+        assert impersonation_sessions.LIVE_CONDITION in read.call_args.args[1]
+        cache.set.assert_called_once_with(SESSION_ID, f"{TENANT_ID}|{PLATFORM_USER}")
 
     def test_an_ended_session_is_refused(self, cache):
-        with patch("shared.db.execute_with_tenant", return_value=[]), pytest.raises(AuthenticationRequiredError):
-            real_check_impersonation_session(SESSION_ID)
+        with patch("shared.db.execute_with_tenant", return_value=[]), pytest.raises(SupportSessionEndedError):
+            _live_support_session(SESSION_ID, PLATFORM_USER)
+        cache.set.assert_called_once_with(SESSION_ID, "0")
 
     def test_a_cached_answer_is_used(self, cache):
         cache.get.return_value = "0"
-        with patch("shared.db.execute_with_tenant") as read, pytest.raises(AuthenticationRequiredError):
-            real_check_impersonation_session(SESSION_ID)
+        with patch("shared.db.execute_with_tenant") as read, pytest.raises(SupportSessionEndedError):
+            _live_support_session(SESSION_ID, PLATFORM_USER)
         read.assert_not_called()
 
-    def test_a_token_with_no_session_is_refused(self):
-        with pytest.raises(AuthenticationRequiredError):
-            real_check_impersonation_session(None)
+    def test_a_session_id_that_is_not_a_uuid_is_refused_unread(self, cache):
+        with patch("shared.db.execute_with_tenant") as read, pytest.raises(SupportSessionEndedError):
+            _live_support_session("not-a-session", PLATFORM_USER)
+        read.assert_not_called()
+
+    def test_another_admins_session_is_refused(self, cache):
+        cache.get.return_value = f"{TENANT_ID}|someone-else"
+        with patch("shared.security_events.record") as record, pytest.raises(SupportSessionEndedError):
+            _live_support_session(SESSION_ID, PLATFORM_USER)
+        assert record.call_args.args == ("permission_refused",)
 
     def test_a_failed_lookup_fails_closed(self, cache):
         with patch("shared.db.execute_with_tenant", side_effect=RuntimeError("db down")), pytest.raises(ServiceUnavailableError):
-            real_check_impersonation_session(SESSION_ID)
+            _live_support_session(SESSION_ID, PLATFORM_USER)
 
     def test_ending_evicts_the_cached_answer(self):
         from services.tenant_management import impersonation
@@ -105,10 +114,7 @@ class TestStart:
 
         with (
             patch.object(impersonation, "_get_tenant_status", return_value="active"),
-            patch.object(impersonation, "_get_tenant_admin", return_value={"user_id": "u1"}),
             patch.object(impersonation, "_create_session", return_value={"id": "s"}) as create,
-            patch.object(impersonation, "_get_signing_secret", return_value="secret"),
-            patch.object(impersonation, "_mint_token", return_value="tok"),
             patch("services.tenant_management.repository.insert_platform_audit") as audit,
         ):
             impersonation.start_impersonation(
@@ -272,9 +278,12 @@ class TestRoutes:
         assert _required_platform_permission(method, path.strip("/").split("/")) == permission
 
     def test_starting_needs_a_reason(self):
-        with patch(
-            "services.tenant_management.handler.impersonation.start_impersonation", return_value={"session_id": "s"}
-        ) as start:
+        with (
+            patch(
+                "services.tenant_management.handler.impersonation.start_impersonation", return_value={"session_id": "s"}
+            ) as start,
+            patch("services.tenant_management.handler.step_up.require_step_up"),
+        ):
             assert _call(_event("POST", f"/v1/platform/tenants/{TENANT_ID}/impersonate", {}), "support")["statusCode"] == 422
             start.assert_not_called()
             resp = _call(

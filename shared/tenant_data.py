@@ -89,6 +89,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("billing"),  # → customer, container, packing_list
     TenantTable("misc_charge", via=("billing_id", "billing")),
     TenantTable("payment_record"),  # → billing
+    TenantTable("dva_unapplied_receipt"),  # → customer, customer_virtual_account
     TenantTable("payment_claim"),  # → billing, payment_record
     TenantTable("storage_fee_log"),  # → billing, container, misc_charge
     TenantTable("cbm_dispute"),  # → billing, packing_list
@@ -139,6 +140,8 @@ NOT_TENANT_DATA: dict[str, str] = {
     "onboarding_request_stage": "the platform's stage history of a company onboarding lead; no tenant column",
     "onboarding_request_note": "platform admins' notes on a company onboarding lead; no tenant column",
     "platform_notification_template": "ShipX's default message wording, which tenants inherit; no tenant column",
+    "support_session_access": "the platform's record of what a support session opened; cascades with the session",
+    "rate_limit_window": "the platform's rate-limit counters (hashed keys, minutes to hours long); no tenant column",
     "notification_delivery_daily": "derived daily delivery counts for the platform console; cascades with the tenant",
     "platform_announcement_read": "which admin read a platform notice; the platform's record, cascades with the tenant",
     "tenant_health": "the platform's derived health score; cascades with the tenant",

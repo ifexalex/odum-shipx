@@ -53,6 +53,7 @@ export const billingKeys = {
   all: ['billing'] as const,
   list: (params?: Record<string, unknown>) => [...billingKeys.all, 'list', params ?? {}] as const,
   stats: () => [...billingKeys.all, 'stats'] as const,
+  summary: (customerId?: string) => [...billingKeys.all, 'summary', customerId ?? 'me'] as const,
   unbilled: () => [...billingKeys.all, 'unbilled'] as const,
   report: (params?: Record<string, unknown>) => [...billingKeys.all, 'report', params ?? {}] as const,
   receivables: () => [...billingKeys.all, 'receivables'] as const,
@@ -262,6 +263,7 @@ export const platformTenantKeys = {
   notes: (id: string) => [...platformTenantKeys.all, 'notes', id] as const,
   contacts: (id: string) => [...platformTenantKeys.all, 'contacts', id] as const,
   impersonationSessions: (id: string) => [...platformTenantKeys.all, 'impersonation-sessions', id] as const,
+  supportSessionAccess: (sessionId: string) => [...platformTenantKeys.all, 'support-session-access', sessionId] as const,
   metric: (id: string, metric: string, days: number) => [...platformTenantKeys.all, 'metric', id, metric, days] as const,
 }
 

@@ -9,7 +9,9 @@ export type UserRole =
 
 export const PLATFORM_TENANT_ID = 'PLATFORM'
 
-export type TokenType = 'cognito' | 'impersonation'
+/** The kind of bearer token in use. Only the identity provider's since support sessions stopped having their own
+ *  token (impersonation audit Phase 3, IMD-4 (b), 2026-12-08). */
+export type TokenType = 'cognito'
 
 // Frontend mirror of the backend's TenantContext (shared/tenant_context.py).
 // Parsed once from the decoded JWT on login/refresh — never re-derived from
@@ -29,10 +31,30 @@ export interface Session {
   /** Every role assigned to this user (multi-role staff support). Always includes `role`. */
   roles: UserRole[]
   isPlatformAdmin: boolean
+  /** The platform admin's user id during a support session (an id, never shown), else null. */
   impersonatedBy: string | null
+  /** During a support session, the starting admin's name from the start response (IM-13). */
+  startedByName?: string | null
+  /** The support session's id during one, sent as `X-Support-Session` on tenant requests; else null. */
   sessionId: string | null
   readOnly: boolean
   /** From the JWT `exp` claim, in epoch milliseconds — drives auto-logout / countdown. */
   expiresAt: number
   tokenType: TokenType
+}
+
+/**
+ * A support session the platform admin just started (POST /v1/platform/tenants/{id}/impersonate). Since impersonation
+ * audit Phase 3 (IMD-4 (b), IMD-5 (b)) there is no session token: the admin keeps their own sign-in, every tenant
+ * request names the session in `X-Support-Session`, and the tenant is read as a support identity, never one of its
+ * users.
+ */
+export interface SupportSessionStart {
+  sessionId: string
+  tenantId: string
+  /** ISO timestamp: the session's hard 30-minute end. */
+  expiresAt: string
+  tenantName?: string | null
+  /** The platform admin who started the session. */
+  startedByName?: string | null
 }

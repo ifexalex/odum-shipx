@@ -3,12 +3,14 @@ import { useMemo, type JSX } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { billingApi, type Billing } from '../../api/billing'
+import { liveInvoiceByContainer } from '../../api/billingRules'
 import { billingKeys, packingListKeys } from '../../api/keys'
 import { packingListApi } from '../../api/packingList'
 import { STALE_30S } from '../../lib/queryClient'
 import { Banner, Button, Card, EmptyState, Icon, Mono, QuickActionCard, StatCard, Table, StatusBadge, PageSkeleton } from '../../design/components'
 import { SectionHead } from '../../shell/SectionHead'
 import { useSession } from '../../auth/useSession'
+import { useCustomerBillingSummary } from '../../hooks/useBilling'
 import { CustomerStepper } from './CustomerStepper'
 import styles from './MyShipments.module.css'
 import { formatCbm, formatDate, formatNgn, formatNgnCompact, plural, todayIso } from '../../lib/format'
@@ -66,11 +68,14 @@ export function MyShipments(): JSX.Element {
   // Still non-fatal: the page renders without billing, so this query's error is
   // deliberately not surfaced.
   const { data: billingPage } = useQuery({
-    queryKey: billingKeys.lookup({}),
-    queryFn: () => billingApi.list(),
+    queryKey: billingKeys.lookup({ limit: 100 }),
+    queryFn: () => billingApi.list({ limit: 100 }),
     staleTime: STALE_30S,
   })
   const billing: Billing[] = billingPage?.data ?? []
+  // What is owed comes from the server over every invoice (CU-03): summing this page counted cancelled, waived and
+  // carried-over invoices as owed, and missed any invoice past the first 50. Non-fatal like the list above.
+  const { data: billingSummary } = useCustomerBillingSummary()
 
   // Split into active and past
   const { active: activeShipments, past: pastShipments } = useMemo(() => {
@@ -83,14 +88,8 @@ export function MyShipments(): JSX.Element {
   }, [shipments])
 
   // Stats for greeting and KPI strip
-  const outstandingTotal = useMemo(
-    () => billing.reduce((sum, b) => sum + Number(b.outstanding_ngn ?? 0), 0),
-    [billing],
-  )
-  const unpaidInvoices = useMemo(
-    () => billing.filter((b) => Number(b.outstanding_ngn ?? 0) > 0),
-    [billing],
-  )
+  const outstandingTotal = Number(billingSummary?.amount_due_ngn ?? 0)
+  const unpaidInvoiceCount = billingSummary?.open_invoice_count ?? 0
   const totalCartons = useMemo(
     () => shipments.reduce((sum, pl) => sum + Number(pl.carton_count ?? 0), 0),
     [shipments],
@@ -99,11 +98,7 @@ export function MyShipments(): JSX.Element {
   // Billing lookup by container_id for the active card + how many packing lists
   // share each container so customers aren't misled into thinking a consolidated
   // container invoice is charged twice.
-  const billingByContainer = useMemo(() => {
-    const map = new Map<string, Billing>()
-    for (const b of billing) map.set(b.container_id, b)
-    return map
-  }, [billing])
+  const billingByContainer = useMemo(() => liveInvoiceByContainer(billing), [billing])
   const plCountByContainer = useMemo(() => {
     const counts = new Map<string, number>()
     for (const pl of shipments) {
@@ -182,7 +177,7 @@ export function MyShipments(): JSX.Element {
                 Balance due: {fmtNgn(outstandingTotal)}
               </div>
               <div className={styles.actionSub}>
-                You have {plural(unpaidInvoices.length, 'invoice')} with a remaining balance. Review your breakdown or settle online.
+                You have {plural(unpaidInvoiceCount, 'invoice')} with a remaining balance. Review your breakdown or settle online.
               </div>
             </div>
           </div>
@@ -210,7 +205,7 @@ export function MyShipments(): JSX.Element {
               const b = billingByContainer.get(shipment.container_id)
               const containerPlCount = plCountByContainer.get(shipment.container_id) ?? 1
               const arrival = arrivalLabel(shipment.container_status, shipment.container_eta, today)
-              const owed = b ? Number(b.outstanding_ngn) : 0
+              const owed = b ? Number(b.amount_due_ngn ?? 0) : 0
               const costLabel =
                 containerPlCount > 1 ? `Container invoice (${containerPlCount} lists)` : 'Total cost'
               return (
@@ -271,7 +266,7 @@ export function MyShipments(): JSX.Element {
                     <div className={styles.footerStats}>
                       <CustStat label="Cartons" value={String(shipment.carton_count)} />
                       <CustStat label="CBM" value={formatCbm(shipment.total_cbm ?? 0)} />
-                      <CustStat label={costLabel} value={b ? fmtNgn(b.total_due_ngn) : '—'} />
+                      <CustStat label={costLabel} value={b && b.payment_status !== 'cancelled' ? fmtNgn(b.total_due_ngn) : '—'} />
                       <CustStat
                         label="Outstanding"
                         value={owed > 0 ? fmtNgn(owed) : '—'}

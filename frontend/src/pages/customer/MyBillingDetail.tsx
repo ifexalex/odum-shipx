@@ -1,5 +1,5 @@
 import { useState, type JSX } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../api/billing'
 import { billingKeys } from '../../api/keys'
 import { usePaymentConfig } from '../../hooks/useConfig'
+import { useMyRefunds } from '../../hooks/useRefunds'
 import { STALE_30S } from '../../lib/queryClient'
 import { Field, Modal, StatusBadge, PageSkeleton } from '../../design/components'
 import { Banner, Button, Kvp, Mono } from '../../design/components'
@@ -18,6 +19,7 @@ import { PaymentsTable } from '../nigeria/billingDetail/Breakdown'
 import { InvoiceBreakdown } from '../shared/InvoiceBreakdown'
 import { DetailPage } from '../../shell/DetailPage'
 import { Section } from '../../shell/Section'
+import { RefundList, RefundWaitingBanner } from './RefundList'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatNgn } from '../../lib/format'
@@ -151,6 +153,10 @@ export function MyBillingDetail(): JSX.Element {
   })
   // Names this invoice in the breadcrumb once loaded (FD-46).
   useBreadcrumbLabel(billing?.invoice_number)
+  // This invoice's refunds (CU-09), and the one waiting for the customer's answer, if any (JD-3).
+  const { data: refundPage, error: refundError } = useMyRefunds(id)
+  const refunds = refundPage?.data ?? []
+  const waitingRefund = refunds.find((r) => r.awaiting_customer)
 
   const [payLoading, setPayLoading] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
@@ -242,9 +248,14 @@ export function MyBillingDetail(): JSX.Element {
   )
   if (!billing) return <></>
 
-  const outstanding = Number(billing.outstanding_ngn)
+  // What can still be paid here, from the server (CU-03): 0 when cancelled, waived, settled, or carried over to
+  // another invoice (CU-08). The raw balance (`outstanding_ngn`) stays on those, so it only feeds the overpayment note.
+  const outstanding = Number(billing.amount_due_ngn ?? 0)
+  const balance = Number(billing.outstanding_ngn)
   const isPaid = billing.payment_status === 'paid' || billing.payment_status === 'overpaid'
-  const needsPayment = outstanding > 0 && !isPaid
+  const isCancelled = billing.payment_status === 'cancelled'
+  const movedTo = billing.carried_over_to ?? null
+  const needsPayment = outstanding > 0
   const pendingClaim = claims.find((c) => c.status === 'pending') ?? null
   const latestClaim = claims[0] ?? null
 
@@ -284,14 +295,15 @@ export function MyBillingDetail(): JSX.Element {
                 </Button>
               )
             }
-            // A refund is for money already paid: offered only then, and out of the way.
+            // A refund opens on its own (an overpayment, a CBM correction); the customer only answers it (JD-3), so
+            // the action is offered only while one waits. The old free-amount request always failed (CU-05).
             more={
-              Number(billing.total_paid_ngn) > 0 && billing.payment_status !== 'cancelled'
+              waitingRefund
                 ? [
                     {
-                      label: 'Request a refund',
+                      label: 'Choose how to get your refund',
                       icon: 'refresh',
-                      onSelect: () => navigate(`/my-billing/${billing.id}/refund-request`),
+                      onSelect: () => navigate(`/my-refunds/${waitingRefund.id}`),
                     },
                   ]
                 : []
@@ -318,15 +330,30 @@ export function MyBillingDetail(): JSX.Element {
                 {payError}
               </Banner>
             )}
+            {isCancelled && (
+              <Banner variant="info" title="This invoice was cancelled">
+                Nothing is due on it.
+              </Banner>
+            )}
+            {movedTo && (
+              <Banner variant="info" title="This balance was moved">
+                What you owed on this invoice was added to{' '}
+                <Link to={`/my-billing/${movedTo.billing_id}`}>
+                  {movedTo.invoice_number ? `invoice ${movedTo.invoice_number}` : 'a newer invoice'}
+                </Link>
+                . Pay it there.
+              </Banner>
+            )}
             {(disputeFiled || billing._active_disputes.length > 0) && (
               <Banner variant="info" title="CBM dispute open">
                 Your dispute is with our team — we acknowledge within 24 hours and re-measure.
                 You&apos;ll be notified of the outcome.
               </Banner>
             )}
-            {isPaid && billing.outstanding_ngn !== '0' && Number(billing.outstanding_ngn) < 0 && (
+            <RefundWaitingBanner refunds={refunds} />
+            {isPaid && balance < 0 && refunds.length === 0 && (
               <Banner variant="info" title="Overpayment">
-                You have overpaid by {formatNgn(Math.abs(outstanding))}. A refund or credit will be
+                You have overpaid by {formatNgn(Math.abs(balance))}. A refund or credit will be
                 arranged by our team.
               </Banner>
             )}
@@ -335,14 +362,21 @@ export function MyBillingDetail(): JSX.Element {
         // The totals, once (FD-19): they were three stat cards above a breakdown that repeated them.
         aside={
           <Section title="Summary">
-            <Kvp label="Total due" value={<Mono>{formatNgn(billing.total_due_ngn)}</Mono>} />
+            <Kvp
+              label="Total due"
+              value={isCancelled ? 'Cancelled' : <Mono>{formatNgn(billing.total_due_ngn)}</Mono>}
+            />
             <Kvp label="Paid" value={<Mono>{formatNgn(billing.total_paid_ngn)}</Mono>} />
             <Kvp
               label="Outstanding"
               value={
-                <Mono color={outstanding > 0 ? 'var(--color-error)' : 'var(--color-success)'}>
-                  {formatNgn(outstanding)}
-                </Mono>
+                isCancelled ? (
+                  'Cancelled'
+                ) : (
+                  <Mono color={outstanding > 0 ? 'var(--color-error)' : 'var(--color-success)'}>
+                    {formatNgn(outstanding)}
+                  </Mono>
+                )
               }
             />
           </Section>
@@ -365,6 +399,12 @@ export function MyBillingDetail(): JSX.Element {
           {/* The same breakdown staff read (FD-19). */}
           <InvoiceBreakdown billing={billing} />
         </Section>
+        {refundError && (
+          <Banner variant="warning" title="Could not load refunds">
+            {refundError instanceof ApiError ? refundError.message : 'Refunds for this invoice could not be loaded right now.'}
+          </Banner>
+        )}
+        <RefundList refunds={refunds} hideSource />
         {needsPayment && (
           <div id="pay-now">
           <Section title="Pay now" sub={`${formatNgn(outstanding)} outstanding`}>
@@ -440,6 +480,11 @@ export function MyBillingDetail(): JSX.Element {
                           >
                             Copy total
                           </Button>
+                          <p className={styles.fieldHint}>
+                            This account number stays yours. A transfer made without a new quote pays your oldest
+                            unpaid invoices first, less the verification fee; anything left over is queued as credit
+                            for your next invoice once reviewed.
+                          </p>
                         </div>
                       ) : (
                         <Button variant="primary" loading={dvaLoading} onClick={() => void handleGetDvaQuote()}>

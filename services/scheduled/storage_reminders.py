@@ -115,8 +115,8 @@ def _maybe_send_reminder(
     final_reminder_day: int,
     grace_period: int,
 ) -> int:
-    created_at = note["created_at"]
-    created_date = created_at.date() if hasattr(created_at, "date") else created_at
+    started = note.get("storage_started_at") or note["created_at"]
+    created_date = started.date() if hasattr(started, "date") else started
     days_since = (today - created_date).days
 
     if days_since not in (first_reminder_day, final_reminder_day):
@@ -225,18 +225,41 @@ def _get_reminder_config(tenant_id: str, as_of_date: date | None = None) -> dict
 
 
 def _get_active_release_notes(tenant_id: str) -> list[dict[str, Any]]:
+    """Active release notes eligible for free-storage reminders, carrying their chain's start date.
+
+    Matches ``storage_fee._get_active_release_notes`` so a reissued note never restarts the free-storage countdown
+    (journey audit CU-02), and invoices whose debt was carried over are excluded.
+    """
     return execute_with_tenant(
         tenant_id,
         """
-        SELECT rn.id, rn.customer_id, rn.reference_number, rn.total_cartons, rn.created_at
+        WITH RECURSIVE chain AS (
+            SELECT id, created_at AS storage_started_at
+            FROM release_note
+            WHERE tenant_id = %(tenant_id)s AND parent_release_note_id IS NULL
+            UNION ALL
+            SELECT child.id, chain.storage_started_at
+            FROM release_note child
+            JOIN chain ON child.parent_release_note_id = chain.id
+            WHERE child.tenant_id = %(tenant_id)s
+        )
+        SELECT rn.id, rn.customer_id, rn.reference_number, rn.total_cartons, rn.created_at,
+               COALESCE(chain.storage_started_at, rn.created_at) AS storage_started_at
         FROM release_note rn
         JOIN billing b
           ON b.id = rn.billing_id AND b.tenant_id = rn.tenant_id
-        WHERE rn.tenant_id = %s
+        LEFT JOIN chain ON chain.id = rn.id
+        WHERE rn.tenant_id = %(tenant_id)s
           AND rn.status = 'active'
           AND b.status NOT IN ('cancelled', 'waived')
+          AND NOT EXISTS (
+              SELECT 1 FROM carryover_ledger co
+              WHERE co.tenant_id = b.tenant_id
+                AND co.source_billing_id = b.id
+                AND co.status = 'applied'
+          )
         """,
-        (tenant_id,),
+        {"tenant_id": tenant_id},
     )
 
 

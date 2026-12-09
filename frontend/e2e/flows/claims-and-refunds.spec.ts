@@ -197,7 +197,7 @@ test.describe('refund review, approve, and reject', () => {
     await confirmBtn.click()
 
     await expect(approveDialog).not.toBeVisible({ timeout: 10_000 })
-    await expect(page.getByText(/approved|processed/i).first()).toBeVisible()
+    await expect(page.getByText(/approved|processed|credit applied/i).first()).toBeVisible()
   })
 
   test('rejecting a refund at accounts review records the reason', async ({ page }) => {

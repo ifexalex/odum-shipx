@@ -48,7 +48,7 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 30 * 60 * 1000,
     }
     const { exitImpersonation } = renderBanner(session)
@@ -71,7 +71,7 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 5 * 60 * 1000,
     }
     const { exitImpersonation } = renderBanner(session)
@@ -80,7 +80,9 @@ describe('ImpersonationBanner', () => {
     expect(exitImpersonation).toHaveBeenCalledTimes(1)
   })
 
-  it('auto-exits once the countdown actually reaches zero', () => {
+  // Impersonation audit IM-13: the provider owns expiry. When the banner also exited on its own clock, the second
+  // exit found no saved admin session and signed the admin out.
+  it('never exits on its own when the countdown reaches zero', () => {
     const session: Session = {
       userId: 'admin-1',
       email: 'admin@acme.test',
@@ -93,15 +95,39 @@ describe('ImpersonationBanner', () => {
       readOnly: true,
       impersonatedBy: 'platform@shipx.test',
       sessionId: 'sess-123',
-      tokenType: 'impersonation',
+      tokenType: 'cognito',
       expiresAt: Date.now() + 2000,
     }
     const { exitImpersonation } = renderBanner(session)
 
-    expect(exitImpersonation).not.toHaveBeenCalled()
     act(() => {
       vi.advanceTimersByTime(2500)
     })
-    expect(exitImpersonation).toHaveBeenCalledTimes(1)
+    expect(exitImpersonation).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Ends in 00:00')
+  })
+
+  it('names the tenant and who started it, reads as support, never the starter id', () => {
+    const session: Session = {
+      userId: 'admin-1',
+      name: null,
+      tenantId: 'tenant-1',
+      tenantName: 'Acme Cargo',
+      startedByName: 'Ada Nwachukwu',
+      role: 'tenant_admin',
+      roles: ['tenant_admin'],
+      isPlatformAdmin: false,
+      readOnly: true,
+      impersonatedBy: '00000000-0000-0000-0000-00000000000a',
+      sessionId: 'sess-123',
+      tokenType: 'cognito',
+      expiresAt: Date.now() + 60_000,
+    }
+    renderBanner(session)
+
+    const banner = screen.getByRole('alert')
+    expect(banner).toHaveTextContent('Viewing Acme Cargo as support (Tenant Admin view)')
+    expect(banner).toHaveTextContent('Started by Ada Nwachukwu')
+    expect(banner).not.toHaveTextContent('00000000-0000-0000-0000-00000000000a')
   })
 })

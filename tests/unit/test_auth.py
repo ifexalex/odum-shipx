@@ -1,11 +1,15 @@
 """Unit tests for shared.auth — JWT parsing, role validation, suspension check."""
 
+from unittest.mock import patch
+
 import pytest
 
 from shared.auth import _check_user_active as _real_check_user_active
 from shared.auth import _parse_primary_role, _parse_roles, get_tenant_context
 from shared.exceptions import AuthenticationRequiredError, ServiceUnavailableError, TenantSuspendedError
 from shared.tenant_context import TenantContext, UserRole
+from tests.support_sessions import ADMIN_SUBJECT, SESSION_ID, live_session, support_event
+from tests.support_sessions import TENANT_ID as SUPPORT_TENANT
 
 TENANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 OTHER_TENANT_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -276,80 +280,83 @@ class TestAssertRole:
 # Read-only impersonation enforcement
 # ---------------------------------------------------------------------------
 
-_IMP_CLAIMS = {
-    "sub": "tenant-user-1",
-    "custom:tenant_id": TENANT_ID,
-    "cognito:groups": f"{TENANT_ID}:tenant_admin",
-    "impersonated_by": "platform-admin-1",
-    "session_id": "session-uuid-1",
-    "read_only": "true",
-}
-
-
-def _imp_event(method: str) -> dict:
-    """Build an API Gateway event carrying impersonation claims."""
-    return {
-        "requestContext": {
-            "authorizer": {"claims": _IMP_CLAIMS},
-            "http": {"method": method, "path": "/v1/test"},
-        }
-    }
-
 
 class TestReadOnlyImpersonation:
-    """get_tenant_context must reject mutating methods for read_only sessions.
+    """get_tenant_context must reject mutating methods in a support session.
 
     The guard is enforced centrally inside get_tenant_context so every handler
-    is protected without needing explicit call sites.
+    is protected without needing explicit call sites. Since impersonation audit
+    Phase 3 a session is the platform admin's own sign-in plus X-Support-Session.
     """
 
-    def test_post_blocked_for_impersonation(self, monkeypatch):
+    @pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE", "PUT"])
+    def test_writes_are_blocked_in_a_session(self, method):
         from shared.exceptions import BusinessRuleViolationError
 
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        with pytest.raises(BusinessRuleViolationError) as exc_info:
-            get_tenant_context(_imp_event("POST"))
+        with live_session(), pytest.raises(BusinessRuleViolationError) as exc_info:
+            get_tenant_context(support_event(method))
         assert exc_info.value.error_code == "BUSINESS_RULE_VIOLATION"
         assert exc_info.value.rule_id == "IMPERSONATION_READ_ONLY"
 
-    def test_patch_blocked_for_impersonation(self, monkeypatch):
-        from shared.exceptions import BusinessRuleViolationError
+    @pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
+    def test_reads_are_allowed_in_a_session_as_the_support_identity(self, method):
+        from shared import support_session
 
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        with pytest.raises(BusinessRuleViolationError):
-            get_tenant_context(_imp_event("PATCH"))
-
-    def test_delete_blocked_for_impersonation(self, monkeypatch):
-        from shared.exceptions import BusinessRuleViolationError
-
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        with pytest.raises(BusinessRuleViolationError):
-            get_tenant_context(_imp_event("DELETE"))
-
-    def test_put_blocked_for_impersonation(self, monkeypatch):
-        from shared.exceptions import BusinessRuleViolationError
-
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        with pytest.raises(BusinessRuleViolationError):
-            get_tenant_context(_imp_event("PUT"))
-
-    def test_get_allowed_for_impersonation(self, monkeypatch):
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        ctx = get_tenant_context(_imp_event("GET"))
+        with live_session():
+            ctx = get_tenant_context(support_event(method))
         assert ctx.read_only is True
-        assert ctx.impersonated_by == "platform-admin-1"
-        assert ctx.session_id == "session-uuid-1"
-        assert ctx.role == UserRole.TENANT_ADMIN
+        assert ctx.impersonated_by == ADMIN_SUBJECT
+        assert ctx.session_id == SESSION_ID
+        assert ctx.tenant_id == SUPPORT_TENANT
+        assert ctx.role == UserRole.TENANT_ADMIN and ctx.roles == frozenset({UserRole.TENANT_ADMIN})
+        assert ctx.user_id == support_session.SUPPORT_USER_ID
+        assert ctx.platform_user_id is None
 
-    def test_head_allowed_for_impersonation(self, monkeypatch):
-        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        ctx = get_tenant_context(_imp_event("HEAD"))
-        assert ctx.read_only is True
+    def test_the_header_is_ignored_on_platform_routes(self):
+        with live_session():
+            ctx = get_tenant_context(support_event("GET", "/v1/platform/tenants"))
+        assert ctx.tenant_id == "PLATFORM" and ctx.read_only is False and ctx.session_id is None
 
-    def test_options_allowed_for_impersonation(self, monkeypatch):
+    def test_the_header_gives_a_tenant_user_nothing(self, monkeypatch):
         monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
-        ctx = get_tenant_context(_imp_event("OPTIONS"))
-        assert ctx.read_only is True
+        claims = {"sub": "user-1", "custom:tenant_id": TENANT_ID, "cognito:groups": f"{TENANT_ID}:tenant_admin"}
+        with live_session(tenant_id="99999999-9999-9999-9999-999999999999"):
+            ctx = get_tenant_context(support_event("POST", claims=claims))
+        assert ctx.tenant_id == TENANT_ID and ctx.read_only is False and ctx.impersonated_by is None
+
+    def test_old_support_token_claims_confer_nothing(self, monkeypatch):
+        """A token carrying the retired impersonation claims is just its own identity (IMD-4 (b))."""
+        monkeypatch.setattr("shared.auth._check_tenant_active", lambda tid: None)
+        claims = {
+            "sub": "user-1",
+            "custom:tenant_id": TENANT_ID,
+            "cognito:groups": f"{TENANT_ID}:tenant_admin",
+            "impersonated_by": "someone",
+            "session_id": SESSION_ID,
+            "read_only": "true",
+        }
+        ctx = get_tenant_context(support_event("POST", session_id=None, claims=claims))
+        assert ctx.read_only is False and ctx.impersonated_by is None and ctx.session_id is None
+
+    def test_an_ended_session_is_a_401_the_console_can_tell_apart(self):
+        from shared.exceptions import SupportSessionEndedError
+
+        with (
+            patch("shared.impersonation_sessions.get_live", return_value=None),
+            pytest.raises(SupportSessionEndedError) as exc_info,
+        ):
+            get_tenant_context(support_event("GET"))
+        assert (exc_info.value.status_code, exc_info.value.error_code) == (401, "SUPPORT_SESSION_ENDED")
+
+    def test_a_session_skips_the_tenant_traffic_limit_and_mfa_policy(self):
+        with (
+            live_session(),
+            patch("shared.rate_limit.hit") as hit,
+            patch("services.tenant_management.security.check_tenant_mfa_policy") as mfa,
+        ):
+            get_tenant_context(support_event("GET"))
+        hit.assert_not_called()
+        mfa.assert_not_called()
 
     def test_normal_post_not_blocked(self, monkeypatch):
         """Non-impersonated users must not be affected by the guard."""
@@ -377,11 +384,12 @@ class TestReadOnlyImpersonation:
         """
         import inspect
 
+        from shared.auth import _support_session_context
         from shared.auth import get_tenant_context as fn
 
-        source = inspect.getsource(fn)
-        assert "assert_not_read_only" in source, (
-            "get_tenant_context must call assert_not_read_only — central enforcement was removed"
+        assert "_support_session_context" in inspect.getsource(fn)
+        assert "assert_not_read_only" in inspect.getsource(_support_session_context), (
+            "the support-session context must call assert_not_read_only — central enforcement was removed"
         )
 
 
@@ -579,11 +587,15 @@ class TestActiveUserCheck:
         with pytest.raises(ServiceUnavailableError):
             get_tenant_context(_event_with_claims(_TENANT_CLAIMS))
 
-    def test_an_impersonation_token_is_checked_like_any_other(self, monkeypatch):
-        """Its subject is the target tenant's admin; if that admin is deactivated the session ends."""
-        monkeypatch.setattr("shared.auth._active_identity", lambda uid: None)
-        with pytest.raises(AuthenticationRequiredError):
-            get_tenant_context(_event_with_claims(_IMP_CLAIMS))
+    def test_a_support_session_needs_no_tenant_user_row(self, monkeypatch):
+        """The session reads as a support identity, never one of the tenant's users (IMD-5 (b)): nobody is looked up."""
+
+        def _boom(uid):  # pragma: no cover - must never be called
+            raise AssertionError("a support session must not be looked up in tenant_user")
+
+        monkeypatch.setattr("shared.auth._active_identity", _boom)
+        with live_session():
+            assert get_tenant_context(support_event("GET")).read_only is True
 
     def test_a_platform_admin_has_no_row_and_is_not_looked_up(self, monkeypatch):
         def _boom(uid):  # pragma: no cover - must never be called

@@ -14,11 +14,14 @@ Implement the Refund Lambda service: refund request creation (overpayment, CBM c
 
 | Method | Path | Roles |
 |---|---|---|
-| POST | `/v1/refunds` | system (auto), nigeria_office_staff, customer (own billing only) |
-| GET | `/v1/refunds` | tenant_admin, nigeria_office_staff |
+| POST | `/v1/refunds` | system (auto), tenant_admin, nigeria_office_staff, customer (own billing only; the customer UI no longer uses it, see "The customer completes their refund") |
+| GET | `/v1/refunds` | tenant_admin, nigeria_office_staff, customer (own refunds only, since 2026-12-08) |
 | GET | `/v1/refunds/{id}` | tenant_admin, nigeria_office_staff, customer (own) |
-| PATCH | `/v1/refunds/{id}/review` | nigeria_office_staff (accounts team) |
+| PATCH | `/v1/refunds/{id}/customer-choice` | customer (own; once, while the refund waits for them; 2026-12-08) |
+| PATCH | `/v1/refunds/{id}/bank-details` | tenant_admin, nigeria_office_staff (audited pre-payout bank update; 2026-12-09) |
+| PATCH | `/v1/refunds/{id}/review` | tenant_admin, nigeria_office_staff (accounts team) |
 | PATCH | `/v1/refunds/{id}/approve` | tenant_admin, nigeria_office_staff |
+| PATCH | `/v1/refunds/{id}/process` | tenant_admin, nigeria_office_staff |
 | PATCH | `/v1/refunds/{id}/reject` | tenant_admin, nigeria_office_staff |
 
 ## State Machine
@@ -196,11 +199,84 @@ Each use of a credit is recorded in `billing_credit_application` (migration 070)
 
 - `POST /v1/refunds` body gains `bank_name` (2–100), `account_number` (10 digits, NUBAN), `account_name` (2–255); whitespace is stripped. With `customer_choice: immediate_refund` all three are required; with any other choice they are refused (not stored for no purpose). Either violation → 422.
 - `account_number` and `account_name` are stored encrypted (`shared.encryption.encrypt_field`); the audit entry masks all three (`***`). Never logged.
-- Responses carry `bank_details: {bank_name, account_number, account_name} | null`. Staff get it whole; a customer gets `account_number` masked (`******6789`).
+- Responses carry `bank_details: {bank_name, account_number, account_name} | null`. Staff get it whole; a customer gets `account_number` masked (`******6789`). Since 2026-12-07 a platform admin in a support session (acting as the Tenant Admin) gets `account_number` as `••••6789` and `account_name` as `••••`: masked in `repository._decrypt_refund_row` through `shared/support_session.mask` (impersonation audit IM-06, owner decision IMD-2).
 - Refunds created from a claim decision still carry no account (`customer_choice` null); staff arrange those directly.
 - Migration 071 widened `account_number`/`account_name` to TEXT: an encrypted value is ~260+ characters and the old VARCHAR(50)/(255) would have refused every write once encryption was on.
 - Verified live on :3010: missing details, 9 digits and a credit with details → 422; valid → 201; staff read the account; audit masked.
 
 ## The detail read names its customer, invoice and claim (2026-11-20, audit FD-17)
 
-`GET /v1/refunds/{id}` adds three fields beside the ids it already returned: `customer_name` (the customer's name), `invoice_number` (of `billing_id`) and `claim_reference` (of `damage_claim_id`, e.g. `DC-20261113-001`), each `null` when the link is absent. `repository.get_refund_request_by_id` joins `customer`, `billing` and `damage_claim`, every join scoped to the refund's own tenant. The list (`GET /v1/refunds`) does not join them and omits the fields. Customers reading their own refund get them too (it is their own name and invoice). Ground-truth gap closed: the staff refund page printed the customer, invoice and claim as three UUIDs. Tests: `tests/db/test_refund_read.py` (3, real Postgres: names joined, absent links read as null, another tenant cannot read the row).
+`GET /v1/refunds/{id}` adds three fields beside the ids it already returned: `customer_name` (the customer's name), `invoice_number` (of `billing_id`) and `claim_reference` (of `damage_claim_id`, e.g. `DC-20261113-001`), each `null` when the link is absent. `repository.get_refund_request_by_id` joins `customer`, `billing` and `damage_claim`, every join scoped to the refund's own tenant. ~~The list (`GET /v1/refunds`) does not join them and omits the fields.~~ The list joins them too (`repository.list_refund_requests`), so list rows carry the same three fields (corrected 2026-12-08). Customers reading their own refund get them too (it is their own name and invoice). Ground-truth gap closed: the staff refund page printed the customer, invoice and claim as three UUIDs. Tests: `tests/db/test_refund_read.py` (3, real Postgres: names joined, absent links read as null, another tenant cannot read the row).
+
+## The customer completes their refund (journey audit Phase 1c, 2026-12-08)
+
+Journey audit CU-05 and CU-09, owner decision JD-3 (A). Branch `fix/journey-audit-phase1c`, migration 110.
+
+**Ground-truth gap closed (CU-05).** A customer could never complete a refund. Recording an overpayment opens an `overpayment` refund on its own (`payment_release.record_payment`), and that refund already holds the whole overpaid amount. So the customer's own `POST /v1/refunds` for the same invoice always failed with `REFUND_EXCEEDS_OVERPAYMENT`. Nothing asked the customer for credit or a bank account. Staff approved with the default choice (`immediate_refund`) and no account to pay.
+
+**CU-09.** A customer could not list their refunds (`GET /v1/refunds` was staff-only), and no message told them when a refund was approved, paid or refused.
+
+### The flow
+
+1. A refund opens on its own as `pending_review`: an overpayment, a CBM correction (`shared/billing_money`) or a claim's compensation (claims repository). `customer_choice_at` is `NULL`, so the refund **waits for the customer**: `awaiting_customer = status = 'pending_review' AND customer_choice_at IS NULL`.
+2. The customer answers once with `PATCH /v1/refunds/{id}/customer-choice`:
+   ```json
+   {"customer_choice": "credit_next_shipment"}
+   {"customer_choice": "immediate_refund", "bank_name": "Zenith Bank", "account_number": "0123456789", "account_name": "Ngozi Okonkwo"}
+   ```
+   Validation is shared with `POST` (`models._BankDetails._check_bank_details`). A bank refund needs all three fields, with `account_number` as 10 digits (NUBAN). A credit refuses them. Either breach → 422.
+3. `repository.record_customer_choice` stores the choice, the bank name, `account_number` and `account_name` encrypted (`shared.encryption.encrypt_field`), and `customer_choice_at = NOW()`. One `UPDATE … WHERE status = 'pending_review' AND customer_choice_at IS NULL RETURNING *` does it, so two answers cannot both land.
+4. Staff review, approve, pay out or reject as before.
+
+A refund the customer files themselves (`POST`) is stamped `customer_choice_at` at creation, because they gave their choice when filing. So is one staff file with an explicit `customer_choice` (and, for a bank refund, the account the customer gave them). Otherwise a later customer answer could replace an account staff entered. A staff `POST` with no choice waits for the customer like an automatic one.
+
+### Who may answer, and when
+
+| Case | Result |
+|---|---|
+| Staff caller | 403 (route allows `customer` only) |
+| Another customer's refund, or none | 404 `RESOURCE_NOT_FOUND` |
+| Already answered, already reviewed, or no longer `pending_review` | 409 `ILLEGAL_TRANSITION` |
+| Lost the race to a concurrent answer or a staff review | 409 `ILLEGAL_TRANSITION` |
+
+**One answer only.** Changing the account afterwards goes through staff via `PATCH /v1/refunds/{id}/bank-details` (mandatory `reason`, masked `UPDATE_BANK_DETAILS` audit entry, allowed pre-`processed` on non-credit refunds; see `docs/runbook.md`). Rejecting an `approved` overpayment or CBM-correction refund before disbursement also atomically restores `billing.amount_paid_ngn` (`restore_overpayment_refund`), so customer funds are never stranded. This defends against payout fraud: someone with brief access to a customer's session cannot redirect a payout that was already arranged. For the same reason both `customer-choice` and `bank-details` send the customer a confirmation naming the bank and the last four digits (`refund_bank_details_received`), so they can tell us at once if they did not authorize it.
+
+Audit action `CUSTOMER_CHOICE` on `refund_request`, with `bank_name`, `account_number` and `account_name` masked (`***`). Nigeria office staff get a bell notice (`refund_choice_received`). Neither carries any bank detail.
+
+### The customer's list
+
+`GET /v1/refunds` now admits a customer. Their `customer_id` is forced from the token: any `customer_id` they pass is ignored, and a customer login with no customer record gets an empty list. A new filter, `billing_id`, returns one invoice's refunds (staff may use it too). Each row goes through the same customer view as the detail read: no `approval_level`, debt check or threshold, `reason` only when they wrote it, and no bank details on list rows (never decrypted in bulk).
+
+Every refund row (list, detail, and the result of each action) now carries `customer_choice_at` (ISO timestamp or `null`) and `awaiting_customer` (bool).
+
+### Messages to the customer
+
+Each status change (and automatic refund creation awaiting choice) sends one SMS (or WhatsApp once its template is approved, see `whatsapp_templates.md`) or email in the customer's language, through `shared/customer_notifications.notify_customer`, plus a localized bell entry when the customer has a login. All six events are operational (`shared/notification_consent.py`):
+
+| Event | When | Fields |
+|---|---|---|
+| `refund_awaiting_choice` | an automatic refund opens awaiting the customer's choice | `amount_ngn` |
+| `refund_bank_details_received` | the customer chose a bank refund or staff updated bank details | `amount_ngn`, `bank_name`, `account_ending` (last 4) |
+| `refund_approved` | approved as a bank refund | `amount_ngn` |
+| `refund_credited` | approved as credit (`applied_as_credit`) | `amount_ngn` |
+| `refund_paid` | `processed` | `amount_ngn`, `payout_reference` |
+| `refund_rejected` | rejected by staff, or by the debt check at review | `amount_ngn`, `reason` |
+
+A failure to notify never fails the refund action (`notify_customer` logs a warning and returns).
+
+### Debt check
+
+`repository.get_unpaid_billing_totals_for_customer` now returns `shared.credit_exposure.customer_credit_exposure(...)["unpaid_billing_ngn"]`, so the review's debt check counts each debt once. Before, a carried-over invoice was counted both as an unpaid invoice and as its carryover (journey audit NS-03, left for this phase by 1b).
+
+### Not changed
+
+Staff can still review or settle a refund that waits for the customer. The staff page says it is waiting, and settling uses the method staff pick. The customer `POST` stays for a refund no automatic path opens; the customer UI no longer offers it.
+
+### Acceptance criteria
+
+- [x] A customer chooses credit or bank, with bank details, once, on a refund opened for them (CU-05 / JD-3)
+- [x] Bank details encrypted at rest and masked in the audit log and the customer view
+- [x] A customer lists every refund opened for them, automatic and compensation ones included (CU-09)
+- [x] One message per status change (approved, credited, paid with the payout reference, rejected with the reason) in the customer's language, plus a confirmation of bank details
+- [x] The debt check counts each debt once
+- [x] Tests: `tests/unit/test_refund_customer_choice.py` (29), `tests/db/test_refund_customer_choice.py` (4, real Postgres)

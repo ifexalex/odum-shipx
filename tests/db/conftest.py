@@ -64,6 +64,7 @@ def world(admin):
         for table in (
             "audit_log",  # a service that audits (the list exports do) leaves rows that reference the tenant
             "notification_log",
+            "pickup_record",  # → release_note
             "release_note",
             "storage_fee_log",
             "billing_credit_application",  # → billing, refund_request

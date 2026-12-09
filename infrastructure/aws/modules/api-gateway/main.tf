@@ -84,8 +84,9 @@ locals {
     "GET /v1/billing/{billing-id}/detail" = "billing"
     "POST /v1/billing/{id}/dispute"       = "billing"
 
-    # --- Billing extension (7 routes) ---------------------------------------
+    # --- Billing extension ---------------------------------------------------
     "GET /v1/billing/stats"                        = "billing"
+    "GET /v1/billing/summary"                      = "billing"
     "GET /v1/billing/unbilled"                     = "billing"
     "GET /v1/billing/report"                       = "billing"
     "GET /v1/billing/receivables"                  = "billing"
@@ -145,14 +146,16 @@ locals {
     "POST /v1/release-notes/{id}/reissue"                 = "payment_release"
     "POST /v1/release-notes/{id}/pickup-code"             = "payment_release"
 
-    # --- Refunds (7 routes) -------------------------------------------------
-    "POST /v1/refunds"               = "refunds"
-    "GET /v1/refunds"                = "refunds"
-    "GET /v1/refunds/{id}"           = "refunds"
-    "PATCH /v1/refunds/{id}/review"  = "refunds"
-    "PATCH /v1/refunds/{id}/approve" = "refunds"
-    "PATCH /v1/refunds/{id}/process" = "refunds"
-    "PATCH /v1/refunds/{id}/reject"  = "refunds"
+    # --- Refunds (9 routes) -------------------------------------------------
+    "POST /v1/refunds"                       = "refunds"
+    "GET /v1/refunds"                        = "refunds"
+    "GET /v1/refunds/{id}"                   = "refunds"
+    "PATCH /v1/refunds/{id}/review"          = "refunds"
+    "PATCH /v1/refunds/{id}/approve"         = "refunds"
+    "PATCH /v1/refunds/{id}/process"         = "refunds"
+    "PATCH /v1/refunds/{id}/reject"          = "refunds"
+    "PATCH /v1/refunds/{id}/customer-choice" = "refunds"
+    "PATCH /v1/refunds/{id}/bank-details"    = "refunds"
 
     # --- Uploads (1 route) --------------------------------------------------
     "POST /v1/uploads/presigned-url" = "claims"
@@ -370,7 +373,9 @@ locals {
     "POST /v1/tenant/platform-notices/{id}/read"        = "tenant_management"
     # Support: live support sessions across tenants and the cross-tenant lookup (platform audit Phase 3c, C-23, C-25)
     "GET /v1/platform/impersonation" = "tenant_management"
-    "GET /v1/platform/lookup"        = "tenant_management"
+    # What a support session opened (impersonation audit IM-09, 2026-12-07).
+    "GET /v1/platform/impersonation/{id}/access" = "tenant_management"
+    "GET /v1/platform/lookup"                    = "tenant_management"
     # Plan catalogue, subscriptions, invoices and revenue (platform audit Phase 4a, C-12, C-13)
     "GET /v1/platform/plan-versions"                            = "tenant_management"
     "POST /v1/platform/plan-versions/{tier}"                    = "tenant_management"

@@ -199,7 +199,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 ### 7.8 Implementation notes / ground-truth gaps found
 
-**All 12 customer portal routes are now wired:** `MyShipments`, `MyShipmentDetail`, `MyBilling`, `MyBillingDetail`, `PaymentSuccess`, `PaymentFailed`, `RefundRequest`, `MyClaims`, `MyClaimsNew`, `Account`, `PublicTrack` (`/track` + `/track/:code`). All customer routes use `CustomerLayout` (horizontal top-nav, no staff sidebar). Public tracking routes have `layout: 'none'` and `allow: 'public'` — no `RoleGuard`, no auth headers.
+**All 12 customer portal routes are now wired:** `MyShipments`, `MyShipmentDetail`, `MyBilling`, `MyBillingDetail`, `PaymentSuccess`, `PaymentFailed`, `RefundRequest` (replaced by `MyRefund` at `/my-refunds/:id`, 2026-12-08), `MyClaims`, `MyClaimsNew`, `Account`, `PublicTrack` (`/track` + `/track/:code`). All customer routes use `CustomerLayout` (horizontal top-nav, no staff sidebar). Public tracking routes have `layout: 'none'` and `allow: 'public'` — no `RoleGuard`, no auth headers.
 
 **`publicTrackingApi.lookup(code, phone)` in `customer.ts`** calls `GET /v1/track/{code}?phone={phone}`. The `apiRequest` wrapper sends auth headers if a token exists, but the server doesn't require them — it validates ownership via phone match. For authenticated customers (`MyShipmentDetail`), the phone isn't available in the JWT session, so the endpoint is called with an empty phone. If the server rejects this, a clear error is shown.
 
@@ -217,7 +217,7 @@ Card-based layouts, not tables, throughout (`CustomerBilling`, `CustomerClaims` 
 
 **Activity log window (2026-12-06):** `ActivityLog.tsx` reads `audit_log_days` from `useQuota()` and shows an info banner with the plan's window. The server enforces the window; older records are kept.
 
-**Customer refund filing** (`RefundRequest`) uses `refundsApi.create()` with `refund_type: 'overpayment'` and `customer_choice` (immediate_refund / credit_next_shipment). `customer_id` is sent as an empty string — the backend derives it from the JWT `user_id` for the customer role (per `create_refund()` in `service.py`'s customer path). Account number / account name fields are omitted from the form — those are captured by the accounts team during review.
+**Customer refund filing** (`RefundRequest`; ~~superseded~~: removed 2026-12-08, see "the customer answers a refund opened for them" below) uses `refundsApi.create()` with `refund_type: 'overpayment'` and `customer_choice` (immediate_refund / credit_next_shipment). `customer_id` is sent as an empty string — the backend derives it from the JWT `user_id` for the customer role (per `create_refund()` in `service.py`'s customer path). Account number / account name fields are omitted from the form — those are captured by the accounts team during review.
 
 **Claim filing wizard** (`MyClaimsNew`) is 3 steps: Details (container ID + description + carton tags) → Evidence (EvidenceUploader, same component as staff `ClaimDetail`) → Review. The claim is created after step 1 so the `claim_id` is available for S3 presigned upload in step 2. The customer can skip evidence upload and add it later.
 
@@ -259,6 +259,7 @@ Notification template editor (`NotificationTemplatesPage`) needs a per-channel S
 Implementation notes / ground-truth gaps found, all in the platform console (`src/pages/platform/`):
 - **Tenants list pages on the server.** `PlatformTenantList` now reads `GET /v1/platform/tenants?status=&q=&cursor=&limit=50` through `useCursorPagination` (key `platformTenantKeys.page(params)`), with a 300 ms search debounce and a Load more footer. Its chip counts come from the dashboard totals. **Wire change:** the route now returns the paginated envelope (`meta.pagination` with `total_count`); it used to return a bare array capped at 50. Views that need every tenant (the dashboard's health table, the audit log's tenant filter) use `platformApi.listAllTenants()`, which follows the cursor; `usePlatformTenantList()` now returns `Tenant[]`, not a `ListResponse`.
 - **Audit log.** The action filter offers `PLATFORM_AUDIT_ACTIONS` (`src/api/platformAuditActions.ts`, kept equal to the backend enum by a backend test). Rows are named by the server's `target_tenant_name` (new field on `PlatformAuditEntry`), and a new Actor column shows the admin's shortened identity subject, or "Platform job". The dashboard's activity feed uses the same field.
+  - *2026-12-07 (impersonation audit Phase 1):* new action `SUPPORT_SESSION_ACTIVITY`: a tenant audit event written during a support session (details: `session_id`, `entity_type`, `entity_id`, `action`), shown in the platform audit log instead of the tenant's. Starting a support session from Tenant 360 now triggers the step-up prompt (the existing `fetchWithAuth` handling, no code change). In a session, export and download buttons answer 422 `IMPERSONATION_EXPORT_BLOCKED` (shown as the usual error) and refund bank details arrive masked (`••••6789`).
 - **Maintenance.** `auth/tenantGate.ts` has a third kind, `maintenance`, tripped by the 503 `MAINTENANCE_MODE` code. `TenantBlockedScreen` shows "ShipX is down for maintenance" with Try again, and `plainErrorMessage` returns the server's text for that code instead of "Check your connection". Platform Settings now says maintenance takes every tenant offline.
 - **Tenant page.** "Edit tenant" in the overflow menu (name, contact email, plan; only changed fields are sent to `PATCH /v1/platform/tenants/{id}`), and "Reactivate tenant" for an offboarded tenant (`PATCH …/reactivate`), which shows the notices to relay to the tenant.
 - **Settings.** General edits `platform_name`, `support_email` and `default_trial_days`; blank text fields are not sent, because the server refuses empty strings. The provider button is now "Check fields" and says it sends nothing.
@@ -337,6 +338,22 @@ Implementation notes / ground-truth gaps found:
 - **Tenant 360 Support tab**: the sessions table gains a Reason column (with the ticket).
 - **Sidebar**: the Support area shows (Support sessions, Lookup). **API client**: `platformApi.supportSessions(active)`, `platformApi.lookup(q)`, types `PlatformSupportSession`, `PlatformLookupMatch`; `ImpersonationSession` gains `reason`, `ticket_ref`, `ended_by_name`. Hook `usePlatformSupport.useSupportSessions`; keys `platformSupportKeys`.
 
+### Impersonation audit Phase 2 (2026-12-07): what a session opened, and the browser flow
+
+- **Banner** (`shell/ImpersonationBanner.tsx`): "Viewing {tenant} as {user} (Tenant Admin)" (since Phase 3: "as support (Tenant Admin view)"; `targetUserName` removed), "Started by {admin name}" and the countdown; it no longer prints the `impersonated_by` id and no longer exits on its own (the session provider is the only expiry owner, so the two timers can no longer sign the admin out). `Session` gains `startedByName`, `targetUserName`; `startImpersonation(idToken, details?: ImpersonationDetails)` takes `{tenantName, startedByName, targetUserName}` from the start response (`tenant_name`, `target_user_name`, `started_by_name`, wire change).
+- **Exit** lands on that tenant's Tenant 360: `shell/SupportSessionExit.tsx`, mounted in `App.tsx` beside `StepUpHost` under both providers, navigates to `/platform/tenants/{id}` when the session leaves read-only. Ground-truth gap (2026-12-08, found by the e2e): on a tenant-only page, `RoleGuard` also redirected (to the role home) in the same render and, with StrictMode and lazy routes, won. Both providers now call `noteSupportSessionExit(tenantId)` (`auth/supportSessionExit.ts`, five seconds) as the session ends, and `RoleGuard` redirects to that path instead of the role home.
+- **Reload** (`auth/supportSession.ts`): starting stores a `sessionStorage` marker `shipx.supportSession` (`{sessionId, tenantId}`); exit and sign-out remove it. On load, a marker left behind means a reload dropped the token, so `endAbandonedSupportSession()` ends that session with `DELETE /v1/platform/impersonation/{id}?reason=abandoned` (best effort) under the admin's restored session. Both `SessionProvider` and `LocalAuthProvider` do this; the local exit now also ends the server session (it only swapped tokens before).
+- **Tenant 360 → Support tab**: each session row opens "Pages opened in this session" (`SessionAccessModal`): time, `METHOD /route` and the result. API `platformApi.supportSessionAccess(id)` (type `SupportSessionAccess`), hook `usePlatformSupportSessionAccess`, key `platformTenantKeys.supportSessionAccess(id)`; `platformApi.endImpersonation(id, reason?)`.
+
+
+### Impersonation audit Phase 3 (2026-12-08): no support token (ADR-016)
+
+- **Wire change.** `POST /v1/platform/tenants/{id}/impersonate` returns `{session_id, expires_at, target_tenant_id, read_only, tenant_name, started_by_name}`: no `token`, `target_user_id` or `target_user_name`. `GET /v1/platform/me` gains `support_sessions_available` (`PlatformMe`, `api/platformSecurity.ts`).
+- **Session model** (`auth/SessionProvider.tsx`, `auth/LocalAuthProvider.tsx`): `startImpersonation(start: SupportSessionStart)` (`{sessionId, tenantId, expiresAt (ISO), tenantName?, startedByName?}`, `auth/types.ts`; replaces `(idToken, ImpersonationDetails)`). The admin's own token stays active and keeps refreshing; a refresh during a session keeps the overlay (`supportSessionView(admin, start)` in `auth/supportSession.ts`). Exit, logout, expiry and cross-tab logout clear it. `TokenType` is only `'cognito'`; `getActiveTokenType` and `X-Token-Type` are gone; `jwt.buildSession` ignores impersonation claims.
+- **API client** (`api/client.ts`): `SUPPORT_SESSION_HEADER = 'X-Support-Session'` on every non-`/v1/platform/` request while `tokenStore.getSupportSessionId()` is set. 401 `SUPPORT_SESSION_ENDED` calls `exitImpersonation`; any other 401 refreshes as usual (`hasErrorCode` replaces `isStepUpRequired`).
+- **Banner**: "Viewing {tenant} as support (Tenant Admin view) · read-only" (IMD-5: no tenant user is borrowed).
+- **Tenant 360**: "Impersonate" shows only when `support_sessions_available` (false on AWS, IMD-6).
+- **e2e** `impersonation.spec.ts` waits for a tenant read carrying `X-Support-Session`.
 
 ### Platform admin audit Phase 4a (2026-12-01): plans, subscriptions, invoices, revenue
 
@@ -2323,3 +2340,79 @@ Fixed 17 dark-mode contrast and surface defects across `pages/marketing/LandingP
 - **Plans** (`revenue/PlatformPlans.tsx`): version rows and the card subtitle show `priceText(v)` (USD with naira beside it when set); **Edit plan** has a "Naira price (NGN)" field (blank keeps the current one) and counts a change to it as a price change.
 - **Tenant Plan & billing** (`TenantPlan.tsx`): no code path change; `monthly_price_ngn` now comes from the plan versions, so the tenant's own plan shows its naira price too (it was always `null`). When a version has no USD price the bracketed figure falls back to the version's own currency instead of "$0.00".
 - Wire: `PlanVersion.price_ngn_minor`, `PlanVersionInput.price_ngn_minor`; `PlanPricing` gains `version`, and its prices may be `null`.
+
+## Implementation notes — a carried-over invoice offers no payment (journey audit CU-08, 2026-12-08)
+
+**Wire field.** `Billing.carried_over_to?: { billing_id; invoice_number | null } | null` (`api/billing.ts`) is set when an applied carryover moved the invoice's debt to another invoice (`11_api_billing.md`).
+
+**`api/billingRules.ts`.** `isCarriedOver(billing)` is new. `canRecordPayment` is now false on a carried-over invoice, so staff `BillingDetail` hides **Record payment**. The backend would refuse it (`carryover_already_applied`).
+
+**`pages/customer/MyBillingDetail.tsx`.** A carried-over invoice shows no Pay button. It shows an info banner instead: "This balance was moved", naming the target invoice with a link to `/my-billing/{id}`. **Ground-truth gap:** before, the page offered Pay on the source invoice. The backend now refuses that up front (`BR-PAY-INIT-006`); before, it took the money first and then refused to apply it.
+
+~~**Still open (Phase 1, CU-03):** list totals still count a carried-over invoice's balance.~~ Closed by Phase 1b, below.
+
+## Implementation notes — the DVA panel explains later transfers (journey audit Phase 1a, 2026-12-08)
+
+`pages/customer/MyBillingDetail.tsx`: under the transfer details, "This account number stays yours. A transfer made without a new quote pays your oldest unpaid invoices first, less the verification fee; anything left over becomes credit." (owner decision JD-1). The panel's promise of automatic release-note delivery is now true for card and DVA payments (JD-2; `13_api_payment_release.md`). Test: `MyBillingDetail.test.tsx` (the DVA panel test).
+
+## Implementation notes — customer totals come from the server (journey audit CU-03, Phase 1b, 2026-12-08)
+
+**Ground-truth gap.** My billing and My shipments added up `outstanding_ngn` (the raw balance) over the first page of `GET /v1/billing`. A cancelled, waived or carried-over invoice counted as owed, nothing past the 50th invoice counted, and My shipments showed each container's *oldest* invoice (a `Map.set` over a newest-first list), often a cancelled one that a reissue replaced. The cancelled invoice page showed its old balance as outstanding.
+
+**Wire fields** (`api/billing.ts`, `11_api_billing.md`):
+
+- `Billing.amount_due_ngn`: what can still be paid on the invoice; `"0"` when cancelled, waived, settled or carried over. Use it for anything "owed" and to decide whether to offer payment. `outstanding_ngn` stays the raw balance.
+- `CustomerBillingSummary` from `billingApi.summary(customerId?)` (`GET /v1/billing/summary`), via `useCustomerBillingSummary()` (`hooks/useBilling.ts`), key `billingKeys.summary(customerId)`. It sits under `billingKeys.all`, so every billing and payment write refreshes it.
+
+**Pages.**
+
+- `pages/customer/MyBilling.tsx`: the three stat cards and the chip counts come from the summary. The Unpaid and Settled filters use `amount_due_ngn`. A cancelled invoice is under All only, and its card reads "Cancelled: nothing to pay". A carried-over card names the invoice its balance moved to.
+- `pages/customer/MyShipments.tsx`: the header and Balance due figures come from the summary. Each container shows its live invoice (`liveInvoiceByContainer` in `api/billingRules.ts`: the newest that is not cancelled, else the newest cancelled). The owed figure is `amount_due_ngn`, and a cancelled invoice shows no cost.
+- `pages/customer/MyShipmentDetail.tsx`: the owed figure and **Pay outstanding** use `amount_due_ngn`.
+- `pages/customer/MyBillingDetail.tsx`: Pay shows only when `amount_due_ngn > 0`. A cancelled invoice gets the banner "This invoice was cancelled. Nothing is due on it." and reads "Cancelled" in the summary. The overpayment note still reads the raw balance.
+- `pages/shared/InvoiceBreakdown.tsx` (staff and customer): Outstanding is ₦0 on a cancelled, waived or carried-over invoice. An overpaid invoice keeps its negative balance.
+
+**Tests.** `MyBilling.test.tsx` (totals from the summary past the first page; cancelled and carried-over cards), `MyShipments.test.tsx` (a cancelled invoice is not owed; the live invoice wins), `MyBillingDetail.test.tsx` (cancelled invoice), `InvoiceBreakdown.test.tsx`, `billingRules.test.ts` (`liveInvoiceByContainer`).
+
+## Implementation notes — the customer answers a refund opened for them (journey audit CU-05 / CU-09, Phase 1c, 2026-12-08)
+
+**Ground-truth gap (CU-05).** `/my-billing/:id/refund-request` asked for any amount and posted `POST /v1/refunds`. Recording an overpayment already opens an overpayment refund for the whole amount, so every customer request failed with `REFUND_EXCEEDS_OVERPAYMENT`. Nothing asked the customer for credit or a bank account. **CU-09:** the customer could not see any refund, including compensation from a claim.
+
+**Owner decision JD-3 (A):** the customer completes the refund opened for them, choosing credit or bank (with bank details), once.
+
+**Wire fields** (`api/refunds.ts`, `14_api_refunds.md`):
+
+- `Refund.customer_choice_at` (ISO or null) and `Refund.awaiting_customer` (bool) on every refund read.
+- `RefundListParams.billing_id`; a customer's `GET /v1/refunds` is scoped to them by the server.
+- `refundsApi.choose(id, CustomerRefundChoiceInput)` → `PATCH /v1/refunds/{id}/customer-choice`.
+- Hooks: `useMyRefunds(billingId?)` (`refundKeys.list({mine: true, …})`, limit 50) and `useChooseRefund(id)` (refreshes `refundKeys.all`).
+- `refundAmount(refund)` in `api/refundsRules.ts`: the approved amount once set, the opened amount before.
+- The header comment's state machine now matches the backend (`pending_review → pending_approval | rejected`, …).
+
+**Pages and components.**
+
+- `pages/customer/MyRefund.tsx` (route `/my-refunds/:id`, git-moved from `RefundRequest.tsx`; parent `/my-billing`, crumb "Refund"). It is keyed by refund, not invoice, because claim compensation has no invoice.
+  - Shows the amount, the invoice or claim it is for (linked), how the customer gets it (masked account), the transfer reference, the paid date, and the rejection reason.
+  - While `awaiting_customer`: a form with a RadioGroup (credit, the default, or bank). Bank fields are validated by `bankDetailsProblem`, protected by `UnsavedChangesGuard`, and followed by a toast. A 409 (already answered) shows inline.
+- `pages/customer/RefundList.tsx`:
+  - `RefundList` renders the cards: amount, type, source, opened date, and a status badge or "Answer needed". Waiting refunds come first.
+  - `RefundWaitingBanner` links to the first waiting refund.
+- `MyBillingDetail.tsx`:
+  - Lists the invoice's refunds under the breakdown and shows the waiting banner.
+  - The overflow item "Request a refund" (shown whenever anything was paid) is now "Choose how to get your refund", shown only while a refund waits.
+  - The "Overpayment: a refund or credit will be arranged" note shows only when no refund exists yet.
+- `MyBilling.tsx`: the waiting banner, and every refund under the invoices, claim compensation included.
+- Staff `pages/nigeria/RefundDetail.tsx`: an info banner "Waiting for the customer's choice". The Settlement method row says whether it is the default (waiting) or when the customer chose.
+- Removed: the unused `.contextCard` and `.contextAction` styles.
+
+**Tests.**
+- `MyRefund.test.tsx` (7): credit with no bank fields; bank details sent; a 10-digit guard; a server refusal; a paid refund masked with its reference and no form; the rejection reason; a claim link.
+- `RefundList.test.tsx` (6).
+- `MyBillingDetail.test.tsx`: no refund action without a waiting refund; the banner, list and menu item with one.
+- `MyBilling.test.tsx`: all refunds, waiting first.
+- `RefundDetail.test.tsx` (+2).
+- `breadcrumbs.test.tsx`: the route.
+- e2e `customer-refund-request.spec.ts` is rewritten for the new flow, with a seeded waiting refund for Ngozi on INV-A-001.
+
+**Also fixed (Phase 1b leftover):** four staff-side `Billing` fixtures lacked the now-required `amount_due_ngn`, so `tsc -b` failed while vitest passed (pushed to `fix/journey-audit-phase1b` as 34ee45cc).
+

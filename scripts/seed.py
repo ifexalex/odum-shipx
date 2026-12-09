@@ -329,8 +329,9 @@ def create_refund_request(
     amount_ngn: float,
     reason: str,
     status: str = "pending_review",
+    customer_choice: str | None = None,
 ) -> dict:
-    """A refund request, defaulting to the state the review flow starts in.
+    """A refund request, defaulting to the state the review flow starts in (waiting for the customer's choice).
 
     Seeded so `claims-and-refunds.spec.ts`'s review/approve tests do not depend
     on an earlier spec in the same run having created one through the UI — which
@@ -348,10 +349,10 @@ def create_refund_request(
         INSERT INTO refund_request (
             tenant_id, customer_id, billing_id, amount_ngn, reason, status,
             customer_choice, refund_type
-        ) VALUES (%s, %s, %s, %s, %s, %s, 'immediate_refund', 'overpayment')
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'overpayment')
         RETURNING *
         """,
-        (tenant_id, customer_id, billing_id, amount_ngn, reason, status),
+        (tenant_id, customer_id, billing_id, amount_ngn, reason, status, customer_choice),
     )
 
 
@@ -687,6 +688,25 @@ def seed_tenant_a(cur) -> dict:
         str(b2["id"]),
         15000.00,
         "Overpaid on invoice INV-A-002 — seeded fixture for the refund review flow",
+    )
+
+    # A refund WAITING FOR THE CUSTOMER (journey audit Phase 1c, JD-3) for the
+    # e2e customer identity (cust1, Ngozi), on their invoice INV-A-001.
+    # `customer-refund-request.spec.ts` answers it (credit or bank, once).
+    # `customer_choice_at` stays NULL, which is what "waiting" means. Dated a day
+    # earlier so `claims-and-refunds.spec.ts`, which runs first and takes the
+    # newest pending_review rows, reaches it last.
+    waiting = create_refund_request(
+        cur,
+        tid,
+        str(cust1["id"]),
+        str(b1["id"]),
+        5000.00,
+        "Overpaid on invoice INV-A-001 — seeded fixture for the customer's refund choice",
+    )
+    cur.execute(
+        "UPDATE refund_request SET created_at = created_at - INTERVAL '1 day' WHERE id = %s RETURNING id",
+        (waiting["id"],),
     )
 
     # An ACTIVE release note with TWO carton tags — `release-note-split.spec.ts`

@@ -400,7 +400,9 @@ def _after_suspended(existing: dict[str, Any], row: dict[str, Any], actor_id: st
     try:
         from . import impersonation
 
-        impersonation.end_all_sessions_for_tenant(tenant_id, end_reason="tenant_suspended")
+        impersonation.end_all_sessions_for_tenant(
+            tenant_id, end_reason="tenant_suspended", actor_id=actor_id, ip_address=ip_address
+        )
     except Exception as exc:
         logger.warning("Impersonation session termination failed for tenant %s: %s", tenant_id, type(exc).__name__)
     try:

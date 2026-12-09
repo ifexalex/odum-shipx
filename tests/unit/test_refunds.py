@@ -34,6 +34,9 @@ def _refund(**kwargs) -> dict:
         "amount_approved_ngn": None,
         "status": "pending_review",
         "customer_choice": "immediate_refund",
+        "bank_name": "Zenith Bank",
+        "account_number": "0123456789",
+        "account_name": "Ngozi Adeyemi",
         "reason": "",
         "created_at": NOW,
     }
@@ -518,6 +521,46 @@ class TestApproveRefund:
                 service.approve_refund(
                     TENANT_ID, "refund-001", self._approve_req(), actor_id="u", ctx=_ctx(UserRole.TENANT_ADMIN)
                 )
+
+    def test_immediate_refund_without_bank_details_is_refused(self):
+        from services.refunds import service
+        from shared.exceptions import BusinessRuleViolationError
+
+        refund = _refund(
+            status="pending_approval",
+            customer_choice="immediate_refund",
+            bank_name=None,
+            account_number=None,
+            account_name=None,
+        )
+        with patch.object(service.repo, "get_refund_request_by_id", return_value=refund):
+            with pytest.raises(BusinessRuleViolationError) as exc_info:
+                service.approve_refund(
+                    TENANT_ID, "refund-001", self._approve_req(), actor_id="u", ctx=_ctx(UserRole.TENANT_ADMIN)
+                )
+        assert exc_info.value.rule_id == "MISSING_BANK_DETAILS"
+
+    def test_credit_approval_succeeds_without_bank_details(self):
+        from services.refunds import service
+
+        refund = _refund(
+            status="pending_approval",
+            customer_choice=None,
+            bank_name=None,
+            account_number=None,
+            account_name=None,
+            billing_id=None,
+        )
+        req = self._approve_req()
+        req.customer_choice = "credit_next_shipment"
+        updated = _refund(status="applied_as_credit", customer_choice="credit_next_shipment")
+        with (
+            patch.object(service.repo, "get_refund_request_by_id", return_value=refund),
+            patch.object(service.repo, "approve_refund_and_adjust_billing", return_value=updated),
+            patch("services.refunds.service.publish_event"),
+        ):
+            result = service.approve_refund(TENANT_ID, "refund-001", req, actor_id="u", ctx=_ctx(UserRole.TENANT_ADMIN))
+        assert result["status"] == "applied_as_credit"
 
 
 # ---------------------------------------------------------------------------

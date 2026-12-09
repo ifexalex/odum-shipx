@@ -29,6 +29,10 @@ from typing import Any
 _request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 _tenant_id: ContextVar[str | None] = ContextVar("tenant_id", default=None)
 _user_id: ContextVar[str | None] = ContextVar("user_id", default=None)
+# The support (impersonation) session behind this request, and the platform admin who started it. Bound for every
+# authenticated request by ``shared.auth.get_tenant_context`` (None outside a session) and read by
+# ``shared.support_session``, which masks, refuses exports and routes audit rows while a session is in progress.
+_support_session: ContextVar[tuple[str, str] | None] = ContextVar("support_session", default=None)
 
 # Standard LogRecord attributes — anything on a record that is NOT one of these
 # (and not already surfaced as a top-level field) is a caller-supplied ``extra``
@@ -102,6 +106,20 @@ def bind_log_context(
         _user_id.set(user_id)
 
 
+def bind_support_session(session_id: str | None, impersonated_by: str | None) -> None:
+    """Bind the support session for this request, or clear it (``None``): unlike ``bind_log_context`` it always applies.
+
+    Every log line written while it is bound carries ``support_session_id`` and ``impersonated_by``, the starting
+    admin's identity subject (impersonation audit IM-09).
+    """
+    _support_session.set((session_id, impersonated_by) if session_id and impersonated_by else None)
+
+
+def current_support_session() -> tuple[str, str] | None:
+    """Return ``(session_id, impersonated_by)`` while a support session is in progress, else None."""
+    return _support_session.get()
+
+
 def current_request_id() -> str | None:
     """Return the request id bound for this execution context, if any (e.g. to stamp an audit row)."""
     return _request_id.get()
@@ -126,6 +144,7 @@ def clear_log_context() -> None:
     _request_id.set(None)
     _tenant_id.set(None)
     _user_id.set(None)
+    _support_session.set(None)
 
 
 class ContextFilter(logging.Filter):
@@ -142,6 +161,10 @@ class ContextFilter(logging.Filter):
             record.tenant_id = _tenant_id.get()
         if getattr(record, "user_id", None) is None:
             record.user_id = _user_id.get()
+        support = _support_session.get()
+        if support is not None and getattr(record, "support_session_id", None) is None:
+            record.support_session_id = support[0]
+            record.impersonated_by = support[1]
         return True
 
 

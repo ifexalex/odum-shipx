@@ -172,6 +172,9 @@ def invoke_handler(service_name: str, event: dict[str, Any]) -> dict[str, Any]:
     Routes ``/v1/webhooks/whatsapp`` to ``services.notification.handler.webhook_handler``
     (mirroring AWS API Gateway's ``notification_webhook`` Lambda), and otherwise
     prefers ``lambda_handler``, falling back to ``http_handler``.
+
+    A request verified as part of a support session is recorded on that session afterwards
+    (``shared.support_session.record_access``, impersonation audit IM-09), whatever the handler answered.
     """
     handler_mod = _get_handler_module(service_name)
     path = str(event.get("requestContext", {}).get("http", {}).get("path", "")).split("?")[0]
@@ -181,5 +184,9 @@ def invoke_handler(service_name: str, event: dict[str, Any]) -> dict[str, Any]:
         fn = getattr(handler_mod, "lambda_handler", None) or getattr(handler_mod, "http_handler", None)
     if fn is None:
         raise AttributeError(f"No matching handler in services.{service_name}.handler")
+    from shared import support_session
+
+    support_session.begin_request()
     result: dict[str, Any] = fn(event, {})
+    support_session.record_access(event, result)
     return result

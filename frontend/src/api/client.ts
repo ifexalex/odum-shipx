@@ -2,7 +2,7 @@ import { queryClient } from '../lib/queryClient'
 import { getSessionActions } from '../auth/sessionBridge'
 import { ruleForPath } from './cacheInvalidation'
 import { reportTenantBlocked } from '../auth/tenantGate'
-import { getActiveTokenType, getAuthHeaders } from '../auth/tokenStore'
+import { getAuthHeaders, getSupportSessionId } from '../auth/tokenStore'
 import { getStepUpToken, requestStepUp, STEP_UP_HEADER } from '../auth/stepUp'
 
 // RFC 7807 problem+json shape (shared/responses.py) — field names are exact,
@@ -125,6 +125,8 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
   return url.toString()
 }
 
+export const SUPPORT_SESSION_HEADER = 'X-Support-Session'
+
 // A true network failure (offline, DNS, CORS) makes fetch() reject with a raw
 // TypeError, not a Response — normalize it into the same ApiError shape
 // everything else throws, so callers/UI never have to special-case it.
@@ -133,8 +135,13 @@ async function doFetch(opts: RequestOptions): Promise<Response> {
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
   // Platform routes only: the step-up token proves a recent re-authentication (auth/stepUp.ts).
-  const stepUpToken = opts.path.startsWith('/v1/platform/') ? getStepUpToken() : null
+  const platformRoute = opts.path.startsWith('/v1/platform/')
+  const stepUpToken = platformRoute ? getStepUpToken() : null
   if (stepUpToken) headers[STEP_UP_HEADER] = stepUpToken
+  // Tenant routes only, during a support session: which session the admin's own sign-in is reading under
+  // (impersonation audit Phase 3, IMD-4 (b)). Platform routes, ending the session included, go as the admin.
+  const supportSessionId = platformRoute ? null : getSupportSessionId()
+  if (supportSessionId) headers[SUPPORT_SESSION_HEADER] = supportSessionId
 
   try {
     return await fetch(buildUrl(opts.path, opts.query), {
@@ -210,14 +217,12 @@ function invalidateForRequest(method: string, path: string): void {
   }
 }
 
-// On a 401: impersonation tokens never silently refresh (they hard-expire by
-// design), so a 401 while impersonating means the session was revoked or hit
-// its 30-minute cap server-side — exit impersonation, don't try to refresh
-// the platform admin's own (unrelated) token. For a normal session, attempt
-// exactly one silent-refresh-and-replay before giving up.
-async function recoverFrom401(opts: RequestOptions): Promise<Response> {
+// On a 401: SUPPORT_SESSION_ENDED means the support session was ended (by anyone), expired or its starter was
+// disabled — leave it, back to the platform admin's own session, which is still good. Any other 401 is the sign-in
+// itself (the admin's, in a session or not): attempt exactly one silent-refresh-and-replay before giving up.
+async function recoverFrom401(opts: RequestOptions, response: Response): Promise<Response> {
   const actions = getSessionActions()
-  if (getActiveTokenType() === 'impersonation') {
+  if (await hasErrorCode(response, 'SUPPORT_SESSION_ENDED')) {
     actions.exitImpersonation()
     throw new AuthExpiredError()
   }
@@ -236,10 +241,10 @@ async function recoverFrom401(opts: RequestOptions): Promise<Response> {
 }
 
 /** Reads the error code off a clone, so the original body is still there for `parseError`. */
-async function isStepUpRequired(response: Response): Promise<boolean> {
+async function hasErrorCode(response: Response, code: string): Promise<boolean> {
   try {
     const shape = (await response.clone().json()) as Partial<ApiErrorShape>
-    return shape.error_code === 'STEP_UP_REQUIRED'
+    return shape.error_code === code
   } catch {
     return false
   }
@@ -249,10 +254,10 @@ async function fetchWithAuth(opts: RequestOptions): Promise<Response> {
   let response = await doFetch(opts)
 
   if (response.status === 401) {
-    response = await recoverFrom401(opts)
+    response = await recoverFrom401(opts, response)
   }
 
-  if (response.status === 403 && opts.path.startsWith('/v1/platform/') && (await isStepUpRequired(response))) {
+  if (response.status === 403 && opts.path.startsWith('/v1/platform/') && (await hasErrorCode(response, 'STEP_UP_REQUIRED'))) {
     // A dangerous platform action: re-authenticate once, then send it again with the step-up token.
     try {
       await requestStepUp()

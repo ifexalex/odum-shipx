@@ -47,6 +47,11 @@ export function approvalLevelLabel(level: ApprovalLevel | null): string {
   return 'Pending approval'
 }
 
+/** What a refund is worth to the customer: the approved amount once staff set one, the opened amount before. */
+export function refundAmount(refund: Refund): string {
+  return refund.amount_approved_ngn ?? refund.amount_requested_ngn
+}
+
 export function refundTypeLabel(type: Refund['refund_type']): string {
   switch (type) {
     case 'overpayment': return 'Overpayment refund'

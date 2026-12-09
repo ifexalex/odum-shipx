@@ -78,6 +78,50 @@ jobs:
         with:
           terraform_version: "1.7.5"
 
+      # The API and Entra claims apps run in Multiple revision mode. A deploy without Blue-Green (dev) never deactivated
+      # the revisions it replaced, so every past revision stayed active, billed, and pinned whatever secrets it
+      # referenced: Azure refuses to remove a container-app secret an active revision still uses, which would fail the
+      # Terraform apply below. Deactivate every revision taking no traffic first. They stay in history, so
+      # rollback-azure.yml can still reactivate one. Reads names from existing state only; a first deploy skips this.
+      - name: Deactivate idle revisions before Terraform
+        working-directory: infrastructure/azure
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config="environments/${TARGET_ENV}.backend.hcl" >/dev/null
+          terraform output -json > /tmp/tfout-before.json 2>/dev/null || echo '{}' > /tmp/tfout-before.json
+          read -r RG API_APP CLAIMS_APP < <(python3 - <<'PY'
+          import json
+          try:
+              out = json.load(open("/tmp/tfout-before.json"))
+          except ValueError:
+              out = {}
+          get = lambda key: (out.get(key) or {}).get("value") or "-"
+          print(get("resource_group"), get("api_app_name"), get("entra_claims_app_name"))
+          PY
+          )
+          if [ "$RG" = "-" ]; then
+            echo "No existing state: nothing to deactivate."
+            exit 0
+          fi
+          for app in "$API_APP" "$CLAIMS_APP"; do
+            [ "$app" = "-" ] && continue
+            if ! az containerapp show -g "$RG" -n "$app" --query name -o tsv >/dev/null 2>&1; then
+              echo "${app} does not exist yet: skipped."
+              continue
+            fi
+            latest=$(az containerapp show -g "$RG" -n "$app" --query properties.latestRevisionName -o tsv)
+            idle=$(az containerapp revision list -g "$RG" -n "$app" \
+              --query "[?properties.active && properties.trafficWeight == \`0\`].name" -o tsv)
+            for rev in $idle; do
+              [ "$rev" = "$latest" ] && continue
+              echo "Deactivating idle revision ${rev} on ${app} (kept in history for rollback)"
+              az containerapp revision deactivate -g "$RG" -n "$app" --revision "$rev" --output none \
+                || echo "::warning::Could not deactivate ${rev} on ${app}"
+            done
+          done
+
       # Terraform FIRST — reconcile infra + state before any app change.
       - name: Terraform apply (infra + state)
         id: tf
@@ -295,6 +339,7 @@ jobs:
           health-path: /health
           warmup-seconds: "15"
           sla-seconds: "2.0"
+          require-signing-secrets: "true"
 
       - name: Blue-Green — smoke test isolated Green Entra claims revision
         if: inputs.blue_green
@@ -521,6 +566,7 @@ jobs:
           health-path: /health
           warmup-seconds: "15"
           sla-seconds: "2.0"
+          require-signing-secrets: "true"
 
       # ── Ephemeral teardown (auto-destroy dev once verification passes) ──────
       # If verification fails, the stack stays alive for up to 4 hours for log

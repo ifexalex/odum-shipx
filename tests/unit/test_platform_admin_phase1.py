@@ -312,8 +312,7 @@ class TestGetTenantContextResolvesPlatformCallers:
 
 @pytest.fixture
 def signing_secret(monkeypatch):
-    monkeypatch.setenv("IMPERSONATION_SECRET", "test-secret-for-step-up-tokens-32b")
-    monkeypatch.delenv("IMPERSONATION_SECRET_ARN", raising=False)
+    monkeypatch.setenv("STEP_UP_SECRET", "test-secret-for-step-up-tokens-32b")
 
 
 class TestStepUpTokens:

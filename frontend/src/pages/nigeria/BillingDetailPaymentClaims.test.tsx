@@ -43,7 +43,7 @@ const BILLING_STUB = {
   total_cbm: '2.500000', cbm_rate_usd: '45.0000', dollar_rate: '1550.0000',
   subtotal_usd: '112.50', subtotal_ngn: '174375.00', misc_fees: [], misc_fees_ngn: 0,
   adjustments_ngn: '0', carryover_ngn: 0, storage_fees_ngn: 0,
-  total_due_ngn: '174375.00', total_paid_ngn: '0', outstanding_ngn: '174375.00',
+  total_due_ngn: '174375.00', total_paid_ngn: '0', outstanding_ngn: '174375.00', amount_due_ngn: '174375.00',
   payment_status: 'unpaid' as const, released_with_outstanding: false, billed_at: null,
   payments: [], carryovers: [], _active_disputes: [],
 }

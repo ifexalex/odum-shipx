@@ -4,7 +4,8 @@ Computes:
   - Ageing buckets (``0_30``, ``31_60``, ``61_90``, ``90_plus`` days) over every
     open invoice (``status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')``
     with ``balance_ngn > 0.01``), so bucket totals always sum to total open
-    receivables.
+    receivables. An invoice whose debt an applied carryover moved onto another
+    invoice is left out: that debt is aged on the other invoice (CU-03).
   - Per-customer debtor list: total owed, open invoice count, oldest open
     invoice date & age in days, goods out on credit (active/expired credit
     release notes & earliest debt due date), last confirmed payment date, and
@@ -17,6 +18,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from shared.credit_exposure import debt_moved_sql
 from shared.db import execute_with_tenant
 from shared.tenant_policies import resolve_policy_for_date
 
@@ -34,7 +36,7 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
     # 1. Open invoices (exact same predicate as billing stats so totals match)
     invoice_rows = execute_with_tenant(
         tenant_id,
-        """
+        f"""
         SELECT b.id,
                b.customer_id,
                b.invoice_number,
@@ -46,12 +48,17 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
                c.name AS customer_name,
                c.phone AS customer_phone,
                c.credit_limit_ngn,
-               c.credit_terms_days
+               c.credit_terms_days,
+               EXISTS (
+                   SELECT 1 FROM carryover_ledger co
+                   WHERE co.tenant_id = b.tenant_id AND co.source_billing_id = b.id AND co.status = 'outstanding'
+               ) AS debt_on_credit
         FROM billing b
         JOIN customer c ON c.id = b.customer_id AND c.tenant_id = b.tenant_id
         WHERE b.tenant_id = %s
           AND b.status NOT IN ('cancelled', 'waived', 'paid', 'overpaid')
           AND b.balance_ngn > 0.01
+          AND NOT {debt_moved_sql("b")}
         ORDER BY b.created_at ASC
         """,
         (tenant_id,),
@@ -136,6 +143,8 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
                 "customer_name": inv.get("customer_name") or "Unknown",
                 "customer_phone": inv.get("customer_phone"),
                 "total_owed_ngn": Decimal("0"),
+                # Owed on invoices released on credit: the same debt as their outstanding carryover.
+                "owed_on_credit_ngn": Decimal("0"),
                 "invoice_count": 0,
                 "oldest_invoice_date": created_date,
                 "oldest_days_overdue": age_days,
@@ -151,6 +160,8 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
             entry = debtors_map[cid]
 
         entry["total_owed_ngn"] += balance
+        if inv.get("debt_on_credit"):
+            entry["owed_on_credit_ngn"] += balance
         entry["invoice_count"] += 1
         if created_date < entry["oldest_invoice_date"]:
             entry["oldest_invoice_date"] = created_date
@@ -158,7 +169,8 @@ def get_receivables(tenant_id: str, *, as_of_date: date | None = None) -> dict[s
 
     debtors_list: list[dict[str, Any]] = []
     for entry in debtors_map.values():
-        total_exposure = entry["total_owed_ngn"] + entry["credit_carryover_ngn"]
+        # Each debt once (as ``shared.credit_exposure``): an invoice released on credit is counted as its carryover.
+        total_exposure = entry["total_owed_ngn"] - entry["owed_on_credit_ngn"] + entry["credit_carryover_ngn"]
         entry["over_limit"] = total_exposure > entry["effective_credit_limit_ngn"]
         debtors_list.append(
             {

@@ -227,6 +227,7 @@ def get_claim_outcome(tenant_id: str, claim_id: str) -> dict[str, Any] | None:
                cr.created_at         AS resolved_at,
                rr.id                 AS refund_id,
                rr.status             AS refund_status,
+               rr.customer_choice_at AS refund_customer_choice_at,
                COALESCE(rr.amount_approved_ngn, rr.amount_ngn) AS refund_amount_ngn
         FROM claim_resolution cr
         LEFT JOIN refund_request rr ON rr.id = cr.refund_request_id AND rr.tenant_id = cr.tenant_id

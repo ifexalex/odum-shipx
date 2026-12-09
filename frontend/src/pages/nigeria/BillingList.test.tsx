@@ -61,6 +61,7 @@ function makeBillingRecord(overrides = {}) {
     total_due_ngn: '174375.00',
     total_paid_ngn: '0',
     outstanding_ngn: '174375.00',
+    amount_due_ngn: '174375.00',
     payment_status: 'unpaid' as const,
     released_with_outstanding: false,
     billed_at: null,

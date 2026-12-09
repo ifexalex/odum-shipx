@@ -296,6 +296,19 @@ def _trusted_browser_origin(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_support_session():
+    """Clear the request's support session after each test, as a handler's ``clear_log_context`` does per request.
+
+    A test that resolves an impersonated context binds it in this thread; without this, later tests' audit writes would
+    go to the platform log and their bank details would be masked.
+    """
+    yield
+    from shared.logging_config import bind_support_session
+
+    bind_support_session(None, None)
+
+
+@pytest.fixture(autouse=True)
 def _rate_limiter_off(monkeypatch):
     """Switch the rate limiter off, so no test needs Redis. `tests/unit/test_rate_limit.py` turns it on with a fake."""
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
@@ -336,7 +349,6 @@ def _active_user_check_stubbed(request, monkeypatch):
     if "tests/db/" not in path:
         monkeypatch.setattr("shared.auth._check_user_active", lambda user_id, tenant_id: None)
         monkeypatch.setattr("shared.auth._check_maintenance_mode", lambda method="GET": None)
-        monkeypatch.setattr("shared.auth._check_impersonation_session", lambda session_id: None)
         # Every platform caller is an owner in the directory (platform audit Phase 1); the directory itself is
         # covered by tests/unit/test_platform_admin_phase1.py.
         monkeypatch.setattr("shared.auth._resolve_platform_caller", lambda subject, email, name: ("pu-test-owner", "owner"))

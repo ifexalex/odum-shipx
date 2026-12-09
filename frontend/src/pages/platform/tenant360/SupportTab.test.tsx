@@ -28,6 +28,7 @@ vi.mock('../../../api/tenantManagement', async (importOriginal) => {
       updateTenantContact: vi.fn(),
       removeTenantContact: vi.fn(),
       impersonationSessions: vi.fn(),
+      supportSessionAccess: vi.fn(),
     },
   }
 })
@@ -183,5 +184,36 @@ describe('SupportTab sessions', () => {
     expect(screen.getAllByText('Live').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Invoice missing').length).toBeGreaterThan(0) // why it was opened (Phase 3c)
     expect(screen.getAllByText('Ticket ZD-41').length).toBeGreaterThan(0)
+  })
+
+  // Impersonation audit IM-09: what support looked at, one entry per request, ids hidden.
+  it('opening a session lists the pages it opened', async () => {
+    vi.mocked(platformApi.impersonationSessions).mockResolvedValue([
+      {
+        id: 'sess-1',
+        admin_name: 'Tunde Bakare',
+        started_at: '2026-11-29T08:00:00Z',
+        expires_at: '2026-11-29T08:30:00Z',
+        ended_at: '2026-11-29T08:10:00Z',
+        end_reason: 'manual',
+        read_only: true,
+        target_role: 'tenant_admin',
+        reason: 'Invoice missing',
+        ticket_ref: null,
+        ended_by_name: 'Tunde Bakare',
+        active: false,
+      },
+    ])
+    vi.mocked(platformApi.supportSessionAccess).mockResolvedValue([
+      { method: 'GET', route: '/v1/billing/{id}', status: 200, created_at: '2026-11-29T08:01:00Z' },
+      { method: 'GET', route: '/v1/billing/export', status: 422, created_at: '2026-11-29T08:02:00Z' },
+    ])
+    render(withQuery(<SupportTab tenantId={TENANT_ID} />))
+    await userEvent.click(await screen.findByRole('button', { name: /pages opened in tunde bakare/i }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pages opened in this session' })
+    expect(await within(dialog).findByText('GET /v1/billing/{id}')).toBeInTheDocument()
+    expect(within(dialog).getByText('GET /v1/billing/export')).toBeInTheDocument()
+    expect(within(dialog).getByText('422')).toBeInTheDocument()
+    expect(platformApi.supportSessionAccess).toHaveBeenCalledWith('sess-1')
   })
 })

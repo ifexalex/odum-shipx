@@ -20,10 +20,29 @@ const _OWING_STATUSES: ReadonlySet<Billing['payment_status']> = new Set(['unpaid
  * Whether staff can record a payment on this invoice: any payment made outside ShipX, such as a transfer straight into
  * the tenant's own bank account or cash. Always allowed while money is owed, whatever the plan or the tenant's DVA set-up
  * (owner's decision 2026-12-06), so a customer paying the old way is never blocked. The backend
- * (`POST /v1/payments/{id}/confirm`) refuses only cancelled and waived invoices.
+ * (`POST /v1/payments/{id}/confirm`) refuses cancelled and waived invoices, and one whose debt a carryover moved.
  */
 export function canRecordPayment(billing: Billing, role: UserRole): boolean {
-  return _PAYMENT_RECORD_ROLES.includes(role) && _OWING_STATUSES.has(billing.payment_status)
+  return _PAYMENT_RECORD_ROLES.includes(role) && _OWING_STATUSES.has(billing.payment_status) && !isCarriedOver(billing)
+}
+
+/** Whether a carryover moved this invoice's debt onto another invoice, so nothing can be paid on it here (CU-08). */
+export function isCarriedOver(billing: Billing): boolean {
+  return billing.carried_over_to != null
+}
+
+/**
+ * Each container's live invoice, from a newest-first list: the newest one that is not cancelled, else the newest
+ * cancelled one. A container can carry a cancelled invoice and its reissue; taking the last one seen used to show
+ * the oldest, often the cancelled one, with its old balance as owed (CU-03).
+ */
+export function liveInvoiceByContainer(billing: readonly Billing[]): Map<string, Billing> {
+  const map = new Map<string, Billing>()
+  for (const b of billing) {
+    const seen = map.get(b.container_id)
+    if (!seen || (seen.payment_status === 'cancelled' && b.payment_status !== 'cancelled')) map.set(b.container_id, b)
+  }
+  return map
 }
 
 export function canCancelBilling(billing: Billing, role: UserRole): boolean {

@@ -20,6 +20,7 @@ import { useMemo, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { billingApi, paymentClaimApi, type Billing } from '../../api/billing'
+import { liveInvoiceByContainer } from '../../api/billingRules'
 import { billingKeys, packingListKeys } from '../../api/keys'
 import { packingListApi } from '../../api/packingList'
 import { STALE_30S } from '../../lib/queryClient'
@@ -86,14 +87,10 @@ export function MyShipmentDetail(): JSX.Element {
   })
   const billing: Billing[] | null = billingPage?.data ?? (billingError ? [] : null)
 
-  // The active (non-cancelled) billing record for this shipment's container.
+  // The live (newest non-cancelled, else newest cancelled) billing record for this shipment's container.
   const shipmentBilling = useMemo(() => {
     if (!pl || !billing) return null
-    return (
-      billing.find(
-        (b) => b.container_id === pl.container_id && b.payment_status !== 'cancelled',
-      ) ?? null
-    )
+    return liveInvoiceByContainer(billing).get(pl.container_id) ?? null
   }, [pl, billing])
 
   // A pending "I've made this payment" claim means the outstanding amount
@@ -122,7 +119,8 @@ export function MyShipmentDetail(): JSX.Element {
 
   const status = pl.container_status ?? 'loading'
   const totalCbm = Number(pl.total_cbm)
-  const outstanding = shipmentBilling ? Number(shipmentBilling.outstanding_ngn) : 0
+  // What can still be paid on it: 0 once settled, waived or carried over to a newer invoice (CU-03).
+  const outstanding = shipmentBilling ? Number(shipmentBilling.amount_due_ngn ?? 0) : 0
   const shipDate = pl.ship_date ?? pl.container_ship_date ?? null
   const etaDate = pl.estimated_arrival_date ?? pl.container_eta ?? null
   // Expected, delayed or arrived, by the container's real stage (FD-27).
@@ -273,7 +271,20 @@ export function MyShipmentDetail(): JSX.Element {
                   </Banner>
                 </div>
               )}
-              {outstanding > 0 && !pendingClaim && (
+              {shipmentBilling.carried_over_to && (
+                <div className={styles.payCtaWrap}>
+                  <Banner variant="info" title="Balance moved">
+                    What you owed here was added to{' '}
+                    <Link to={`/my-billing/${shipmentBilling.carried_over_to.billing_id}`}>
+                      {shipmentBilling.carried_over_to.invoice_number
+                        ? `invoice ${shipmentBilling.carried_over_to.invoice_number}`
+                        : 'a newer invoice'}
+                    </Link>
+                    . Pay it there.
+                  </Banner>
+                </div>
+              )}
+              {outstanding > 0 && !pendingClaim && !shipmentBilling.carried_over_to && (
                 <div className={styles.payCtaWrap}>
                   <Button
                     variant="accent"

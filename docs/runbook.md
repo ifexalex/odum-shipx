@@ -1019,10 +1019,10 @@ All fixes are covered by tests except the AWS-side behaviour (findings 2–7), w
    `ReportBatchItemFailures`, so a message a handler reported as failed was deleted with its batch, never retried and
    never sent to the DLQ; now set on the notification and metering mappings. After deploy, a failing send retries
    `max_receive_count` (3) times and then lands in `<project>-<channel>-dlq-<env>`.
-3. **Custom Lambda authorizer not adopted.** `services/authorizer/handler.py` (Cognito JWT *and* ShipX impersonation
-   tokens) is documented but not wired; API Gateway still uses the native JWT authorizer, which rejects HS256
-   impersonation tokens, so platform-admin impersonation cannot work in AWS. Requires the checklist at the top of
-   that file plus an `IMPERSONATION_SECRET` Secrets Manager secret (also needed by `tenant_management` to sign).
+3. **Custom Lambda authorizer not adopted.** `services/authorizer/handler.py` is documented but not wired; API Gateway
+   still uses the native JWT authorizer. ~~Platform-admin impersonation cannot work in AWS without it and an
+   `IMPERSONATION_SECRET`.~~ Since 2026-12-08 (ADR-016) there is no impersonation token or secret, and support sessions
+   are Azure-only by decision (IMD-6): AWS refuses them (422 `SUPPORT_SESSIONS_UNAVAILABLE`) and hides the button.
 4. **Provider credentials are unprovisioned.** `AFRICASTALKING_API_KEY|USERNAME|SENDER_ID`, `META_WHATSAPP_PHONE_ID|
    ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `SES_FROM_ADDRESS` are read from env vars no Terraform sets. Provision via
    Secrets Manager (per `00_CROSS_CUTTING_STANDARDS.md` §8.1) before go-live.
@@ -1093,11 +1093,11 @@ reflect the waiver; the history does not survive).
 
 ## Rate limiting, origin checks and user revocation (audit Phase 2, 2026-11-15)
 
-**Alarm hook: `rate_limiter_unavailable`.** `shared/rate_limit.py` logs this at ERROR, at most once per 30 s per process, when Redis cannot be reached. The limiter **fails open**, so nothing is down: protection is off for as long as Redis is. Create a CloudWatch log metric filter on that string and alarm on it (this is the OPS-04 hook). Fix Redis (ElastiCache / Azure Cache); counters restart empty and limiting resumes by itself within about 5 seconds (the circuit breaker in `DistributedCache`).
+**Alarm hook: `rate_limiter_unavailable`.** `shared/rate_limit.py` logs this at ERROR, at most once per 30 s per process, when its counter store cannot be reached: Redis, or on Azure (`RATE_LIMIT_BACKEND=postgres`, ADR-015, 2026-12-07) the database. The limiter **fails open**, so nothing is down: protection is off for as long as the store is. Create a CloudWatch log metric filter on that string and alarm on it (this is the OPS-04 hook). Fix Redis (ElastiCache / Azure Cache); counters restart empty and limiting resumes by itself within about 5 seconds (the circuit breaker in `DistributedCache`).
 
-**Users report `429 RATE_LIMIT_EXCEEDED`.** Read `Retry-After`. Which policy? The log line `Rate limit exceeded (policy=..., key=...)` names it. Usual cause is a shared office or mobile-carrier address hitting a per-address limit (`session_ip` 60/min, `tracking_ip` 30/min). Raise it with `RATE_LIMIT_<POLICY>=limit/window` on the affected Lambda or container app, or switch the limiter off with `RATE_LIMIT_ENABLED=false` in an emergency. `RATE_LIMIT_TENANT` (default 600/min) is a guess; tune it from the `api_calls` usage metric. To clear one client's counter: delete the matching `ratelimit:*` key in Redis (keys are hashed, so find it by `redis-cli --scan --pattern 'ratelimit:login_failures:*'` and a known account's behaviour, or flush the policy's keys).
+**Users report `429 RATE_LIMIT_EXCEEDED`.** Read `Retry-After`. Which policy? The log line `Rate limit exceeded (policy=..., key=...)` names it. Usual cause is a shared office or mobile-carrier address hitting a per-address limit (`session_ip` 60/min, `tracking_ip` 30/min). Raise it with `RATE_LIMIT_<POLICY>=limit/window` on the affected Lambda or container app, or switch the limiter off with `RATE_LIMIT_ENABLED=false` in an emergency. `RATE_LIMIT_TENANT` (default 600/min) is a guess; tune it from the `api_calls` usage metric. To clear one client's counter: delete the matching `ratelimit:*` key in Redis (keys are hashed, so find it by `redis-cli --scan --pattern 'ratelimit:login_failures:*'` and a known account's behaviour, or flush the policy's keys). On Azure the counters are rows in `rate_limit_window` (same keys without the `ratelimit:` prefix): `DELETE FROM rate_limit_window WHERE key LIKE 'login_failures:%' RETURNING key;` in the `PLATFORM` scope (`SELECT set_config('app.current_tenant_id', 'PLATFORM', false);` first). On Azure the flood limits (`session_ip`, `tracking_ip`, `status_ip`, `tenant`) are not counted at all.
 
-**A tracking code is locked ("429" with a 1 hour `Retry-After`).** Ten wrong phone guesses lock the *code*, for every address, for an hour. That is by design (the phone is the only secret) and can be used to deny one code to its owner. Clear it by deleting the code's `ratelimit:tracking_failures:*` keys.
+**A tracking code is locked ("429" with a 1 hour `Retry-After`).** Ten wrong phone guesses lock the *code*, for every address, for an hour. That is by design (the phone is the only secret) and can be used to deny one code to its owner. Clear it by deleting the code's `ratelimit:tracking_failures:*` keys (on Azure, its `tracking_failures:*` rows in `rate_limit_window`).
 
 **Everyone's sign-in or refresh returns `403 ORIGIN_NOT_ALLOWED`.** The auth Lambda found no trusted origin, or not this one. It trusts the origins of `APP_BASE_URL`, `CUSTOMER_PORTAL_BASE_URL`, `ENTRA_REDIRECT_URI`, and `ALLOWED_ORIGINS` / `CORS_ALLOW_ORIGINS`. After a Terraform change confirm `ALLOWED_ORIGINS` and `APP_BASE_URL` are on the function. With none set it refuses everything and logs `No trusted origin is configured` at ERROR. Do not "fix" it by removing the check.
 
@@ -1381,4 +1381,97 @@ AWS, in this order, so nobody is locked out:
 
 **Changing what tenants' customers receive.** Settings → Message templates → a channel → Edit. The change reaches every tenant that has not written its own wording for that message within a minute; Reset to built-in undoes it. Variables are `{name}` (the chips show the ones each message provides). WhatsApp entries are names of templates Meta has approved; a new name must be approved in Meta first or the message fails.
 **A tenant says its customers get a generic message.** Its template had a brace outside a `{variable}` (the old editor's buttons inserted `{{variable}}`). Open its Notification templates, fix or Reset to default; saves are now checked.
+
+
+## Impersonation or step-up answers 503 "signing key is not configured" (2026-12-07)
+
+**What it means.** The deployed runtime lacks one of the signing secrets (`shared/signing_secrets.py`): ~~`IMPERSONATION_SECRET` (support sessions)~~ (retired 2026-12-08: support sessions sign nothing, ADR-016), `STEP_UP_SECRET` (re-authentication before offboarding, suspension, admin changes, approvals, settings) or `AUTH_TX_SECRET` (the cookie that carries a Microsoft sign-in across its redirect; without it nobody can sign in). Until 2026-12-07 none was set anywhere and these failed as 500s (impersonation audit IM-01, IM-16, IM-17).
+
+**Check.** `curl https://<api>/health` shows `"signing_secrets": "missing"`. The log names the variable: `ContainerAppConsoleLogs_CL | where Log_s contains "signing_secret_missing"` (Azure) or the same string in CloudWatch. The value is never logged.
+
+**Fix.** Terraform generates both (`random_password` in `infrastructure/azure/modules/container_app` and `infrastructure/aws/modules/lambda`): re-run the deploy, or `terraform apply` for that environment. No portal step. A secret must be at least 32 characters.
+
+**Rotating one** (`terraform apply -replace=module.container_app.random_password.step_up_secret`, or the AWS equivalent) ends what it signed: step-up grants under five minutes old, sign-ins mid-redirect. Users just repeat the step.
+
+**Failed starts left behind.** Before the fix each failed "Impersonate" click left an open `impersonation_session` row with no start audit row; migration 103 closes those as `start_failed`, which Support sessions and Tenant 360 show.
+
+## Support sessions: what refuses and why (impersonation audit Phase 1, 2026-12-07)
+
+* **"Start session" asks the admin to sign in again.** Expected: starting needs step-up (IM-04). If step-up itself fails with 503 "signing key is not configured", see the section on that above (`STEP_UP_SECRET`).
+* **An export or download in a support session answers 422 `IMPERSONATION_EXPORT_BLOCKED`.** By design (IMD-2): support cannot take a tenant's data out as a file. Ask the tenant to export it themselves.
+* **Bank details show as `••••1234` in a support session.** By design (IMD-2). Phone and email are not masked.
+* **A support session stopped working mid-way.** It ended (by any platform admin, the 30-minute expiry, the tenant's suspension or offboarding) or its starter was disabled. The platform audit log has an `IMPERSONATION_END` row with `end_reason` (`manual`, `tenant_suspended`, `tenant_offboarded`, `admin_disabled`); a disabled starter's session also stops verifying even without one.
+* **What support did in a tenant** is in the platform audit log (`SUPPORT_SESSION_ACTIVITY`, filterable by tenant), not in the tenant's activity log, and every log line of the session carries `support_session_id`.
+* **What support opened** (since Phase 2, 2026-12-07): Tenant 360 → Support → a session row → "Pages opened in this session", or `GET /v1/platform/impersonation/{id}/access`; table `support_session_access`. Log lines also carry `impersonated_by`. A gap in the record while requests succeeded means the write failed: look for the warning `Support session access record failed` (and the `audit_write` failure metric) (the request itself is not failed for it). AWS records nothing yet (IM-12).
+* **A session ended with `end_reason = 'abandoned'`.** The admin reloaded or closed the tab mid-session; the console ended it on its next load. Expected, not an incident.
+
+## Support sessions since the session model changed (impersonation audit Phase 3, 2026-12-08)
+
+* **Every session open at the deploy ended with `end_reason = 'session_model_changed'`.** Migration 106 ends them, with one `IMPERSONATION_END` platform audit row each (`actor_id` NULL), because their tokens are no longer accepted. The admin starts a new one. Expected once.
+* **The console dropped out of a session with "This support session has ended."** A tenant request answered 401 `SUPPORT_SESSION_ENDED`: the session ended (see the `end_reason` above), expired, or the `X-Support-Session` id was not this admin's. Another admin's id also writes a `permission_refused` security event with reason `not_session_owner`; check Security events for that admin if it was not a stale tab.
+* **No "Impersonate" button on Tenant 360.** On AWS by design (IMD-6): `GET /v1/platform/me` returns `support_sessions_available: false`. On Azure, check the caller has the support permission and the tenant is active.
+* **Start answers 422 `NO_PLATFORM_DIRECTORY_ENTRY`.** The caller is a platform admin in the identity provider but has no `platform_user` row; add them in Platform admins.
+* **Records made in a session show user `00000000-0000-4000-8000-00000000c0de`.** That is the support identity (IMD-5), not a tenant user; the platform audit log says which admin it was.
+
+## Azure revisions: only the live one stays active (2026-12-08, master plan 7.324)
+
+* **Each deploy deactivates the API and Entra claims revisions that take no traffic** before `terraform apply` (`_deploy-azure-env.yml`, "Deactivate idle revisions before Terraform"). Until then a dev deploy left every past revision active and billed. Expect one active revision per app; `az containerapp revision list -g <rg> -n <app> --all -o table` still lists the rest as inactive.
+* **Rolling back** with `rollback-azure.yml` reactivates an inactive revision as before. A revision from before PR #268 (2026-12-08) references the removed `impersonation-secret` and cannot be reactivated; redeploy an older tag instead.
+* **"Could not deactivate …" warning in the deploy log.** The deploy carried on. If the following `terraform apply` then fails on a secret still in use, deactivate the named revision with `az containerapp revision deactivate` once and re-run the deploy.
+
+## Money left behind by the journey audit Phase 0 leaks (2026-12-08)
+
+Phase 0 stops three leaks:
+- **CU-01:** DVA transfers with no pending quote vanished.
+- **CU-02:** storage fees were charged on expired notes that had been re-issued.
+- **CU-08:** card and DVA payments were refused as `carryover_already_applied` after the customer paid.
+
+Fixing the code does not repair what already happened. To list it, run once per environment after the deploy:
+
+```bash
+az containerapp exec -g shipx-dev-rg -n shipx-dev-api \
+  --command "python3 scripts/reconcile_money_phase0.py --out /tmp/phase0.csv"
+```
+
+The script is read-only. It prints counts per kind, writes a CSV, and exits 1 if any tenant's check failed (an `error` row). Read the CSV from the same container.
+
+| `kind` | What it is | What to do |
+|---|---|---|
+| `gateway_receipt` | Paystack took the money (a `platform_fee_ledger` row), but no `payment_record` and no held receipt covers it. | Confirm the transaction in the Paystack dashboard. Then record the payment against the right invoice, with the reference in the note, or refund it through Paystack. If it was refused because a carryover moved the debt, pay the target invoice. |
+| `storage_fee` | A day's storage fee on an invoice billing an expired note after it was re-issued. `overcharge_ngn` is charged minus what the cartons held that day come to. Notes still in grace count as held, so the estimate errs low. | Where every storage fee on the invoice is an overcharge, waive them (`POST /v1/billing/{id}/storage-fees/waive`). That route waives all of an invoice's storage fees, so where only some days are overcharged, credit the customer `overcharge_ngn` instead. Tell the customer either way. |
+| `error` | That tenant's check failed (`detail` is the exception type). | Re-run. If it repeats, check the tenant's data with the logs (ids only). |
+
+Each correction is a person's decision with an audit trail. The script never applies one. Agree each one with the owner before applying it.
+
+**Held DVA transfers from now on.** These are `dva_unapplied_receipt` rows with `status = 'open'`. Staff and the tenant admin get "Bank transfer received but not applied", with the amount, the Paystack reference and the reason, linked to the invoice (or the customer when there was no quote). Apply the money (record the payment, reference in the note) or return it, then set `status = 'resolved'`, `resolved_at`, `resolved_by` and `resolution_note`. There is no UI yet: automatic allocation waits on owner decision JD-1.
+
+**A customer says a second transfer to the same account was not applied.** Look for an open receipt with their `gateway_transaction_id`. Since Phase 0, a partial transfer keeps the quote, so the rest settles on its own.
+
+**A DVA shows `active_split_code` after its quote settled.** Paystack refused the reroute to the tenant's subaccount. The log line has `dva=<id>`. A later transfer will split by the stale share, sending everything above it to ODUM (checked in Paystack test mode, 2026-12-08). Re-issue a quote or reattach the subaccount with `POST /dedicated_account/split`.
+
+## Unquoted DVA transfers and online release notes (journey audit Phase 1a, 2026-12-08)
+
+**A customer paid to their account number without a quote.** Since Phase 1a it pays their oldest unpaid invoices, less the standard verification fee, and the customer gets a receipt. Nobody needs to act unless:
+- **"Bank transfer received but not applied"** (held receipt): `no_open_invoice` (nothing was owed), `below_fee` (the transfer was no larger than the fee), or `invoice_not_payable` (every invoice refused). Apply or return it as before, then resolve the row.
+- **`dva_transfer_credit`**: the transfer paid every unpaid invoice and the surplus is an overpayment refund set to credit the next invoice. Review it under Refunds like any other.
+
+**The fee on an unquoted transfer.** On an ODUM-managed account the whole transfer reached the tenant, so the fee ledger row is `billed_to_tenant`, and the tenant pays it on its next ShipX invoice. The line reads "Verification fees on N bank transfers received without a quote", from the `dva_fee` usage charge the billing job adds from the 2nd of the month. A tenant who disputes it: the ledger rows (`status = 'billed_to_tenant'`, that month) list each transfer. On Enterprise (own Paystack) ODUM's standing split took it, and a mismatch alerts as split tampering.
+
+**`release_note_needs_staff` ("Paid online: issue the release note for INV-…").** An online payment paid the invoice but the automatic release note failed: check the default warehouse and the cartons, then issue the note from the invoice. Nothing is sent when the goods are not at the warehouse yet. The note is issued by staff on arrival, as before.
+
+**Release notes issued by the system** show `issued_by` empty and an audit row with `actor_role = system`.
+
+## Refunds waiting for the customer, and changing a refund's bank account (journey audit Phase 1c, 2026-12-08)
+
+**Refunds now wait for the customer.** An overpayment, a CBM correction or a claim's compensation opens a refund that asks the customer, in the portal, to choose credit or a bank transfer and to give their account. The staff refund page shows "Waiting for the customer's choice" until they answer. Staff get a bell notice ("refund_choice_received") when they do. You can still review and settle a waiting refund (for example, when the customer told you by phone); settling uses the method you pick.
+
+**The customer can answer only once.** This is deliberate: someone with brief access to a customer's session must not be able to redirect a payout. A bank answer sends the customer an SMS or email naming the bank and the last four digits, so a customer who did not give them can tell you at once.
+
+**A customer asks to change the account** (or says they never gave it):
+1. Confirm it is the customer, through a channel you already hold for them (the phone number on file), not the one the request came from.
+2. If the refund is already `processed`, the money has gone: handle it with the bank, outside the app.
+3. For any pre-payout non-credit refund (`pending_review`, `pending_approval`, or `approved`), update the account directly via **"Update bank details"** on the refund page (`PATCH /v1/refunds/{id}/bank-details`) with a mandatory `reason`. The account is stored encrypted, logged under `UPDATE_BANK_DETAILS` with masked PII, and sends the customer an immediate SMS/email/bell confirmation naming the bank and the last four digits.
+4. If the refund must be cancelled/rejected instead (including an `approved` overpayment or CBM-correction refund before disbursement), rejecting it atomically restores `billing.amount_paid_ngn` (`restore_overpayment_refund`), flipping the invoice back to `overpaid` so customer funds are never stranded and a new refund can be raised if needed.
+
+**Messages the customer gets** for each refund: a prompt when an automatic refund opens awaiting their choice (`refund_awaiting_choice`), the bank-details confirmation (`refund_bank_details_received`), and then one of approved, credited, paid (with the transfer reference) or not approved (with the reason). WhatsApp templates for these need a one-time Meta submission (`scripts/create_wa_templates.py`); until approved, the messages go by SMS.
 

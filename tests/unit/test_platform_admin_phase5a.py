@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError as PydanticValidationError
 
 # The conftest stubs the impersonation check for every test; keep the real one, taken when this module is imported.
-from shared.auth import _check_impersonation_session as _real_session_check
+from shared.auth import _live_support_session
 from shared.exceptions import InsufficientPermissionsError, RateLimitExceededError
 from shared.tenant_context import TenantContext, UserRole
 
@@ -128,15 +128,15 @@ class TestWhereEventsAreRecorded:
         assert record.call_args.args == ("permission_refused",)
         assert record.call_args.kwargs["detail"] == {"permission": "plans", "platform_role": "finance"}
 
-    def test_an_ended_support_token_is_recorded(self):
+    def test_an_ended_support_session_is_recorded(self):
         from shared.exceptions import AuthenticationRequiredError
 
         with (
-            patch("shared.impersonation_sessions.is_live", return_value=False),
+            patch("shared.impersonation_sessions.get_live", return_value=None),
             patch("shared.security_events.record") as record,
             pytest.raises(AuthenticationRequiredError),
         ):
-            _real_session_check("sess-1")
+            _live_support_session("66666666-6666-6666-6666-666666666666", "pu-1")
         assert record.call_args.args == ("ended_session_token",)
 
     def test_a_failed_step_up_is_recorded(self):

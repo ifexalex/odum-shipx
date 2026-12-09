@@ -163,6 +163,10 @@
     {
       "key": "subscription_invoice_id",
       "value": ""
+    },
+    {
+      "key": "impersonation_session_id",
+      "value": ""
     }
   ],
   "item": [
@@ -1161,7 +1165,7 @@
                 "me"
               ]
             },
-            "description": "The caller's platform_user row and the permissions its role grants (Phase 1)."
+            "description": "The caller's platform_user row and the permissions its role grants (Phase 1). Since 2026-12-08 also support_sessions_available (false on AWS, where support sessions are refused; the console hides Impersonate)."
           }
         },
         {
@@ -2827,6 +2831,54 @@
           }
         },
         {
+          "name": "Start support session (impersonate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Step-Up-Token",
+                "value": "{{step_up_token}}",
+                "description": "From POST /v1/platform/auth/step-up (5 minutes). Required since 2026-12-07 (impersonation audit IM-04)."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer reports a missing invoice\",\n  \"ticket_ref\": \"ZD-41\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/platform/tenants/{{tenant_id}}/impersonate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "tenants",
+                "{{tenant_id}}",
+                "impersonate"
+              ]
+            },
+            "description": "Start a 30-minute read-only support session on the tenant, seen as a Tenant Admin would (201). Since 2026-12-08 (impersonation audit Phase 3, ADR-016) there is no token: returns {session_id, expires_at, target_tenant_id, read_only, tenant_name, started_by_name}; keep your own Authorization and send X-Support-Session: {{impersonation_session_id}} on tenant requests (401 SUPPORT_SESSION_ENDED once it ends or if it is not yours). 422 SUPPORT_SESSIONS_UNAVAILABLE on AWS, NO_PLATFORM_DIRECTORY_ENTRY, TENANT_NOT_ACTIVE. Needs the support permission, a reason (1-500; ticket_ref optional) and, since 2026-12-07, X-Step-Up-Token (403 STEP_UP_REQUIRED without it). The response is never kept for idempotent replay. In the session: read-only (422 IMPERSONATION_READ_ONLY), exports and downloads refused (422 IMPERSONATION_EXPORT_BLOCKED), refund bank details masked; audited actions go to the platform audit log as SUPPORT_SESSION_ACTIVITY. Since 2026-12-07 (Phase 2) the response also carries tenant_name and started_by_name (target_user_name removed in Phase 3)."
+          },
+          "response": []
+        },
+        {
           "name": "Support Sessions (live)",
           "request": {
             "method": "GET",
@@ -2863,6 +2915,82 @@
             },
             "description": "Phase 3c (C-23). Live support sessions across every tenant with reason and ticket; active=false for the latest 100. Needs read; any platform admin may end one with DELETE /v1/platform/impersonation/{id}."
           }
+        },
+        {
+          "name": "End support session",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation/{{impersonation_session_id}}?reason=manual",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation",
+                "{{impersonation_session_id}}"
+              ],
+              "query": [
+                {
+                  "key": "reason",
+                  "value": "manual",
+                  "description": "manual (default) or abandoned; anything else 422"
+                }
+              ]
+            },
+            "description": "End a support session; any platform admin may end anyone's (ended_by recorded) and the token is refused from its next request. reason=abandoned (2026-12-07, impersonation audit IM-13) is what the console sends for a session a reload left open. Non-UUID id 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Support session: pages opened",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{platform_tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "platform_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/platform/impersonation/{{impersonation_session_id}}/access",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "platform",
+                "impersonation",
+                "{{impersonation_session_id}}",
+                "access"
+              ]
+            },
+            "description": "Impersonation audit Phase 2 (IM-09, 2026-12-07). What a support session opened, oldest first (500 at most): [{method, route, status, created_at}]; route is templated (ids become {id}, no query string). Needs read; non-UUID id 404."
+          },
+          "response": []
         },
         {
           "name": "Platform Lookup",
@@ -7977,6 +8105,45 @@
             },
             "description": "Customers on a cleared container who have CBM to bill and no live invoice (tenant_admin, nigeria_office_staff). Feeds the dashboard queue; complete with POST /v1/billing { container_id }."
           }
+        },
+        {
+          "name": "Billing — customer totals (summary)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "{{role}}"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/billing/summary?customer_id={{customer_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "billing",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "customer_id",
+                  "value": "{{customer_id}}",
+                  "description": "Staff only (required). A customer always gets their own totals."
+                }
+              ]
+            },
+            "description": "One customer's totals over all their invoices (journey audit CU-03): {invoice_count, open_invoice_count, total_billed_ngn, total_paid_ngn, amount_due_ngn}. Cancelled and waived invoices bill nothing; a carried-over debt counts once. Roles: tenant_admin, nigeria_office_staff (customer_id required), customer (own)."
+          }
         }
       ]
     },
@@ -9361,6 +9528,11 @@
                   "disabled": true
                 },
                 {
+                  "key": "billing_id",
+                  "value": "{{billing_id}}",
+                  "disabled": true
+                },
+                {
                   "key": "limit",
                   "value": "20"
                 },
@@ -9370,7 +9542,8 @@
                   "disabled": true
                 }
               ]
-            }
+            },
+            "description": "Refunds, newest first. Staff: all the tenant's, filtered by `status`, `customer_id` or `billing_id`. Customer (since 2026-12-08, journey audit CU-09): only their own, whatever `customer_id` they pass; `billing_id` narrows to one invoice. Customer rows get the customer view (no approval level, debt check or threshold) and no row carries bank details. Every row carries `customer_choice_at` and `awaiting_customer` (true while a refund waits for the customer's choice)."
           }
         },
         {
@@ -9402,7 +9575,48 @@
                 "{{refund_id}}"
               ]
             },
-            "description": "One refund request. A customer reads only their own, and gets a customer view: `reason` only when they raised the request themselves (a refund raised from a claim decision carries staff's internal reason, which is not theirs to read), `rejection_reason` always, and null for `approval_level`, `debt_check_passed`, `debt_check_notes` and `threshold`. `credit_applied_ngn` (2026-11-17): for a refund taken as credit, how much of it invoices have used so far; the rest is still the customer's. `customer_name`, `invoice_number`, `claim_reference` (2026-11-20, FD-17): what `customer_id`, `billing_id` and `damage_claim_id` are called, null when the link is absent; detail read only."
+            "description": "One refund request. A customer reads only their own, and gets a customer view: `reason` only when they raised the request themselves (a refund raised from a claim decision carries staff's internal reason, which is not theirs to read), `rejection_reason` always, and null for `approval_level`, `debt_check_passed`, `debt_check_notes` and `threshold`. `credit_applied_ngn` (2026-11-17): for a refund taken as credit, how much of it invoices have used so far; the rest is still the customer's. `customer_name`, `invoice_number`, `claim_reference` (2026-11-20, FD-17): what `customer_id`, `billing_id` and `damage_claim_id` are called, null when the link is absent; on list rows too. `customer_choice_at` / `awaiting_customer` (2026-12-08): when the customer chose credit or bank, and whether the refund still waits for them."
+          }
+        },
+        {
+          "name": "Refund — customer's choice (credit or bank, once)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "customer"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/refunds/{{refund_id}}/customer-choice",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "refunds",
+                "{{refund_id}}",
+                "customer-choice"
+              ]
+            },
+            "description": "Journey audit Phase 1c, owner decision JD-3. The customer answers a refund opened for them (an overpayment, a CBM correction, a claim's compensation): `credit_next_shipment` (no bank fields) or `immediate_refund` with `bank_name`, a 10-digit `account_number` and `account_name` (stored encrypted; audit masked). Once only, while the refund is `pending_review` with no choice (`awaiting_customer`). Role: customer (own refund). 403 for staff; 404 for another customer's refund; 409 `ILLEGAL_TRANSITION` when already answered or reviewed; 422 on bad bank details. A bank answer sends the customer a confirmation naming the bank and the last four digits. Returns the refund, customer view (account number masked).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_choice\": \"immediate_refund\",\n  \"bank_name\": \"Zenith Bank\",\n  \"account_number\": \"0123456789\",\n  \"account_name\": \"Ngozi Adeyemi\"\n}"
+            }
           }
         },
         {

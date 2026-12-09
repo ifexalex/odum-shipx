@@ -25,6 +25,21 @@ resource "random_password" "pickup_code_pepper" {
   special = false
 }
 
+# One HMAC signing secret per purpose (shared/signing_secrets.py; impersonation audit IM-01, IM-16, IM-17), generated
+# once and kept in state, so no deploy needs a manual step. A deployed runtime without them answers 503 instead of
+# signing with a guessable value. Replacing one ends what it signed: step-up grants younger than five minutes, or
+# sign-ins mid-redirect (each is short-lived). The impersonation secret is gone since 2026-12-08: support sessions sign
+# nothing (ADR-016).
+resource "random_password" "step_up_secret" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "auth_tx_secret" {
+  length  = 64
+  special = false
+}
+
 locals {
   # Non-secret env — plain values. CLOUD_PROVIDER=azure drives adapter selection.
   plain_env = {
@@ -37,11 +52,14 @@ locals {
     # `logistics_app` (DML-only, NOBYPASSRLS) so PostgreSQL RLS policies are
     # enforced at the database layer. The `migrate` job overrides DATABASE_USER
     # and DATABASE_PASSWORD with the owner login below.
-    DATABASE_USER               = var.db_app_user
-    DATABASE_SSLMODE            = "require"
-    REDIS_HOST                  = var.redis_host
-    REDIS_PORT                  = tostring(var.redis_port)
-    REDIS_SSL                   = "true"
+    DATABASE_USER    = var.db_app_user
+    DATABASE_SSLMODE = "require"
+    REDIS_HOST       = var.redis_host
+    REDIS_PORT       = tostring(var.redis_port)
+    REDIS_SSL        = "true"
+    # Without Redis the guessing limits (sign-in, tracking-phone guesses, lookups) are counted in Postgres
+    # (migration 104, impersonation audit IM-18); with it, every limit is counted in Redis.
+    RATE_LIMIT_BACKEND          = var.enable_redis ? "redis" : "postgres"
     AZURE_EVENT_GRID_ENDPOINT   = var.event_grid_endpoint
     AZURE_KEY_VAULT_URL         = var.key_vault_url
     ENCRYPTION_KEY_VAULT_KEY_ID = var.encryption_key_id
@@ -161,6 +179,9 @@ locals {
       appinsights-connection = var.app_insights_connection_string
       # Keys the HMAC that hashes release-note pickup codes (shared/pickup_code.py).
       pickup-code-pepper = random_password.pickup_code_pepper.result
+      # Signing secrets: step-up tokens, the OAuth transaction cookie (shared/signing_secrets.py).
+      step-up-secret = random_password.step_up_secret.result
+      auth-tx-secret = random_password.auth_tx_secret.result
     },
     var.enable_redis ? { redis-password = var.redis_password } : {},
     # Graph provisioning app secret — gated on the NON-SENSITIVE client id (an
@@ -192,6 +213,8 @@ locals {
       AZURE_STORAGE_CONNECTION_STRING       = "storage-connection"
       APPLICATIONINSIGHTS_CONNECTION_STRING = "appinsights-connection"
       PICKUP_CODE_PEPPER                    = "pickup-code-pepper"
+      STEP_UP_SECRET                        = "step-up-secret"
+      AUTH_TX_SECRET                        = "auth-tx-secret"
     },
     var.enable_redis ? { REDIS_PASSWORD = "redis-password" } : {},
     var.entra_graph_client_id != "" ? { ENTRA_GRAPH_CLIENT_SECRET = "entra-graph-client-secret" } : {},
