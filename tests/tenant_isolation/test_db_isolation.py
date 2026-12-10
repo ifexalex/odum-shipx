@@ -166,9 +166,13 @@ class TestClaimsDbIsolation:
         req.container_id = "cont-001"
         req.cartons_affected = ["TAG-001", "TAG-002"]
         req.description = "Damage"
+        req.late_reason = None
 
         with (
             patch.object(service.repo, "resolve_container_id", return_value="cont-001"),
+            # Staff file only for a customer with goods on the container, inside the claim window (journey audit Phase 3a).
+            patch.object(service.repo, "customer_has_cargo_in_container", return_value=True),
+            patch.object(service.repo, "latest_pickup_date", return_value=None),
             patch.object(service.repo, "get_container_status", return_value="unpacking"),
             patch.object(service.repo, "get_next_claim_reference", return_value="CLM-0001"),
             patch.object(service.repo, "create_damage_claim", return_value=claim) as mock_create,
