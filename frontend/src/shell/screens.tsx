@@ -49,6 +49,7 @@ const BillingList = lazyNamed(nigeriaArea, 'BillingList')
 const ClaimDetail = lazyNamed(nigeriaArea, 'ClaimDetail')
 const ClaimList = lazyNamed(nigeriaArea, 'ClaimList')
 const DisputeList = lazyNamed(nigeriaArea, 'DisputeList')
+const ManifestCustomerDetail = lazyNamed(nigeriaArea, 'ManifestCustomerDetail')
 const ManifestDetail = lazyNamed(nigeriaArea, 'ManifestDetail')
 const ManifestList = lazyNamed(nigeriaArea, 'ManifestList')
 const MissingItemList = lazyNamed(nigeriaArea, 'MissingItemList')
@@ -139,6 +140,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/packing-lists/:id': <PackingListDetail />,
   '/manifests': <ManifestList />,
   '/manifests/:id': <ManifestDetail />,
+  '/manifests/:id/customers/:customerId': <ManifestCustomerDetail />,
   '/billing': <BillingList />,
   '/billing/disputes/:id': <DisputeDetail />,
   '/billing/disputes': <DisputeList />,

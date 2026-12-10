@@ -74,4 +74,23 @@ describe('manifestApi', () => {
       JSON.stringify({ filename: 'damage.jpg', content_type: 'image/jpeg', size_bytes: 4096, label: 'Missing — Acme (SHX-1)' }),
     )
   })
+
+  it('getCustomer() hits GET /v1/manifests/:id/customers/:customerId', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ data: { manifest_id: 'mf1', customer_id: 'cust1', items: [] } }))
+    await manifestApi.getCustomer('mf1', 'cust1')
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/v1/manifests/mf1/customers/cust1')
+    expect(init.method).toBe('GET')
+  })
+
+  it('pdf() forwards variant=offload and optional customer_id query params', async () => {
+    vi.stubGlobal('open', vi.fn(() => ({ opener: null, document: { title: '', body: { style: {}, textContent: '' } }, location: { replace: vi.fn() }, close: vi.fn() })))
+    fetchMock.mockResolvedValue(jsonResponse({ data: { download_url: 'https://s3/offload.pdf', filename: 'offload.pdf' } }))
+    await manifestApi.pdf('mf1', { variant: 'offload', customerId: 'cust1' })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/v1/manifests/mf1/pdf?')
+    expect(url).toContain('variant=offload')
+    expect(url).toContain('customer_id=cust1')
+    expect(init.method).toBe('GET')
+  })
 })

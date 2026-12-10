@@ -21,11 +21,64 @@ export interface ManifestCustomerSummary {
   customer_name: string | null
   customer_phone: string | null
   packing_list_id: string | null
+  packing_list_count?: number
+  packing_list_references?: string[]
   carton_count: number
   total_weight_kg: string | null
   total_cbm: string | null
   carton_tags: string[]
 }
+
+export interface ManifestCustomerPackingList {
+  id: string
+  reference: string | null
+  supplier_name: string | null
+  status: string
+  carton_count: number
+  total_cbm: string
+  total_weight_kg: string
+  created_at: string | null
+}
+
+export interface ManifestCustomerItem {
+  id: string
+  packing_list_id: string
+  packing_list_reference: string | null
+  carton_tag: string | null
+  tracking_code: string | null
+  description: string | null
+  package_unit: string | null
+  quantity: number
+  length_cm: string | number | null
+  width_cm: string | number | null
+  height_cm: string | number | null
+  cbm: string | number | null
+  weight_dispatch_kg: string | number | null
+  weight_actual_kg: string | number | null
+  received_date: string | null
+  loading_date: string | null
+}
+
+export interface ManifestCustomerDetail {
+  manifest_id: string
+  container_id: string
+  container_number: string | null
+  container_status: string | null
+  verification_status: VerificationStatus | null
+  customer_id: string
+  customer_name: string | null
+  customer_phone: string | null
+  packing_list_count: number
+  carton_count: number
+  total_cbm: string
+  total_weight_kg: string
+  package_mix?: Record<string, number> | null
+  packing_lists: ManifestCustomerPackingList[]
+  items: ManifestCustomerItem[]
+  missing_items: ManifestMissingItem[]
+}
+
+export type ManifestPdfVariant = 'summary' | 'offload'
 
 export interface WeightDiscrepancy {
   item_id: string | null
@@ -154,6 +207,13 @@ export const manifestApi = {
 
   get: (id: string) => apiRequest<Manifest>({ method: 'GET', path: `/v1/manifests/${id}` }),
 
+  /** Combined approved packing lists and items for one customer on a manifest. */
+  getCustomer: (id: string, customerId: string) =>
+    apiRequest<ManifestCustomerDetail>({
+      method: 'GET',
+      path: `/v1/manifests/${id}/customers/${customerId}`,
+    }),
+
   /** Per-verification-status counts + B11 overdue for the §6.2 stats row (P2-4). */
   stats: () =>
     apiRequest<{ pending: number; verified: number; discrepancies_found: number; resolved: number; overdue: number }>({
@@ -186,6 +246,21 @@ export const manifestApi = {
   export: (id: string, format: Exclude<ExportFormat, 'pdf'>) =>
     apiDownloadFile(`/v1/manifests/${id}/export`, format, `manifest-${id}.${format}`),
 
-  /** The manifest as a branded PDF (FD-39), opened in a new tab. */
-  pdf: (id: string) => apiDownloadFile(`/v1/manifests/${id}/pdf`, 'pdf', `manifest-${id}.pdf`),
+  /**
+   * The manifest as a branded PDF (FD-39), opened in a new tab.
+   * `variant: 'summary'` (default) renders one row per customer; `'offload'` collates every
+   * customer's items alphabetically across all packing lists. Pass `customerId` to export a
+   * single customer's combined offload sheet.
+   */
+  pdf: (id: string, options?: { variant?: ManifestPdfVariant; customerId?: string }) => {
+    const variant = options?.variant ?? 'summary'
+    const query: Record<string, string | undefined> = {}
+    if (variant !== 'summary') query.variant = variant
+    if (options?.customerId) query.customer_id = options.customerId
+    const filename =
+      variant === 'offload' || options?.customerId
+        ? `manifest-offload-${id}.pdf`
+        : `manifest-${id}.pdf`
+    return apiDownloadFile(`/v1/manifests/${id}/pdf`, 'pdf', filename, query)
+  },
 }

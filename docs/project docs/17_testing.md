@@ -2874,6 +2874,14 @@ the log.
 - `tests/unit/test_tenant_management.py`: the "existing account" fixtures now carry a login (`user_id`), since a record without one is now the claim case.
 - Frontend: `RegisterScreen.test.tsx` checks the confirmation mentions the claim link.
 
+## Manifest customer search, combined customer items & offload PDF (2026-12-10)
+
+- **`tests/unit/test_manifest.py::TestManifestCustomerDetail`** (5): combines items across multiple approved packing lists for one customer (totals + package mix), returns 404 for unknown customer or malformed UUID, enforces staff role checks (customer → 403, Nigeria staff → 200), and verifies `get_customer_summaries` counts distinct packing lists and orders alphabetically (`LOWER(COALESCE(c.name, '')) ASC`).
+- **`tests/unit/test_pdf_documents.py`** (+4): `generate_manifest_offload_pdf` collates multi-packing-list items per customer in alphabetical order (`A–Z`) with container totals and sign-off lines; single-customer offload sheet renders customer title without container grand totals; handler forwards `variant` and `customer_id`; rejects invalid `variant` (422) and unknown `customer_id` (404).
+- **Contract checks:** `tests/unit/test_infrastructure_contracts.py` verifies `GET /v1/manifests/{id}/customers/{customer-id}` is declared in API Gateway and routable.
+- **Frontend:** `manifest.test.ts` (+2), `ManifestDetail.test.tsx` (+4: name/phone search with normalized digits, 25/page pagination + Load more, row click → `/manifests/:id/customers/:customerId`, Summary vs Offload PDF menu), `ManifestCustomerDetail.test.tsx` (3: combined multi-PL items, single-customer offload PDF, missing cartons), plus full design/route/breadcrumb/title/toast guardrail suites (61 files, 1,108 tests).
+
+
 
 ## Journey audit Phase 3a: claim window, release note validity, storage reminders (CU-13, NS-04, CU-18, 2026-12-09)
 

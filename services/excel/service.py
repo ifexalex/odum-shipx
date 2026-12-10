@@ -40,7 +40,7 @@ from .export_lists import (
 )
 from .export_loading_receipt_pdf import generate_loading_receipt_pdf_with_meta
 from .export_manifest import generate_manifest_xlsx
-from .export_manifest_pdf import generate_manifest_pdf
+from .export_manifest_pdf import generate_manifest_offload_pdf, generate_manifest_pdf
 from .export_packing_list import generate_packing_list_xlsx
 from .export_packing_list_pdf import generate_packing_list_pdf_with_meta
 from .export_receipt_pdf import generate_receipt_pdf
@@ -1455,18 +1455,74 @@ def export_receivables_list(
     )
 
 
-def export_manifest_pdf(tenant_id: str, manifest_id: str, actor_id: str, actor_role: str) -> dict[str, Any]:
-    """The manifest as its one PDF (FD-39), behind a five-minute link."""
+_MANIFEST_PDF_VARIANTS = frozenset({"summary", "offload"})
+
+
+def export_manifest_pdf(
+    tenant_id: str,
+    manifest_id: str,
+    actor_id: str,
+    actor_role: str,
+    *,
+    variant: str = "summary",
+    customer_id: str | None = None,
+) -> dict[str, Any]:
+    """Render a container manifest PDF (summary or offload checklist) behind a five-minute link.
+
+    Args:
+        tenant_id: Owning tenant.
+        manifest_id: Manifest UUID.
+        actor_id: Exporting staff user UUID (for audit log).
+        actor_role: Exporting staff role (for audit log).
+        variant: ``"summary"`` (default, one row per customer) or ``"offload"`` (every customer
+            in alphabetical order with all packing-list items combined for container offloading).
+        customer_id: Optional customer UUID to generate a single-customer combined offload PDF.
+
+    Raises:
+        ValidationError: If ``variant`` is not ``"summary"`` or ``"offload"``.
+        ResourceNotFoundError: If the manifest is not found, or ``customer_id`` is invalid or has
+            no approved packing lists on this manifest.
+    """
+    norm_variant = (variant or "summary").strip().lower()
+    if norm_variant not in _MANIFEST_PDF_VARIANTS:
+        raise ValidationError(f"Invalid manifest PDF variant '{variant}'. Expected 'summary' or 'offload'.")
+
+    clean_customer_id = customer_id.strip() if isinstance(customer_id, str) and customer_id.strip() else None
+    if clean_customer_id is not None:
+        try:
+            uuid.UUID(clean_customer_id)
+        except ValueError as exc:
+            raise ResourceNotFoundError("manifest_customer", clean_customer_id) from exc
+
     manifest = repo.get_manifest_for_export(tenant_id, manifest_id)
     if not manifest:
         raise ResourceNotFoundError("manifest", manifest_id)
+
     brand = _brand(tenant_id)
-    items = repo.get_items_for_manifest(tenant_id, str(manifest.get("container_id") or ""))
-    buf = generate_manifest_pdf(brand, dict(manifest), items)
+    container_id = str(manifest.get("container_id") or "")
+    items = repo.get_items_for_manifest(tenant_id, container_id, customer_id=clean_customer_id)
+    if clean_customer_id is not None and not items:
+        raise ResourceNotFoundError("manifest_customer", clean_customer_id)
+
+    ref = manifest.get("container_number") or manifest_id
+    if norm_variant == "offload" or clean_customer_id is not None:
+        buf = generate_manifest_offload_pdf(
+            brand,
+            dict(manifest),
+            items,
+            single_customer=clean_customer_id is not None,
+        )
+        noun = "manifest_offload"
+        stem_ref = f"{ref}_{clean_customer_id[:8]}" if clean_customer_id else str(ref)
+    else:
+        buf = generate_manifest_pdf(brand, dict(manifest), items)
+        noun = "manifest"
+        stem_ref = str(ref)
+
     return _publish_pdf(
         tenant_id,
         buf,
-        _stem(brand, "manifest", manifest.get("container_number") or manifest_id),
+        _stem(brand, noun, stem_ref),
         entity_type="manifest",
         entity_id=manifest_id,
         actor_id=actor_id,

@@ -19,6 +19,7 @@ const RECORD_PAGES = [
   './customer/MyShipmentDetail.tsx',
   './nigeria/BillingDetail.tsx',
   './nigeria/ClaimDetail.tsx',
+  './nigeria/ManifestCustomerDetail.tsx',
   './nigeria/ManifestDetail.tsx',
   './nigeria/RefundDetail.tsx',
   './nigeria/ReleaseNoteDetail.tsx',

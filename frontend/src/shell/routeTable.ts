@@ -182,6 +182,14 @@ export const routeTable: RouteDef[] = [
     parent: '/manifests',
     crumb: 'Manifest',
   },
+  {
+    path: '/manifests/:id/customers/:customerId',
+    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    title: 'Manifest customer',
+    layout: 'staff',
+    parent: '/manifests/:id',
+    crumb: 'Customer',
+  },
 
   // Billing & disputes
   { path: '/billing', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Billing', layout: 'staff', crumb: 'Billing' },

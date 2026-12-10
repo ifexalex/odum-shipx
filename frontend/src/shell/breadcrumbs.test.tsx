@@ -49,6 +49,7 @@ const EXPECTED: Record<string, (string | [string, string])[]> = {
   '/packing-lists/:id': [['Packing lists', '/packing-lists'], 'Packing list'],
   '/packing-lists/:id/edit': [['Packing lists', '/packing-lists'], ['Packing list', '/packing-lists/ID1'], 'Edit'],
   '/manifests/:id': [['Manifests', '/manifests'], 'Manifest'],
+  '/manifests/:id/customers/:customerId': [['Manifests', '/manifests'], ['Manifest', '/manifests/ID1'], 'Customer'],
   '/billing/:id': [['Billing', '/billing'], 'Invoice'],
   '/billing/disputes': [['Billing', '/billing'], 'CBM disputes'],
   '/billing/disputes/:id': [['Billing', '/billing'], ['CBM disputes', '/billing/disputes'], 'Dispute'],
