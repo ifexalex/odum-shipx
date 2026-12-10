@@ -5,6 +5,8 @@ This service provides read access and the verification workflow.
 """
 
 import logging
+import uuid
+from decimal import Decimal
 from typing import Any
 
 from shared import uploads
@@ -94,6 +96,98 @@ def get_manifest(tenant_id: str, manifest_id: str) -> dict[str, Any]:
             for mi in missing_items
         ],
         "evidence": [_serialize_evidence(e) for e in evidence],
+    }
+
+
+def _is_valid_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return True
+
+
+def get_manifest_customer(tenant_id: str, manifest_id: str, customer_id: str) -> dict[str, Any]:
+    """Return one customer's combined approved packing lists and items for a manifest.
+
+    Combines every approved packing list the customer holds in this container into a single
+    itemized view so staff can inspect or print all items together rather than one packing
+    list at a time.
+
+    Raises:
+        ResourceNotFoundError: If the manifest does not exist or the customer has no approved
+            packing lists on this manifest.
+    """
+    if not _is_valid_uuid(manifest_id):
+        raise ResourceNotFoundError("manifest", manifest_id)
+    if not _is_valid_uuid(customer_id):
+        raise ResourceNotFoundError("manifest_customer", customer_id)
+
+    manifest = repo.get_manifest_by_id(tenant_id, manifest_id)
+    if not manifest:
+        raise ResourceNotFoundError("manifest", manifest_id)
+
+    packing_lists = repo.get_customer_packing_lists_for_manifest(tenant_id, manifest_id, customer_id)
+    if not packing_lists:
+        raise ResourceNotFoundError("manifest_customer", customer_id)
+
+    items = repo.get_customer_items_for_manifest(tenant_id, manifest_id, customer_id)
+    missing_items = [
+        {
+            "id": str(mi["id"]),
+            "customer_id": str(mi["customer_id"]),
+            "carton_tags": list(mi.get("carton_tags") or []),
+            "description": mi.get("description"),
+            "status": mi.get("status"),
+        }
+        for mi in repo.get_missing_items_for_manifest(tenant_id, manifest_id)
+        if str(mi.get("customer_id") or "") == str(customer_id)
+    ]
+
+    package_mix: dict[str, int] = {}
+    total_cartons = 0
+    total_cbm = Decimal("0")
+    total_weight_kg = Decimal("0")
+    for item in items:
+        qty = int(item.get("quantity") or 1)
+        unit = (item.get("package_unit") or "").strip() or "unspecified"
+        package_mix[unit] = package_mix.get(unit, 0) + qty
+        total_cartons += qty
+        if item.get("cbm") is not None:
+            total_cbm += Decimal(str(item["cbm"]))
+        if item.get("weight_actual_kg") is not None:
+            total_weight_kg += Decimal(str(item["weight_actual_kg"]))
+
+    first = packing_lists[0]
+    return {
+        "manifest_id": str(manifest["id"]),
+        "container_id": str(manifest["container_id"]),
+        "container_number": manifest.get("container_number"),
+        "container_status": manifest.get("container_status"),
+        "verification_status": manifest.get("verification_status"),
+        "customer_id": str(customer_id),
+        "customer_name": first.get("customer_name"),
+        "customer_phone": first.get("customer_phone"),
+        "packing_list_count": len(packing_lists),
+        "carton_count": total_cartons,
+        "total_cbm": str(total_cbm),
+        "total_weight_kg": str(total_weight_kg),
+        "package_mix": package_mix or None,
+        "packing_lists": [
+            {
+                "id": str(pl["id"]),
+                "reference": pl.get("reference"),
+                "supplier_name": pl.get("supplier_name"),
+                "status": pl.get("status"),
+                "carton_count": int(pl.get("carton_count") or 0),
+                "total_cbm": str(pl.get("total_cbm") or 0),
+                "total_weight_kg": str(pl.get("total_weight_kg") or 0),
+                "created_at": pl.get("created_at"),
+            }
+            for pl in packing_lists
+        ],
+        "items": items,
+        "missing_items": missing_items,
     }
 
 

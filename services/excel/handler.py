@@ -374,10 +374,18 @@ def _dispatch(
         )
         return success(result, request_id=request_id)
 
-    # GET /v1/manifests/{id}/pdf — the manifest (FD-39), staff who can export it
+    # GET /v1/manifests/{id}/pdf[?variant=summary|offload][&customer_id=uuid] — staff who can export it
     if resource == "manifests" and len(parts) == 4 and parts[3] == "pdf" and method == "GET":
         ctx.assert_role(*_EXPORT_ROLES)
-        result = service.export_manifest_pdf(tenant_id, parts[2], actor_id=ctx.user_id, actor_role=str(ctx.role))
+        qs = _query_params(event)
+        result = service.export_manifest_pdf(
+            tenant_id,
+            parts[2],
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+            variant=qs.get("variant") or "summary",
+            customer_id=qs.get("customer_id") or None,
+        )
         return success(result, request_id=request_id)
 
     # GET /v1/release-notes/{id}/pdf

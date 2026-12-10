@@ -119,10 +119,11 @@ def list_manifests(
 def get_customer_summaries(tenant_id: str, manifest_id: str) -> list[dict[str, Any]]:
     """Aggregate approved packing list items per customer for a manifest.
 
-    Returns one row per customer with:
-      - carton_count, total_weight_kg, total_cbm
+    Returns one row per customer (alphabetically by customer name) with:
+      - carton_count, total_weight_kg, total_cbm, packing_list_count
       - carton_tags list (PostgreSQL array → Python list via psycopg2)
-      - packing_list_id: earliest packing list for that customer
+      - packing_list_id: earliest packing list for that customer (legacy field)
+      - packing_list_references: distinct packing list references for that customer
     """
     return execute_with_tenant(
         tenant_id,
@@ -132,6 +133,12 @@ def get_customer_summaries(tenant_id: str, manifest_id: str) -> list[dict[str, A
             c.name                                                                  AS customer_name,
             c.phone                                                                 AS customer_phone,
             (array_agg(pl.id::text ORDER BY pl.created_at ASC))[1]                 AS packing_list_id,
+            COUNT(DISTINCT pl.id)::int                                              AS packing_list_count,
+            COALESCE(
+                array_agg(DISTINCT pl.reference ORDER BY pl.reference)
+                FILTER (WHERE pl.reference IS NOT NULL),
+                ARRAY[]::text[]
+            )                                                                       AS packing_list_references,
             COALESCE(SUM(COALESCE(pli.quantity, 1)), 0)::int                        AS carton_count,
             COALESCE(SUM(pli.weight_actual_kg), 0)                                 AS total_weight_kg,
             COALESCE(SUM(pli.cbm), 0)                                              AS total_cbm,
@@ -143,9 +150,84 @@ def get_customer_summaries(tenant_id: str, manifest_id: str) -> list[dict[str, A
           AND pl.tenant_id   = %s
           AND pl.status      = 'approved'
         GROUP BY pl.customer_id, c.name, c.phone
-        ORDER BY c.name ASC
+        ORDER BY LOWER(COALESCE(c.name, '')) ASC, pl.customer_id ASC
         """,
         (manifest_id, tenant_id),
+    )
+
+
+def get_customer_packing_lists_for_manifest(
+    tenant_id: str,
+    manifest_id: str,
+    customer_id: str,
+) -> list[dict[str, Any]]:
+    """Return every approved packing list for one customer on a manifest, oldest first."""
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT
+            pl.id::text                                            AS id,
+            pl.reference,
+            pl.supplier_name,
+            pl.status,
+            pl.created_at,
+            c.name                                                 AS customer_name,
+            c.phone                                                AS customer_phone,
+            COALESCE(SUM(COALESCE(pli.quantity, 1)), 0)::int       AS carton_count,
+            COALESCE(SUM(pli.weight_actual_kg), 0)                 AS total_weight_kg,
+            COALESCE(SUM(pli.cbm), 0)                              AS total_cbm
+        FROM packing_list pl
+        LEFT JOIN packing_list_item pli ON pli.packing_list_id = pl.id
+        LEFT JOIN customer c ON c.id = pl.customer_id AND c.tenant_id = pl.tenant_id
+        WHERE pl.manifest_id = %s
+          AND pl.tenant_id   = %s
+          AND pl.customer_id = %s
+          AND pl.status      = 'approved'
+        GROUP BY pl.id, pl.reference, pl.supplier_name, pl.status, pl.created_at, c.name, c.phone
+        ORDER BY pl.created_at ASC, pl.id ASC
+        """,
+        (manifest_id, tenant_id, customer_id),
+    )
+
+
+def get_customer_items_for_manifest(
+    tenant_id: str,
+    manifest_id: str,
+    customer_id: str,
+) -> list[dict[str, Any]]:
+    """Return every item across all approved packing lists for one customer on a manifest.
+
+    packing_list_item has no RLS — join through packing_list for tenant scope.
+    """
+    return execute_with_tenant(
+        tenant_id,
+        """
+        SELECT
+            pli.id::text            AS id,
+            pl.id::text             AS packing_list_id,
+            pl.reference            AS packing_list_reference,
+            pli.carton_tag,
+            pli.tracking_code,
+            pli.description,
+            pli.package_unit,
+            COALESCE(pli.quantity, 1)::int AS quantity,
+            pli.length_cm,
+            pli.width_cm,
+            pli.height_cm,
+            pli.cbm,
+            pli.weight_dispatch_kg,
+            pli.weight_actual_kg,
+            pli.received_date,
+            pli.loading_date
+        FROM packing_list_item pli
+        JOIN packing_list pl ON pl.id = pli.packing_list_id
+        WHERE pl.manifest_id = %s
+          AND pl.tenant_id   = %s
+          AND pl.customer_id = %s
+          AND pl.status      = 'approved'
+        ORDER BY pl.created_at ASC, pli.carton_tag ASC, pli.created_at ASC
+        """,
+        (manifest_id, tenant_id, customer_id),
     )
 
 

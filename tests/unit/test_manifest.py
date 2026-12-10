@@ -388,3 +388,151 @@ class TestManifestPackageMixQuery:
         sql = mock_exec.call_args.args[1]
         assert "package_mix" in sql
         assert "jsonb_object_agg" in sql
+
+
+class TestManifestCustomerDetail:
+    """Combined per-customer manifest detail across all approved packing lists in a container."""
+
+    MANIFEST_UUID = "11111111-1111-1111-1111-111111111111"
+    CUSTOMER_UUID = "22222222-2222-2222-2222-222222222222"
+
+    def test_combines_items_from_multiple_packing_lists(self):
+        from services.manifest import service
+
+        packing_lists = [
+            {
+                "id": "pl-1",
+                "reference": "PL-001",
+                "supplier_name": "Shenzhen Co",
+                "status": "approved",
+                "created_at": "2026-07-01T10:00:00Z",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348033259345",
+                "carton_count": 2,
+                "total_cbm": "0.800",
+                "total_weight_kg": "40.0",
+            },
+            {
+                "id": "pl-2",
+                "reference": "PL-002",
+                "supplier_name": "Guangzhou Ltd",
+                "status": "approved",
+                "created_at": "2026-07-02T10:00:00Z",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348033259345",
+                "carton_count": 3,
+                "total_cbm": "1.200",
+                "total_weight_kg": "60.5",
+            },
+        ]
+        items = [
+            {
+                "id": "i-1",
+                "packing_list_id": "pl-1",
+                "packing_list_reference": "PL-001",
+                "carton_tag": "SHX-001",
+                "description": "LED Bulbs",
+                "package_unit": "carton",
+                "quantity": 2,
+                "cbm": "0.800",
+                "weight_actual_kg": "40.0",
+            },
+            {
+                "id": "i-2",
+                "packing_list_id": "pl-2",
+                "packing_list_reference": "PL-002",
+                "carton_tag": "SHX-002",
+                "description": "Solar Panels",
+                "package_unit": "bale",
+                "quantity": 3,
+                "cbm": "1.200",
+                "weight_actual_kg": "60.5",
+            },
+        ]
+        with (
+            patch.object(service.repo, "get_manifest_by_id", return_value=_manifest(id=self.MANIFEST_UUID)),
+            patch.object(service.repo, "get_customer_packing_lists_for_manifest", return_value=packing_lists),
+            patch.object(service.repo, "get_customer_items_for_manifest", return_value=items),
+            patch.object(service.repo, "get_missing_items_for_manifest", return_value=[]),
+        ):
+            result = service.get_manifest_customer(TENANT_ID, self.MANIFEST_UUID, self.CUSTOMER_UUID)
+
+        assert result["customer_name"] == "Christopher Okonkwo"
+        assert result["customer_phone"] == "+2348033259345"
+        assert result["packing_list_count"] == 2
+        assert len(result["packing_lists"]) == 2
+        assert len(result["items"]) == 2
+        assert result["carton_count"] == 5
+        assert result["total_cbm"] == "2.000"
+        assert result["total_weight_kg"] == "100.5"
+        assert result["package_mix"] == {"carton": 2, "bale": 3}
+
+    def test_raises_not_found_when_customer_not_in_manifest(self):
+        from services.manifest import service
+
+        with (
+            patch.object(service.repo, "get_manifest_by_id", return_value=_manifest(id=self.MANIFEST_UUID)),
+            patch.object(service.repo, "get_customer_packing_lists_for_manifest", return_value=[]),
+            pytest.raises(ResourceNotFoundError),
+        ):
+            service.get_manifest_customer(TENANT_ID, self.MANIFEST_UUID, self.CUSTOMER_UUID)
+
+    def test_raises_not_found_on_invalid_customer_uuid(self):
+        from services.manifest import service
+
+        with pytest.raises(ResourceNotFoundError):
+            service.get_manifest_customer(TENANT_ID, self.MANIFEST_UUID, "not-a-uuid")
+
+    def test_handler_enforces_staff_roles_for_customer_detail(self):
+        import json
+
+        from services.manifest import handler, service
+        from shared.tenant_context import TenantContext, UserRole
+
+        event = {
+            "requestContext": {
+                "requestId": "req-1",
+                "http": {"method": "GET", "path": f"/v1/manifests/{self.MANIFEST_UUID}/customers/{self.CUSTOMER_UUID}"},
+            },
+            "headers": {},
+        }
+        with (
+            patch.object(
+                handler,
+                "get_tenant_context",
+                return_value=TenantContext(tenant_id=TENANT_ID, user_id="u-cust", role=UserRole.CUSTOMER),
+            ),
+            patch.object(handler, "record_usage"),
+            patch.object(service, "get_manifest_customer") as mock_get,
+        ):
+            resp = handler.lambda_handler(event, None)
+
+        assert resp["statusCode"] == 403
+        assert not mock_get.called
+
+        with (
+            patch.object(
+                handler,
+                "get_tenant_context",
+                return_value=TenantContext(tenant_id=TENANT_ID, user_id="u-ng", role=UserRole.NIGERIA_OFFICE_STAFF),
+            ),
+            patch.object(handler, "record_usage"),
+            patch.object(
+                service, "get_manifest_customer", return_value={"customer_id": self.CUSTOMER_UUID, "items": []}
+            ) as mock_get,
+        ):
+            ok_resp = handler.lambda_handler(event, None)
+
+        assert ok_resp["statusCode"] == 200
+        assert json.loads(ok_resp["body"])["data"]["customer_id"] == self.CUSTOMER_UUID
+
+    def test_customer_summaries_sql_counts_packing_lists_and_orders_alphabetically(self):
+        from services.manifest import repository as repo
+
+        with patch.object(repo, "execute_with_tenant", return_value=[]) as mock_exec:
+            repo.get_customer_summaries(TENANT_ID, self.MANIFEST_UUID)
+
+        sql = mock_exec.call_args.args[1]
+        assert "COUNT(DISTINCT pl.id)::int" in sql
+        assert "packing_list_count" in sql
+        assert "LOWER(COALESCE(c.name, '')) ASC" in sql

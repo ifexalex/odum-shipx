@@ -123,3 +123,11 @@ operational tables less useful than the paper document they replace.
 ### Manifest PDF (FD-39, 2026-11-21)
 
 `GET /v1/manifests/{id}/pdf` (excel service; platform_admin, tenant_admin, china/nigeria office staff) returns a five-minute link to the branded manifest (vessel, voyage, one row per customer with totals, verification). `GET /v1/manifests/{id}/export?format=pdf` is now 422. See `19_excel_import_export.md`.
+
+## Combined customer items, alphabetical customer summary & offload PDF (2026-12-10)
+
+- **New route:** `GET /v1/manifests/{id}/customers/{customer_id}` (`china_office_staff`, `nigeria_office_staff`, `tenant_admin`; customers and warehouse attendants receive 403). Returns all approved packing lists (`packing_lists[]`) and every line item combined across all of those packing lists (`items[]`, with `packing_list_id` and `packing_list_reference` on each item), plus combined totals (`packing_list_count`, `carton_count`, `total_cbm`, `total_weight_kg`, `package_mix`) and customer `missing_items`. Malformed UUIDs, unknown manifests, or customers with no approved cargo on the manifest return 404.
+- **Wire addition on `GET /v1/manifests/{id}`:** each row in `customers[]` now also carries `packing_list_count` (`int`) and `packing_list_references` (`string[]`), and rows are ordered case-insensitively alphabetically (`LOWER(COALESCE(c.name, '')) ASC, pl.customer_id ASC`). Legacy `packing_list_id` is kept for backwards compatibility.
+- **Threat model:** `packing_list_item` has no RLS; every query joins through `packing_list` with `pl.tenant_id = %s AND pl.manifest_id = %s AND pl.status = 'approved'`. Never returns draft/pending/rejected packing lists or cross-tenant items. No customer name/phone PII is logged.
+- **Offload PDF:** `GET /v1/manifests/{id}/pdf` now accepts optional `?variant=summary|offload` (default `summary`) and optional `&customer_id={uuid}` (single-customer combined offload sheet). See `19_excel_import_export.md`.
+
