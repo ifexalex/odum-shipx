@@ -7205,6 +7205,40 @@
           }
         },
         {
+          "name": "Get Manifest Customer Combined Items",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "{{role}}"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/manifests/{{manifest_id}}/customers/{{customer_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "manifests",
+                "{{manifest_id}}",
+                "customers",
+                "{{customer_id}}"
+              ]
+            },
+            "description": "GET /v1/manifests/{id}/customers/{customer_id} — china_office_staff, nigeria_office_staff, tenant_admin. Returns all approved packing lists and combined items for one customer on a manifest."
+          }
+        },
+        {
           "name": "Verify Manifest",
           "request": {
             "method": "PATCH",
@@ -10177,7 +10211,51 @@
                 "pdf"
               ]
             },
-            "description": "FD-39 (2026-11-21). The branded manifest: vessel, voyage, one row per customer with totals, verification. Staff who can export manifests. 5-minute link."
+            "description": "FD-39 (2026-11-21). The branded manifest: vessel, voyage, one row per customer with totals, verification. Staff who can export manifests. 5-minute link. Supports ?variant=summary (default) or ?variant=offload (all items collated alphabetically per customer), plus optional &customer_id={uuid} for a single-customer combined offload sheet."
+          }
+        },
+        {
+          "name": "Manifest Offload PDF (All Customers, A-Z)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "nigeria_office_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/manifests/{{manifest_id}}/pdf?variant=offload",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "manifests",
+                "{{manifest_id}}",
+                "pdf"
+              ],
+              "query": [
+                {
+                  "key": "variant",
+                  "value": "offload"
+                },
+                {
+                  "key": "customer_id",
+                  "value": "{{customer_id}}",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "GET /v1/manifests/{id}/pdf?variant=offload[&customer_id={uuid}] — branded offload checklist collating every customer's packing-list items alphabetically (or for one customer when customer_id is enabled)."
           }
         },
         {

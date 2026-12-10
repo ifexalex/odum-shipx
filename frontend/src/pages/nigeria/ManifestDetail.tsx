@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { formatCbm } from '../../api/decimal'
@@ -8,7 +8,9 @@ import {
   orderedPackageMix,
   type DiscrepancyInput,
   type Manifest,
+  type ManifestCustomerSummary,
   type ManifestMissingItem,
+  type ManifestPdfVariant,
 } from '../../api/manifest'
 import { manifestKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
@@ -17,16 +19,36 @@ import { canGenerateInvoices } from '../../api/billingRules'
 import { useSession } from '../../auth/useSession'
 import { EvidenceUploader } from './EvidenceUploader'
 import { GenerateBillingModal } from './GenerateBillingModal'
-import { Action, Banner, Button, Chip, ConfirmDialog, ExportButton, Field, Icon, Modal, Mono, StatCard, StatusBadge, Table, Select, PageSkeleton, EmptyState, ErrorState } from '../../design/components'
+import { Action, Banner, Button, Chip, ConfirmDialog, ExportButton, Field, Icon, ListFooter, MenuButton, Modal, Mono, SearchField, StatCard, StatusBadge, Table, Select, PageSkeleton, EmptyState, ErrorState } from '../../design/components'
 import { Section } from '../../shell/Section'
 import { RecordLink } from '../../shell/RecordLink'
 import styles from './ManifestDetail.module.css'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { PageHeader } from '../../shell/PageHeader'
 import { toast } from '../../design/toast'
-import { formatKg } from '../../lib/format'
+import { formatKg, plural } from '../../lib/format'
+import { runDocument } from '../../lib/documents'
 import { DetailPage } from '../../shell/DetailPage'
 import { nextActionLabel } from '../../design/nextAction'
+
+const CUSTOMERS_PAGE_SIZE = 25
+
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, '')
+}
+
+function matchesCustomerSearch(customer: ManifestCustomerSummary, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase()
+  if (!q) return true
+  const name = (customer.customer_name ?? '').toLowerCase()
+  const phone = (customer.customer_phone ?? '').toLowerCase()
+  if (name.includes(q) || phone.includes(q)) return true
+  const qDigits = digitsOnly(q)
+  if (qDigits.length >= 2) {
+    return digitsOnly(customer.customer_phone ?? '').includes(qDigits)
+  }
+  return false
+}
 
 // ---------------------------------------------------------------------------
 // Carton diff helpers
@@ -389,6 +411,37 @@ export function ManifestDetail(): JSX.Element {
   const [showRevokeConfirm, setShowRevokeConfirm] = useState(false)
   const [showGenerateBilling, setShowGenerateBilling] = useState(false)
   const [revoking, setRevoking] = useState(false)
+  const [downloadingPdf, setDownloadingPdf] = useState<ManifestPdfVariant | null>(null)
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [visibleCustomers, setVisibleCustomers] = useState(CUSTOMERS_PAGE_SIZE)
+
+  const handleCustomerSearchChange = (value: string): void => {
+    setCustomerSearch(value)
+    setVisibleCustomers(CUSTOMERS_PAGE_SIZE)
+  }
+
+  const filteredCustomers = useMemo(() => {
+    const list = manifest?.customers ?? []
+    return customerSearch.trim() ? list.filter((c) => matchesCustomerSearch(c, customerSearch)) : list
+  }, [manifest?.customers, customerSearch])
+
+  const pagedCustomers = useMemo(
+    () => filteredCustomers.slice(0, visibleCustomers),
+    [filteredCustomers, visibleCustomers],
+  )
+
+  async function handlePdf(variant: ManifestPdfVariant): Promise<void> {
+    if (!manifest) return
+    setDownloadingPdf(variant)
+    try {
+      await runDocument(
+        variant === 'offload' ? 'the offload manifest PDF' : 'the summary manifest PDF',
+        () => manifestApi.pdf(manifest.id, { variant }),
+      )
+    } finally {
+      setDownloadingPdf(null)
+    }
+  }
 
 
   if (loading && !manifest) return <PageSkeleton kind="detail" label="Loading manifest" />
@@ -483,9 +536,38 @@ export function ManifestDetail(): JSX.Element {
                   View invoices
                 </Button>
               )}
+              <MenuButton
+                label="Download manifest PDF"
+                trigger={(props) => (
+                  <Button
+                    variant="secondary"
+                    icon="file"
+                    trailingIcon="chevdown"
+                    mutates={false}
+                    loading={downloadingPdf !== null}
+                    {...props}
+                  >
+                    Download PDF
+                  </Button>
+                )}
+                items={[
+                  {
+                    label: 'Summary manifest (PDF)',
+                    icon: 'arrowright',
+                    mutates: false,
+                    onSelect: () => void handlePdf('summary'),
+                  },
+                  {
+                    label: 'Offload manifest — all items (PDF)',
+                    icon: 'arrowright',
+                    mutates: false,
+                    onSelect: () => void handlePdf('offload'),
+                  },
+                ]}
+              />
               <ExportButton
-                formats={['xlsx', 'csv', 'pdf']}
-                onExport={(fmt) => (fmt === 'pdf' ? manifestApi.pdf(manifest.id) : manifestApi.export(manifest.id, fmt))}
+                formats={['xlsx', 'csv']}
+                onExport={(fmt) => manifestApi.export(manifest.id, fmt)}
               />
             </>
           }
@@ -557,9 +639,20 @@ export function ManifestDetail(): JSX.Element {
 
       <Section
         title="Customers on this manifest"
-        sub="Aggregated from approved packing lists for this container"
+        sub="Aggregated from approved packing lists for this container — select a customer to view all their combined items"
         flush
       >
+        {manifest.customers.length > 0 && (
+          <div className={styles.customerToolbar}>
+            <SearchField
+              label="Search customers on manifest"
+              placeholder="Search by customer name or phone…"
+              value={customerSearch}
+              onChange={handleCustomerSearchChange}
+              className={styles.customerSearch}
+            />
+          </div>
+        )}
         <Table
           columns={[
             { title: 'Customer' },
@@ -569,12 +662,17 @@ export function ManifestDetail(): JSX.Element {
             { title: 'Weight (kg)', type: 'number' },
             { title: 'Carton tags', type: 'reference' },
           ]}
-          rows={manifest.customers.map((c) => ({
-            onOpen: c.packing_list_id
-              ? () => navigate(`/packing-lists/${c.packing_list_id}`)
-              : undefined,
+          rows={pagedCustomers.map((c) => ({
+            onOpen: () => navigate(`/manifests/${manifest.id}/customers/${c.customer_id}`),
             cells: [
-              <span key="name">{c.customer_name ?? c.customer_id}</span>,
+              <div key="name" className={styles.customerNameCell}>
+                <span>{c.customer_name ?? c.customer_id}</span>
+                {(c.packing_list_count ?? 1) > 1 && (
+                  <span className={styles.customerPlCount}>
+                    {plural(c.packing_list_count ?? 1, 'packing list')}
+                  </span>
+                )}
+              </div>,
               // The paper manifest pairs NAME with CONTACT — staff ring the
               // customer when cargo lands, so keep them adjacent here too.
               c.customer_phone ? (
@@ -601,7 +699,27 @@ export function ManifestDetail(): JSX.Element {
               </div>,
             ],
           }))}
-          emptyState={<EmptyState compact title="No approved packing lists on this manifest yet" />}
+          emptyState={
+            customerSearch.trim() ? (
+              <EmptyState
+                compact
+                icon="search"
+                title="No matching customers"
+                body={`No customers on this manifest match "${customerSearch.trim()}".`}
+                action={{ label: 'Clear search', onClick: () => handleCustomerSearchChange('') }}
+              />
+            ) : (
+              <EmptyState compact title="No approved packing lists on this manifest yet" />
+            )
+          }
+        />
+        <ListFooter
+          shown={pagedCustomers.length}
+          total={filteredCustomers.length}
+          hasMore={pagedCustomers.length < filteredCustomers.length}
+          onLoadMore={() => setVisibleCustomers((n) => n + CUSTOMERS_PAGE_SIZE)}
+          noun="customers"
+          nounOne="customer"
         />
       </Section>
 

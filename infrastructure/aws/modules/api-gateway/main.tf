@@ -62,11 +62,12 @@ locals {
     # Sub-resource alias, handled by packing_list/handler.py's _container_packing_lists()
     "GET /v1/containers/{id}/packing-lists" = "packing_list"
 
-    # --- Manifests (4 routes) -----------------------------------------------
+    # --- Manifests (10 routes) ----------------------------------------------
     "POST /v1/manifests"                                     = "manifest"
     "GET /v1/manifests"                                      = "manifest"
     "GET /v1/manifests/stats"                                = "manifest"
     "GET /v1/manifests/{id}"                                 = "manifest"
+    "GET /v1/manifests/{id}/customers/{customer-id}"         = "manifest"
     "PATCH /v1/manifests/{id}/verify"                        = "manifest"
     "PATCH /v1/manifests/{id}/revoke-verification"           = "manifest"
     "PATCH /v1/manifests/{id}/resolve-discrepancy"           = "manifest"

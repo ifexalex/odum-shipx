@@ -156,21 +156,44 @@ def get_manifest_for_export(tenant_id: str, manifest_id: str) -> dict[str, Any] 
     return rows[0] if rows else None
 
 
-def get_items_for_manifest(tenant_id: str, container_id: str) -> list[dict[str, Any]]:
-    """Return all approved packing list items for a container with customer_id and customer_name."""
+def get_items_for_manifest(
+    tenant_id: str,
+    container_id: str,
+    *,
+    customer_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return approved packing list items for a container with customer and packing list metadata.
+
+    Ordered alphabetically by customer name (case-insensitive), then by packing list creation
+    time and carton tag so multi-packing-list customers are always collated together.
+    """
+    conditions = [
+        "pl.tenant_id = %s",
+        "pl.container_id = %s",
+        "pl.status = 'approved'",
+    ]
+    params: list[Any] = [tenant_id, container_id]
+    if customer_id:
+        conditions.append("pl.customer_id = %s")
+        params.append(customer_id)
+    where_clause = " AND ".join(conditions)
     return execute_with_tenant(
         tenant_id,
-        """
-        SELECT pli.*, pl.customer_id::text AS customer_id, c.name AS customer_name
+        f"""
+        SELECT pli.*,
+               pl.id::text        AS packing_list_id,
+               pl.reference       AS packing_list_reference,
+               pl.supplier_name   AS supplier_name,
+               pl.customer_id::text AS customer_id,
+               c.name             AS customer_name,
+               c.phone            AS customer_phone
         FROM packing_list_item pli
         JOIN packing_list pl ON pl.id = pli.packing_list_id
         JOIN customer c ON c.id = pl.customer_id AND c.tenant_id = pl.tenant_id
-        WHERE pl.tenant_id = %s
-          AND pl.container_id = %s
-          AND pl.status = 'approved'
-        ORDER BY c.name ASC, pli.carton_tag ASC
+        WHERE {where_clause}
+        ORDER BY LOWER(COALESCE(c.name, '')) ASC, pl.customer_id ASC, pl.created_at ASC, pli.carton_tag ASC
         """,
-        (tenant_id, container_id),
+        tuple(params),
     )
 
 

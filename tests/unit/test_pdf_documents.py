@@ -16,7 +16,12 @@ from reportlab.platypus import Paragraph, Table
 
 from services.excel import pdf_theme as t
 from services.excel.export_invoice_pdf import generate_invoice_pdf, how_to_pay, line_items, shipping_detail
-from services.excel.export_manifest_pdf import customer_rows, generate_manifest_pdf
+from services.excel.export_manifest_pdf import (
+    customer_rows,
+    generate_manifest_offload_pdf,
+    generate_manifest_pdf,
+    group_customer_items,
+)
 from services.excel.export_packing_list_pdf import _COLUMNS as PL_COLUMNS
 from services.excel.export_packing_list_pdf import generate_packing_list_pdf, item_rows
 from services.excel.export_receipt_pdf import generate_receipt_pdf
@@ -382,6 +387,131 @@ class TestManifest:
         for expected in ("MANIFEST", "MSC Aurora", "0457E", "Verified", "Amaka Nwosu", "客户"):
             assert expected in text, expected
 
+    def test_offload_pdf_collates_customer_packing_lists_in_alphabetical_order(self):
+        items = [
+            {
+                "customer_id": "c-z",
+                "customer_name": "Zainab Musa",
+                "customer_phone": "+2348011111111",
+                "packing_list_reference": "PL-009",
+                "carton_tag": "SHX-090",
+                "description": "Textiles",
+                "package_unit": "bale",
+                "quantity": 1,
+                "cbm": Decimal("0.500"),
+                "weight_actual_kg": Decimal("25.0"),
+            },
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-001",
+                "carton_tag": "SHX-001",
+                "description": "Phone Chargers",
+                "package_unit": "carton",
+                "quantity": 2,
+                "cbm": Decimal("0.400"),
+                "weight_actual_kg": Decimal("18.0"),
+            },
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-001",
+                "carton_tag": "SHX-002",
+                "description": "Power Banks",
+                "package_unit": "carton",
+                "quantity": 1,
+                "cbm": Decimal("0.250"),
+                "weight_actual_kg": Decimal("12.0"),
+            },
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-002",
+                "carton_tag": "SHX-003",
+                "description": "Bluetooth Speakers",
+                "package_unit": "carton",
+                "quantity": 2,
+                "cbm": Decimal("0.600"),
+                "weight_actual_kg": Decimal("22.0"),
+            },
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-002",
+                "carton_tag": "SHX-004",
+                "description": "Smart Watches",
+                "package_unit": "carton",
+                "quantity": 1,
+                "cbm": Decimal("0.150"),
+                "weight_actual_kg": Decimal("8.0"),
+            },
+        ]
+        groups = group_customer_items(items)
+        assert [g["customer_name"] for g in groups] == ["Christopher Okonkwo", "Zainab Musa"]
+        assert len(groups[0]["items"]) == 4
+        assert groups[0]["packing_list_references"] == ["PL-001", "PL-002"]
+        assert groups[0]["cartons"] == 6
+
+        text = "\n".join(
+            _assert_well_formed(generate_manifest_offload_pdf(BRAND, MANIFEST, items), "Offload manifest MSCU1234567")
+        )
+        assert "OFFLOAD MANIFEST" in text
+        assert text.index("1. Christopher Okonkwo") < text.index("2. Zainab Musa")
+        for expected in (
+            "Phone Chargers",
+            "Power Banks",
+            "Bluetooth Speakers",
+            "Smart Watches",
+            "PL-001, PL-002",
+            "Textiles",
+            "Container totals",
+            "Offloaded by",
+        ):
+            assert expected in text, expected
+
+    def test_single_customer_offload_pdf_renders_customer_title(self):
+        items = [
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-001",
+                "carton_tag": "SHX-001",
+                "description": "Phone Chargers",
+                "package_unit": "carton",
+                "quantity": 2,
+                "cbm": Decimal("0.400"),
+                "weight_actual_kg": Decimal("18.0"),
+            },
+            {
+                "customer_id": "c-chris",
+                "customer_name": "Christopher Okonkwo",
+                "customer_phone": "+2348022222222",
+                "packing_list_reference": "PL-002",
+                "carton_tag": "SHX-003",
+                "description": "Bluetooth Speakers",
+                "package_unit": "carton",
+                "quantity": 2,
+                "cbm": Decimal("0.600"),
+                "weight_actual_kg": Decimal("22.0"),
+            },
+        ]
+        text = "\n".join(
+            _assert_well_formed(
+                generate_manifest_offload_pdf(BRAND, MANIFEST, items, single_customer=True),
+                "Customer offload list MSCU1234567",
+            )
+        )
+        assert "CUSTOMER OFFLOAD LIST" in text
+        assert "Christopher Okonkwo" in text
+        assert "Phone Chargers" in text
+        assert "Bluetooth Speakers" in text
+        assert "Container totals" not in text
+
 
 def test_every_table_in_every_document_is_a_wrapping_table():
     """No document builds its own table style: they all come from pdf_theme, so the theme's rules hold everywhere."""
@@ -448,6 +578,34 @@ class TestRoutes:
         assert _get(UserRole.CHINA_OFFICE_STAFF, "/v1/manifests/m-1/pdf")[0]["statusCode"] == 200
         response, _, manifest = _get(UserRole.CUSTOMER, "/v1/manifests/m-1/pdf")
         assert response["statusCode"] == 403 and not manifest.called
+
+    def test_manifest_pdf_forwards_variant_and_customer_id(self):
+        cid = "22222222-2222-2222-2222-222222222222"
+        response, _, manifest = _get(UserRole.NIGERIA_OFFICE_STAFF, "/v1/manifests/m-1/pdf", variant="offload", customer_id=cid)
+        assert response["statusCode"] == 200
+        assert manifest.call_args.kwargs["variant"] == "offload"
+        assert manifest.call_args.kwargs["customer_id"] == cid
+
+    def test_manifest_pdf_rejects_unknown_variant_and_unknown_customer(self):
+        from shared.exceptions import ResourceNotFoundError, ValidationError
+
+        with pytest.raises(ValidationError):
+            service.export_manifest_pdf(TENANT, "m-1", "u-1", "nigeria_office_staff", variant="bogus")
+
+        with (
+            patch.object(service.repo, "get_manifest_for_export", return_value=MANIFEST),
+            patch.object(service, "_brand", return_value=BRAND),
+            patch.object(service.repo, "get_items_for_manifest", return_value=[]),
+            pytest.raises(ResourceNotFoundError),
+        ):
+            service.export_manifest_pdf(
+                TENANT,
+                "m-1",
+                "u-1",
+                "nigeria_office_staff",
+                variant="offload",
+                customer_id="22222222-2222-2222-2222-222222222222",
+            )
 
     @pytest.mark.parametrize("path", ["/v1/billing/b-1/export", "/v1/manifests/m-1/export", "/v1/packing-lists/p-1/export"])
     def test_the_data_exports_no_longer_make_a_pdf(self, path):
