@@ -2466,3 +2466,16 @@ A customer with multiple packing lists in the same container previously saw one 
 - `pages/auth/RegisterScreen.tsx`: the confirmation adds that a customer whose shipping company already has their details is sent a link to set up their account, to the phone or email on file. No flow change: the API answers every case with the same `202` (a phone already on file was a `409`, which the page showed as an error). Test: `RegisterScreen.test.tsx`.
 - The invite page (`/invite/:token`) needs no change: accepting with the email already on the record now works (CU-06, backend).
 
+## Implementation notes — manifest customer search, combined customer items & offload PDF (2026-12-10)
+
+- **`pages/nigeria/ManifestDetail.tsx`:**
+  - Added `SearchField` inside the **Customers on this manifest** section filtering by customer name or phone number (normalizing separators/spaces so searching `08033259345` matches `080-33259345`), paired with `ListFooter` pagination (25 customers per page with **Load more**) so manifests with 500+ customers stay fast and searchable.
+  - Rows show a subtle packing-list count subtitle (`N packing lists`) when a customer has multiple approved packing lists in the container. Clicking a customer row now navigates to `/manifests/:id/customers/:customerId` instead of jumping to only the first packing list (`/packing-lists/:firstPlId`).
+  - Replaced the single PDF option inside `ExportButton` with a dedicated **Download PDF** `MenuButton` offering **Summary manifest (PDF)** (`variant=summary`) and **Offload manifest — all items (PDF)** (`variant=offload`), beside `<ExportButton formats={['xlsx', 'csv']} />`.
+- **`pages/nigeria/ManifestCustomerDetail.tsx`** (new route `/manifests/:id/customers/:customerId`):
+  - Uses `DetailPage`, `PageHeader`, `Section`, `StatCard`, and `Table` (`GET /v1/manifests/{id}/customers/{customer_id}`, cached under `manifestKeys.customer(id, customerId)`).
+  - Displays every item combined across all of that customer's approved packing lists in the container (with clickable `RecordLink` references to each source packing list), an **Included packing lists** table, any reported **Missing cartons**, and a primary **Download offload PDF** button (`GET /v1/manifests/{id}/pdf?variant=offload&customer_id={customerId}`).
+- **Wire additions:** `ManifestCustomerSummary` gains optional `packing_list_count` and `packing_list_references`; `manifestApi.getCustomer(id, customerId)` added; `manifestApi.pdf(id, { variant, customerId })` forwards `variant` and `customer_id`.
+- **Tests:** `manifest.test.ts` (+2), `ManifestDetail.test.tsx` (+4), `ManifestCustomerDetail.test.tsx` (3), `detailPages.test.ts`, `breadcrumbs.test.tsx`, `documentTitle.test.tsx`, `toastRules.test.ts`.
+
+

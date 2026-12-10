@@ -19,7 +19,7 @@ const ALL_ROLES: UserRole[] = [
 const SAME_PAGE = new Set(['/register/:slug', '/track/:code'])
 
 const sample = (path: string): string =>
-  generatePath(path, { id: 'r1', code: 'c1', token: 't1', slug: 'acme' } as Record<string, string>)
+  generatePath(path, { id: 'r1', customerId: 'u1', code: 'c1', token: 't1', slug: 'acme' } as Record<string, string>)
 
 describe('tab titles (FD-48)', () => {
   it('name the record, then where it lives, then whose account it is', () => {

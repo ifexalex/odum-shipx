@@ -754,3 +754,12 @@ Both imports (`POST /v1/packing-lists/import`, the manifest import) check the st
   same as one that does not exist (`shared/packing_list_visibility.py`, owner decision JD-6 A). Staff are
   unaffected. Tests: `tests/unit/test_packing_list_customer_view.py::TestDocumentsApplyTheRule`.
 
+## Manifest Offload PDF — Summary vs. Offload format & single-customer offload sheet (2026-12-10)
+
+- [x] `GET /v1/manifests/{id}/pdf` (`services/excel/handler.py`, `services/excel/service.py`, `services/excel/export_manifest_pdf.py`) now accepts:
+  - `variant=summary` (default, 100% backwards-compatible): branded summary manifest with one row per customer (cartons, weight, CBM) and totals.
+  - `variant=offload`: branded **Offload Manifest** (`generate_manifest_offload_pdf`) collating every customer in alphabetical order (`A–Z` case-insensitive) with all items across all of each customer's approved packing lists combined into one itemized checklist per customer (`#`, `Tag`, `PL Ref`, `Description`, `Type`, `Qty`, `CBM`, `Wt kg`, `Check [ ]`), per-customer subtotals, container grand totals, and warehouse offload/verification sign-off lines.
+  - Optional `customer_id={uuid}`: renders a **Customer Offload List** PDF combining all approved packing lists' items for that single customer on the manifest.
+- Validation & isolation: unknown `variant` → 422 `VALIDATION_ERROR`; malformed `customer_id` or a customer with no approved packing lists on the manifest → 404 `RESOURCE_NOT_FOUND`. `get_items_for_manifest` scopes strictly by `pl.tenant_id`, `pl.container_id`, `pl.status = 'approved'`, and optional `pl.customer_id`. Filename stem is `manifest_offload_{container}` (or `manifest_offload_{container}_{customer_short}` for single-customer exports).
+
+

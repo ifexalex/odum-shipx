@@ -17,6 +17,8 @@ vi.mock('../../api/manifest', async (importOriginal) => {
       verify: vi.fn(),
       resolveDiscrepancy: vi.fn(),
       getEvidenceUploadUrl: vi.fn(),
+      pdf: vi.fn(),
+      export: vi.fn(),
     },
   }
 })
@@ -89,6 +91,7 @@ function renderPage(role: UserRole) {
         <MemoryRouter initialEntries={['/manifests/mf1']}>
           <Routes>
             <Route path="/manifests/:id" element={<ManifestDetail />} />
+            <Route path="/manifests/:id/customers/:customerId" element={<div>Customer manifest detail route</div>} />
           </Routes>
         </MemoryRouter>
       </SessionContext.Provider>,
@@ -101,6 +104,8 @@ describe('ManifestDetail', () => {
     vi.mocked(manifestApi.get).mockReset()
     vi.mocked(manifestApi.verify).mockReset()
     vi.mocked(manifestApi.resolveDiscrepancy).mockReset()
+    vi.mocked(manifestApi.pdf).mockReset()
+    vi.mocked(manifestApi.export).mockReset()
   })
 
   it('shows Verify manifest for china_office_staff on a pending manifest', async () => {
@@ -258,5 +263,100 @@ describe('ManifestDetail', () => {
     // Staff ring the customer when cargo lands — the number has to be on the
     // row, not one click away on the customer record.
     expect(await screen.findByText('080-33259345')).toBeInTheDocument()
+  })
+
+  it('filters customers on the manifest by name or phone number (normalizing separators)', async () => {
+    vi.mocked(manifestApi.get).mockResolvedValue(
+      manifestStub({
+        total_customers: 2,
+        customers: [
+          {
+            customer_id: 'cust1',
+            customer_name: 'Christopher Okonkwo',
+            customer_phone: '080-33259345',
+            packing_list_id: 'pl1',
+            packing_list_count: 2,
+            carton_count: 10,
+            total_weight_kg: '80.000',
+            total_cbm: '1.100000',
+            carton_tags: ['SHX-00001'],
+          },
+          {
+            customer_id: 'cust2',
+            customer_name: 'Zainab Musa',
+            customer_phone: '+234 809 555 1234',
+            packing_list_id: 'pl2',
+            packing_list_count: 1,
+            carton_count: 4,
+            total_weight_kg: '25.000',
+            total_cbm: '0.400000',
+            carton_tags: ['SHX-00099'],
+          },
+        ],
+      }),
+    )
+    renderPage('nigeria_office_staff')
+    expect(await screen.findByText('Christopher Okonkwo')).toBeInTheDocument()
+    expect(screen.getByText('2 packing lists')).toBeInTheDocument()
+    expect(screen.getByText('Zainab Musa')).toBeInTheDocument()
+
+    const search = screen.getByRole('searchbox', { name: /Search customers on manifest/i })
+    await userEvent.type(search, 'zainab')
+    expect(screen.queryByText('Christopher Okonkwo')).not.toBeInTheDocument()
+    expect(screen.getByText('Zainab Musa')).toBeInTheDocument()
+
+    await userEvent.clear(search)
+    await userEvent.type(search, '08033259345')
+    expect(screen.getByText('Christopher Okonkwo')).toBeInTheDocument()
+    expect(screen.queryByText('Zainab Musa')).not.toBeInTheDocument()
+  })
+
+  it('paginates large customer lists and loads more on demand', async () => {
+    const manyCustomers = Array.from({ length: 30 }, (_, idx) => ({
+      customer_id: `cust-${idx + 1}`,
+      customer_name: `Customer ${String(idx + 1).padStart(2, '0')}`,
+      customer_phone: `080100000${String(idx + 1).padStart(2, '0')}`,
+      packing_list_id: `pl-${idx + 1}`,
+      carton_count: 1,
+      total_weight_kg: '10.000',
+      total_cbm: '0.100000',
+      carton_tags: [`SHX-${idx + 1}`],
+    }))
+    vi.mocked(manifestApi.get).mockResolvedValue(
+      manifestStub({ total_customers: 30, customers: manyCustomers }),
+    )
+    renderPage('nigeria_office_staff')
+    expect(await screen.findByText('Customer 01')).toBeInTheDocument()
+    expect(screen.queryByText('Customer 30')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /Load more/i }))
+    expect(screen.getByText('Customer 30')).toBeInTheDocument()
+  })
+
+  it('navigates to the combined customer manifest page when a customer row is clicked', async () => {
+    vi.mocked(manifestApi.get).mockResolvedValue(manifestStub())
+    renderPage('nigeria_office_staff')
+    const customerCell = await screen.findByText('Emeka Eze')
+    await userEvent.click(customerCell)
+    expect(await screen.findByText('Customer manifest detail route')).toBeInTheDocument()
+  })
+
+  it('offers both Summary manifest and Offload manifest PDF options', async () => {
+    vi.mocked(manifestApi.get).mockResolvedValue(manifestStub())
+    vi.mocked(manifestApi.pdf).mockResolvedValue(undefined)
+    renderPage('nigeria_office_staff')
+
+    const pdfTrigger = await screen.findByRole('button', { name: /Download PDF/i })
+    await userEvent.click(pdfTrigger)
+    await userEvent.click(screen.getByRole('menuitem', { name: /Offload manifest/i }))
+    await waitFor(() =>
+      expect(manifestApi.pdf).toHaveBeenCalledWith('mf1', { variant: 'offload' }),
+    )
+
+    await userEvent.click(pdfTrigger)
+    await userEvent.click(screen.getByRole('menuitem', { name: /Summary manifest/i }))
+    await waitFor(() =>
+      expect(manifestApi.pdf).toHaveBeenCalledWith('mf1', { variant: 'summary' }),
+    )
   })
 })

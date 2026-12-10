@@ -43,6 +43,7 @@ export const manifestKeys = {
   all: ['manifests'] as const,
   list: (params?: Record<string, unknown>) => [...manifestKeys.all, 'list', params ?? {}] as const,
   detail: (id: string) => [...manifestKeys.all, 'detail', id] as const,
+  customer: (id: string, customerId: string) => [...manifestKeys.all, 'detail', id, 'customer', customerId] as const,
   stats: () => [...manifestKeys.all, 'stats'] as const,
   // A flat one-shot read (a dashboard queue, a picker). Not `list()`: see releaseNoteKeys.lookup.
   lookup: (params?: Record<string, unknown>) => [...manifestKeys.all, 'lookup', params ?? {}] as const,

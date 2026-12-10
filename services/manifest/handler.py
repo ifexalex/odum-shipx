@@ -1,11 +1,12 @@
 """Manifest Lambda handler.
 
 Routes:
-  GET   /v1/manifests                        — china_office_staff, nigeria_office_staff, tenant_admin
-  GET   /v1/manifests/{id}                   — same
-  PATCH /v1/manifests/{id}/verify            — china_office_staff, nigeria_office_staff
-  PATCH /v1/manifests/{id}/revoke-verification — china_office_staff, nigeria_office_staff, tenant_admin
-  POST  /v1/manifests/{id}/evidence          — china_office_staff, nigeria_office_staff (presigned upload)
+  GET   /v1/manifests                                    — china_office_staff, nigeria_office_staff, tenant_admin
+  GET   /v1/manifests/{id}                               — same
+  GET   /v1/manifests/{id}/customers/{customer_id}       — same (combined customer items across all PLs)
+  PATCH /v1/manifests/{id}/verify                        — china_office_staff, nigeria_office_staff
+  PATCH /v1/manifests/{id}/revoke-verification           — china_office_staff, nigeria_office_staff, tenant_admin
+  POST  /v1/manifests/{id}/evidence                      — china_office_staff, nigeria_office_staff (presigned upload)
   POST  /v1/manifests/{id}/evidence/{evidence_id}/confirm — same (the upload finished; checks the stored size)
 
 Manifests are auto-created when packing lists are approved (Task 08); the only
@@ -186,6 +187,12 @@ def _manifest_routes(
                 return success(result, request_id=request_id)
 
         else:
+            # GET /v1/manifests/{id}/customers/{customer_id} — combined customer items across all PLs
+            if action == "customers" and len(parts) == 5 and method == "GET":
+                ctx.assert_role(*_READ_ROLES)
+                result = service.get_manifest_customer(tenant_id, manifest_id, parts[4])
+                return success(result, request_id=request_id)
+
             # PATCH /v1/manifests/{id}/verify
             if action == "verify" and method == "PATCH":
                 ctx.assert_role(*_VERIFY_ROLES)
