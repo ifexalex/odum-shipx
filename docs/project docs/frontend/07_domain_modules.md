@@ -2491,3 +2491,17 @@ A customer with multiple packing lists in the same container previously saw one 
 - **`PoliciesConfig`:** new "Damage claim window" (days after collection) and "Release note validity" (days; empty follows the grace period, shown in the helper) cards. "Storage pickup reminders" keeps only the first day; its helper states the final reminder's day from the grace period. History summaries cover the new keys.
 - **Ground-truth gaps found:** "Log claim" linked to `/claims/new`, which was never a route (it loaded claim "new" and failed); tenant admins saw the button but the API refused them (403). Both fixed.
 - **Tests:** `FileClaimModal.test.tsx`, `claimWindow.test.ts`, `ClaimList.test.tsx`, `ClaimDetail.test.tsx`, `MyShipments.test.tsx`, `PoliciesConfig.test.tsx`, `claimsRules.test.ts`.
+
+## Implementation notes — free storage, unpaid storage at pickup (journey audit CU-14, JD-4, Phase 3b, 2026-12-10)
+
+- **Wire additions** (`api/releaseNotes.ts`): `ReleaseNote` gains optional `storage_fees_enabled`, `free_storage_until`, `storage_daily_fee_per_carton_ngn`, `unpaid_storage_ngn`, `storage_override` (`StorageOverride {amount_ngn, by_name, reason, at}`, always `null` for a customer) and `pickup_blocked_by_storage`. The detail, create, split and reissue responses carry them; the list does not. New `releaseNotesApi.allowUnpaidStorage(id, reason)` → `POST /v1/release-notes/{id}/storage-override`.
+- **`api/releaseNotesRules.ts`**: `canAllowUnpaidStorage(note, role)`: Nigeria office staff and tenant admins, for an active note that `pickup_blocked_by_storage`.
+- **`pages/nigeria/ReleaseNoteDetail.tsx`**:
+  - The Summary shows "Free storage until {date}, then ₦{rate} per carton per day", "Unpaid storage" and, after an allowance, "Pickup allowed unpaid" with the amount, who, when and why.
+  - While unpaid storage blocks the pickup, a warning banner says so and "Record pickup" is hidden. The banner tells the warehouse that the Nigeria office can allow it, and tells the office that they can.
+  - The office gets an **Allow pickup** header action.
+- **New `pages/nigeria/AllowUnpaidStorageModal.tsx`**: states the unpaid amount and that the allowance covers today only, requires a reason (up to 1000 characters, trimmed), shows the server's refusal, and confirms with a toast.
+- **`pages/warehouse/WarehouseDashboard.tsx`**: the queue rows come from the list, which has no storage fields. The pickup sheet therefore reads the note's detail (`releaseNoteKeys.detail`). When unpaid storage blocks the pickup, it shows a warning and disables **Confirm pickup**. The server refuses with `STORAGE_FEES_OUTSTANDING` either way.
+- **`pages/customer/MyReleaseNote.tsx`**: "Free storage until {date}. After that, ₦{rate} per carton per day until you collect." It also shows a "Storage fees to pay before collection" banner while unpaid storage blocks collection.
+- **Tests**: `AllowUnpaidStorageModal.test.tsx` (4), `ReleaseNoteDetail.test.tsx` (+3), `WarehouseDashboard.test.tsx` (+1; the sheet's detail read is stubbed for the existing tests), `MyReleaseNote.test.tsx` (+3), `releaseNotesRules.test.ts` (+2).
+

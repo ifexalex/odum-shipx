@@ -88,10 +88,29 @@ export interface ReleaseNote {
   pickup_code_locked?: boolean
   /** False when the server environment has no PICKUP_CODE_PEPPER configured. */
   pickup_code_configured?: boolean
+  /** Whether the tenant charges storage on uncollected cartons (journey audit CU-14). Detail, create, split and reissue responses only. */
+  storage_fees_enabled?: boolean
+  /** The last free storage day (YYYY-MM-DD), counted from the first note of a split/reissue chain; null without storage fees. */
+  free_storage_until?: string | null
+  /** Storage charged per uncollected carton per day after `free_storage_until`; null without storage fees. */
+  storage_daily_fee_per_carton_ngn?: string | null
+  /** Storage fees on the invoice not yet paid (payments count against the goods first). */
+  unpaid_storage_ngn?: string
+  /** Nigeria office staff allowed the goods to go with this much storage unpaid (JD-4). Null for customers. */
+  storage_override?: StorageOverride | null
+  /** Unpaid storage stops the pickup until it is paid or the Nigeria office allows it (`STORAGE_FEES_OUTSTANDING`). */
+  pickup_blocked_by_storage?: boolean
   /** ID of the note this was reissued from (or the parent split note). Detail responses only. */
   parent_release_note_id?: string | null
   /** Recorded warehouse collection events for this note (detail responses only). */
   pickup_records?: ReleaseNotePickupRecord[]
+}
+
+export interface StorageOverride {
+  amount_ngn: string
+  by_name: string | null
+  reason: string | null
+  at: string | null
 }
 
 export interface ReleaseNotePickupRecord {
@@ -231,6 +250,10 @@ export const releaseNotesApi = {
   /** Send the customer a fresh pickup code. The old code stops working and a locked note is unlocked. */
   sendPickupCode: (id: string) =>
     apiRequest<PickupCodeSent>({ method: 'POST', path: `/v1/release-notes/${id}/pickup-code`, body: {} }),
+
+  /** Let the goods go with the invoice's unpaid storage, with a reason (JD-4). Nigeria office staff and tenant admins. */
+  allowUnpaidStorage: (id: string, reason: string) =>
+    apiRequest<ReleaseNote>({ method: 'POST', path: `/v1/release-notes/${id}/storage-override`, body: { reason } }),
 
   /** Re-issue an expired release note with a fresh 14-day validity window. */
   reissue: (id: string) =>

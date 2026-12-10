@@ -700,3 +700,33 @@ Covered by `tests/unit/test_dva_unapplied.py` (rewritten: in-memory books, so re
 Every path that issues a note (create, split, reissue) set `valid_until = today + 14 days`, whatever the tenant's free-storage period. With 30 free days a note expired on day 14 and had to be reissued for no reason (setting up the CU-02 reissue chain); with 7 free days fees ran for a week while the note was still valid.
 
 `valid_until` is now `shared.tenant_policies.release_note_valid_until(tenant_id, today)`: the tenant's `release_note.validity_days` when set, otherwise `storage_fee.grace_period_days`, otherwise (no grace period) 14 days. The reissue audit entry records the stored `valid_until`. The split-versus-reissue test (`child.created_at > parent.valid_until`) is unchanged, so it works for any validity. Policy admin: `07_api_tenant_management.md`. Tests: `tests/unit/test_claim_window_policies.py::TestReleaseNoteValidity` (including a source check that no fixed `timedelta(days=14)` remains), `tests/db/test_claim_window.py::TestReleaseNoteValidityPolicy`.
+
+## Free storage and unpaid storage at pickup (journey audit Phase 3b, CU-14, JD-4, 2026-12-10)
+
+**CU-14.** Neither the release note nor the pickup message said when free storage ends or what it costs after, so the first storage charge came as a surprise. **JD-4 (owner decision A).** The warehouse released goods with storage fees unpaid, and nothing recorded who let them go.
+
+**New release note fields** (`GET /v1/release-notes/{id}`, and the create, split and reissue responses; not on the list). All come from `_storage_view` in `services/payment_release/service.py`:
+
+| Field | Meaning |
+|---|---|
+| `storage_fees_enabled` | The tenant charges storage: its `storage_fee` policy is on, its plan has `automated_storage_fees`, and the rate is above zero. These are the conditions under which the storage job charges. |
+| `free_storage_until` | The last free day (`YYYY-MM-DD`). It is the first note of the split/reissue chain's issue date plus `grace_period_days`; the job charges from the next day. `null` without storage fees. |
+| `storage_daily_fee_per_carton_ngn` | The rate after that, e.g. `"500.00"`; `null` without storage fees. |
+| `unpaid_storage_ngn` | The invoice's unwaived storage fees that are still unpaid. Payments count against the goods first: `max(0, min(storage fees, balance))`. |
+| `storage_override` | `{amount_ngn, by_name, reason, at}` when Nigeria office staff allowed the goods to go unpaid, else `null`. **Always `null` for a customer.** |
+| `pickup_blocked_by_storage` | `true` when an active note's pickup would be refused for unpaid storage. |
+
+**`PATCH /v1/release-notes/{id}/release` now refuses `422 STORAGE_FEES_OUTSTANDING`** ("NGN 2,000.00 of storage fees on this invoice are unpaid…") when there is unpaid storage and no allowance covers it.
+- The check runs before the pickup code is verified, so a refused pickup does not count as a wrong code.
+- It does not apply to invoices that are `released_with_outstanding` (a credit release already let the balance go), `waived` or `cancelled`.
+- An allowance covers the amount unpaid when it was given. A day's fee charged afterwards stops the pickup again.
+- When goods leave on an allowance, the pickup's `CREATE` audit entry records `unpaid_storage_ngn` and `storage_override_amount_ngn`.
+
+**New: `POST /v1/release-notes/{id}/storage-override`** (tenant_admin, nigeria_office_staff; the warehouse cannot use it).
+- Body: `{"reason": "…"}`, 1 to 1000 characters after trimming (`StorageOverrideRequest`).
+- It stores the unpaid storage as `storage_override_amount_ngn` on the note, with who allowed it and when (migration 113). A new allowance replaces the previous one.
+- Audited as `allow_unpaid_storage_pickup`: before is the previous amount; after is the amount, `billing_id` and reason.
+- Returns the release note as `GET /v1/release-notes/{id}` does.
+- Errors: `404`; `422 RELEASE_NOTE_NOT_ACTIVE`; `422 NO_UNPAID_STORAGE` (nothing unpaid, or the invoice is exempt).
+
+**Messages.** The pickup-code SMS and email (`pickup_code_issued`), and `release_note_generated` where pickup codes are not configured, carry `free_storage_until` and `storage_daily_fee_ngn` when the tenant charges storage (`15_api_notifications.md`). The release note PDF prints "Free storage until 15 Dec 2026, then ₦500.00 per carton per day" (`19_excel_import_export.md`).

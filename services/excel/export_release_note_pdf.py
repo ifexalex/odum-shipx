@@ -1,8 +1,9 @@
 """The release note PDF (audit FD-40, FD-41, FD-42): the one release-note document, built on ``pdf_theme``.
 
 Contents: reference, issue date and valid-until date; customer and phone; container; cartons authorised and whether
-the release is partial; every carton tag with a box to tick as it is collected; payment status and amounts; the pickup
-address; a QR code; four signature lines; the terms.
+the release is partial; when free storage ends and the daily storage rate after it (journey audit CU-14); every carton
+tag with a box to tick as it is collected; payment status and amounts; the pickup address; a QR code; four signature
+lines; the terms.
 
 The QR code holds the bare reference (owner decision, 2026-11-21): the warehouse screen's lookup takes exactly what a
 scanner types, so scanning the printed note opens it. It used to hold ``RELEASE:{reference}``, which found nothing.
@@ -82,6 +83,14 @@ def build_meta_pairs(note: dict[str, Any]) -> list[tuple[str, str]]:
             pairs.append(("Balance outstanding", t.money(balance)))
     if note.get("receipt_number"):
         pairs.append(("Receipt no.", str(note["receipt_number"])))
+    if note.get("free_storage_until") and note.get("storage_daily_fee_per_carton_ngn") is not None:
+        pairs.append(
+            (
+                "Free storage until",
+                f"{t.day(note['free_storage_until'])}, then {t.money(note['storage_daily_fee_per_carton_ngn'])} "
+                "per carton per day",
+            )
+        )
     return pairs
 
 

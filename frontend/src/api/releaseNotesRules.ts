@@ -26,6 +26,11 @@ export function canSendPickupCode(note: ReleaseNote, role: UserRole): boolean {
   return _CREATE_ROLES.includes(role) && note.status === 'active' && note.pickup_code_configured !== false
 }
 
+/** The Nigeria office can let goods go with storage unpaid, while unpaid storage is stopping the pickup (JD-4). */
+export function canAllowUnpaidStorage(note: ReleaseNote, role: UserRole): boolean {
+  return _CREATE_ROLES.includes(role) && note.status === 'active' && note.pickup_blocked_by_storage === true
+}
+
 /** "SMS and email" from the channel names the API reports a code was sent on. */
 export function sentViaLabel(channels: string[]): string {
   const names = channels.map((c) => (c === 'sms' ? 'SMS' : c === 'whatsapp' ? 'WhatsApp' : c))

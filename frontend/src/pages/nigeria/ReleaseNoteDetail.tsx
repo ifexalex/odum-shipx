@@ -6,6 +6,7 @@ import { releaseNoteKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
 import { releaseNotesApi, type DelegateIdType, type PickupResult, type ReleaseNote, type RecordPickupInput } from '../../api/releaseNotes'
 import {
+  canAllowUnpaidStorage,
   canRecordPickup,
   canSendPickupCode,
   canSplitNote,
@@ -25,6 +26,7 @@ import { PageHeader } from '../../shell/PageHeader'
 import { RecordLink } from '../../shell/RecordLink'
 import { Section } from '../../shell/Section'
 import { toast } from '../../design/toast'
+import { AllowUnpaidStorageModal } from './AllowUnpaidStorageModal'
 
 // ---------------------------------------------------------------------------
 // Status helpers
@@ -493,6 +495,7 @@ export function ReleaseNoteDetail(): JSX.Element {
   const [showSplit, setShowSplit] = useState(false)
   const [showReissue, setShowReissue] = useState(false)
   const [showSendCode, setShowSendCode] = useState(false)
+  const [showAllowStorage, setShowAllowStorage] = useState(false)
   const [pickupResult, setPickupResult] = useState<PickupResult | null>(null)
   const [splitChild, setSplitChild] = useState<ReleaseNote | null>(null)
 
@@ -514,6 +517,9 @@ export function ReleaseNoteDetail(): JSX.Element {
   const isTerminal = isTerminalReleaseStatus(note.status)
   const isExpired = note.status === 'expired'
   const storageFees = Number(note.storage_fees_ngn ?? 0)
+  // Unpaid storage stops the pickup until it is paid or the Nigeria office allows it (journey audit JD-4).
+  const storageBlocksPickup = note.status === 'active' && note.pickup_blocked_by_storage === true
+  const unpaidStorage = Number(note.unpaid_storage_ngn ?? 0)
 
   return (
     <>
@@ -538,7 +544,7 @@ export function ReleaseNoteDetail(): JSX.Element {
                 <Action variant="primary" icon="refresh" onClick={() => setShowReissue(true)}>
                   Re-issue release note
                 </Action>
-              ) : !isTerminal && showPickupBtn ? (
+              ) : !isTerminal && showPickupBtn && !storageBlocksPickup ? (
                 <Action variant="primary" icon="check" onClick={() => setShowPickup(true)}>
                   Record pickup
                 </Action>
@@ -546,6 +552,11 @@ export function ReleaseNoteDetail(): JSX.Element {
             }
             actions={
               <>
+                {canAllowUnpaidStorage(note, r) && (
+                  <Action variant="secondary" icon="check" onClick={() => setShowAllowStorage(true)}>
+                    Allow pickup
+                  </Action>
+                )}
                 {canSendPickupCode(note, r) && (
                   <Action variant="secondary" icon="refresh" onClick={() => setShowSendCode(true)}>
                     {note.pickup_code_required ? 'Send new pickup code' : 'Send pickup code'}
@@ -570,6 +581,14 @@ export function ReleaseNoteDetail(): JSX.Element {
                 {storageFees > 0
                   ? ` ${formatNgn(storageFees)} in outstanding storage fees will carry forward to the re-issued note.`
                   : ' Goods remaining past the release window may accrue storage fees — re-issue and notify the customer.'}
+              </Banner>
+            )}
+            {storageBlocksPickup && (
+              <Banner variant="warning" title={`${formatNgn(unpaidStorage)} of storage fees unpaid`}>
+                The goods cannot be released until the customer pays the storage on this invoice
+                {canAllowUnpaidStorage(note, r)
+                  ? ', or you allow the pickup with a reason.'
+                  : ', or the Nigeria office allows the pickup.'}
               </Banner>
             )}
             {note.pickup_code_locked && note.status === 'active' && (
@@ -631,6 +650,21 @@ export function ReleaseNoteDetail(): JSX.Element {
             )}
             {isExpired && storageFees > 0 && (
               <Kvp label="Storage fees" value={formatNgn(storageFees)} />
+            )}
+            {note.storage_fees_enabled && note.free_storage_until && (
+              <Kvp
+                label="Free storage until"
+                value={`${formatDate(note.free_storage_until)}, then ${formatNgn(note.storage_daily_fee_per_carton_ngn ?? 0)} per carton per day`}
+              />
+            )}
+            {!isExpired && unpaidStorage > 0 && (
+              <Kvp label="Unpaid storage" value={formatNgn(unpaidStorage)} />
+            )}
+            {note.storage_override && (
+              <Kvp
+                label="Pickup allowed unpaid"
+                value={`${formatNgn(note.storage_override.amount_ngn)}${note.storage_override.by_name ? ` by ${note.storage_override.by_name}` : ''}${note.storage_override.at ? ` on ${formatDate(note.storage_override.at)}` : ''}${note.storage_override.reason ? `: ${note.storage_override.reason}` : ''}`}
+              />
             )}
             {note.debt_due_date && (
               <Kvp
@@ -810,6 +844,17 @@ export function ReleaseNoteDetail(): JSX.Element {
               'New pickup code sent',
               `Sent to the customer by ${sentViaLabel(sentVia)}. Any earlier code no longer works.`,
             )
+            void qc.invalidateQueries({ queryKey: releaseNoteKeys.all })
+          }}
+        />
+      )}
+      {showAllowStorage && (
+        <AllowUnpaidStorageModal
+          note={note}
+          onCancel={() => setShowAllowStorage(false)}
+          onAllowed={(updated) => {
+            setShowAllowStorage(false)
+            qc.setQueryData(releaseNoteKeys.detail(id ?? ''), updated)
             void qc.invalidateQueries({ queryKey: releaseNoteKeys.all })
           }}
         />

@@ -146,6 +146,14 @@ export function MyReleaseNote(): JSX.Element {
           </Banner>
         </div>
       )}
+      {note.status === 'active' && note.pickup_blocked_by_storage && (
+        <div className={styles.banner}>
+          <Banner variant="warning" title="Storage fees to pay before collection">
+            <strong>{formatNgn(note.unpaid_storage_ngn ?? 0)}</strong> of storage fees on your invoice are unpaid. Pay
+            them before you collect, or the warehouse cannot release your goods.
+          </Banner>
+        </div>
+      )}
       {note.status === 'expired' && (
         <div className={styles.banner}>
           <Banner variant="warning" title="This release note has expired">
@@ -193,6 +201,12 @@ export function MyReleaseNote(): JSX.Element {
           <Kvp label="Release" value="Partial: more cartons remain on your shipment" />
         )}
         <Kvp label="Valid until" value={formatDate(note.valid_until)} />
+        {note.storage_fees_enabled && note.free_storage_until && (
+          <Kvp
+            label="Free storage until"
+            value={`${formatDate(note.free_storage_until)}. After that, ${formatNgn(note.storage_daily_fee_per_carton_ngn ?? 0)} per carton per day until you collect.`}
+          />
+        )}
         <Kvp optional label="Warehouse" value={note.warehouse_name} />
         {note.warehouse_address && <Kvp label="Address" value={note.warehouse_address} />}
         {note.warehouse_phone && phoneHref && (
