@@ -447,7 +447,7 @@ def insert_packing_list_items(tenant_id: str, items: list[dict[str, Any]]) -> li
 #                        `picked_up` once the customer has collected all their cartons; `released` comes with the
 #                        container's own release).
 # Fixed SQL, no user input; the service turns them into `customer_stage`.
-_CUSTOMER_STAGE_COLUMNS = """
+CUSTOMER_STAGE_COLUMNS = """
                EXISTS (
                    SELECT 1 FROM release_note rn
                    WHERE rn.tenant_id = pl.tenant_id
@@ -492,7 +492,7 @@ def get_packing_list_by_id(tenant_id: str, pl_id: str) -> dict[str, Any] | None:
                tu_a.full_name AS approved_by_name,
                tu_r.full_name AS rejected_by_name,
                tu_c.full_name AS created_by_name,"""
-        + _CUSTOMER_STAGE_COLUMNS
+        + CUSTOMER_STAGE_COLUMNS
         + """
         FROM packing_list pl
         LEFT JOIN customer c
@@ -617,7 +617,7 @@ def list_packing_lists(
                COALESCE(agg.package_count, 0)   AS package_count,
                COALESCE(agg.package_mix, '{{}}'::jsonb) AS package_mix,
                COALESCE(agg.total_cbm, 0)       AS total_cbm,
-               COALESCE(agg.total_weight_kg, 0) AS total_weight_kg,{_CUSTOMER_STAGE_COLUMNS}
+               COALESCE(agg.total_weight_kg, 0) AS total_weight_kg,{CUSTOMER_STAGE_COLUMNS}
         FROM packing_list pl
         LEFT JOIN container c
                ON c.id = pl.container_id AND c.tenant_id = pl.tenant_id

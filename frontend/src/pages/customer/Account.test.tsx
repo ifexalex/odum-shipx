@@ -10,6 +10,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/client'
 import { customersApi, type Customer } from '../../api/tenantManagement'
 import { SessionContext, type SessionContextValue } from '../../auth/SessionContext'
 import type { Session } from '../../auth/types'
@@ -26,6 +27,7 @@ vi.mock('../../api/tenantManagement', async (importOriginal) => {
       update: vi.fn(),
       requestContactChange: vi.fn(),
       confirmContactChange: vi.fn(),
+      anonymise: vi.fn(),
     },
   }
 })
@@ -221,5 +223,27 @@ describe('Account — changing a number needs a code (CU-22)', () => {
 
     expect(await screen.findByText(/Change one number at a time/)).toBeInTheDocument()
     expect(customersApi.requestContactChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('Account — deleting the account (journey audit CU-15, JD-7)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('says when deletion is possible and shows what is still open when it is refused', async () => {
+    const detail =
+      "Your account can't be deleted yet: you have goods not yet collected (container MSCU1234567). You can delete it once these are settled."
+    vi.mocked(customersApi.list).mockResolvedValue(listOk(CUSTOMER))
+    vi.mocked(customersApi.anonymise).mockRejectedValue(
+      new ApiError({ type: 'about:blank', title: 'x', status: 422, detail, error_code: 'BUSINESS_RULE_VIOLATION', rule_id: 'ACCOUNT_HAS_OPEN_ITEMS' }, null),
+    )
+    renderPage()
+    await userEvent.click(await screen.findByText('Privacy'))
+
+    expect(screen.getByText(/once your goods are collected, your invoices are paid, and any damage claims or refunds are closed/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }))
+    await userEvent.type(screen.getByLabelText(/type "DELETE" to confirm/i), 'DELETE')
+    await userEvent.click(screen.getByRole('button', { name: /permanently delete my data/i }))
+
+    expect(await screen.findByText(detail)).toBeInTheDocument()
   })
 })

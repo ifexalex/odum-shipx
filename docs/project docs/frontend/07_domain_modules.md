@@ -2512,3 +2512,8 @@ A customer with multiple packing lists in the same container previously saw one 
 - **`MyBillingDetail`:** "Dispute CBM" shows when the server says `can_dispute_cbm` (the page no longer re-derives the rule from the status). On a paid invoice the dispute dialog adds "You have paid this invoice, so any difference comes back to you as a refund or account credit" and "Disputes on this invoice close after {date}". The open-dispute banner now says we message the customer when we start checking and when it is decided.
 - **New `pages/customer/DisputeOutcomeCard.tsx`**, above the invoice breakdown while no other dispute is open. A correction shows the invoiced and corrected CBM, the total before → after (when stored: disputes decided before migration 114 have none), and "Owed back to you" with a link to the `cbm_correction` refund (`/my-refunds/:id`, where the customer chooses credit or bank). An unchanged or rejected dispute says the invoiced CBM stays. Staff resolution notes are not shown.
 - **`PoliciesConfig`:** a "CBM disputes after payment" card (`cbm_dispute.paid_window_days`, default 14) with the usual effective date; the history table labels it.
+
+## Implementation notes — deleting the account while things are open (journey audit CU-15, Phase 3c, 2026-12-09)
+
+- `pages/customer/Account.tsx` (Privacy tab): the "Delete my account" text now says the account can be deleted once goods are collected, invoices paid and claims or refunds closed. A refusal (422 `ACCOUNT_HAS_OPEN_ITEMS`) shows the API's message, which names what is open, in the existing error banner. No wire change beyond the new rule id (it replaces `CUSTOMER_HAS_UNPAID_BALANCE`, which the frontend never matched on).
+- **Tests:** `Account.test.tsx`.

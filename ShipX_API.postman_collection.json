@@ -6255,7 +6255,7 @@
                 "{{customer_id}}"
               ]
             },
-            "description": "Anonymise a customer record (GDPR Art. 17 — Right to Erasure).\n\nNulls all PII fields (name, email, phone, whatsapp, address, contract_details) and sets `anonymised_at`. The UUID shell is kept for FK integrity.\n\nRequires: `tenant_admin` role."
+            "description": "Anonymise a customer record (GDPR Art. 17 — Right to Erasure).\n\nNulls all PII fields (name, email, phone, whatsapp, address, contract_details) and sets `anonymised_at`. The UUID shell is kept for FK integrity.\n\nRequires: `tenant_admin` role.\n\nA customer's own request is refused (422 `ACCOUNT_HAS_OPEN_ITEMS`) while they have an unpaid balance, goods not yet collected, an open damage claim or a refund still being processed; the message names each (journey audit CU-15, JD-7, 2026-12-09). Staff erasure is not blocked."
           },
           "response": []
         },

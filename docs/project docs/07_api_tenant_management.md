@@ -784,6 +784,7 @@ Soft-deletes the customer by nulling all PII fields:
 - `anonymised_at` → set to current timestamp
 - Customer UUID is retained for referential integrity (billing, shipment records remain)
 - Returns `204 No Content`
+- **A customer's own request is refused while anything is still open (journey audit CU-15, owner decision JD-7 A, 2026-12-09):** 422 `rule_id: ACCOUNT_HAS_OPEN_ITEMS` while the customer has an unpaid balance (the earlier `CUSTOMER_HAS_UNPAID_BALANCE` rule, now folded in), goods not yet collected (an approved or pending packing list whose customer stage is not `complete`, the same rule as My shipments), a damage claim not `resolved`/`closed`, or a refund not `processed`/`applied_as_credit`/`rejected`. The message names them, e.g. "Your account can't be deleted yet: you have an unpaid balance, goods not yet collected (container MSCU1234567), an open damage claim (DC-…) and a refund still being processed. You can delete it once these are settled." Nothing is erased. Staff erasure (a tenant handling a legal request) is not blocked. Query: `repository.customer_open_items`.
 
 #### GET /v1/customers/{id}/export — Data Portability (Art. 20)
 Returns a full JSON export of all data held for a customer:
