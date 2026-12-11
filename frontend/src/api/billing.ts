@@ -64,6 +64,22 @@ export interface CarryoverRecord {
   created_at: string
 }
 
+/**
+ * A decided CBM dispute as the invoice shows it to the customer (journey audit CU-16). The CBMs and totals are set
+ * only for `resolved_adjusted` (totals are null for disputes decided before migration 114); `refund` is the
+ * `cbm_correction` refund a correction opened when it left the invoice overpaid. Staff notes are never included.
+ */
+export interface DisputeOutcome {
+  dispute_id: string
+  status: 'resolved_adjusted' | 'resolved_no_change' | 'rejected' | 'closed'
+  original_cbm: string | null
+  corrected_cbm: string | null
+  total_before_ngn: string | null
+  total_after_ngn: string | null
+  decided_at: string | null
+  refund: { id: string; amount_ngn: string; status: string } | null
+}
+
 export interface CBMDispute {
   id: string
   billing_id: string
@@ -180,6 +196,15 @@ export interface Billing {
   payment_status: PaymentStatus
   pending_payment_claims_count?: number
   has_resolved_dispute?: boolean
+  /**
+   * Whether the customer can dispute the CBM now (journey audit JD-8): never on a cancelled or waived invoice, not
+   * while a dispute is open or after one was resolved, and on a paid invoice only until `cbm_dispute_closes_on`.
+   */
+  can_dispute_cbm?: boolean
+  /** The last day a paid invoice can be disputed (`cbm_dispute.paid_window_days` after the invoice date). */
+  cbm_dispute_closes_on?: string | null
+  /** What the last decided dispute changed, once no other dispute is open (CU-16). */
+  dispute_outcome?: DisputeOutcome | null
   released_with_outstanding: boolean
   /**
    * Set once a carryover moved this invoice's debt onto another invoice (journey audit CU-08). The balance stays on

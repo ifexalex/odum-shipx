@@ -8,6 +8,7 @@ Manages:
   - ``reminder_days``        (storage_first_reminder; the final reminder is the last free day)
   - ``claims``               (window_days)
   - ``release_note``         (validity_days, or None to follow the grace period)
+  - ``cbm_dispute``          (paid_window_days)
 
 Every save writes an append-only row to ``tenant_policy_history`` with a chosen
 ``effective_date`` (default tomorrow UTC) and audits the change with before/after states.
@@ -161,6 +162,9 @@ def _validate_policy_value(policy_key: str, raw: dict[str, Any]) -> dict[str, An
         if raw.get("validity_days") is None:
             return {"validity_days": None}
         return {"validity_days": _bounded_int(raw, "validity_days", default=14, low=1, high=365)}
+
+    if policy_key == "cbm_dispute":
+        return {"paid_window_days": _bounded_int(raw, "paid_window_days", default=14, low=1, high=365)}
 
     raise ValidationError(f"Unsupported policy_key '{policy_key}'")
 

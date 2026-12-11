@@ -1053,6 +1053,7 @@ export type PolicyKey =
   | 'reminder_days'
   | 'claims'
   | 'release_note'
+  | 'cbm_dispute'
 
 export interface PolicyHistoryEntry {
   id: string
@@ -1077,6 +1078,8 @@ export interface TenantPoliciesResponse {
     claims: { window_days: number }
     /** Days a release note stays valid; `null` follows the free storage grace period (NS-04). */
     release_note: { validity_days: number | null }
+    /** Days after the invoice date in which a paid invoice can still have its CBM disputed (JD-8). */
+    cbm_dispute: { paid_window_days: number }
   }
   scheduled: Partial<Record<PolicyKey, PolicyHistoryEntry>>
   history: PolicyHistoryEntry[]

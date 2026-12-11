@@ -21,6 +21,7 @@ import { DetailPage } from '../../shell/DetailPage'
 import { Section } from '../../shell/Section'
 import { RefundList, RefundWaitingBanner } from './RefundList'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
+import { DisputeOutcomeCard } from './DisputeOutcomeCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatNgn } from '../../lib/format'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
@@ -38,6 +39,8 @@ function CbmDisputeModal({ billing, onCancel, onSuccess }: { billing: Billing; o
   const [error, setError] = useState<string | null>(null)
 
   const canSubmit = Number(measuredCbm) > 0 && reason.trim().length > 0 && !submitting
+  // JD-8: a paid invoice can still be disputed for the tenant's window; a correction is refunded or credited.
+  const paid = billing.payment_status === 'paid' || billing.payment_status === 'overpaid'
 
   async function handleSubmit(): Promise<void> {
     setSubmitting(true)
@@ -60,7 +63,14 @@ function CbmDisputeModal({ billing, onCancel, onSuccess }: { billing: Billing; o
         <Banner variant="info" title={`We measured ${formatCbm(billing.total_cbm)} CBM`}>
           If your own measurement differs, file a dispute — our team acknowledges within 24 hours and
           re-measures. Your invoice is adjusted automatically if the correction is upheld.
+          {paid &&
+            ' You have paid this invoice, so any difference comes back to you as a refund or account credit.'}
         </Banner>
+        {paid && billing.cbm_dispute_closes_on && (
+          <p className={styles.fieldHint}>
+            Disputes on this invoice close after {formatDate(billing.cbm_dispute_closes_on)}.
+          </p>
+        )}
         <Field
           label="Your measured CBM"
           name="disputed_cbm"
@@ -309,13 +319,10 @@ export function MyBillingDetail(): JSX.Element {
                 : []
             }
             moreLabel="More invoice actions"
+            // The server decides (JD-8): a paid invoice stays disputable for the tenant's window after its date.
             actions={
-              billing._active_disputes.length === 0 &&
-              !billing.has_resolved_dispute &&
-              !disputeFiled &&
-              !isPaid &&
-              billing.payment_status !== 'cancelled' &&
-              billing.payment_status !== 'waived' && (
+              billing.can_dispute_cbm === true &&
+              !disputeFiled && (
                 <Button variant="secondary" onClick={() => setShowDispute(true)}>
                   Dispute CBM
                 </Button>
@@ -346,8 +353,8 @@ export function MyBillingDetail(): JSX.Element {
             )}
             {(disputeFiled || billing._active_disputes.length > 0) && (
               <Banner variant="info" title="CBM dispute open">
-                Your dispute is with our team — we acknowledge within 24 hours and re-measure.
-                You&apos;ll be notified of the outcome.
+                Your dispute is with our team — we acknowledge within 24 hours and re-measure. We&apos;ll
+                message you when we start checking and when it is decided, and the outcome shows here.
               </Banner>
             )}
             <RefundWaitingBanner refunds={refunds} />
@@ -383,6 +390,7 @@ export function MyBillingDetail(): JSX.Element {
         }
       >
         <ReleaseNoteCard containerId={billing.container_id} />
+        {billing.dispute_outcome && !disputeFiled && <DisputeOutcomeCard outcome={billing.dispute_outcome} />}
         <Section
           title="Invoice breakdown"
           action={
