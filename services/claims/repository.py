@@ -680,6 +680,40 @@ def list_seized_items(
     return extract_page(rows, limit)
 
 
+def list_customer_items(tenant_id: str, customer_id: str, container_id: str | None = None) -> list[dict[str, Any]]:
+    """A customer's own missing and seized items, newest first, with any compensation refund (journey audit CU-17).
+
+    ``kind`` is ``missing`` or ``seized``; ``status`` is the item's status (``recovery_status`` for a seized item).
+    Optionally one container's. Capped at 200 rows: one customer's items on one shipment are a handful.
+    """
+    container_clause_missing = " AND mf.container_id = %(container_id)s" if container_id else ""
+    container_clause_seized = " AND s.container_id = %(container_id)s" if container_id else ""
+    return execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT 'missing' AS kind, m.id, mf.container_id, ctn.container_number, m.carton_tags, m.description,
+               m.status, m.created_at, m.updated_at, m.refund_request_id,
+               r.amount_ngn AS refund_amount_ngn, r.status AS refund_status
+        FROM missing_item m
+        JOIN manifest mf ON mf.id = m.manifest_id AND mf.tenant_id = m.tenant_id
+        LEFT JOIN container ctn ON ctn.id = mf.container_id AND ctn.tenant_id = m.tenant_id
+        LEFT JOIN refund_request r ON r.id = m.refund_request_id AND r.tenant_id = m.tenant_id
+        WHERE m.tenant_id = %(tenant_id)s AND m.customer_id = %(customer_id)s{container_clause_missing}
+        UNION ALL
+        SELECT 'seized' AS kind, s.id, s.container_id, ctn.container_number, s.carton_tags, s.description,
+               s.recovery_status AS status, s.created_at, s.updated_at, s.refund_request_id,
+               r.amount_ngn AS refund_amount_ngn, r.status AS refund_status
+        FROM seized_item s
+        LEFT JOIN container ctn ON ctn.id = s.container_id AND ctn.tenant_id = s.tenant_id
+        LEFT JOIN refund_request r ON r.id = s.refund_request_id AND r.tenant_id = s.tenant_id
+        WHERE s.tenant_id = %(tenant_id)s AND s.customer_id = %(customer_id)s{container_clause_seized}
+        ORDER BY created_at DESC
+        LIMIT 200
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id, "container_id": container_id},
+    )
+
+
 def create_missing_item(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
     return execute_write_with_tenant(
         tenant_id,

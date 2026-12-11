@@ -102,6 +102,8 @@ export const claimKeys = {
   list: (params?: Record<string, unknown>) => [...claimKeys.all, 'list', params ?? {}] as const,
   stats: () => [...claimKeys.all, 'stats'] as const,
   policy: () => [...claimKeys.all, 'policy'] as const,
+  /** The signed-in customer's own missing and seized items (CU-17), per container. */
+  myItems: (containerId?: string | null) => [...claimKeys.all, 'my-items', containerId ?? null] as const,
   detail: (id: string) => [...claimKeys.all, 'detail', id] as const,
   /**
    * A FLAT one-shot read, for a page that needs the whole set as a lookup

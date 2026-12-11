@@ -96,17 +96,49 @@ BODIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "Your {{1}} account has been suspended. Reason: {{2}}. Contact support to restore access.",
         ("ShipX", "unpaid subscription invoice"),
     ),
+    # Missing and seized items (journey audit CU-17, 2026-12-11). Until Meta approves these, SMS carries them.
+    "missing_item_reported": (
+        "Update from {{1}}: {{2}} of yours from container {{3}} are missing. We are looking for them and will keep you updated.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
+    "missing_item_found": (
+        "Good news from {{1}}: your missing {{2}} from container {{3}} were found and are on their way.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
+    "missing_item_lost": (
+        "We are sorry. {{1}} has confirmed that your missing {{2}} from container {{3}} are lost. "
+        "We will contact you about compensation.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
+    "missing_item_closed": (
+        "Update from {{1}}: the case for your missing {{2}} from container {{3}} is now closed.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
+    "seized_item_reported": (
+        "Update from {{1}}: {{2}} of yours from container {{3}} were seized. Reason: {{4}}. We are working to recover them.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567", "customs inspection"),
+    ),
+    "seized_item_recovered": (
+        "Good news from {{1}}: your seized {{2}} from container {{3}} were recovered.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
+    "seized_item_lost": (
+        "We are sorry. {{1}} could not recover your seized {{2}} from container {{3}}. We will contact you about compensation.",
+        ("Acme Shipping Ltd", "3 cartons (A12, A13, A14)", "MSCU1234567"),
+    ),
     # CBM disputes (journey audit CU-16, 2026-12-11). Until Meta approves these, the send fails and SMS carries it.
     "cbm_dispute_acknowledged": (
-        "{{1}} received your CBM dispute on invoice {{2}} and is checking it. We will message you with the outcome.",
+        "Update from {{1}}: we received your CBM dispute on invoice {{2}} and are checking it. We will message you with the "
+        "outcome.",
         ("Acme Shipping Ltd", "INV-2026-0042"),
     ),
     "cbm_dispute_adjusted": (
-        "{{1}} corrected the CBM on invoice {{2}} from {{3}} to {{4}}. The invoice total is now NGN {{5}}.",
+        "Update from {{1}}: the CBM on invoice {{2}} was corrected from {{3}} to {{4}}. The new invoice total is NGN {{5}}, "
+        "shown in your portal.",
         ("Acme Shipping Ltd", "INV-2026-0042", "4.200", "3.800", "1,140,000.00"),
     ),
     "cbm_dispute_upheld": (
-        "{{1}} reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.",
+        "Update from {{1}}: we reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.",
         ("Acme Shipping Ltd", "INV-2026-0042", "4.200"),
     ),
     # Refunds (journey audit CU-05 / CU-09, 2026-12-08). Until Meta approves these, the send fails and SMS carries it.

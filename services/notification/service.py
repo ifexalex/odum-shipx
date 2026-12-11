@@ -86,6 +86,30 @@ _SMS_TEMPLATES: dict[str, str] = {
         "{company_name}: Release note {reference_number} expired on {valid_until}. "
         "Please contact us to reissue your release note."
     ),
+    # Missing and seized items (journey audit CU-17): when an item is logged and when the outcome changes.
+    "missing_item_reported": (
+        "{company_name}: {carton_tags} of yours from container {container_number} are missing. We are "
+        "looking for them and will keep you updated."
+    ),
+    "missing_item_found": (
+        "{company_name}: Good news: your missing {carton_tags} from container {container_number} were found and are on their way."
+    ),
+    "missing_item_lost": (
+        "{company_name}: We are sorry: your missing {carton_tags} from container {container_number} are "
+        "confirmed lost. We will contact you about compensation."
+    ),
+    "missing_item_closed": (
+        "{company_name}: The case for your missing {carton_tags} from container {container_number} is now closed."
+    ),
+    "seized_item_reported": (
+        "{company_name}: {carton_tags} of yours from container {container_number} were seized. Reason: "
+        "{reason}. We are working to recover them."
+    ),
+    "seized_item_recovered": "{company_name}: Your seized {carton_tags} from container {container_number} were recovered.",
+    "seized_item_lost": (
+        "{company_name}: We are sorry: your seized {carton_tags} from container {container_number} could not "
+        "be recovered. We will contact you about compensation."
+    ),
     # CBM disputes (journey audit CU-16): the customer hears when we start checking and what we decided.
     "cbm_dispute_acknowledged": (
         "{company_name}: We received your CBM dispute on invoice {invoice_number} and are checking it. "
@@ -151,6 +175,23 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
         "{company_name}: 最后提醒：提货单 {reference_number}（共 {carton_count} 件）免费仓储今日结束，明日起将产生仓储费。"
     ),
     "release_note_expired": "{company_name}: 提货单 {reference_number} 已于 {valid_until} 过期，请联系我们重新签发。",
+    "missing_item_reported": (
+        "{company_name}: 您在集装箱 {container_number} 中的货物缺失：{carton_tags}。我们正在查找，并会及时通知您。"
+    ),
+    "missing_item_found": (
+        "{company_name}: 好消息：您在集装箱 {container_number} 中缺失的货物（{carton_tags}）已找到，正在发往您处。"
+    ),
+    "missing_item_lost": (
+        "{company_name}: 很抱歉，您在集装箱 {container_number} 中缺失的货物（{carton_tags}）已确认丢失，我们将就赔偿与您联系。"
+    ),
+    "missing_item_closed": "{company_name}: 您在集装箱 {container_number} 中缺失货物（{carton_tags}）的处理已完结。",
+    "seized_item_reported": (
+        "{company_name}: 您在集装箱 {container_number} 中的货物被扣押：{carton_tags}。原因：{reason}。我们正在设法取回。"
+    ),
+    "seized_item_recovered": "{company_name}: 您在集装箱 {container_number} 中被扣押的货物（{carton_tags}）已取回。",
+    "seized_item_lost": (
+        "{company_name}: 很抱歉，您在集装箱 {container_number} 中被扣押的货物（{carton_tags}）无法取回，我们将就赔偿与您联系。"
+    ),
     "cbm_dispute_acknowledged": "{company_name}: 我们已收到您对发票 {invoice_number} 的CBM异议，正在核实，结果将另行通知。",
     "cbm_dispute_adjusted": (
         "{company_name}: 您发票 {invoice_number} 的CBM已由 {original_cbm} 更正为 {corrected_cbm}，发票总额现为 NGN {total_ngn}。"
@@ -192,6 +233,13 @@ WA_TEMPLATE_MAP_ZH: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder_zh",
     "storage_final_reminder": "storage_final_reminder_zh",
     "release_note_expired": "release_note_expired_zh",
+    "missing_item_reported": "missing_item_reported_zh",
+    "missing_item_found": "missing_item_found_zh",
+    "missing_item_lost": "missing_item_lost_zh",
+    "missing_item_closed": "missing_item_closed_zh",
+    "seized_item_reported": "seized_item_reported_zh",
+    "seized_item_recovered": "seized_item_recovered_zh",
+    "seized_item_lost": "seized_item_lost_zh",
     "cbm_dispute_acknowledged": "cbm_dispute_acknowledged_zh",
     "cbm_dispute_adjusted": "cbm_dispute_adjusted_zh",
     "cbm_dispute_upheld": "cbm_dispute_upheld_zh",
@@ -443,6 +491,13 @@ WA_TEMPLATE_MAP: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder",
     "storage_final_reminder": "storage_final_reminder",
     "release_note_expired": "release_note_expired",
+    "missing_item_reported": "missing_item_reported",
+    "missing_item_found": "missing_item_found",
+    "missing_item_lost": "missing_item_lost",
+    "missing_item_closed": "missing_item_closed",
+    "seized_item_reported": "seized_item_reported",
+    "seized_item_recovered": "seized_item_recovered",
+    "seized_item_lost": "seized_item_lost",
     "cbm_dispute_acknowledged": "cbm_dispute_acknowledged",
     "cbm_dispute_adjusted": "cbm_dispute_adjusted",
     "cbm_dispute_upheld": "cbm_dispute_upheld",
@@ -490,6 +545,13 @@ WA_TEMPLATE_PARAMS: dict[str, tuple[str, ...]] = {
     "storage_first_reminder": ("reference_number", "carton_count", "days_remaining"),
     "storage_final_reminder": ("reference_number", "carton_count"),
     "release_note_expired": ("reference_number", "valid_until"),
+    "missing_item_reported": ("carton_tags", "container_number"),
+    "missing_item_found": ("carton_tags", "container_number"),
+    "missing_item_lost": ("carton_tags", "container_number"),
+    "missing_item_closed": ("carton_tags", "container_number"),
+    "seized_item_reported": ("carton_tags", "container_number", "reason"),
+    "seized_item_recovered": ("carton_tags", "container_number"),
+    "seized_item_lost": ("carton_tags", "container_number"),
     "cbm_dispute_acknowledged": ("invoice_number",),
     "cbm_dispute_adjusted": ("invoice_number", "original_cbm", "corrected_cbm", "total_ngn"),
     "cbm_dispute_upheld": ("invoice_number", "cbm"),
@@ -685,6 +747,13 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "storage_first_reminder": "Reminder: Goods ready for pickup",
     "storage_final_reminder": "Final reminder: Storage fees begin tomorrow",
     "release_note_expired": "Release note expired",
+    "missing_item_reported": "Some of your cartons are missing",
+    "missing_item_found": "Your missing cartons were found",
+    "missing_item_lost": "Your missing cartons are confirmed lost",
+    "missing_item_closed": "Your missing cartons case is closed",
+    "seized_item_reported": "Some of your cartons were seized",
+    "seized_item_recovered": "Your seized cartons were recovered",
+    "seized_item_lost": "Your seized cartons could not be recovered",
     "cbm_dispute_acknowledged": "We are checking your CBM",
     "cbm_dispute_adjusted": "Your CBM was corrected",
     "cbm_dispute_upheld": "Your CBM dispute was reviewed",
@@ -720,6 +789,13 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "storage_first_reminder": "提货提醒：免费仓储即将到期",
     "storage_final_reminder": "最后提醒：明日起将产生仓储费",
     "release_note_expired": "提货单已过期",
+    "missing_item_reported": "您的部分货物缺失",
+    "missing_item_found": "您缺失的货物已找到",
+    "missing_item_lost": "您缺失的货物已确认丢失",
+    "missing_item_closed": "缺失货物处理完毕",
+    "seized_item_reported": "您的部分货物被扣押",
+    "seized_item_recovered": "您被扣押的货物已取回",
+    "seized_item_lost": "您被扣押的货物无法取回",
     "cbm_dispute_acknowledged": "我们正在核实您的CBM",
     "cbm_dispute_adjusted": "您的CBM已更正",
     "cbm_dispute_upheld": "您的CBM异议已审核",
@@ -820,6 +896,27 @@ _EMAIL_BODIES: dict[str, str] = {
     "release_note_expired": (
         "Your release note with {company_name} has expired. Please contact us to have it reissued before collecting your goods."
     ),
+    "missing_item_reported": (
+        "{company_name} found that some of your cartons did not arrive with your shipment. The details are "
+        "below. We are looking for them and will tell you what we find."
+    ),
+    "missing_item_found": (
+        "Good news: {company_name} found your missing cartons and they are on their way to you. The details are below."
+    ),
+    "missing_item_lost": (
+        "We are sorry: {company_name} has confirmed that your missing cartons are lost. The details are "
+        "below. If compensation is due, you will get a separate message to choose how to receive it."
+    ),
+    "missing_item_closed": "{company_name} has closed the case for your missing cartons. The details are below.",
+    "seized_item_reported": (
+        "Some of your cartons were seized by the authorities. The details are below. {company_name} is "
+        "working to recover them and will tell you the outcome."
+    ),
+    "seized_item_recovered": "{company_name} recovered your seized cartons. The details are below.",
+    "seized_item_lost": (
+        "We are sorry: {company_name} could not recover your seized cartons. The details are below. If "
+        "compensation is due, you will get a separate message to choose how to receive it."
+    ),
     "cbm_dispute_acknowledged": (
         "{company_name} received your dispute of the CBM on your invoice and is checking the measurement. We will "
         "tell you the outcome, and it will show on the invoice in your customer portal."
@@ -899,6 +996,13 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "storage_first_reminder": "您在 {company_name} 的货物已可提货，请在免费仓储期结束前前往提取。",
     "storage_final_reminder": "您在 {company_name} 的免费仓储期今日结束，未提取货物自明日起将按日计收仓储费。",
     "release_note_expired": "您在 {company_name} 的提货单已过期，提货前请联系我们重新签发。",
+    "missing_item_reported": "{company_name} 发现您的部分货物未随货到达，详情如下。我们正在查找，并会告知您结果。",
+    "missing_item_found": "好消息：{company_name} 已找到您缺失的货物，正在发往您处，详情如下。",
+    "missing_item_lost": "很抱歉：{company_name} 已确认您缺失的货物丢失，详情如下。如有赔偿，您将另行收到选择领取方式的通知。",
+    "missing_item_closed": "{company_name} 已完结您缺失货物的处理，详情如下。",
+    "seized_item_reported": "您的部分货物已被有关部门扣押，详情如下。{company_name} 正在设法取回，并会告知您结果。",
+    "seized_item_recovered": "{company_name} 已取回您被扣押的货物，详情如下。",
+    "seized_item_lost": "很抱歉：{company_name} 无法取回您被扣押的货物，详情如下。如有赔偿，您将另行收到选择领取方式的通知。",
     "cbm_dispute_acknowledged": (
         "{company_name} 已收到您对发票CBM的异议，正在核实测量结果。结果将另行通知，并显示在客户门户的发票上。"
     ),
@@ -941,6 +1045,7 @@ _FIELD_LABELS: dict[str, str] = {
     "corrected_cbm": "Corrected CBM",
     "total_ngn": "New invoice total (NGN)",
     "cbm": "CBM",
+    "carton_tags": "Cartons",
 }
 
 _LINK_LABELS: dict[str, str] = {

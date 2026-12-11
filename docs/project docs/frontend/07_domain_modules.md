@@ -2517,3 +2517,11 @@ A customer with multiple packing lists in the same container previously saw one 
 
 - `pages/customer/Account.tsx` (Privacy tab): the "Delete my account" text now says the account can be deleted once goods are collected, invoices paid and claims or refunds closed. A refusal (422 `ACCOUNT_HAS_OPEN_ITEMS`) shows the API's message, which names what is open, in the existing error banner. No wire change beyond the new rule id (it replaces `CUSTOMER_HAS_UNPAID_BALANCE`, which the frontend never matched on).
 - **Tests:** `Account.test.tsx`.
+
+## Implementation notes — missing and seized cartons on the customer's shipment (journey audit CU-17, Phase 3e, 2026-12-11)
+
+- **Ground-truth gap found.** The customer portal had no view of missing or seized items, and no message told the customer about them.
+- **API:** `claimsApi.listMine(containerId?)` → `GET /v1/claims/my-items` (`CustomerItem` in `api/claims.ts`); query key `claimKeys.myItems(containerId)`. Named `list…` so the toast guard reads it as a read.
+- **New `pages/customer/MissingItemsCard.tsx`** on `MyShipmentDetail`, under the release note card: "Missing or seized cartons" with each item's kind, customer-facing status, report date, cartons, description and any compensation ("See the refund" → `/my-refunds/:id`). Renders nothing when there are none; a failed load shows a retry instead of looking like "nothing missing".
+- **`design/status.ts`:** `missingItem` and `seizedItem` gain customer labels ("Being looked for", "Found, on its way", "Lost", "Closed"; "Seized", "Being recovered", "Recovered", "Could not be recovered").
+- **`CustomerNotificationPanel`:** `entity_type = "container"` opens `/my-shipments/:id`.

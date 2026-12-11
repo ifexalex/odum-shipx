@@ -115,18 +115,18 @@ const manifest = {
 } as const satisfies Record<VerificationStatus, StatusEntry>
 
 const missingItem = {
-  reported: { label: 'Reported', variant: 'warning' },
-  investigating: { label: 'Investigating', variant: 'info' },
-  found_and_shipping: { label: 'Found, shipping', variant: 'info' },
-  confirmed_lost: { label: 'Confirmed lost', variant: 'error' },
-  resolved: { label: 'Resolved', variant: 'success' },
+  reported: { label: 'Reported', customer: 'Being looked for', variant: 'warning' },
+  investigating: { label: 'Investigating', customer: 'Being looked for', variant: 'info' },
+  found_and_shipping: { label: 'Found, shipping', customer: 'Found, on its way', variant: 'info' },
+  confirmed_lost: { label: 'Confirmed lost', customer: 'Lost', variant: 'error' },
+  resolved: { label: 'Resolved', customer: 'Closed', variant: 'success' },
 } as const satisfies Record<MissingItemStatus, StatusEntry>
 
 const seizedItem = {
-  seized: { label: 'Seized', variant: 'error' },
-  recovery_in_progress: { label: 'Recovery in progress', variant: 'warning' },
-  recovered: { label: 'Recovered', variant: 'success' },
-  permanently_lost: { label: 'Permanently lost', variant: 'neutral' },
+  seized: { label: 'Seized', customer: 'Seized', variant: 'error' },
+  recovery_in_progress: { label: 'Recovery in progress', customer: 'Being recovered', variant: 'warning' },
+  recovered: { label: 'Recovered', customer: 'Recovered', variant: 'success' },
+  permanently_lost: { label: 'Permanently lost', customer: 'Could not be recovered', variant: 'neutral' },
 } as const satisfies Record<SeizedItemStatus, StatusEntry>
 
 const refund = {

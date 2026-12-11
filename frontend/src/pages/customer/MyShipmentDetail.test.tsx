@@ -13,6 +13,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { withQuery } from '../../test/queryWrapper'
 import { billingApi } from '../../api/billing'
+import { claimsApi } from '../../api/claims'
 import { packingListApi } from '../../api/packingList'
 import { MyShipmentDetail } from './MyShipmentDetail'
 
@@ -26,6 +27,11 @@ vi.mock('../../api/packingList', async (importOriginal) => {
       get: vi.fn(),
     },
   }
+})
+// The shipment's missing and seized cartons (CU-17): none unless a test says so.
+vi.mock('../../api/claims', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/claims')>()
+  return { ...original, claimsApi: { ...original.claimsApi, listMine: vi.fn(async () => []) } }
 })
 vi.mock('../../api/billing', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/billing')>()
@@ -114,6 +120,7 @@ describe('MyShipmentDetail — container-grouped view', () => {
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
     vi.mocked(packingListApi.get).mockResolvedValue(PL as never)
+    vi.mocked(claimsApi.listMine).mockResolvedValue([])
     vi.mocked(billingApi.list).mockResolvedValue({
       data: [BILLING],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
@@ -292,5 +299,27 @@ describe('MyShipmentDetail — container-grouped view', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /file a claim/i }))
     expect(await screen.findByText('File claim wizard')).toBeInTheDocument()
+  })
+
+  it('lists the missing or seized cartons on the shipment, with their compensation (journey audit CU-17)', async () => {
+    vi.mocked(claimsApi.listMine).mockResolvedValue([
+      {
+        id: 'm1',
+        kind: 'missing',
+        container_id: 'cont1',
+        container_number: 'MSCU1234567',
+        carton_tags: ['SHX-00001'],
+        description: 'Not offloaded',
+        status: 'confirmed_lost',
+        reported_at: '2026-12-01T09:00:00Z',
+        updated_at: null,
+        refund: { id: 'r7', amount_ngn: '15000', status: 'pending_review' },
+      },
+    ])
+    renderPage('/my-shipments/cont1')
+
+    expect(await screen.findByRole('heading', { name: 'Missing or seized cartons' })).toBeInTheDocument()
+    expect(claimsApi.listMine).toHaveBeenCalledWith('cont1')
+    expect(screen.getByRole('link', { name: 'See the refund' })).toHaveAttribute('href', '/my-refunds/r7')
   })
 })

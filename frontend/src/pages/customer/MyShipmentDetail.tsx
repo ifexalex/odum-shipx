@@ -39,6 +39,7 @@ import {
 import { SectionHead } from '../../shell/SectionHead'
 import { CustomerStepper } from './CustomerStepper'
 import { ReleaseNoteCard } from './ReleaseNoteCard'
+import { MissingItemsCard } from './MissingItemsCard'
 import styles from './customer.module.css'
 import { formatCbm, formatDate, formatKg, formatNgn, plural, todayIso } from '../../lib/format'
 import { claimWindowCopy } from './claimWindow'
@@ -338,6 +339,7 @@ export function MyShipmentDetail(): JSX.Element {
       }
     >
       {containerId && <ReleaseNoteCard containerId={containerId} />}
+      {containerId && <MissingItemsCard containerId={containerId} />}
 
       {!isMultiList && <ShipmentDocumentsCard packingList={primaryPl} canShareWhatsApp={false} />}
 

@@ -1038,3 +1038,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/tenant_policies`**: `POLICY_KEYS` gains `cbm_dispute` (`{paid_window_days: 14}`): how many days after the invoice date a paid invoice can still have its CBM disputed (JD-8). Validated (1–365) in `services/tenant_management/policies.py`; read by `services/billing/service._paid_dispute_window_days`. Migration 114 widens the `policy_key` CHECK.
 - **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `cbm_dispute_acknowledged`, `cbm_dispute_adjusted` and `cbm_dispute_upheld` (CU-16): messages about a dispute the customer filed, sent whatever their marketing preferences. They go through `shared/customer_notifications.notify_customer`.
+
+### Journey audit Phase 3e — missing and seized items (2026-12-11)
+
+- **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `missing_item_reported`, `missing_item_found`, `missing_item_lost`, `missing_item_closed`, `seized_item_reported`, `seized_item_recovered` and `seized_item_lost` (CU-17): messages about the customer's own cartons, sent whatever their marketing preferences, through `shared/customer_notifications.notify_customer` with a `container` bell entry.

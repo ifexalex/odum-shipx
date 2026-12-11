@@ -938,3 +938,21 @@ Three customer events, sent by `services/billing/service._notify_dispute_custome
 | `cbm_dispute_upheld` | resolved with no change, or rejected | "We reviewed your CBM dispute on invoice {invoice_number}. The CBM of {cbm} stays as invoiced." |
 
 Moving to `investigating` or `escalated_china` sends nothing. A correction that leaves the invoice overpaid also sends `refund_awaiting_choice`. Staff resolution notes are never sent. WhatsApp templates: `whatsapp_templates.md` (owner action: submit them).
+
+## Missing and seized item messages to the customer (journey audit Phase 3e, CU-17, 2026-12-11)
+
+**Ground-truth gap found.** A customer whose cartons were logged missing or seized was never told; only the China office heard about a missing item, and no one about a seizure.
+
+Seven customer events, sent by `services/claims/service._notify_item_customer` through `shared/customer_notifications.notify_customer`; all **operational**. The bell entry opens the shipment (`entity_type = "container"`, `/my-shipments/{container_id}`).
+
+| Event | When | SMS (English, after "{company_name}: ") |
+|---|---|---|
+| `missing_item_reported` | a missing item is logged | "{carton_tags} of yours from container {container_number} are missing. We are looking for them and will keep you updated." |
+| `missing_item_found` | → found and shipping | "Good news: your missing {carton_tags} from container {container_number} were found and are on their way." |
+| `missing_item_lost` | → confirmed lost | "We are sorry: your missing {carton_tags} from container {container_number} are confirmed lost. We will contact you about compensation." |
+| `missing_item_closed` | → resolved | "The case for your missing {carton_tags} from container {container_number} is now closed." |
+| `seized_item_reported` | a seized item is logged | "{carton_tags} of yours from container {container_number} were seized. Reason: {reason}. We are working to recover them." |
+| `seized_item_recovered` | → recovered | "Your seized {carton_tags} from container {container_number} were recovered." |
+| `seized_item_lost` | → permanently lost | "We are sorry: your seized {carton_tags} from container {container_number} could not be recovered. We will contact you about compensation." |
+
+`investigating` and `recovery_in_progress` send nothing. `{carton_tags}` reads "2 cartons (A12, A13)". Staff notes are never sent. A new customer bell target: `CustomerNotificationPanel` routes `entity_type = "container"` to the shipment page.

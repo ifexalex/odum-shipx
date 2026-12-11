@@ -66,6 +66,14 @@ OPERATIONAL_EVENTS: frozenset[str] = frozenset(
         "release_note_expired",
         # The first storage charge on an invoice, with the new balance (journey audit CU-14).
         "storage_fees_started",
+        # The customer's cartons were found missing or seized, and each outcome (CU-17).
+        "missing_item_reported",
+        "missing_item_found",
+        "missing_item_lost",
+        "missing_item_closed",
+        "seized_item_reported",
+        "seized_item_recovered",
+        "seized_item_lost",
         # A CBM dispute is being checked, and what was decided (CU-16).
         "cbm_dispute_acknowledged",
         "cbm_dispute_adjusted",
