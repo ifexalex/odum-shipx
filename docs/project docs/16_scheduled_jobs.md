@@ -48,7 +48,11 @@ For each tenant where storage_fee.enabled = TRUE:
             INSERT storage_fee_log            -- ON CONFLICT (billing_id, accrual_date) DO NOTHING
             UPDATE billing: total_ngn += fee, status recomputed   -- shared.billing_money.adjust_billing
           Publish StorageFeeAccrued event     -- after commit
+          If the invoice had no storage_fee_log row before today:
+            notify_customer("storage_fees_started")   -- after commit (journey audit CU-14)
 ```
+
+**The first charge tells the customer (journey audit CU-14, 2026-12-10).** The first storage charge on an invoice used to arrive with no message: the customer saw a larger balance and nothing else. Now, after the transaction commits, the job checks whether the invoice had a `storage_fee_log` row before today (`_has_earlier_storage_charge`; a waived row counts, since the customer was told then). If not, it sends `storage_fees_started` through `shared/customer_notifications.notify_customer` with `reference_number`, `carton_count`, `amount_ngn` (the day's charge) and `balance_ngn` (the invoice's new balance from `adjust_billing`), plus a bell entry linked to the invoice (`15_api_notifications.md`). This depends on "first ever", not "day 1 after the grace period", so a missed run does not skip the notice. A notification failure never fails the accrual. The note query now also selects `reference_number`.
 
 **Updated 2026-11-14.** The log row and the invoice update used to be two separate commits: if the second failed, the
 unique `(billing_id, accrual_date)` key blocked every retry and the fee was logged but never charged. They now commit

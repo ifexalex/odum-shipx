@@ -1403,6 +1403,82 @@ def lock_release_note(tenant_id: str, note_id: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
+def get_storage_started_at(tenant_id: str, note_id: str) -> Any:
+    """When storage started for a release note: the issue time of the first note in its split/reissue chain.
+
+    Walks the parent links up to the chain's root, the same start the storage-fee job charges from
+    (``services/scheduled/storage_fee.py::_get_active_release_notes``). None for a note not in this tenant.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        WITH RECURSIVE up AS (
+            SELECT id, parent_release_note_id, created_at, 0 AS depth
+            FROM release_note
+            WHERE tenant_id = %(tenant_id)s AND id = %(note_id)s
+            UNION ALL
+            SELECT parent.id, parent.parent_release_note_id, parent.created_at, up.depth + 1
+            FROM release_note parent
+            JOIN up ON parent.id = up.parent_release_note_id
+            WHERE parent.tenant_id = %(tenant_id)s AND up.depth < 100
+        )
+        SELECT created_at FROM up ORDER BY depth DESC LIMIT 1
+        """,
+        {"tenant_id": tenant_id, "note_id": note_id},
+    )
+    return rows[0]["created_at"] if rows else None
+
+
+def get_billing_storage_position(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
+    """An invoice's status, balance and unwaived storage fees, read fresh for the pickup check (JD-4)."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT b.status, b.balance_ngn,
+               COALESCE((
+                   SELECT SUM(sfl.amount_ngn)
+                   FROM storage_fee_log sfl
+                   WHERE sfl.tenant_id = b.tenant_id AND sfl.billing_id = b.id AND sfl.waived_at IS NULL
+               ), 0) AS storage_fees_ngn
+        FROM billing b
+        WHERE b.tenant_id = %s AND b.id = %s
+        """,
+        (tenant_id, billing_id),
+    )
+    return rows[0] if rows else None
+
+
+def set_storage_override(
+    tenant_id: str,
+    note_id: str,
+    *,
+    amount_ngn: Decimal,
+    actor_id: str | None,
+    actor_name: str | None,
+    reason: str,
+) -> dict[str, Any] | None:
+    """Record that staff allowed an active release note's goods to go with ``amount_ngn`` of storage unpaid (JD-4).
+
+    Replaces any earlier allowance. None when the note is not active in this tenant.
+    """
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE release_note
+        SET storage_override_amount_ngn = %s,
+            storage_override_by = %s,
+            storage_override_by_name = %s,
+            storage_override_reason = %s,
+            storage_override_at = NOW(),
+            updated_at = NOW()
+        WHERE tenant_id = %s AND id = %s AND status = 'active'
+        RETURNING id, storage_override_amount_ngn, storage_override_by, storage_override_by_name,
+                  storage_override_reason, storage_override_at
+        """,
+        (amount_ngn, actor_id, actor_name, reason, tenant_id, note_id),
+    )
+
+
 def get_active_release_note_total_cartons(tenant_id: str, billing_id: str) -> int:
     """Sum of total_cartons across this billing's active/picked_up release notes
     (both tag-based and count-based) to prevent mixed-mode over-release."""

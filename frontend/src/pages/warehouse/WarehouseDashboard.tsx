@@ -19,7 +19,7 @@ import { useReleaseNoteStats } from '../../hooks/useReleaseNotes'
 import { STALE_30S } from '../../lib/queryClient'
 import { Banner, Button, EmptyState, Field, Icon, Mono, PhoneField, StatCard, ToggleSwitch, DialogGuard, Badge, Select, LinesSkeleton } from '../../design/components'
 import styles from './WarehouseDashboard.module.css'
-import { plural, todayIso } from '../../lib/format'
+import { formatNgn, plural, todayIso } from '../../lib/format'
 import { toast } from '../../design/toast'
 import { PageHeader } from '../../shell/PageHeader'
 
@@ -93,6 +93,14 @@ function PickupSheet({ note, onCancel, onSuccess }: PickupSheetProps): JSX.Eleme
   const [error, setError] = useState<string | null>(null)
   const pickupCodeRef = useRef<HTMLInputElement>(null)
   const cartonsRef = useRef<HTMLInputElement>(null)
+  // The queue rows come from the list, which does not carry storage: the note's own record says whether unpaid storage
+  // stops this pickup (journey audit JD-4). The server refuses it either way; this says so before the form is filled.
+  const { data: detail } = useQuery({
+    queryKey: releaseNoteKeys.detail(note.id),
+    queryFn: () => releaseNotesApi.get(note.id),
+    staleTime: STALE_30S,
+  })
+  const storageBlocked = detail?.pickup_blocked_by_storage === true
 
   const cartonsNum = Number(cartons)
   const cartonsValid = cartons.trim().length > 0 && Number.isInteger(cartonsNum) && cartonsNum >= 1 && cartonsNum <= maxCartons
@@ -109,7 +117,7 @@ function PickupSheet({ note, onCancel, onSuccess }: PickupSheetProps): JSX.Eleme
   const codeRequired = note.pickup_code_required === true
   const codeLocked = note.pickup_code_locked === true
   const codeGiven = !codeRequired || pickupCode.trim().length > 0
-  const canSubmit = cartonsValid && delegateFilled && collectorNamed && codeGiven && !codeLocked && !submitting
+  const canSubmit = cartonsValid && delegateFilled && collectorNamed && codeGiven && !codeLocked && !storageBlocked && !submitting
 
   // Focus the primary input after DialogGuard mounts (and after React StrictMode effect replays),
   // so pressing Enter submits the pickup form rather than activating the header "View full note" link.
@@ -198,6 +206,13 @@ function PickupSheet({ note, onCancel, onSuccess }: PickupSheetProps): JSX.Eleme
         )}
 
         {error && <div className={styles.modalBanner}><Banner variant="error">{error}</Banner></div>}
+        {storageBlocked && (
+          <div className={styles.modalBanner}>
+            <Banner variant="warning" title={`${formatNgn(detail?.unpaid_storage_ngn ?? 0)} of storage fees unpaid`}>
+              These goods cannot be released until the customer pays the storage, or the Nigeria office allows the pickup.
+            </Banner>
+          </div>
+        )}
         {codeLocked && (
           <div className={styles.modalBanner}>
             <Banner variant="error" title="Pickup code locked">

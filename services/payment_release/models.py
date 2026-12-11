@@ -115,6 +115,20 @@ class SplitReleaseNoteRequest(BaseModel):
     notes: str | None = None
 
 
+class StorageOverrideRequest(BaseModel):
+    """POST /v1/release-notes/{id}/storage-override: why the goods may go with storage fees unpaid (JD-4)."""
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("reason must not be blank")
+        return stripped
+
+
 class CreateWarehouseRequest(BaseModel):
     """A branch/office letterhead — the paper form this mirrors lists ~9 of
     these for one company; every tenant needs to be able to add its own,

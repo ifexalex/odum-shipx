@@ -14,6 +14,9 @@ from shared.exceptions import (
 )
 from shared.tenant_context import TenantContext, UserRole
 
+# Release notes here carry no storage terms or unpaid storage (Phase 3b's storage paths are tested on their own).
+pytestmark = pytest.mark.usefixtures("no_storage_charges")
+
 TENANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _TOL = Decimal("0.01")
 

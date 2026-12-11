@@ -123,6 +123,12 @@ BODIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "Your refund of NGN {{2}} from {{1}} was not approved. Reason: {{3}}. Contact us if you have questions.",
         ("Acme Shipping Ltd", "12,500.00", "the overpayment was used on a newer invoice"),
     ),
+    # The first storage charge on an invoice (journey audit CU-14, 2026-12-10). Until approved, SMS carries it.
+    "storage_fees_started": (
+        "Free storage with {{1}} for release note {{2}} has ended. Your {{3}} uncollected cartons now cost NGN {{4}} "
+        "a day. Balance due: NGN {{5}}. Collect your goods to stop the charges.",
+        ("Acme Shipping Ltd", "ACME-RN-20261210-0001", "4", "2,000.00", "2,000.00"),
+    ),
 }
 
 

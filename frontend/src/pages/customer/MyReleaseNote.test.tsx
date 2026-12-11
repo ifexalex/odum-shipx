@@ -163,3 +163,36 @@ describe('ReleaseNoteCard', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+describe('MyReleaseNote — storage (journey audit CU-14, JD-4)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('states when free storage ends and what it costs after', async () => {
+    vi.mocked(releaseNotesApi.get).mockResolvedValue({
+      ...NOTE,
+      storage_fees_enabled: true,
+      free_storage_until: '2026-11-15',
+      storage_daily_fee_per_carton_ngn: '500.00',
+    })
+    renderPage()
+    expect(await screen.findByText('Free storage until')).toBeInTheDocument()
+    expect(screen.getByText(/per carton per day until you collect/)).toBeInTheDocument()
+  })
+
+  it('says nothing about storage for a company that charges none', async () => {
+    vi.mocked(releaseNotesApi.get).mockResolvedValue({ ...NOTE, storage_fees_enabled: false, free_storage_until: null })
+    renderPage()
+    await screen.findByText('Ready for collection')
+    expect(screen.queryByText('Free storage until')).toBeNull()
+  })
+
+  it('tells the customer to pay unpaid storage before collecting', async () => {
+    vi.mocked(releaseNotesApi.get).mockResolvedValue({
+      ...NOTE,
+      unpaid_storage_ngn: '2000.00',
+      pickup_blocked_by_storage: true,
+    })
+    renderPage()
+    expect(await screen.findByText('Storage fees to pay before collection')).toBeInTheDocument()
+  })
+})

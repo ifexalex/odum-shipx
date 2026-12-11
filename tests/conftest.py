@@ -384,3 +384,23 @@ def _fake_db_connection(request, monkeypatch):
     fake.get_transaction_status.return_value = psycopg2.extensions.TRANSACTION_STATUS_IDLE
     monkeypatch.setattr(db_module, "_connection", fake)
     yield
+
+
+@pytest.fixture
+def no_storage_charges():
+    """Release note code paths with no storage terms and no unpaid storage (journey audit Phase 3b).
+
+    For tests about something else that stub repository calls one by one: the storage lookups would otherwise reach
+    the database. Tests about storage itself patch these helpers, or the repository, themselves.
+    """
+    from decimal import Decimal
+    from unittest.mock import patch
+
+    from services.payment_release import service as pr_service
+
+    with (
+        patch.object(pr_service, "_note_storage_terms", return_value=None),
+        patch.object(pr_service, "_unpaid_storage", return_value=(Decimal("0"), None)),
+        patch.object(pr_service, "_storage_view", return_value={}),
+    ):
+        yield
