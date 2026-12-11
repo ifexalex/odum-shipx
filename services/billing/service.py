@@ -9,13 +9,13 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from shared.audit import log_audit
 from shared.cbm_rate import compute_cbm_charge, get_cbm_rate_config
-from shared.customer_notifications import notify_customer_refund_awaiting_choice
+from shared.customer_notifications import notify_customer, notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -30,6 +30,7 @@ from shared.notifications import enqueue_notifications
 from shared.observability import record_failure
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
+from shared.tenant_policies import resolve_policy_for_date
 from shared.validation import parse_validated
 from shared.webhook import fire_tenant_webhook
 
@@ -58,6 +59,14 @@ _DISPUTE_ALLOWED_TARGET_STATES = {
     "resolved_adjusted",
     "resolved_no_change",
 }
+
+# Who may still dispute an invoice's CBM (journey audit JD-8). An unpaid invoice can be disputed at any time; a paid
+# one only until ``cbm_dispute.paid_window_days`` (a tenant policy) after it was issued.
+_DEFAULT_PAID_DISPUTE_WINDOW_DAYS = 14
+_PAID_INVOICE_STATUSES = frozenset({"paid", "overpaid"})
+_UNDISPUTABLE_INVOICE_STATUSES = frozenset({"cancelled", "waived"})
+# Decided disputes: the resolved ones end the invoice's disputes; a rejected one lets the customer file again.
+_RESOLVED_DISPUTE_STATUSES = frozenset({"resolved_adjusted", "resolved_no_change", "closed"})
 
 # SLA windows (must match scheduled-job defaults in sla_check.py + dispute_escalation.py)
 _DISPUTE_ACKNOWLEDGE_HOURS = 24
@@ -545,7 +554,8 @@ def get_billing_for_customer(
             raise InsufficientPermissionsError("Customers may only view their own billing records")
 
     rows = repo.list_billing_for_customer(tenant_id, customer_id, container_id)
-    return [_enrich_billing(tenant_id, row) for row in rows]
+    window_days = _paid_dispute_window_days(tenant_id) if rows else None
+    return [_enrich_billing(tenant_id, row, paid_dispute_window_days=window_days) for row in rows]
 
 
 def get_customer_billing_summary(tenant_id: str, ctx: Any, customer_id: str | None = None) -> dict[str, Any]:
@@ -602,8 +612,15 @@ def _amount_due(row: dict[str, Any]) -> Decimal:
     return max(Decimal(str(row.get("balance_ngn") or 0)), Decimal("0"))
 
 
-def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
-    """Attach nested data and compute derived response fields."""
+def _enrich_billing(tenant_id: str, row: dict[str, Any], *, paid_dispute_window_days: int | None = None) -> dict[str, Any]:
+    """Attach nested data and compute derived response fields.
+
+    Args:
+        tenant_id: The tenant.
+        row: The invoice row.
+        paid_dispute_window_days: The tenant's ``cbm_dispute.paid_window_days``; a list resolves it once and passes it,
+            a single invoice leaves it to be read here.
+    """
     billing_id = str(row["id"])
 
     misc_charges = repo.get_misc_charges(tenant_id, billing_id)
@@ -615,7 +632,18 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         if row.get("customer_id") and row.get("container_id")
         else []
     )
-    resolved_dispute = repo.has_resolved_dispute(tenant_id, billing_id)
+    decided_dispute = repo.get_latest_decided_dispute(tenant_id, billing_id)
+    resolved_dispute = decided_dispute is not None and decided_dispute.get("status") in _RESOLVED_DISPUTE_STATUSES
+    if paid_dispute_window_days is None:
+        paid_dispute_window_days = _paid_dispute_window_days(tenant_id)
+    dispute_closes_on = _cbm_dispute_closes_on(row, paid_dispute_window_days)
+    dispute_refusal = _cbm_dispute_refusal(
+        row,
+        closes_on=dispute_closes_on,
+        window_days=paid_dispute_window_days,
+        has_open=bool(active_disputes),
+        has_resolved=resolved_dispute,
+    )
 
     misc_fees_ngn = sum(Decimal(str(m["amount_ngn"])) for m in misc_charges if m.get("charge_type") != "storage_fee")
     # The fee log is the record of what storage has been charged: the daily job writes
@@ -665,7 +693,12 @@ def _enrich_billing(tenant_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "amount_due_ngn": _amount_due(row),
         "payment_status": row["status"],
         "pending_payment_claims_count": int(row.get("pending_payment_claims_count") or 0),
-        "has_resolved_dispute": bool(resolved_dispute),
+        "has_resolved_dispute": resolved_dispute,
+        # Whether the CBM can be disputed now, and the last day it can be once the invoice is paid (JD-8).
+        "can_dispute_cbm": dispute_refusal is None,
+        "cbm_dispute_closes_on": dispute_closes_on.isoformat() if dispute_closes_on else None,
+        # What the last decided dispute changed, shown on the invoice once no other dispute is open (CU-16).
+        "dispute_outcome": _fmt_dispute_outcome(decided_dispute) if decided_dispute and not active_disputes else None,
         "released_with_outstanding": row.get("released_with_outstanding", False),
         # Set once a carryover moved this invoice's debt onto another invoice: the balance above
         # stays (a generated column) but this invoice can no longer take a payment (CU-08).
@@ -1046,7 +1079,8 @@ def list_billing(
     rows, next_cursor, has_more = repo.list_billing_all(
         tenant_id, filters, limit, cursor, sort_field=sort_field, sort_direction=sort_direction
     )
-    return [_enrich_billing(tenant_id, dict(r)) for r in rows], next_cursor, has_more
+    window_days = _paid_dispute_window_days(tenant_id) if rows else None
+    return [_enrich_billing(tenant_id, dict(r), paid_dispute_window_days=window_days) for r in rows], next_cursor, has_more
 
 
 def list_recent_payments(tenant_id: str, limit: int = 8) -> list[dict[str, Any]]:
@@ -1490,8 +1524,9 @@ def reject_dispute(
     actor_id: str,
     ctx: Any,
     ip_address: str | None = None,
+    request_id: str = "",
 ) -> dict[str, Any]:
-    """Reject an active CBM dispute."""
+    """Reject an active CBM dispute; the customer is told the CBM stands (CU-16)."""
     dispute = repo.get_cbm_dispute_by_id(tenant_id, dispute_id)
     if not dispute:
         raise ResourceNotFoundError("cbm_dispute", dispute_id)
@@ -1528,6 +1563,7 @@ def reject_dispute(
         after_state={"status": "rejected", "resolution_notes": reason},
         ip_address=ip_address,
     )
+    _notify_dispute_customer(tenant_id, updated, "cbm_dispute_upheld", request_id=request_id)
     return _fmt_dispute(updated)
 
 
@@ -1571,6 +1607,168 @@ def escalate_dispute(
 
 
 # ---------------------------------------------------------------------------
+# Who may dispute an invoice's CBM, and what the customer is told (CU-16, JD-8)
+# ---------------------------------------------------------------------------
+
+
+def _paid_dispute_window_days(tenant_id: str) -> int:
+    """How many days after the invoice date a paid invoice can still be disputed (``cbm_dispute.paid_window_days``)."""
+    configured = resolve_policy_for_date(tenant_id, "cbm_dispute").get("paid_window_days")
+    return int(configured or _DEFAULT_PAID_DISPUTE_WINDOW_DAYS)
+
+
+def _invoice_issued_on(billing: dict[str, Any]) -> date | None:
+    """The day the invoice was issued: ``billed_at``, or ``created_at`` for invoices without it."""
+    for key in ("billed_at", "created_at"):
+        value = billing.get(key)
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError:
+                continue
+        if isinstance(value, datetime):
+            return (value.astimezone(UTC) if value.tzinfo else value).date()
+        if isinstance(value, date):
+            return value
+    return None
+
+
+def _cbm_dispute_closes_on(billing: dict[str, Any], window_days: int) -> date | None:
+    """The last day a paid invoice can be disputed, or None when the invoice has no issue date."""
+    issued_on = _invoice_issued_on(billing)
+    return issued_on + timedelta(days=window_days) if issued_on else None
+
+
+def _cbm_dispute_refusal(
+    billing: dict[str, Any],
+    *,
+    closes_on: date | None,
+    window_days: int,
+    has_open: bool,
+    has_resolved: bool,
+    today: date | None = None,
+) -> BusinessRuleViolationError | None:
+    """Why the invoice's CBM cannot be disputed now, or None when it can.
+
+    A cancelled or waived invoice cannot be disputed. An unpaid one can be at any time; a paid or overpaid one until
+    ``closes_on`` (JD-8), and a correction then comes back as a ``cbm_correction`` refund or credit. One dispute at a
+    time, and none after one was resolved; a rejected dispute can be filed again.
+    """
+    status = billing.get("status")
+    if status in _UNDISPUTABLE_INVOICE_STATUSES:
+        return BusinessRuleViolationError(
+            f"Cannot file a CBM dispute against a '{status}' invoice",
+            rule_id="INVALID_BILLING_STATUS",
+        )
+    today = today or datetime.now(UTC).date()
+    if status in _PAID_INVOICE_STATUSES and (closes_on is None or today > closes_on):
+        closed = f" The time for this invoice ended on {closes_on:%d %b %Y}." if closes_on else ""
+        return BusinessRuleViolationError(
+            f"The CBM on a paid invoice can be disputed for {window_days} days after the invoice date.{closed}",
+            rule_id="DISPUTE_WINDOW_CLOSED",
+        )
+    if has_open:
+        return BusinessRuleViolationError(
+            "A CBM dispute is already open for this billing record",
+            rule_id="DISPUTE_ALREADY_OPEN",
+        )
+    if has_resolved:
+        return BusinessRuleViolationError(
+            "A CBM dispute for this billing record has already been resolved",
+            rule_id="DISPUTE_ALREADY_RESOLVED",
+        )
+    return None
+
+
+def _fmt_dispute_outcome(row: dict[str, Any]) -> dict[str, Any]:
+    """What a decided dispute changed, as the invoice shows it to the customer (CU-16).
+
+    Staff resolution notes stay internal: they were never written for the customer.
+    """
+    adjusted = row.get("status") == "resolved_adjusted"
+    refund = (
+        {
+            "id": str(row["refund_request_id"]),
+            "amount_ngn": row.get("refund_amount_ngn"),
+            "status": row.get("refund_status"),
+        }
+        if row.get("refund_request_id")
+        else None
+    )
+    return {
+        "dispute_id": str(row["id"]),
+        "status": row.get("status"),
+        "original_cbm": row.get("disputed_cbm"),
+        "corrected_cbm": row.get("agreed_cbm") if adjusted else None,
+        "total_before_ngn": row.get("total_before_ngn") if adjusted else None,
+        "total_after_ngn": row.get("total_after_ngn") if adjusted else None,
+        "decided_at": row.get("resolved_at") or row.get("updated_at"),
+        "refund": refund,
+    }
+
+
+def _fmt_cbm(value: Any) -> str:
+    """A CBM for a message: three decimals, as the invoice prints it."""
+    try:
+        return f"{Decimal(str(value)):.3f}"
+    except (ArithmeticError, ValueError):
+        return str(value)
+
+
+def _notify_dispute_customer(
+    tenant_id: str,
+    dispute: dict[str, Any],
+    event_type: str,
+    *,
+    request_id: str = "",
+) -> None:
+    """Tell the customer their CBM dispute moved: acknowledged, adjusted, or upheld (unchanged or rejected).
+
+    Call after the change is saved. Never raises.
+    """
+    customer_id = dispute.get("customer_id")
+    billing_id = dispute.get("billing_id")
+    if not customer_id or not billing_id:
+        return
+    try:
+        billing = repo.get_billing_by_id(tenant_id, str(billing_id)) or {}
+    except Exception:
+        logger.warning("Could not read billing %s for the %s notice", billing_id, event_type, exc_info=True)
+        billing = {}
+    invoice = str(billing.get("invoice_number") or "your invoice")
+    original = _fmt_cbm(dispute.get("disputed_cbm"))
+    if event_type == "cbm_dispute_acknowledged":
+        data = {"invoice_number": invoice}
+        title, body = "We are checking your CBM", f"We received your CBM dispute on {invoice} and are checking it."
+        title_zh, body_zh = "我们正在核实您的CBM", f"我们已收到您对 {invoice} 的CBM异议，正在核实。"
+    elif event_type == "cbm_dispute_adjusted":
+        corrected = _fmt_cbm(dispute.get("agreed_cbm"))
+        total = f"{Decimal(str(billing.get('total_ngn') or dispute.get('total_after_ngn') or 0)):,.2f}"
+        data = {"invoice_number": invoice, "original_cbm": original, "corrected_cbm": corrected, "total_ngn": total}
+        title = "Your CBM was corrected"
+        body = f"{invoice}: CBM corrected from {original} to {corrected}. The invoice total is now NGN {total}."
+        title_zh, body_zh = "您的CBM已更正", f"{invoice}：CBM 由 {original} 更正为 {corrected}，发票总额现为 NGN {total}。"
+    else:
+        data = {"invoice_number": invoice, "cbm": original}
+        title = "Your CBM dispute was reviewed"
+        body = f"We reviewed your CBM dispute on {invoice}. The CBM of {original} stays as invoiced."
+        title_zh, body_zh = "您的CBM异议已审核", f"我们已审核您对 {invoice} 的CBM异议，CBM {original} 维持不变。"
+    notify_customer(
+        tenant_id,
+        str(customer_id),
+        event_type,
+        request_id,
+        data,
+        bell_title=title,
+        bell_body=body,
+        bell_title_zh=title_zh,
+        bell_body_zh=body_zh,
+        entity_type="billing",
+        entity_id=str(billing_id),
+    )
+
+
+# ---------------------------------------------------------------------------
 # CBM Dispute operations
 # ---------------------------------------------------------------------------
 
@@ -1584,9 +1782,10 @@ def file_cbm_dispute(
     request_id: str = "",
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    """File a CBM dispute against an existing active billing record.
+    """File a CBM dispute against an existing billing record.
 
-    Guard: billing not cancelled/waived, and no active dispute already open.
+    Guards (``_cbm_dispute_refusal``): not cancelled or waived; a paid invoice only within the tenant's
+    ``cbm_dispute.paid_window_days`` of its invoice date (JD-8); no dispute already open or resolved.
     """
     billing = repo.get_billing_by_id(tenant_id, billing_id)
     if not billing:
@@ -1598,23 +1797,16 @@ def file_cbm_dispute(
         if not customer or str(customer["id"]) != str(billing["customer_id"]):
             raise InsufficientPermissionsError("Customers may only dispute their own billing records")
 
-    if billing.get("status") in {"cancelled", "waived", "paid", "overpaid"}:
-        raise BusinessRuleViolationError(
-            f"Cannot file a CBM dispute against a '{billing['status']}' invoice",
-            rule_id="INVALID_BILLING_STATUS",
-        )
-
-    active = repo.get_active_disputes(tenant_id, billing_id)
-    if active:
-        raise BusinessRuleViolationError(
-            "A CBM dispute is already open for this billing record",
-            rule_id="DISPUTE_ALREADY_OPEN",
-        )
-    if repo.has_resolved_dispute(tenant_id, billing_id):
-        raise BusinessRuleViolationError(
-            "A CBM dispute for this billing record has already been resolved",
-            rule_id="DISPUTE_ALREADY_RESOLVED",
-        )
+    window_days = _paid_dispute_window_days(tenant_id)
+    refusal = _cbm_dispute_refusal(
+        billing,
+        closes_on=_cbm_dispute_closes_on(billing, window_days),
+        window_days=window_days,
+        has_open=bool(repo.get_active_disputes(tenant_id, billing_id)),
+        has_resolved=repo.has_resolved_dispute(tenant_id, billing_id),
+    )
+    if refusal is not None:
+        raise refusal
 
     dispute = repo.create_cbm_dispute(
         tenant_id,
@@ -1672,7 +1864,9 @@ def acknowledge_dispute(
     actor_id: str,
     ip_address: str | None = None,
     actor_role: str = str(UserRole.NIGERIA_OFFICE_STAFF),
+    request_id: str = "",
 ) -> dict[str, Any]:
+    """Acknowledge a submitted CBM dispute and tell the customer it is being checked (CU-16)."""
     dispute = repo.get_cbm_dispute_by_id(tenant_id, dispute_id)
     if not dispute:
         raise ResourceNotFoundError("cbm_dispute", dispute_id)
@@ -1704,6 +1898,7 @@ def acknowledge_dispute(
         after_state={"status": "acknowledged"},
         ip_address=ip_address,
     )
+    _notify_dispute_customer(tenant_id, updated, "cbm_dispute_acknowledged", request_id=request_id)
     return _fmt_dispute(updated)
 
 
@@ -1883,6 +2078,10 @@ def resolve_dispute(
         after_state={"status": target},
         ip_address=ip_address,
     )
+    if target == "resolved_adjusted":
+        _notify_dispute_customer(tenant_id, updated, "cbm_dispute_adjusted", request_id=request_id)
+    elif target == "resolved_no_change":
+        _notify_dispute_customer(tenant_id, updated, "cbm_dispute_upheld", request_id=request_id)
     return _fmt_dispute(updated)
 
 

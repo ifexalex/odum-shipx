@@ -394,3 +394,41 @@ Unbilled invoices (no `billed_at`) now sort last in both directions, and paging 
 **Not changed:** the tenant report's billing totals (`tenant_management/repository.get_tenant_report_data`) still sum every invoice's balance. The refund debt check (`refunds/repository.get_unpaid_billing_totals_for_customer`) still counts only `unpaid`/`partially_paid`; Phase 1c reviews it with the refund flow.
 
 **Tests.** `tests/unit/test_customer_billing_summary.py`, `tests/db/test_customer_billing_summary.py` (one customer with every case, all figures agree on ₦21,000), and `tests/unit/test_list_exports.py` (overdue fragment).
+
+## Implementation notes — CBM disputes after payment, and the outcome on the invoice (journey audit Phase 3d, CU-16, JD-8, 2026-12-11)
+
+**Ground-truth gaps found.** `file_cbm_dispute` refused `paid` and `overpaid` invoices outright, so a customer who paid by DVA or card the day the invoice arrived (most of them) could never dispute. Acknowledging, resolving and rejecting a dispute notified nobody, although the invoice banner promised "You'll be notified of the outcome", and once a dispute was decided the banner disappeared: a correction changed the total with no explanation.
+
+**When a dispute can be filed (JD-8 A).** `service._cbm_dispute_refusal`, used by `file_cbm_dispute` and by every invoice read:
+- `cancelled` / `waived`: never (`422 INVALID_BILLING_STATUS`).
+- Unpaid (`unpaid`, `partially_paid`, `released_with_outstanding`): any time, as before.
+- `paid` / `overpaid`: until `cbm_dispute_closes_on` = invoice date (`billed_at`, else `created_at`) + the tenant policy `cbm_dispute.paid_window_days` (default 14, 1–365), inclusive. After it, `422 DISPUTE_WINDOW_CLOSED`: "The CBM on a paid invoice can be disputed for 14 days after the invoice date. The time for this invoice ended on 15 Dec 2026." The window binds staff filing for a customer too.
+- One open dispute at a time (`DISPUTE_ALREADY_OPEN`); none after one was resolved (`DISPUTE_ALREADY_RESOLVED`). A rejected dispute can be filed again.
+
+A correction on a paid invoice already re-priced it and opened a `cbm_correction` refund for the overpayment (`repo.resolve_dispute_with_adjustment`); the customer chooses credit or bank on that refund (JD-3, Phase 1c). No change was needed there.
+
+**New fields on every billing read** (`GET /v1/billing`, `/{customer-id}`, `/{billing-id}/detail`):
+
+| Field | Meaning |
+|---|---|
+| `can_dispute_cbm` | Whether a dispute can be filed now (the rule above). The customer page shows "Dispute CBM" only when true. |
+| `cbm_dispute_closes_on` | ISO date: the last day the invoice can be disputed once paid. Null when it has no date. |
+| `dispute_outcome` | The latest decided dispute (`resolved_adjusted`, `resolved_no_change`, `rejected`, legacy `closed`), or null; null while another dispute is open. `{dispute_id, status, original_cbm, corrected_cbm, total_before_ngn, total_after_ngn, decided_at, refund: {id, amount_ngn, status} \| null}`. The CBM and totals are set only for `resolved_adjusted`; the totals are null for disputes decided before migration 114. `resolution_notes` is **not** included: staff wrote those notes for each other. |
+
+`has_resolved_dispute` is unchanged; it is now derived from the same read (`repo.get_latest_decided_dispute`), so the invoice read costs no extra query. Lists resolve the tenant's window once per page.
+
+**Migration 114.** `cbm_dispute.total_before_ngn`, `total_after_ngn` (set together) and `refund_request_id` (FK, `ON DELETE SET NULL`), written inside the `resolve_dispute_with_adjustment` transaction; `tenant_policy_history.policy_key` allows `cbm_dispute`.
+
+**Customer notices (CU-16).** After the change is saved, through `shared/customer_notifications.notify_customer` (SMS / WhatsApp / email + the portal bell, which opens the invoice):
+
+| Event | When | Values |
+|---|---|---|
+| `cbm_dispute_acknowledged` | `PATCH …/acknowledge` | `invoice_number` |
+| `cbm_dispute_adjusted` | `PATCH …/resolve` to `resolved_adjusted` | `invoice_number`, `original_cbm`, `corrected_cbm`, `total_ngn` (the new total) |
+| `cbm_dispute_upheld` | `resolved_no_change`, or `PATCH …/reject` | `invoice_number`, `cbm` |
+
+`investigating` and `escalated_china` are internal steps and send nothing. A correction that leaves the invoice overpaid also sends `refund_awaiting_choice`, as before.
+
+**Code.** `services/billing/service.py` (`_paid_dispute_window_days`, `_invoice_issued_on`, `_cbm_dispute_closes_on`, `_cbm_dispute_refusal`, `_fmt_dispute_outcome`, `_notify_dispute_customer`; `acknowledge_dispute` / `reject_dispute` take `request_id`), `repository.get_latest_decided_dispute`, `shared/tenant_policies.py` and `services/tenant_management/policies.py` (`cbm_dispute`).
+
+**Tests.** `tests/unit/test_cbm_dispute_window.py`, `tests/db/test_cbm_dispute_outcome.py`.

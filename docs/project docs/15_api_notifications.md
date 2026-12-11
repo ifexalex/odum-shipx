@@ -823,7 +823,7 @@ client manifests.
 | Class | Events | Behaviour |
 |---|---|---|
 | **Account** | `account_activation`, `customer_invite`, `registration_existing_account` | Always sent. |
-| **Operational** | `shipment_update`, `container_arrived`, `payment_due`, `payment_claim_confirmed/rejected`, `release_note_generated`, `packing_list_approved`, `damage_claim_update`, `cbm_dispute_update`, `customer_registered`, `storage_first_reminder`, `storage_final_reminder`, `tenant_onboarded`, `tenant_suspended` | Sent **regardless of preferences** (owner decision). |
+| **Operational** | `shipment_update`, `container_arrived`, `payment_due`, `payment_claim_confirmed/rejected`, `release_note_generated`, `packing_list_approved`, `damage_claim_update`, `cbm_dispute_update`, `cbm_dispute_acknowledged/adjusted/upheld`, `customer_registered`, `storage_first_reminder`, `storage_final_reminder`, `tenant_onboarded`, `tenant_suspended` | Sent **regardless of preferences** (owner decision). |
 | **Consent-bound** | none today; **any event type not listed above** | Held back for a customer whose recorded preferences exclude the channel. |
 
 - **"Recorded" means `consent_given_at` is set.** A customer with none recorded (staff-created, manifest-imported: 23 of 23 in the dev database) is not restricted. A recorded empty list means "none". `update_customer` stamps `consent_given_at` whenever `notification_consent` is saved, whoever saves it; self-registration stamps it, and an explicitly empty choice is no longer overridden with `["email"]`.
@@ -924,3 +924,17 @@ Six new customer events, sent through `shared/customer_notifications.notify_cust
 - SMS: "{company}: Free storage for release note {ref} has ended. Your {n} uncollected cartons now cost NGN {amount} a day. Balance due: NGN {balance}."
 - Email subject: "Storage fees have started on your goods".
 - WhatsApp: `storage_fees_started` / `storage_fees_started_zh`, with parameters `reference_number, carton_count, amount_ngn, balance_ngn`. **The templates must be submitted to Meta (owner action, `whatsapp_templates.md`).** Until they are approved, the WhatsApp send fails and the SMS fallback carries the message.
+
+## CBM dispute messages to the customer (journey audit Phase 3d, CU-16, 2026-12-11)
+
+**Ground-truth gap found.** Only filing a dispute notified anyone (staff). Acknowledging, resolving and rejecting it sent nothing, although the customer's invoice said "You'll be notified of the outcome". The existing `cbm_dispute_update` event is the staff SLA email and is unchanged.
+
+Three customer events, sent by `services/billing/service._notify_dispute_customer` through `shared/customer_notifications.notify_customer` (SMS / WhatsApp / email in the customer's language, plus a portal bell entry that opens the invoice), after the change is saved. All three are **operational** (`shared/notification_consent.OPERATIONAL_EVENTS`).
+
+| Event | When | SMS (English) |
+|---|---|---|
+| `cbm_dispute_acknowledged` | staff acknowledge the dispute | "We received your CBM dispute on invoice {invoice_number} and are checking it. We will message you with the outcome." |
+| `cbm_dispute_adjusted` | resolved with a corrected CBM | "Your CBM on invoice {invoice_number} was corrected from {original_cbm} to {corrected_cbm}. The invoice total is now NGN {total_ngn}." |
+| `cbm_dispute_upheld` | resolved with no change, or rejected | "We reviewed your CBM dispute on invoice {invoice_number}. The CBM of {cbm} stays as invoiced." |
+
+Moving to `investigating` or `escalated_china` sends nothing. A correction that leaves the invoice overpaid also sends `refund_awaiting_choice`. Staff resolution notes are never sent. WhatsApp templates: `whatsapp_templates.md` (owner action: submit them).

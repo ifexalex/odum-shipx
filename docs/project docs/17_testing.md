@@ -2913,6 +2913,13 @@ the log.
 - `tests/db/conftest.py`: the `world` cleanup also deletes `container_event`, which a pickup that clears a container writes.
 - Frontend: see `frontend/07_domain_modules.md` (Phase 3b notes).
 
+### CBM disputes after payment and the outcome on the invoice (journey audit Phase 3d, CU-16, JD-8, 2026-12-11)
+
+- **`tests/unit/test_cbm_dispute_window.py`** (50): who may dispute (unpaid at any time; paid and overpaid up to and on the last day, not the day after, closed without a date; cancelled/waived; one open; none after resolved), the window from `billed_at` / `created_at`, the policy default and validation (1–365, whole days), filing on a recent and an old paid invoice, the outcome (correction with totals and refund; staff notes never included; upheld shows no correction), the three customer notices and which resolve steps send nothing, and every SMS (EN/ZH), WhatsApp parameter list and consent class.
+- **`tests/db/test_cbm_dispute_outcome.py`** (10, real schema, migration 114): a paid invoice inside and after the default 14 days, the tenant policy widening it, an unpaid invoice with no window, a correction storing both totals and the `cbm_correction` refund, a correction that leaves money owed opening none, an unchanged CBM ending disputes, a rejected dispute that can be filed again, the outcome hidden while another dispute is open, and the acknowledgement notice.
+- `tests/unit/test_claim_window_policies.py`: the policy-key CHECK test now reads the newest migration that rewrites the CHECK and requires it to list exactly `POLICY_KEYS`. `tests/unit/test_billing.py`: the `_enrich_billing` stub takes the new keyword.
+- **Frontend:** `DisputeOutcomeCard.test.tsx` (correction with totals and refund link; older correction without totals; unchanged and rejected), `MyBillingDetail.test.tsx` (+3: a paid invoice inside the window can be disputed and the dialog says the difference comes back; no button when the server says closed; the outcome card with the refund link), `PoliciesConfig.test.tsx` (+1: saves `cbm_dispute.paid_window_days`).
+
 ## Journey audit Phase 3c: erasure refused while goods, claims or refunds are open (CU-15 / JD-7, 2026-12-09)
 
 - **`tests/db/test_erasure_blockers.py`** (21, real schema): goods on the way and at the warehouse block; collected goods, a finished container and a rejected list do not; each open claim status blocks and `resolved`/`closed` do not; each open refund status blocks and `processed`/`applied_as_credit`/`rejected` do not; one message names the unpaid balance, the container, both claims and the refund count; nothing open erases; staff erasure is not blocked.

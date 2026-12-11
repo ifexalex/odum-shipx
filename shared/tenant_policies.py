@@ -10,6 +10,8 @@ Policies stored in ``tenant_config`` (for defaults/bootstrap) and ``tenant_polic
 * ``reminder_days``        — ``storage_first_reminder`` (the final reminder always goes on the last free day)
 * ``claims``               — ``window_days``: how long after collecting their goods a customer may file a damage claim
 * ``release_note``         — ``validity_days``: how long a release note stays valid; ``None`` follows the grace period
+* ``cbm_dispute``          — ``paid_window_days``: how long after the invoice date a customer who has paid may still
+                             dispute its CBM (journey audit JD-8); an unpaid invoice can be disputed at any time
 
 Reading any policy for ``as_of_date`` (default today UTC) resolves the latest history row
 whose ``effective_date <= as_of_date``. If only future history rows exist (a change scheduled
@@ -39,6 +41,7 @@ POLICY_KEYS: tuple[str, ...] = (
     "reminder_days",
     "claims",
     "release_note",
+    "cbm_dispute",
 )
 
 POLICY_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -67,6 +70,9 @@ POLICY_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "release_note": {
         "validity_days": None,
+    },
+    "cbm_dispute": {
+        "paid_window_days": 14,
     },
 }
 

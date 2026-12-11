@@ -1196,6 +1196,25 @@ def list_measurement_lines(tenant_id: str, container_id: str, customer_id: str) 
     )
 
 
+def get_latest_decided_dispute(tenant_id: str, billing_id: str) -> dict[str, Any] | None:
+    """The invoice's most recently decided CBM dispute (adjusted, unchanged or rejected) with its refund, or None."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT d.*, r.amount_ngn AS refund_amount_ngn, r.status AS refund_status
+        FROM cbm_dispute d
+        LEFT JOIN refund_request r ON r.id = d.refund_request_id AND r.tenant_id = d.tenant_id
+        WHERE d.tenant_id = %s
+          AND d.billing_id = %s
+          AND d.status IN ('resolved_adjusted', 'resolved_no_change', 'rejected', 'closed')
+        ORDER BY d.resolved_at DESC NULLS LAST, d.updated_at DESC
+        LIMIT 1
+        """,
+        (tenant_id, billing_id),
+    )
+    return rows[0] if rows else None
+
+
 def list_disputes_for_billing(tenant_id: str, billing_id: str) -> list[dict[str, Any]]:
     return execute_with_tenant(
         tenant_id,
@@ -1527,7 +1546,8 @@ def resolve_dispute_with_adjustment(
     subtotals, move the total by the difference measured against the *current*
     subtotal, recompute the status, open a ``cbm_correction`` refund for any new
     overpayment, and move the dispute to ``resolved_adjusted`` only if it is still
-    in one of ``allowed_from``.
+    in one of ``allowed_from``. The dispute keeps the invoice total before and after,
+    and the refund it opened, so the customer can see what changed (CU-16).
 
     Returns:
         ``(dispute, updated_invoice, overpayment_refunded)``.
@@ -1563,6 +1583,24 @@ def resolve_dispute_with_adjustment(
             f"CBM dispute overpayment — dispute {dispute_id}",
             refund_type="cbm_correction",
         )
+        recorded = execute_write_with_tenant(
+            tenant_id,
+            """
+            UPDATE cbm_dispute
+               SET total_before_ngn = %(before)s, total_after_ngn = %(after)s, refund_request_id = %(refund_id)s
+             WHERE tenant_id = %(tenant_id)s AND id = %(id)s
+            RETURNING *
+            """,
+            {
+                "tenant_id": tenant_id,
+                "id": dispute_id,
+                "before": billing["total_ngn"],
+                "after": updated["total_ngn"],
+                "refund_id": updated.get("_overpayment_refund_id"),
+            },
+        )
+        if recorded is not None:
+            dispute = recorded
     return dispute, updated, overpayment
 
 

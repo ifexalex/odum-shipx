@@ -164,6 +164,24 @@ Free storage with {{1}} for release note {{2}} has ended. Your {{3}} uncollected
 
 **Owner action, once:** submit it with the refund templates (`scripts/create_wa_templates.py`). Until it is approved, the SMS fallback carries the message.
 
+### CBM dispute templates (journey audit Phase 3d, 2026-12-11)
+
+Three customer templates (CU-16), category UTILITY, each also in Chinese with the `_zh` suffix. `{{1}}` is the company name.
+
+| Event | Meta template name | Params | `{{2}}`… are |
+|---|---|---|---|
+| `cbm_dispute_acknowledged` | `cbm_dispute_acknowledged` | 2 | `invoice_number` |
+| `cbm_dispute_adjusted` | `cbm_dispute_adjusted` | 5 | `invoice_number`, `original_cbm`, `corrected_cbm`, `total_ngn` |
+| `cbm_dispute_upheld` | `cbm_dispute_upheld` | 3 | `invoice_number`, `cbm` |
+
+```
+{{1}} received your CBM dispute on invoice {{2}} and is checking it. We will message you with the outcome.
+{{1}} corrected the CBM on invoice {{2}} from {{3}} to {{4}}. The invoice total is now NGN {{5}}.
+{{1}} reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.
+```
+
+**Owner action, once:** submit them with the refund ones. Until Meta approves them the message goes by SMS.
+
 ---
 
 ## Which to create first

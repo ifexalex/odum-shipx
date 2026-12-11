@@ -86,6 +86,18 @@ _SMS_TEMPLATES: dict[str, str] = {
         "{company_name}: Release note {reference_number} expired on {valid_until}. "
         "Please contact us to reissue your release note."
     ),
+    # CBM disputes (journey audit CU-16): the customer hears when we start checking and what we decided.
+    "cbm_dispute_acknowledged": (
+        "{company_name}: We received your CBM dispute on invoice {invoice_number} and are checking it. "
+        "We will message you with the outcome."
+    ),
+    "cbm_dispute_adjusted": (
+        "{company_name}: Your CBM on invoice {invoice_number} was corrected from {original_cbm} to {corrected_cbm}. "
+        "The invoice total is now NGN {total_ngn}."
+    ),
+    "cbm_dispute_upheld": (
+        "{company_name}: We reviewed your CBM dispute on invoice {invoice_number}. The CBM of {cbm} stays as invoiced."
+    ),
     # Refunds (journey audit CU-05 / CU-09): choice prompt, bank-account check, and one message per decision.
     "refund_awaiting_choice": (
         "{company_name}: You have a refund of NGN {amount_ngn}. Sign in to your portal to choose credit on your "
@@ -139,6 +151,11 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
         "{company_name}: 最后提醒：提货单 {reference_number}（共 {carton_count} 件）免费仓储今日结束，明日起将产生仓储费。"
     ),
     "release_note_expired": "{company_name}: 提货单 {reference_number} 已于 {valid_until} 过期，请联系我们重新签发。",
+    "cbm_dispute_acknowledged": "{company_name}: 我们已收到您对发票 {invoice_number} 的CBM异议，正在核实，结果将另行通知。",
+    "cbm_dispute_adjusted": (
+        "{company_name}: 您发票 {invoice_number} 的CBM已由 {original_cbm} 更正为 {corrected_cbm}，发票总额现为 NGN {total_ngn}。"
+    ),
+    "cbm_dispute_upheld": "{company_name}: 我们已审核您对发票 {invoice_number} 的CBM异议，CBM {cbm} 维持不变。",
     "refund_awaiting_choice": (
         "{company_name}: 您有一笔 NGN {amount_ngn} 的退款。请登录客户门户选择存为下张账单余额或填写收款银行账户。"
     ),
@@ -175,6 +192,9 @@ WA_TEMPLATE_MAP_ZH: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder_zh",
     "storage_final_reminder": "storage_final_reminder_zh",
     "release_note_expired": "release_note_expired_zh",
+    "cbm_dispute_acknowledged": "cbm_dispute_acknowledged_zh",
+    "cbm_dispute_adjusted": "cbm_dispute_adjusted_zh",
+    "cbm_dispute_upheld": "cbm_dispute_upheld_zh",
     "refund_awaiting_choice": "refund_awaiting_choice_zh",
     "refund_bank_details_received": "refund_bank_details_received_zh",
     "refund_approved": "refund_approved_zh",
@@ -423,6 +443,9 @@ WA_TEMPLATE_MAP: dict[str, str] = {
     "storage_first_reminder": "storage_first_reminder",
     "storage_final_reminder": "storage_final_reminder",
     "release_note_expired": "release_note_expired",
+    "cbm_dispute_acknowledged": "cbm_dispute_acknowledged",
+    "cbm_dispute_adjusted": "cbm_dispute_adjusted",
+    "cbm_dispute_upheld": "cbm_dispute_upheld",
     "refund_awaiting_choice": "refund_awaiting_choice",
     "refund_bank_details_received": "refund_bank_details_received",
     "refund_approved": "refund_approved",
@@ -467,6 +490,9 @@ WA_TEMPLATE_PARAMS: dict[str, tuple[str, ...]] = {
     "storage_first_reminder": ("reference_number", "carton_count", "days_remaining"),
     "storage_final_reminder": ("reference_number", "carton_count"),
     "release_note_expired": ("reference_number", "valid_until"),
+    "cbm_dispute_acknowledged": ("invoice_number",),
+    "cbm_dispute_adjusted": ("invoice_number", "original_cbm", "corrected_cbm", "total_ngn"),
+    "cbm_dispute_upheld": ("invoice_number", "cbm"),
     "refund_awaiting_choice": ("amount_ngn",),
     "refund_bank_details_received": ("amount_ngn", "bank_name", "account_ending"),
     "refund_approved": ("amount_ngn",),
@@ -659,6 +685,9 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "storage_first_reminder": "Reminder: Goods ready for pickup",
     "storage_final_reminder": "Final reminder: Storage fees begin tomorrow",
     "release_note_expired": "Release note expired",
+    "cbm_dispute_acknowledged": "We are checking your CBM",
+    "cbm_dispute_adjusted": "Your CBM was corrected",
+    "cbm_dispute_upheld": "Your CBM dispute was reviewed",
     "refund_awaiting_choice": "Choose how to get your refund",
     "refund_bank_details_received": "Check the account for your refund",
     "refund_approved": "Your refund was approved",
@@ -691,6 +720,9 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "storage_first_reminder": "提货提醒：免费仓储即将到期",
     "storage_final_reminder": "最后提醒：明日起将产生仓储费",
     "release_note_expired": "提货单已过期",
+    "cbm_dispute_acknowledged": "我们正在核实您的CBM",
+    "cbm_dispute_adjusted": "您的CBM已更正",
+    "cbm_dispute_upheld": "您的CBM异议已审核",
     "refund_awaiting_choice": "请选择您的退款方式",
     "refund_bank_details_received": "请核对您的退款账户",
     "refund_approved": "您的退款已获批准",
@@ -788,6 +820,18 @@ _EMAIL_BODIES: dict[str, str] = {
     "release_note_expired": (
         "Your release note with {company_name} has expired. Please contact us to have it reissued before collecting your goods."
     ),
+    "cbm_dispute_acknowledged": (
+        "{company_name} received your dispute of the CBM on your invoice and is checking the measurement. We will "
+        "tell you the outcome, and it will show on the invoice in your customer portal."
+    ),
+    "cbm_dispute_adjusted": (
+        "{company_name} checked the CBM you disputed and corrected it. Your invoice now uses the corrected CBM; the "
+        "details are below. If you had already paid more than the new total, the difference comes back to you as a "
+        "refund or account credit."
+    ),
+    "cbm_dispute_upheld": (
+        "{company_name} reviewed the CBM you disputed. The measurement on your invoice is correct and stays as it is."
+    ),
     "refund_awaiting_choice": (
         "A refund from {company_name} is waiting for your answer. Sign in to your customer portal to choose credit "
         "on your next invoice or enter the bank account you want it paid into."
@@ -855,6 +899,14 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "storage_first_reminder": "您在 {company_name} 的货物已可提货，请在免费仓储期结束前前往提取。",
     "storage_final_reminder": "您在 {company_name} 的免费仓储期今日结束，未提取货物自明日起将按日计收仓储费。",
     "release_note_expired": "您在 {company_name} 的提货单已过期，提货前请联系我们重新签发。",
+    "cbm_dispute_acknowledged": (
+        "{company_name} 已收到您对发票CBM的异议，正在核实测量结果。结果将另行通知，并显示在客户门户的发票上。"
+    ),
+    "cbm_dispute_adjusted": (
+        "{company_name} 已核实您提出异议的CBM并予以更正，发票已按更正后的CBM重新计算，详情如下。"
+        "如您已付金额超过新的总额，差额将以退款或账户余额的方式退还给您。"
+    ),
+    "cbm_dispute_upheld": "{company_name} 已审核您提出异议的CBM。发票上的测量结果无误，维持不变。",
     "refund_awaiting_choice": (
         "您在 {company_name} 有一笔待处理的退款。请登录客户门户选择存为下张账单余额，或填写您的收款银行账户。"
     ),
@@ -885,6 +937,10 @@ _FIELD_LABELS: dict[str, str] = {
     "free_storage_until": "Free storage until",
     "storage_daily_fee_ngn": "Storage fee per carton per day (NGN)",
     "balance_ngn": "Balance due (NGN)",
+    "original_cbm": "Invoiced CBM",
+    "corrected_cbm": "Corrected CBM",
+    "total_ngn": "New invoice total (NGN)",
+    "cbm": "CBM",
 }
 
 _LINK_LABELS: dict[str, str] = {

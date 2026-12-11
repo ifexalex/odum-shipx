@@ -339,3 +339,65 @@ describe('MyBillingDetail next step (FD-22)', () => {
     expect(billingApi.initializePayment).not.toHaveBeenCalled()
   })
 })
+
+describe('MyBillingDetail — CBM disputes (journey audit CU-16, JD-8)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
+    vi.mocked(configApi.getConfig).mockResolvedValue({ paystack_config: { enabled: true, mode: 'byo_paystack' } } as never)
+  })
+
+  const PAID = {
+    ...BILLING,
+    payment_status: 'paid',
+    total_paid_ngn: '100008',
+    outstanding_ngn: '0',
+    amount_due_ngn: '0',
+    can_dispute_cbm: true,
+    cbm_dispute_closes_on: '2026-12-24',
+  }
+
+  it('a paid invoice inside the window can still be disputed, and the dialog says how the difference comes back', async () => {
+    vi.mocked(billingApi.get).mockResolvedValue(PAID as never)
+    renderPage(PAID)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Dispute CBM' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/comes back to you as a refund or account credit/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/disputes on this invoice close after 24 dec 2026/i)).toBeInTheDocument()
+  })
+
+  it('offers no dispute when the server says it is closed', async () => {
+    const closed = { ...PAID, can_dispute_cbm: false }
+    vi.mocked(billingApi.get).mockResolvedValue(closed as never)
+    renderPage(closed)
+
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.queryByRole('button', { name: 'Dispute CBM' })).toBeNull()
+  })
+
+  it('shows what a correction changed and links the refund', async () => {
+    const corrected = {
+      ...PAID,
+      payment_status: 'overpaid',
+      can_dispute_cbm: false,
+      has_resolved_dispute: true,
+      dispute_outcome: {
+        dispute_id: 'd1',
+        status: 'resolved_adjusted',
+        original_cbm: '0.56',
+        corrected_cbm: '0.5',
+        total_before_ngn: '100008',
+        total_after_ngn: '90000',
+        decided_at: '2026-12-12T10:00:00Z',
+        refund: { id: 'r9', amount_ngn: '10008', status: 'pending_review' },
+      },
+    }
+    vi.mocked(billingApi.get).mockResolvedValue(corrected as never)
+    renderPage(corrected)
+
+    expect(await screen.findByRole('heading', { name: 'Your CBM was corrected' })).toBeInTheDocument()
+    expect(screen.getByText('0.500')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See the refund' })).toHaveAttribute('href', '/my-refunds/r9')
+  })
+})

@@ -1033,3 +1033,8 @@ Changed behaviour: container documents no longer accept `application/octet-strea
   - `NO_STORAGE_RESPONSE`: the response fields for a tenant without storage fees.
   - `unpaid_storage_ngn(storage_fees_ngn, balance_ngn) -> Decimal`: `max(0, min(fees, balance))`. Payments count against the goods first.
 - **`shared/notification_consent`**: `storage_fees_started` is an operational event.
+
+### Journey audit Phase 3d — CBM disputes after payment (2026-12-11)
+
+- **`shared/tenant_policies`**: `POLICY_KEYS` gains `cbm_dispute` (`{paid_window_days: 14}`): how many days after the invoice date a paid invoice can still have its CBM disputed (JD-8). Validated (1–365) in `services/tenant_management/policies.py`; read by `services/billing/service._paid_dispute_window_days`. Migration 114 widens the `policy_key` CHECK.
+- **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `cbm_dispute_acknowledged`, `cbm_dispute_adjusted` and `cbm_dispute_upheld` (CU-16): messages about a dispute the customer filed, sent whatever their marketing preferences. They go through `shared/customer_notifications.notify_customer`.

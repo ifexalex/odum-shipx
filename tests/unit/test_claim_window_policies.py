@@ -142,12 +142,19 @@ class TestPolicyValidation:
         assert POLICY_DEFAULTS["claims"] == {"window_days": 7}
         assert POLICY_DEFAULTS["release_note"] == {"validity_days": None}
 
-    def test_the_migration_allows_every_policy_key(self) -> None:
+    def test_the_latest_policy_key_check_allows_every_policy_key(self) -> None:
+        """The newest migration that rewrites the ``policy_key`` CHECK must list every key in ``POLICY_KEYS``."""
         from shared.tenant_policies import POLICY_KEYS
 
-        source = (_ROOT / "migrations/versions/112_claim_window_and_release_note_policy.py").read_text()
-        assert set(re.findall(r'"(\w+)"', source.split("_POLICY_KEYS_AFTER")[0])) >= set(POLICY_KEYS) - {"claims", "release_note"}
-        assert '"claims", "release_note"' in source
+        sources = sorted(
+            (path for path in (_ROOT / "migrations/versions").glob("*.py") if "_POLICY_KEYS_AFTER" in path.read_text()),
+            key=lambda path: int(path.name.split("_", 1)[0]),
+        )
+        source = sources[-1].read_text()
+        before = source.split("_POLICY_KEYS_AFTER =")[0].split("_POLICY_KEYS_BEFORE =")[1]
+        after = source.split("_POLICY_KEYS_AFTER =")[1].split("\n\n")[0]
+        listed = set(re.findall(r'"(\w+)"', before + after))
+        assert listed == set(POLICY_KEYS)
 
 
 # ---------------------------------------------------------------------------

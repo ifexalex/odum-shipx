@@ -791,7 +791,7 @@ class TestListBilling:
         rows = [{"id": "b1", "customer_id": "cust-1"}, {"id": "b2", "customer_id": "cust-2"}]
         with (
             patch.object(service.repo, "list_billing_all", return_value=(rows, None, False)) as mock_list,
-            patch.object(service, "_enrich_billing", side_effect=lambda tid, r: r),
+            patch.object(service, "_enrich_billing", side_effect=lambda tid, r, **_: r),
         ):
             page, _, _ = service.list_billing(TENANT_ID, {}, limit=50, cursor=None, ctx=_ctx(UserRole.TENANT_ADMIN))
 
