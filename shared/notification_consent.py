@@ -64,6 +64,10 @@ OPERATIONAL_EVENTS: frozenset[str] = frozenset(
         "storage_first_reminder",
         "storage_final_reminder",
         "release_note_expired",
+        # A CBM dispute is being checked, and what was decided (CU-16).
+        "cbm_dispute_acknowledged",
+        "cbm_dispute_adjusted",
+        "cbm_dispute_upheld",
         # A refund opened for the customer: waiting for their choice, the account it goes to, and each decision (CU-05, CU-09).
         "refund_awaiting_choice",
         "refund_bank_details_received",

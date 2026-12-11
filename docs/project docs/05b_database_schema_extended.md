@@ -799,3 +799,11 @@ Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits f
 - **`tenant_policy_history.policy_key`** CHECK (`tenant_policy_history_policy_key_check`, from migration 079) also allows `claims` and `release_note`. Their defaults live in `shared.tenant_policies.POLICY_DEFAULTS`, so no rows are written.
 - No RLS change: both tables keep their tenant policies.
 - Downgrade deletes `claims` / `release_note` rows from `tenant_policy_history` and `tenant_config`, restores the five-key CHECK and drops the column.
+
+## Migration 114 — CBM disputes after payment and their outcome (journey audit Phase 3d, 2026-12-11)
+
+- **`cbm_dispute.total_before_ngn NUMERIC(14,2)`, `total_after_ngn NUMERIC(14,2)`**, set together (`CHECK cbm_dispute_totals_together`): the invoice total before and after a `resolved_adjusted` decision, written in the `resolve_dispute_with_adjustment` transaction so the customer's invoice can show what the correction changed (CU-16). `NULL` for disputes decided before this migration and for every other outcome.
+- **`cbm_dispute.refund_request_id UUID REFERENCES refund_request(id) ON DELETE SET NULL`**: the `cbm_correction` refund the correction opened when it left the invoice overpaid; `NULL` when it opened none.
+- **`tenant_policy_history.policy_key`** CHECK also allows `cbm_dispute` (`paid_window_days`, default 14 in `shared.tenant_policies.POLICY_DEFAULTS`; JD-8). No rows are written.
+- No RLS change: `cbm_dispute` keeps its tenant policy.
+- Downgrade deletes `cbm_dispute` rows from `tenant_policy_history` and `tenant_config`, restores the seven-key CHECK and drops the columns.

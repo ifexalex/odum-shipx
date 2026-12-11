@@ -96,6 +96,19 @@ BODIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "Your {{1}} account has been suspended. Reason: {{2}}. Contact support to restore access.",
         ("ShipX", "unpaid subscription invoice"),
     ),
+    # CBM disputes (journey audit CU-16, 2026-12-11). Until Meta approves these, the send fails and SMS carries it.
+    "cbm_dispute_acknowledged": (
+        "{{1}} received your CBM dispute on invoice {{2}} and is checking it. We will message you with the outcome.",
+        ("Acme Shipping Ltd", "INV-2026-0042"),
+    ),
+    "cbm_dispute_adjusted": (
+        "{{1}} corrected the CBM on invoice {{2}} from {{3}} to {{4}}. The invoice total is now NGN {{5}}.",
+        ("Acme Shipping Ltd", "INV-2026-0042", "4.200", "3.800", "1,140,000.00"),
+    ),
+    "cbm_dispute_upheld": (
+        "{{1}} reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.",
+        ("Acme Shipping Ltd", "INV-2026-0042", "4.200"),
+    ),
     # Refunds (journey audit CU-05 / CU-09, 2026-12-08). Until Meta approves these, the send fails and SMS carries it.
     "refund_awaiting_choice": (
         "You have a refund of NGN {{2}} from {{1}}. Sign in to your customer portal to choose credit on your next "

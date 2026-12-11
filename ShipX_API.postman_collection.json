@@ -4699,7 +4699,7 @@
                 "policies"
               ]
             },
-            "description": "Effective policies, scheduled changes and history. `policies` holds storage_fee, refund_threshold_usd, credit_defaults, dispute_escalation, reminder_days ({storage_first_reminder}; the final reminder is the last free day), claims ({window_days}) and release_note ({validity_days}, null = follow the grace period). Journey audit Phase 3a, 2026-12-09."
+            "description": "Effective policies, scheduled changes and history. `policies` holds storage_fee, refund_threshold_usd, credit_defaults, dispute_escalation, reminder_days ({storage_first_reminder}; the final reminder is the last free day), claims ({window_days}) release_note ({validity_days}, null = follow the grace period) and cbm_dispute ({paid_window_days}: days after the invoice date a paid invoice can still be disputed, default 14; Phase 3d). Journey audit Phase 3a, 2026-12-09."
           }
         },
         {
@@ -7692,7 +7692,7 @@
                 "detail"
               ]
             },
-            "description": "One billing record by its OWN id. Distinct from \"Get Billing for Customer\" above, which takes a *customer* id at the bare /v1/billing/{id} shape — both ids are UUIDs, so the by-id read needs the /detail suffix. Response is byte-identical to the matching row from List Billing Records. Customer role is scoped to its own records (403 otherwise)."
+            "description": "One billing record by its OWN id. Distinct from \"Get Billing for Customer\" above, which takes a *customer* id at the bare /v1/billing/{id} shape — both ids are UUIDs, so the by-id read needs the /detail suffix. Response is byte-identical to the matching row from List Billing Records. Customer role is scoped to its own records (403 otherwise). Billing reads also carry `can_dispute_cbm` (whether the CBM can be disputed now), `cbm_dispute_closes_on` (the last day a paid invoice can be disputed: invoice date + `cbm_dispute.paid_window_days`, default 14) and `dispute_outcome` (the latest decided dispute while none is open: `{dispute_id, status, original_cbm, corrected_cbm, total_before_ngn, total_after_ngn, decided_at, refund}`; staff notes are not included). Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -7869,7 +7869,8 @@
                 "{{billing_id}}",
                 "dispute"
               ]
-            }
+            },
+            "description": "File a CBM dispute (customer for their own invoice; staff too). Unpaid invoices: any time. Paid/overpaid: until `cbm_dispute_closes_on` (invoice date + the tenant's `cbm_dispute.paid_window_days`, default 14), else 422 `DISPUTE_WINDOW_CLOSED`. Cancelled/waived: 422 `INVALID_BILLING_STATUS`. One open at a time (`DISPUTE_ALREADY_OPEN`), none after one was resolved (`DISPUTE_ALREADY_RESOLVED`); a rejected one can be filed again. A correction on a paid invoice opens a `cbm_correction` refund. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -8141,7 +8142,8 @@
                 "{{dispute_id}}",
                 "acknowledge"
               ]
-            }
+            },
+            "description": "Acknowledge a submitted dispute. The customer is sent `cbm_dispute_acknowledged` (SMS/WhatsApp/email + bell). Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -8182,7 +8184,8 @@
                 "{{dispute_id}}",
                 "resolve"
               ]
-            }
+            },
+            "description": "Move a dispute to investigating / escalated_china / resolved_adjusted (needs `corrected_cbm`) / resolved_no_change. `resolved_adjusted` re-prices the invoice, stores the totals before and after and any `cbm_correction` refund, and sends the customer `cbm_dispute_adjusted`; `resolved_no_change` sends `cbm_dispute_upheld`. The internal steps send nothing. `resolution_notes` stay staff-only. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -8223,7 +8226,8 @@
                 "{{dispute_id}}",
                 "reject"
               ]
-            }
+            },
+            "description": "Reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff). The customer is sent `cbm_dispute_upheld` (the CBM stays); the reason stays staff-only. The customer may file again. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -8362,7 +8366,7 @@
                 "reject"
               ]
             },
-            "description": "PATCH /v1/billing/disputes/{id}/reject — reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff)"
+            "description": "PATCH /v1/billing/disputes/{id}/reject — reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff) Reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff). The customer is sent `cbm_dispute_upheld` (the CBM stays); the reason stays staff-only. The customer may file again. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {

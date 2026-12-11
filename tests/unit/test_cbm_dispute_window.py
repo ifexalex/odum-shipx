@@ -253,3 +253,48 @@ class TestCustomerNotices:
             service.acknowledge_dispute(TENANT, DISPUTE, actor_id="u", request_id="r")
             service.reject_dispute(TENANT, DISPUTE, "matches the scan", "u", ctx, request_id="r")
         assert [c.args[2] for c in notify.call_args_list] == ["cbm_dispute_acknowledged", "cbm_dispute_upheld"]
+
+
+class TestMessageTexts:
+    BRANDING = {"company_name": "Acme Shipping"}
+    DATA = {
+        "cbm_dispute_acknowledged": {"invoice_number": "INV-0042"},
+        "cbm_dispute_adjusted": {
+            "invoice_number": "INV-0042",
+            "original_cbm": "2.000",
+            "corrected_cbm": "1.500",
+            "total_ngn": "75,000.00",
+        },
+        "cbm_dispute_upheld": {"invoice_number": "INV-0042", "cbm": "2.000"},
+    }
+
+    @pytest.mark.parametrize("event", sorted(DATA))
+    @pytest.mark.parametrize("locale", ["en", "zh"])
+    def test_every_sms_fills_every_value(self, event, locale):
+        from services.notification.service import format_sms
+
+        text = format_sms(event, self.BRANDING, self.DATA[event], locale=locale)
+        assert "{" not in text
+        assert "Acme Shipping" in text and "INV-0042" in text
+
+    def test_the_correction_sms_names_both_cbms_and_the_total(self):
+        from services.notification.service import format_sms
+
+        text = format_sms("cbm_dispute_adjusted", self.BRANDING, self.DATA["cbm_dispute_adjusted"])
+        assert "2.000" in text and "1.500" in text and "NGN 75,000.00" in text
+
+    @pytest.mark.parametrize("event", sorted(DATA))
+    def test_whatsapp_sends_the_company_then_the_declared_values(self, event):
+        from services.notification.service import WA_TEMPLATE_MAP, WA_TEMPLATE_MAP_ZH, WA_TEMPLATE_PARAMS, build_wa_components
+
+        assert WA_TEMPLATE_MAP[event] == event
+        assert WA_TEMPLATE_MAP_ZH[event] == f"{event}_zh"
+        body = build_wa_components(self.BRANDING, self.DATA[event], event)[-1]
+        values = [p["text"] for p in body["parameters"]]
+        assert values == ["Acme Shipping", *(self.DATA[event][k] for k in WA_TEMPLATE_PARAMS[event])]
+
+    @pytest.mark.parametrize("event", sorted(DATA))
+    def test_they_are_operational_messages(self, event):
+        from shared.notification_consent import OPERATIONAL_EVENTS
+
+        assert event in OPERATIONAL_EVENTS
