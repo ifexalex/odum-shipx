@@ -33,6 +33,7 @@ Create the Terraform module for Amazon API Gateway HTTP API with JWT authorizer 
   - Route added 2026-11-16: `GET /v1/search` -> search (global search, audit UX-05).
   - Route added 2026-11-16: `POST /v1/release-notes/{id}/pickup-code` -> payment_release (send a new pickup code, audit UX-09).
   - Route added 2026-12-10: `POST /v1/release-notes/{id}/storage-override` -> payment_release (let goods go with storage unpaid, journey audit JD-4).
+  - Route added 2026-12-11: `GET /v1/claims/my-items` -> claims (a customer's own missing and seized items, journey audit CU-17).
   - Routes added 2026-11-16: `GET /v1/billing/export` and `GET /v1/containers/export` -> excel (whole-list exports). A literal segment wins over the `{id}` routes on the same path.
   - Route added 2026-11-20: `GET /v1/billing/report/export` -> excel (the reports page's billing by container).
   - `route_settings` per public route (`public_route_throttles`, 2026-11-15): auth refresh 30/s (burst 60), the other auth routes 10/s, `/auth/login` 5/s, register 3/s, onboarding-requests 2/s. These are per ROUTE, not per client; they stop a flood of one public route from using the stage-wide budget. The stage `depends_on` the public routes, because API Gateway rejects a route key that does not exist yet.
@@ -96,6 +97,7 @@ POST   /v1/billing/{id}/dispute            → billing Lambda
 POST   /v1/claims                          → claims Lambda
 GET    /v1/claims                          → claims Lambda
 GET    /v1/claims/policy                   → claims Lambda
+GET    /v1/claims/my-items                 → claims Lambda
 GET    /v1/claims/{id}                     → claims Lambda
 PATCH  /v1/claims/{id}/inspect             → claims Lambda
 PATCH  /v1/claims/{id}/resolve             → claims Lambda
@@ -189,6 +191,7 @@ local dev and would have returned 404 in AWS — the third occurrence of this gr
 | Billing | `GET/POST /v1/billing`, `PATCH /v1/billing/{id}/cancel`, `…/apply-carryover`, `POST …/{billing-id}/storage-fees/waive` |
 | Claims | `POST /v1/claims/missing-items`, `POST /v1/claims/seized-items` |
 | Claims (policy) | `GET /v1/claims/policy` (journey audit CU-13, 2026-12-09) |
+| Claims (customer items) | `GET /v1/claims/my-items` (journey audit CU-17, 2026-12-11) |
 | Packing lists | `POST /v1/packing-lists/bulk-submit|bulk-approve|bulk-reject` |
 | Excel service | `POST /v1/manifests/import`; PDFs `GET /v1/packing-lists/{id}/pdf`, `/v1/release-notes/{id}/pdf`, `/v1/payments/{id}/receipt/pdf` |
 | Payments / warehouses | `POST /v1/payments/{billing-id}/verify`, `GET/POST /v1/warehouses`, `PATCH /v1/warehouses/{id}`, `PATCH /v1/warehouses/{id}/set-default`, `PATCH /v1/warehouses/{id}/deactivate`, `DELETE /v1/warehouses/{id}` |

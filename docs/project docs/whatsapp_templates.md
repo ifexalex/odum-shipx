@@ -175,12 +175,40 @@ Three customer templates (CU-16), category UTILITY, each also in Chinese with th
 | `cbm_dispute_upheld` | `cbm_dispute_upheld` | 3 | `invoice_number`, `cbm` |
 
 ```
-{{1}} received your CBM dispute on invoice {{2}} and is checking it. We will message you with the outcome.
-{{1}} corrected the CBM on invoice {{2}} from {{3}} to {{4}}. The invoice total is now NGN {{5}}.
-{{1}} reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.
+Update from {{1}}: we received your CBM dispute on invoice {{2}} and are checking it. We will message you with the outcome.
+Update from {{1}}: the CBM on invoice {{2}} was corrected from {{3}} to {{4}}. The new invoice total is NGN {{5}}, shown in your portal.
+Update from {{1}}: we reviewed your CBM dispute on invoice {{2}}. The CBM of {{3}} stays as invoiced.
 ```
 
+> **Corrected 2026-12-11 (Phase 3e):** the bodies first merged in Phase 3d started with `{{1}}`, and `cbm_dispute_adjusted` also ended with `{{5}}.`, which Meta rejects (rule 1 below). They were reworded before submission; `tests/unit/test_item_notices.py` now checks every body against `validate()`'s placement rule.
+
 **Owner action, once:** submit them with the refund ones. Until Meta approves them the message goes by SMS.
+
+### Missing and seized item templates (journey audit Phase 3e, 2026-12-11)
+
+Seven customer templates (CU-17), category UTILITY, each also in Chinese with the `_zh` suffix. `{{1}}` is the company name, `{{2}}` the cartons ("2 cartons (A12, A13)"), `{{3}}` the container number.
+
+| Event | Meta template name | Params | `{{2}}`… are |
+|---|---|---|---|
+| `missing_item_reported` | `missing_item_reported` | 3 | `carton_tags`, `container_number` |
+| `missing_item_found` | `missing_item_found` | 3 | `carton_tags`, `container_number` |
+| `missing_item_lost` | `missing_item_lost` | 3 | `carton_tags`, `container_number` |
+| `missing_item_closed` | `missing_item_closed` | 3 | `carton_tags`, `container_number` |
+| `seized_item_reported` | `seized_item_reported` | 4 | `carton_tags`, `container_number`, `reason` |
+| `seized_item_recovered` | `seized_item_recovered` | 3 | `carton_tags`, `container_number` |
+| `seized_item_lost` | `seized_item_lost` | 3 | `carton_tags`, `container_number` |
+
+```
+Update from {{1}}: {{2}} of yours from container {{3}} are missing. We are looking for them and will keep you updated.
+Good news from {{1}}: your missing {{2}} from container {{3}} were found and are on their way.
+We are sorry. {{1}} has confirmed that your missing {{2}} from container {{3}} are lost. We will contact you about compensation.
+Update from {{1}}: the case for your missing {{2}} from container {{3}} is now closed.
+Update from {{1}}: {{2}} of yours from container {{3}} were seized. Reason: {{4}}. We are working to recover them.
+Good news from {{1}}: your seized {{2}} from container {{3}} were recovered.
+We are sorry. {{1}} could not recover your seized {{2}} from container {{3}}. We will contact you about compensation.
+```
+
+**Owner action, once:** submit them with the others. Until Meta approves them the message goes by SMS.
 
 ---
 

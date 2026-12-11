@@ -18,6 +18,7 @@ Implement the Claims Lambda service: damage claim filing, inspection workflow, e
 | GET | `/v1/claims` | nigeria_office_staff, tenant_admin, customer (own) — sortable via `?sort=&direction=` (`sort` must be one allowlisted identifier, else `422`; hardened 2026-09-23 — see `00_CROSS_CUTTING_STANDARDS.md` §2.2) |
 | GET | `/v1/claims/{id}` | same |
 | GET | `/v1/claims/policy` | nigeria_office_staff, tenant_admin, customer — the tenant's damage claim window (2026-12-09, journey audit CU-13) |
+| GET | `/v1/claims/my-items[?container_id=]` | customer — their own missing and seized items with any compensation refund (2026-12-11, journey audit CU-17) |
 | PATCH | `/v1/claims/{id}/inspect` | nigeria_office_staff |
 | PATCH | `/v1/claims/{id}/resolve` | nigeria_office_staff, tenant_admin |
 | POST | `/v1/uploads/presigned-url` | customer, nigeria_office_staff |
@@ -294,3 +295,27 @@ The portal told customers "File a damage claim within 7 days of delivery", but `
 - Staff filing never checked that the customer had goods on the container. It does now (`CUSTOMER_NOT_ON_CONTAINER`).
 
 Tests: `tests/unit/test_claim_window_policies.py`, `tests/db/test_claim_window.py` (real schema, migration 112).
+
+## Missing and seized items reach the customer (journey audit Phase 3e, CU-17, 2026-12-11)
+
+**Ground-truth gap found.** Staff could log a customer's cartons as missing or seized, decide them lost, and open a compensation refund, and the customer was never told. Logging a missing item alerted the China office only; a seized item alerted no one; the portal had no view of either.
+
+**Messages.** `service._notify_item_customer`, after the change is saved, through `shared/customer_notifications.notify_customer` (SMS / WhatsApp / email in the customer's language, plus a bell entry with `entity_type = "container"` that opens `/my-shipments/{container_id}`):
+
+| Change | Event |
+|---|---|
+| missing item logged (`reported`) | `missing_item_reported` |
+| → `found_and_shipping` | `missing_item_found` |
+| → `confirmed_lost` | `missing_item_lost` |
+| → `resolved` | `missing_item_closed` |
+| seized item logged (`seized`) | `seized_item_reported` (with the reason) |
+| → `recovered` | `seized_item_recovered` |
+| → `permanently_lost` | `seized_item_lost` |
+
+`investigating` and `recovery_in_progress` send nothing: the first message already says the office is looking into it. An update that keeps the status (for example adding compensation to a `confirmed_lost` item) sends nothing new; the compensation itself sends `refund_awaiting_choice`, as before. Values: `carton_tags` ("2 cartons (A12, A13)", at most five tags named, the rest counted), `container_number`, and `reason` for a seizure (the item's description). Staff `notes` are never sent.
+
+**`GET /v1/claims/my-items[?container_id=]`** (customer only; staff get 403 and use the missing/seized item lists). The caller's own items, both kinds, newest first, at most 200: `[{id, kind: "missing"|"seized", container_id, container_number, carton_tags, description, status, reported_at, updated_at, refund: {id, amount_ngn, status} | null}]`. A missing item's container comes from its manifest. `container_id` must be a UUID (422 otherwise). No staff notes or staff names. Gateway route added (`04c`).
+
+**Code.** `services/claims/service.py` (`_MISSING_ITEM_EVENTS`, `_SEIZED_ITEM_EVENTS`, `_carton_phrase`, `_notify_item_customer`, `list_my_items`, `_fmt_customer_item`; called from `log_missing_item`, `update_missing_item`, `log_seized_item`, `update_seized_item`), `repository.list_customer_items`, the `my-items` route in `handler._dispatch`.
+
+**Tests.** `tests/unit/test_item_notices.py`, `tests/db/test_customer_items.py`.

@@ -9133,6 +9133,45 @@
           }
         },
         {
+          "name": "My Missing/Seized Items — List (customer)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "customer"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/claims/my-items?container_id={{container_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "claims",
+                "my-items"
+              ],
+              "query": [
+                {
+                  "key": "container_id",
+                  "value": "{{container_id}}",
+                  "description": "Optional: only this container's items"
+                }
+              ]
+            },
+            "description": "Customer only (journey audit Phase 3e, CU-17). The caller's own missing and seized items, newest first (max 200), each with kind, container, carton tags, description, status, reported_at, updated_at and any compensation refund {id, amount_ngn, status}. Staff notes are never returned. 403 for staff roles."
+          }
+        },
+        {
           "name": "Get Presigned Upload URL (Evidence)",
           "request": {
             "method": "POST",

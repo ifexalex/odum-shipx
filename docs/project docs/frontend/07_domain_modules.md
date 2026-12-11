@@ -2512,3 +2512,11 @@ A customer with multiple packing lists in the same container previously saw one 
 - **`MyBillingDetail`:** "Dispute CBM" shows when the server says `can_dispute_cbm` (the page no longer re-derives the rule from the status). On a paid invoice the dispute dialog adds "You have paid this invoice, so any difference comes back to you as a refund or account credit" and "Disputes on this invoice close after {date}". The open-dispute banner now says we message the customer when we start checking and when it is decided.
 - **New `pages/customer/DisputeOutcomeCard.tsx`**, above the invoice breakdown while no other dispute is open. A correction shows the invoiced and corrected CBM, the total before → after (when stored: disputes decided before migration 114 have none), and "Owed back to you" with a link to the `cbm_correction` refund (`/my-refunds/:id`, where the customer chooses credit or bank). An unchanged or rejected dispute says the invoiced CBM stays. Staff resolution notes are not shown.
 - **`PoliciesConfig`:** a "CBM disputes after payment" card (`cbm_dispute.paid_window_days`, default 14) with the usual effective date; the history table labels it.
+
+## Implementation notes — missing and seized cartons on the customer's shipment (journey audit CU-17, Phase 3e, 2026-12-11)
+
+- **Ground-truth gap found.** The customer portal had no view of missing or seized items, and no message told the customer about them.
+- **API:** `claimsApi.listMine(containerId?)` → `GET /v1/claims/my-items` (`CustomerItem` in `api/claims.ts`); query key `claimKeys.myItems(containerId)`. Named `list…` so the toast guard reads it as a read.
+- **New `pages/customer/MissingItemsCard.tsx`** on `MyShipmentDetail`, under the release note card: "Missing or seized cartons" with each item's kind, customer-facing status, report date, cartons, description and any compensation ("See the refund" → `/my-refunds/:id`). Renders nothing when there are none; a failed load shows a retry instead of looking like "nothing missing".
+- **`design/status.ts`:** `missingItem` and `seizedItem` gain customer labels ("Being looked for", "Found, on its way", "Lost", "Closed"; "Seized", "Being recovered", "Recovered", "Could not be recovered").
+- **`CustomerNotificationPanel`:** `entity_type = "container"` opens `/my-shipments/:id`.
