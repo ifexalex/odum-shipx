@@ -228,6 +228,43 @@ def _erase_login_identity(tenant_id: str, login: dict[str, Any]) -> None:
     evict_identity_cache(str(login["id"]))
 
 
+def _open_item_phrases(open_items: dict[str, list[str]], unpaid: bool) -> list[str]:
+    """The customer's words for each kind of open item, in the order they are listed."""
+    phrases: list[str] = []
+    if unpaid:
+        phrases.append("an unpaid balance")
+    if shipments := open_items.get("shipments"):
+        noun = "container" if len(shipments) == 1 else "containers"
+        phrases.append(f"goods not yet collected ({noun} {', '.join(shipments)})")
+    if claims := open_items.get("claims"):
+        lead = "an open damage claim" if len(claims) == 1 else "open damage claims"
+        phrases.append(f"{lead} ({', '.join(claims)})")
+    if refunds := open_items.get("refunds"):
+        phrases.append("a refund still being processed" if len(refunds) == 1 else f"{len(refunds)} refunds still being processed")
+    return phrases
+
+
+def _refuse_self_erasure_while_open(tenant_id: str, customer_id: str) -> None:
+    """Refuse a customer's own erasure while goods, money or claims are open (journey audit CU-15, JD-7 A).
+
+    Erasure wipes the name, phone and email, so staff would be left holding goods or money for someone they can no
+    longer contact or verify. The message names what is still open so the customer can try again once it closes.
+
+    Raises:
+        BusinessRuleViolationError: ``ACCOUNT_HAS_OPEN_ITEMS``.
+    """
+    phrases = _open_item_phrases(
+        repo.customer_open_items(tenant_id, customer_id), repo.customer_has_unpaid_balance(tenant_id, customer_id)
+    )
+    if not phrases:
+        return
+    listed = phrases[0] if len(phrases) == 1 else f"{', '.join(phrases[:-1])} and {phrases[-1]}"
+    raise BusinessRuleViolationError(
+        f"Your account can't be deleted yet: you have {listed}. You can delete it once these are settled.",
+        rule_id="ACCOUNT_HAS_OPEN_ITEMS",
+    )
+
+
 def anonymise_customer(
     tenant_id: str,
     customer_id: str,
@@ -247,11 +284,8 @@ def anonymise_customer(
             "Customer record has already been anonymised",
             rule_id="ALREADY_ANONYMISED",
         )
-    if actor_role == "customer" and repo.customer_has_unpaid_balance(tenant_id, customer_id):
-        raise BusinessRuleViolationError(
-            "Account cannot be erased while invoices or carryovers have an unpaid balance",
-            rule_id="CUSTOMER_HAS_UNPAID_BALANCE",
-        )
+    if actor_role == "customer":
+        _refuse_self_erasure_while_open(tenant_id, customer_id)
     _pii_fields = {"name", "email", "phone", "whatsapp", "address", "delivery_address", "contract_details"}
     before_masked = {k: ("***" if k in _pii_fields else v) for k, v in customer.items()}
 

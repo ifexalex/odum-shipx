@@ -2920,6 +2920,12 @@ the log.
 - `tests/unit/test_claim_window_policies.py`: the policy-key CHECK test now reads the newest migration that rewrites the CHECK and requires it to list exactly `POLICY_KEYS`. `tests/unit/test_billing.py`: the `_enrich_billing` stub takes the new keyword.
 - **Frontend:** `DisputeOutcomeCard.test.tsx` (correction with totals and refund link; older correction without totals; unchanged and rejected), `MyBillingDetail.test.tsx` (+3: a paid invoice inside the window can be disputed and the dialog says the difference comes back; no button when the server says closed; the outcome card with the refund link), `PoliciesConfig.test.tsx` (+1: saves `cbm_dispute.paid_window_days`).
 
+## Journey audit Phase 3c: erasure refused while goods, claims or refunds are open (CU-15 / JD-7, 2026-12-09)
+
+- **`tests/db/test_erasure_blockers.py`** (21, real schema): goods on the way and at the warehouse block; collected goods, a finished container and a rejected list do not; each open claim status blocks and `resolved`/`closed` do not; each open refund status blocks and `processed`/`applied_as_credit`/`rejected` do not; one message names the unpaid balance, the container, both claims and the refund count; nothing open erases; staff erasure is not blocked.
+- **`tests/unit/test_erasure_blockers.py`** (10): the wording for one and many of each kind, joining with "and", only the customer's own request is checked, and nothing is erased when it is refused.
+- Frontend: `Account.test.tsx` (+1): the Privacy tab says when deletion is possible and shows the API's list of open items.
+
 ### Missing and seized items reach the customer (journey audit Phase 3e, CU-17, 2026-12-11)
 
 - **`tests/unit/test_item_notices.py`** (54): the carton phrase (one, several, more than five counted, none); the notice (cartons, container, opens the shipment, staff notes never sent, a seizure's reason, nothing without an event or customer); which changes send which event (logging both kinds, each missing and seized outcome, investigating / recovery in progress and same-status updates send nothing, the joined container survives the update); the customer list (customer only, scoped to the caller, no staff fields); the route (customer only, UUID check, gateway route); every SMS (EN/ZH), WhatsApp parameter list and consent class; and **every WhatsApp body passes Meta's "no leading or trailing variable" rule** (`scripts/create_wa_templates.validate`), which caught the Phase 3d dispute bodies.
