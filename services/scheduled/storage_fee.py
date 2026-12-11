@@ -10,6 +10,8 @@ BR-SF-001 / BR-SF-002 / BR-SF-003:
       Insert storage_fee_log (idempotent via UNIQUE(billing_id, accrual_date)).
       Add fee to billing.total_ngn.
       Publish StorageFeeAccrued event.
+      On an invoice's first storage charge, tell the customer the daily charge and their new balance
+      (``storage_fees_started``, journey audit CU-14).
 """
 
 import logging
@@ -19,6 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from shared.billing_money import adjust_billing
+from shared.customer_notifications import notify_customer
 from shared.db import execute_with_tenant, execute_write_with_tenant, tenant_transaction
 from shared.events import publish_event
 from shared.job_runs import tracked_job
@@ -205,8 +208,10 @@ def _accrue_for_note(
         if not inserted:
             # Conflict — fee already accrued today for this billing
             return False
-        if adjust_billing(tenant_id, billing_id, fee) is None:
+        updated = adjust_billing(tenant_id, billing_id, fee)
+        if updated is None:
             raise RuntimeError(f"billing {billing_id} not found in tenant while accruing a storage fee")
+        first_charge = not _has_earlier_storage_charge(tenant_id, billing_id, today)
 
     publish_event(
         source="logistics.scheduled",
@@ -224,6 +229,9 @@ def _accrue_for_note(
         },
     )
 
+    if first_charge:
+        _notify_storage_fees_started(tenant_id, note, billing_id, unreleased, fee, updated.get("balance_ngn"))
+
     logger.info(
         "Storage fee accrued: billing=%s date=%s cartons=%d fee=%s",
         billing_id,
@@ -235,9 +243,55 @@ def _accrue_for_note(
     return True
 
 
+def _notify_storage_fees_started(
+    tenant_id: str,
+    note: dict[str, Any],
+    billing_id: str,
+    cartons: int,
+    daily_charge: Decimal,
+    balance_ngn: Any,
+) -> None:
+    """Tell the customer their free storage ended: the daily charge and the invoice's new balance (CU-14). Never raises."""
+    amount = f"{daily_charge:,.2f}"
+    balance = f"{Decimal(str(balance_ngn or 0)):,.2f}"
+    reference = str(note.get("reference_number") or "")
+    notify_customer(
+        tenant_id,
+        str(note["customer_id"]),
+        "storage_fees_started",
+        "",
+        {"reference_number": reference, "carton_count": cartons, "amount_ngn": amount, "balance_ngn": balance},
+        bell_title="Storage fees have started",
+        bell_body=(
+            f"Free storage for release note {reference} has ended. Your {cartons} uncollected cartons now cost "
+            f"NGN {amount} a day. Balance due: NGN {balance}."
+        ),
+        bell_title_zh="仓储费已开始计收",
+        bell_body_zh=(
+            f"提货单 {reference} 的免费仓储已结束。您未提取的 {cartons} 件货物现每天收费 NGN {amount}。应付余额：NGN {balance}。"
+        ),
+        entity_type="billing",
+        entity_id=billing_id,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _has_earlier_storage_charge(tenant_id: str, billing_id: str, today: date) -> bool:
+    """Whether the invoice was charged storage before ``today`` (waived charges count: the customer was told then)."""
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1 FROM storage_fee_log
+        WHERE tenant_id = %s AND billing_id = %s AND accrual_date < %s
+        LIMIT 1
+        """,
+        (tenant_id, billing_id, today),
+    )
+    return bool(rows)
 
 
 def _get_active_tenants() -> list[dict[str, Any]]:
@@ -286,7 +340,7 @@ def _get_active_release_notes(tenant_id: str) -> list[dict[str, Any]]:
             JOIN chain ON child.parent_release_note_id = chain.id
             WHERE child.tenant_id = %(tenant_id)s
         )
-        SELECT rn.id, rn.billing_id, rn.customer_id, rn.container_id,
+        SELECT rn.id, rn.billing_id, rn.customer_id, rn.container_id, rn.reference_number,
                rn.total_cartons, rn.created_at,
                COALESCE(chain.storage_started_at, rn.created_at) AS storage_started_at
         FROM release_note rn

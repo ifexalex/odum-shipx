@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
@@ -204,3 +204,47 @@ describe('ReleaseNoteDetail pickup code (UX-09)', () => {
   })
 })
 
+
+describe('ReleaseNoteDetail — storage (journey audit CU-14, JD-4)', () => {
+  const BLOCKED: rnModule.ReleaseNote = {
+    ...NOTE,
+    storage_fees_enabled: true,
+    free_storage_until: '2026-07-18',
+    storage_daily_fee_per_carton_ngn: '500.00',
+    unpaid_storage_ngn: '2000.00',
+    storage_override: null,
+    pickup_blocked_by_storage: true,
+  }
+
+  it('states when free storage ends and the daily rate after it', async () => {
+    renderPage(STAFF_SESSION, { ...BLOCKED, unpaid_storage_ngn: '0.00', pickup_blocked_by_storage: false })
+    expect(await screen.findByText('Free storage until')).toBeInTheDocument()
+    expect(screen.getByText(/per carton per day/)).toBeInTheDocument()
+  })
+
+  it('tells the warehouse unpaid storage stops the pickup, and offers no pickup', async () => {
+    renderPage(WAREHOUSE_SESSION, BLOCKED)
+    expect(await screen.findByText(/of storage fees unpaid/)).toBeInTheDocument()
+    expect(screen.getByText(/or the Nigeria office allows the pickup/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /record pickup/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow pickup' })).toBeNull()
+  })
+
+  it('lets office staff allow the pickup with a reason', async () => {
+    const allowed: rnModule.ReleaseNote = {
+      ...BLOCKED,
+      pickup_blocked_by_storage: false,
+      storage_override: { amount_ngn: '2000.00', by_name: 'Emeka', reason: 'Paying at the counter', at: '2026-07-20T09:00:00Z' },
+    }
+    const allow = vi.spyOn(rnModule.releaseNotesApi, 'allowUnpaidStorage').mockResolvedValue(allowed)
+    renderPage(STAFF_SESSION, BLOCKED)
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow pickup' }))
+    // After the allowance the server returns the note with it.
+    vi.mocked(rnModule.releaseNotesApi.get).mockResolvedValue(allowed)
+    const dialog = await screen.findByRole('dialog', { name: 'Allow pickup with storage unpaid' })
+    await userEvent.type(dialog.querySelector('textarea')!, 'Paying at the counter')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Allow pickup' }))
+    await waitFor(() => expect(allow).toHaveBeenCalledWith('rn-001', 'Paying at the counter'))
+    expect(await screen.findByText('Pickup allowed unpaid')).toBeInTheDocument()
+  })
+})

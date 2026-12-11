@@ -113,6 +113,11 @@ _SMS_TEMPLATES: dict[str, str] = {
     "refund_credited": "{company_name}: NGN {amount_ngn} is now credit on your account and will come off your next invoice.",
     "refund_paid": "{company_name}: Your refund of NGN {amount_ngn} was paid. Transfer reference: {payout_reference}.",
     "refund_rejected": "{company_name}: Your refund of NGN {amount_ngn} was not approved. Reason: {reason}",
+    # The first storage charge on an invoice (journey audit CU-14).
+    "storage_fees_started": (
+        "{company_name}: Free storage for release note {reference_number} has ended. Your {carton_count} uncollected "
+        "cartons now cost NGN {amount_ngn} a day. Balance due: NGN {balance_ngn}."
+    ),
 }
 
 _DEFAULT_SMS_TEMPLATE = "{company_name}: You have a new notification."
@@ -162,6 +167,10 @@ _SMS_TEMPLATES_ZH: dict[str, str] = {
     "refund_credited": "{company_name}: NGN {amount_ngn} 已作为余额存入您的账户，将从您的下一张账单中扣除。",
     "refund_paid": "{company_name}: 您的退款 NGN {amount_ngn} 已转出。转账参考号：{payout_reference}。",
     "refund_rejected": "{company_name}: 您的退款 NGN {amount_ngn} 未获批准。原因：{reason}",
+    "storage_fees_started": (
+        "{company_name}: 提货单 {reference_number} 的免费仓储已结束。您未提取的 {carton_count} 件货物现每天收费 "
+        "NGN {amount_ngn}。应付余额：NGN {balance_ngn}。"
+    ),
 }
 _DEFAULT_SMS_TEMPLATE_ZH = "{company_name}: 您有一条新通知。"
 
@@ -192,6 +201,7 @@ WA_TEMPLATE_MAP_ZH: dict[str, str] = {
     "refund_credited": "refund_credited_zh",
     "refund_paid": "refund_paid_zh",
     "refund_rejected": "refund_rejected_zh",
+    "storage_fees_started": "storage_fees_started_zh",
     "loading_receipt_image": "loading_receipt_image_zh",
     "loading_receipt_pdf": "loading_receipt_pdf_zh",
     "packing_list_image": "packing_list_image_zh",
@@ -220,6 +230,13 @@ def _safe_substitute(template: str, data: dict[str, Any]) -> str:
     )
 
 
+# Appended to these events' own SMS when the message carries the tenant's storage terms (journey audit CU-14). A tenant
+# that charges no storage sends the message as it was; a tenant's own template is left as the tenant wrote it.
+_STORAGE_TERMS_EVENTS = frozenset({"pickup_code_issued", "release_note_generated"})
+_STORAGE_TERMS_SMS = " Free storage until {free_storage_until}, then NGN {storage_daily_fee_ngn} per carton per day."
+_STORAGE_TERMS_SMS_ZH = "免费仓储至 {free_storage_until}，之后每件每天 NGN {storage_daily_fee_ngn}。"
+
+
 def format_sms(
     event_type: str,
     branding: dict[str, Any],
@@ -238,6 +255,13 @@ def format_sms(
         template = _SMS_TEMPLATES_ZH.get(event_type, _DEFAULT_SMS_TEMPLATE_ZH)
     else:
         template = _SMS_TEMPLATES.get(event_type, _DEFAULT_SMS_TEMPLATE)
+    if (
+        not template_override
+        and event_type in _STORAGE_TERMS_EVENTS
+        and template_data.get("free_storage_until")
+        and template_data.get("storage_daily_fee_ngn")
+    ):
+        template += _STORAGE_TERMS_SMS_ZH if locale == "zh" else _STORAGE_TERMS_SMS
     data = {"company_name": get_company_name(branding), **template_data}
     try:
         return _safe_substitute(template, data)
@@ -428,6 +452,7 @@ WA_TEMPLATE_MAP: dict[str, str] = {
     "refund_credited": "refund_credited",
     "refund_paid": "refund_paid",
     "refund_rejected": "refund_rejected",
+    "storage_fees_started": "storage_fees_started",
     "loading_receipt_image": "loading_receipt_image",
     "loading_receipt_pdf": "loading_receipt_pdf",
     "packing_list_image": "packing_list_image",
@@ -474,6 +499,7 @@ WA_TEMPLATE_PARAMS: dict[str, tuple[str, ...]] = {
     "refund_credited": ("amount_ngn",),
     "refund_paid": ("amount_ngn", "payout_reference"),
     "refund_rejected": ("amount_ngn", "reason"),
+    "storage_fees_started": ("reference_number", "carton_count", "amount_ngn", "balance_ngn"),
     "loading_receipt_image": ("reference", "container_number"),
     "loading_receipt_pdf": ("reference", "container_number"),
     "packing_list_image": ("reference", "container_number"),
@@ -668,6 +694,7 @@ EMAIL_SUBJECTS: dict[str, str] = {
     "refund_credited": "Your refund is now credit on your account",
     "refund_paid": "Your refund has been paid",
     "refund_rejected": "Your refund was not approved",
+    "storage_fees_started": "Storage fees have started on your goods",
 }
 
 _DEFAULT_EMAIL_SUBJECT = "Notification from your logistics provider"
@@ -702,6 +729,7 @@ EMAIL_SUBJECTS_ZH: dict[str, str] = {
     "refund_credited": "您的退款已存为账户余额",
     "refund_paid": "您的退款已转出",
     "refund_rejected": "您的退款未获批准",
+    "storage_fees_started": "您的货物已开始产生仓储费",
 }
 _DEFAULT_EMAIL_SUBJECT_ZH = "来自您的物流服务商的通知"
 
@@ -824,6 +852,10 @@ _EMAIL_BODIES: dict[str, str] = {
     "refund_rejected": (
         "{company_name} did not approve your refund. The reason is below. Please get in touch if you have questions."
     ),
+    "storage_fees_started": (
+        "Your free storage with {company_name} has ended and storage fees have started on the goods you have not "
+        "collected. They are charged every day until you collect them. Today's charge and your balance are below."
+    ),
 }
 _DEFAULT_EMAIL_BODY = "You have a new notification from {company_name}. The details are below."
 
@@ -886,6 +918,9 @@ _EMAIL_BODIES_ZH: dict[str, str] = {
     "refund_credited": "{company_name} 已将您的退款存为账户余额，将从您的下一张账单中扣除，余额将继续用于之后的账单。",
     "refund_paid": "{company_name} 已支付您的退款，金额与转账参考号如下。",
     "refund_rejected": "{company_name} 未批准您的退款，原因如下。如有疑问，请与我们联系。",
+    "storage_fees_started": (
+        "您在 {company_name} 的免费仓储已结束，未提取的货物已开始按日计收仓储费，直至提取为止。今日费用及应付余额如下。"
+    ),
 }
 _DEFAULT_EMAIL_BODY_ZH = "您有一条来自 {company_name} 的新通知，详情如下。"
 
@@ -899,6 +934,9 @@ _FIELD_LABELS: dict[str, str] = {
     "amount_ngn": "Amount (NGN)",
     "account_ending": "Account ending",
     "payout_reference": "Transfer reference",
+    "free_storage_until": "Free storage until",
+    "storage_daily_fee_ngn": "Storage fee per carton per day (NGN)",
+    "balance_ngn": "Balance due (NGN)",
     "original_cbm": "Invoiced CBM",
     "corrected_cbm": "Corrected CBM",
     "total_ngn": "New invoice total (NGN)",

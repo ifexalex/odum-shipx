@@ -64,6 +64,8 @@ OPERATIONAL_EVENTS: frozenset[str] = frozenset(
         "storage_first_reminder",
         "storage_final_reminder",
         "release_note_expired",
+        # The first storage charge on an invoice, with the new balance (journey audit CU-14).
+        "storage_fees_started",
         # A CBM dispute is being checked, and what was decided (CU-16).
         "cbm_dispute_acknowledged",
         "cbm_dispute_adjusted",

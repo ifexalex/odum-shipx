@@ -17,6 +17,7 @@ from typing import Any
 from services.billing import repository as billing_repo
 from services.metering.service import check_container_limit
 from services.payment_release.card_checkout import accepting_payments
+from services.payment_release.repository import get_storage_started_at
 from services.tracking import repository as tracking_repo
 from shared import uploads
 from shared.audit import log_audit
@@ -26,6 +27,7 @@ from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError,
 from shared.packing_list_visibility import customer_can_see
 from shared.phone import dial_code_for_country, normalize_phone
 from shared.providers import get_storage_provider
+from shared.storage_terms import storage_terms
 
 from . import pdf_theme
 from . import repository as repo
@@ -1313,6 +1315,17 @@ def share_packing_list_document_whatsapp(
     }
 
 
+def _release_note_storage_terms(tenant_id: str, note_id: str) -> dict[str, Any]:
+    """When free storage ends for a release note and the daily rate after it; empty when the tenant charges none (CU-14)."""
+    started = get_storage_started_at(tenant_id, note_id)
+    if started is None:
+        return {}
+    terms = storage_terms(tenant_id, started.date() if isinstance(started, datetime) else started)
+    if terms is None:
+        return {}
+    return {"free_storage_until": terms.free_until, "storage_daily_fee_per_carton_ngn": terms.daily_fee_per_carton_ngn}
+
+
 def export_release_note_pdf(
     tenant_id: str,
     note_id: str,
@@ -1326,7 +1339,7 @@ def export_release_note_pdf(
         raise ResourceNotFoundError("release_note", note_id)
     _assert_customer_owns(tenant_id, customer_user_id, note.get("customer_id"), "release_note", note_id)
     brand = _brand(tenant_id)
-    buf = generate_release_note_pdf(brand, dict(note))
+    buf = generate_release_note_pdf(brand, {**note, **_release_note_storage_terms(tenant_id, note_id)})
     return _publish_pdf(
         tenant_id,
         buf,

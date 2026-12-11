@@ -800,6 +800,18 @@ Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits f
 - No RLS change: both tables keep their tenant policies.
 - Downgrade deletes `claims` / `release_note` rows from `tenant_policy_history` and `tenant_config`, restores the five-key CHECK and drops the column.
 
+## Migration 113 — storage allowance on the release note (journey audit Phase 3b, JD-4, 2026-12-10)
+
+`release_note` gains the record of Nigeria office staff letting goods go with storage fees unpaid (`POST /v1/release-notes/{id}/storage-override`, `13_api_payment_release.md`):
+
+- **`storage_override_amount_ngn NUMERIC(14,2)`**, `CHECK (> 0)`: the unpaid storage when the allowance was given. A pickup is allowed while the invoice's unpaid storage is at most this amount.
+- **`storage_override_by UUID REFERENCES tenant_user(id)`** and **`storage_override_by_name TEXT`**: who allowed it, with the name kept as it was then (like `credit_granted_by` / `credit_granted_by_name`).
+- **`storage_override_reason TEXT`**, `CHECK (char_length(btrim(...)) BETWEEN 1 AND 1000)`.
+- **`storage_override_at TIMESTAMPTZ`**.
+- **`release_note_storage_override_complete`** CHECK: the amount, reason and time are all set or all `NULL`.
+- No RLS or grant change: the table keeps its tenant policy, and `logistics_app` already has `UPDATE` on it. Every allowance is also in `audit_log` (`allow_unpaid_storage_pickup`).
+- Downgrade drops the constraint and the five columns.
+
 ## Migration 114 — CBM disputes after payment and their outcome (journey audit Phase 3d, 2026-12-11)
 
 - **`cbm_dispute.total_before_ngn NUMERIC(14,2)`, `total_after_ngn NUMERIC(14,2)`**, set together (`CHECK cbm_dispute_totals_together`): the invoice total before and after a `resolved_adjusted` decision, written in the `resolve_dispute_with_adjustment` transaction so the customer's invoice can show what the correction changed (CU-16). `NULL` for disputes decided before this migration and for every other outcome.

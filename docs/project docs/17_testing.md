@@ -2895,6 +2895,24 @@ the log.
 - `tests/unit/test_tenant_admin_phase1.py`: the reminder-order test became `test_update_policy_rejects_an_invalid_first_reminder`. `tests/unit/test_claims.py`: the staff filing test stubs the goods-on-container check.
 - **Frontend:** `FileClaimModal.test.tsx` (arrived containers and customers with goods only, an on-time claim, the late-reason flow under a new idempotency key, other refusals), `claimWindow.test.ts`, `ClaimList.test.tsx` (+2: "Log claim" opens the form; tenant admins see it), `ClaimDetail.test.tsx` (+2: "Accepted late" with the reason, nothing for an on-time claim), `MyShipments.test.tsx` (+1: the tenant's window, not "7 days of delivery"), `PoliciesConfig.test.tsx` (+3: claim window, release note validity empty = grace, reminders send only the first day), `claimsRules.test.ts` (tenant admins may file).
 
+## Journey audit Phase 3b: free storage terms, first storage charge, unpaid storage at pickup (CU-14, JD-4, 2026-12-10)
+
+- `tests/unit/test_storage_notices.py` (39):
+  - `StorageTerms` dates and fields, and when `storage_terms` returns terms (policy on, plan, rate, an unreadable policy).
+  - `unpaid_storage_ngn`: payments count against the goods first.
+  - `_storage_blocks_pickup`: allowance amount; credit-released and waived invoices.
+  - The pickup is refused (`STORAGE_FEES_OUTSTANDING`) before the pickup code is checked; an allowance only for an active note.
+  - `StorageOverrideRequest` trimming and limits; route roles (office and admin yes; warehouse, customer and China staff 403).
+  - SMS: storage clause in EN and ZH, absent without storage fees, a tenant's template left as written; `storage_fees_started` text, consent class and WhatsApp parameter budget.
+  - The PDF line.
+- `tests/db/test_storage_notices.py` (13, real Postgres, migration 113):
+  - The override CHECKs; free storage counted from the chain's first note; no terms on a plan without storage fees.
+  - Unpaid storage stops the pickup; an allowance lets it go and is audited; storage charged after the allowance stops it again; a credit release is not stopped; `NO_UNPAID_STORAGE`; a customer does not see the allowance.
+  - The storage job sends `storage_fees_started` with the daily charge and new balance on the first charge only.
+- `tests/conftest.py::no_storage_charges`: a fixture for release note tests about something else that stub repository calls one by one. It is applied with `pytestmark` in `test_payment_release.py`, `test_pickup_code_release.py`, `test_tenant_admin_phase0.py` and `test_tracking_stages.py`.
+- `tests/db/conftest.py`: the `world` cleanup also deletes `container_event`, which a pickup that clears a container writes.
+- Frontend: see `frontend/07_domain_modules.md` (Phase 3b notes).
+
 ### CBM disputes after payment and the outcome on the invoice (journey audit Phase 3d, CU-16, JD-8, 2026-12-11)
 
 - **`tests/unit/test_cbm_dispute_window.py`** (50): who may dispute (unpaid at any time; paid and overpaid up to and on the last day, not the day after, closed without a date; cancelled/waived; one open; none after resolved), the window from `billed_at` / `created_at`, the policy default and validation (1–365, whole days), filing on a recent and an old paid invoice, the outcome (correction with totals and refund; staff notes never included; upheld shows no correction), the three customer notices and which resolve steps send nothing, and every SMS (EN/ZH), WhatsApp parameter list and consent class.

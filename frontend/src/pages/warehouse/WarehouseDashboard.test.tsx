@@ -66,7 +66,11 @@ function renderPage() {
 }
 
 describe('WarehouseDashboard', () => {
-  beforeEach(() => vi.restoreAllMocks())
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    // The pickup sheet reads the note's own record for its storage state (JD-4); by default nothing is unpaid.
+    vi.spyOn(rnModule.releaseNotesApi, 'get').mockImplementation((id: string) => Promise.resolve(note({ id })))
+  })
 
   it('is titled for its task, not the role the shell already names (FD-26)', () => {
     mockLists({})
@@ -262,5 +266,23 @@ describe('WarehouseDashboard at the counter: scanner and keyboard only (FD-26)',
     expect(lookUp).toBeEnabled()
     await userEvent.click(lookUp)
     expect(await screen.findByText('Scan or type a release note reference first.')).toBeInTheDocument()
+  })
+})
+
+describe('WarehouseDashboard — unpaid storage (journey audit JD-4)', () => {
+  beforeEach(() => vi.restoreAllMocks())
+
+  it('says unpaid storage stops the pickup and will not submit it', async () => {
+    mockLists({ active: [note({})] })
+    vi.spyOn(rnModule.releaseNotesApi, 'get').mockResolvedValue(
+      note({ unpaid_storage_ngn: '2000.00', pickup_blocked_by_storage: true }),
+    )
+    const record = vi.spyOn(rnModule.releaseNotesApi, 'recordPickup')
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Record pickup' }))
+    expect(await screen.findByText(/of storage fees unpaid/)).toBeInTheDocument()
+    expect(screen.getByText(/or the Nigeria office allows the pickup/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirm pickup/ })).toBeDisabled()
+    expect(record).not.toHaveBeenCalled()
   })
 })

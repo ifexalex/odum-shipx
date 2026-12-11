@@ -11,6 +11,9 @@ from services.packing_list.service import customer_stage
 from services.tracking import service as tracking_service
 from services.tracking.models import PUBLIC_TRACKING_STAGES, TrackingStage
 
+# Release notes here carry no storage terms or unpaid storage (Phase 3b's storage paths are tested on their own).
+pytestmark = pytest.mark.usefixtures("no_storage_charges")
+
 _FRONTEND_CUSTOMER_API = Path(__file__).resolve().parents[2] / "frontend/src/api/customer.ts"
 _PUBLIC = [s.value for s in PUBLIC_TRACKING_STAGES]
 

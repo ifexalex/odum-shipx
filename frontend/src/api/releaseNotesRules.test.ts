@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canCreateReleaseNote,
   canRecordPickup,
+  canAllowUnpaidStorage,
   canSendPickupCode,
   canSplitNote,
   isTerminalReleaseStatus,
@@ -94,5 +95,20 @@ describe('pickup codes (UX-09)', () => {
     expect(sentViaLabel(['sms', 'email'])).toBe('SMS and email')
     expect(sentViaLabel(['email'])).toBe('email')
     expect(sentViaLabel(['sms', 'whatsapp', 'email'])).toBe('SMS, WhatsApp and email')
+  })
+})
+
+describe('canAllowUnpaidStorage (journey audit JD-4)', () => {
+  it('lets the Nigeria office allow an active note that unpaid storage is stopping', () => {
+    const blocked = _note({ pickup_blocked_by_storage: true })
+    expect(canAllowUnpaidStorage(blocked, 'nigeria_office_staff')).toBe(true)
+    expect(canAllowUnpaidStorage(blocked, 'tenant_admin')).toBe(true)
+  })
+
+  it('not the warehouse or a customer, and not when nothing is stopping it', () => {
+    expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: true }), 'warehouse_attendant')).toBe(false)
+    expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: true }), 'customer')).toBe(false)
+    expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: false }), 'nigeria_office_staff')).toBe(false)
+    expect(canAllowUnpaidStorage(_note({ status: 'picked_up', pickup_blocked_by_storage: true }), 'tenant_admin')).toBe(false)
   })
 })

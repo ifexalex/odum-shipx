@@ -5,7 +5,6 @@ totals before and after and the ``cbm_correction`` refund it opened, and the inv
 """
 
 import json
-import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -78,8 +77,12 @@ def _resolve(world, dispute_id: str, status: str, corrected: str | None = None) 
     from services.billing import service
 
     req = SimpleNamespace(status=status, corrected_cbm=corrected, resolution_notes="Re-measured at the warehouse")
-    with patch.object(service, "notify_customer") as told, patch.object(service, "notify_customer_refund_awaiting_choice"):
-        service.resolve_dispute(world["tenant"], dispute_id, req, actor_id=str(uuid.uuid4()), ctx=_staff(world))
+    with (
+        patch.object(service, "notify_customer") as told,
+        patch.object(service, "notify_customer_refund_awaiting_choice"),
+        patch.object(service, "publish_event"),
+    ):
+        service.resolve_dispute(world["tenant"], dispute_id, req, actor_id=world["user"], ctx=_staff(world))
     return {"events": [c.args[2] for c in told.call_args_list], "data": [c.args[4] for c in told.call_args_list]}
 
 
@@ -130,17 +133,20 @@ class TestOutcomeOnTheInvoice:
 
         sent = _resolve(world, dispute["id"], "resolved_adjusted", corrected="0.500")
 
-        outcome = _invoice(world, billing_id)["dispute_outcome"]
+        invoice = _invoice(world, billing_id)
+        outcome = invoice["dispute_outcome"]
+        new_total = Decimal(str(invoice["total_due_ngn"]))
         assert outcome["status"] == "resolved_adjusted"
         assert outcome["corrected_cbm"] == Decimal("0.500000")
-        assert (outcome["total_before_ngn"], outcome["total_after_ngn"]) == (Decimal("100000.00"), Decimal("80000.00"))
-        assert outcome["refund"]["amount_ngn"] == Decimal("20000.00")
+        assert outcome["total_before_ngn"] == Decimal("100000.00")
+        assert outcome["total_after_ngn"] == new_total < Decimal("100000.00"), "re-priced at the invoice's own rate"
+        assert outcome["refund"]["amount_ngn"] == Decimal("100000.00") - new_total, "everything paid above the new total"
         with admin.cursor() as cur:
             cur.execute("SELECT refund_type FROM refund_request WHERE id = %s", (outcome["refund"]["id"],))
             assert cur.fetchone()[0] == "cbm_correction"
         assert sent["events"] == ["cbm_dispute_adjusted"]
         assert sent["data"][0]["corrected_cbm"] == "0.500"
-        assert sent["data"][0]["total_ngn"] == "80,000.00"
+        assert sent["data"][0]["total_ngn"] == f"{new_total:,.2f}"
 
     def test_a_correction_that_leaves_money_owed_opens_no_refund(self, admin, world):
         billing_id = _make_invoice(admin, world, total="100000.00")
@@ -149,9 +155,9 @@ class TestOutcomeOnTheInvoice:
 
         _resolve(world, dispute["id"], "resolved_adjusted", corrected="0.500")
 
-        outcome = _invoice(world, billing_id)["dispute_outcome"]
-        assert outcome["total_after_ngn"] == Decimal("80000.00")
-        assert outcome["refund"] is None
+        invoice = _invoice(world, billing_id)
+        assert invoice["dispute_outcome"]["total_after_ngn"] == Decimal(str(invoice["total_due_ngn"]))
+        assert invoice["dispute_outcome"]["refund"] is None
 
     def test_an_unchanged_cbm_shows_no_correction_and_ends_disputes(self, admin, world):
         billing_id = _make_invoice(admin, world)

@@ -523,6 +523,15 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/tenant_policies`**: `POLICY_KEYS` gains `claims` (`{window_days: 7}`) and `release_note` (`{validity_days: None}`); `reminder_days` defaults to `{storage_first_reminder: 7}` only (the final reminder follows the grace period, CU-18). New `release_note_validity_days(tenant_id, as_of_date=None)` (the set validity, else the grace period, else 14) and `release_note_valid_until(tenant_id, issued_on)`, used by every path that issues a release note (NS-04).
 
+## `shared/` changes — journey audit Phase 3b (migration 113, 2026-12-10)
+
+- **New `shared/storage_terms`**: one statement of the storage rule for the release note, the pickup message and the pickup check, so what the customer is told cannot drift from what the storage job charges (CU-14, JD-4).
+  - `StorageTerms(started_on, grace_period_days, daily_fee_per_carton_ngn)`; `.free_until` (start + grace, the last free day), `.as_response()`, `.message_vars()`.
+  - `storage_terms(tenant_id, started_on, as_of_date=None) -> StorageTerms | None`: `None` when the `storage_fee` policy is off, the plan lacks `automated_storage_fees`, the rate is not above zero, or the policy cannot be read. These are the cases in which the job charges nothing.
+  - `NO_STORAGE_RESPONSE`: the response fields for a tenant without storage fees.
+  - `unpaid_storage_ngn(storage_fees_ngn, balance_ngn) -> Decimal`: `max(0, min(fees, balance))`. Payments count against the goods first.
+- **`shared/notification_consent`**: `storage_fees_started` is an operational event.
+
 ### Journey audit Phase 3d — CBM disputes after payment (2026-12-11)
 
 - **`shared/tenant_policies`**: `POLICY_KEYS` gains `cbm_dispute` (`{paid_window_days: 14}`): how many days after the invoice date a paid invoice can still have its CBM disputed (JD-8). Validated (1–365) in `services/tenant_management/policies.py`; read by `services/billing/service._paid_dispute_window_days`. Migration 114 widens the `policy_key` CHECK.
