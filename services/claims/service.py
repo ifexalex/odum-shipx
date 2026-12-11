@@ -15,7 +15,7 @@ from services.refunds import repository as refund_repo
 from shared import uploads
 from shared.audit import log_audit
 from shared.billing_money import adjust_billing_and_refund_overpayment
-from shared.customer_notifications import notify_customer_refund_awaiting_choice
+from shared.customer_notifications import notify_customer, notify_customer_refund_awaiting_choice
 from shared.db import tenant_transaction
 from shared.events import publish_event
 from shared.exceptions import (
@@ -850,6 +850,150 @@ def get_seized_item(tenant_id: str, item_id: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# The customer's own missing and seized items, and what they are told (journey audit CU-17)
+# ---------------------------------------------------------------------------
+
+# The message each change sends the customer. Investigating and recovery-in-progress send nothing: the first message
+# already says the office is looking into it, and a message per internal step would only be noise.
+_MISSING_ITEM_EVENTS: dict[str, str] = {
+    MissingItemStatus.reported: "missing_item_reported",
+    MissingItemStatus.found_and_shipping: "missing_item_found",
+    MissingItemStatus.confirmed_lost: "missing_item_lost",
+    MissingItemStatus.resolved: "missing_item_closed",
+}
+_SEIZED_ITEM_EVENTS: dict[str, str] = {
+    SeizedItemStatus.seized: "seized_item_reported",
+    SeizedItemStatus.recovered: "seized_item_recovered",
+    SeizedItemStatus.permanently_lost: "seized_item_lost",
+}
+# Carton tags named in a message; the rest are counted ("and 3 more") so an SMS stays one or two segments.
+_TAGS_IN_MESSAGE = 5
+
+_BELL_TEXT: dict[str, tuple[str, str, str, str]] = {
+    # event: (title, body, title_zh, body_zh); {cartons} and {container} are filled in.
+    "missing_item_reported": (
+        "Some of your cartons are missing",
+        "{cartons} from container {container} are missing. We are looking for them.",
+        "您的部分货箱缺失",
+        "集装箱 {container} 中的 {cartons} 缺失，我们正在查找。",
+    ),
+    "missing_item_found": (
+        "Your missing cartons were found",
+        "{cartons} from container {container} were found and are on their way.",
+        "您缺失的货箱已找到",
+        "集装箱 {container} 中的 {cartons} 已找到，正在发往您处。",
+    ),
+    "missing_item_lost": (
+        "Your missing cartons are lost",
+        "We are sorry: {cartons} from container {container} are confirmed lost.",
+        "您缺失的货箱已确认丢失",
+        "很抱歉，集装箱 {container} 中的 {cartons} 已确认丢失。",
+    ),
+    "missing_item_closed": (
+        "Missing cartons case closed",
+        "The case for {cartons} from container {container} is closed.",
+        "缺失货箱处理完毕",
+        "集装箱 {container} 中 {cartons} 的处理已完结。",
+    ),
+    "seized_item_reported": (
+        "Some of your cartons were seized",
+        "{cartons} from container {container} were seized. We are working to recover them.",
+        "您的部分货箱被扣押",
+        "集装箱 {container} 中的 {cartons} 被扣押，我们正在设法取回。",
+    ),
+    "seized_item_recovered": (
+        "Your seized cartons were recovered",
+        "{cartons} from container {container} were recovered.",
+        "您被扣押的货箱已取回",
+        "集装箱 {container} 中的 {cartons} 已取回。",
+    ),
+    "seized_item_lost": (
+        "Your seized cartons could not be recovered",
+        "We are sorry: {cartons} from container {container} could not be recovered.",
+        "您被扣押的货箱无法取回",
+        "很抱歉，集装箱 {container} 中的 {cartons} 无法取回。",
+    ),
+}
+
+
+def _carton_phrase(tags: list[str]) -> str:
+    """``3 cartons (A1, A2, A3)``, naming at most five tags and counting the rest."""
+    count = len(tags)
+    named = ", ".join(tags[:_TAGS_IN_MESSAGE])
+    more = f" and {count - _TAGS_IN_MESSAGE} more" if count > _TAGS_IN_MESSAGE else ""
+    noun = "carton" if count == 1 else "cartons"
+    return f"{count} {noun} ({named}{more})" if named else f"{count} {noun}"
+
+
+def _notify_item_customer(tenant_id: str, item: dict[str, Any], event_type: str | None, request_id: str = "") -> None:
+    """Tell the customer about their missing or seized item (CU-17). Call after the change is saved. Never raises.
+
+    The bell entry opens the shipment (``container``). Staff notes are never sent.
+    """
+    customer_id = item.get("customer_id")
+    if not event_type or not customer_id:
+        return
+    tags = [str(t) for t in (item.get("carton_tags") or [])]
+    container = str(item.get("container_number") or "")
+    cartons = _carton_phrase(tags)
+    data = {"carton_tags": cartons, "container_number": container}
+    if event_type == "seized_item_reported":
+        data["reason"] = str(item.get("description") or item.get("reason") or "")
+    title, body, title_zh, body_zh = _BELL_TEXT[event_type]
+    fill = {"cartons": cartons, "container": container}
+    notify_customer(
+        tenant_id,
+        str(customer_id),
+        event_type,
+        request_id,
+        data,
+        bell_title=title,
+        bell_body=body.format(**fill),
+        bell_title_zh=title_zh,
+        bell_body_zh=body_zh.format(**fill),
+        entity_type="container",
+        entity_id=str(item["container_id"]) if item.get("container_id") else None,
+    )
+
+
+def list_my_items(tenant_id: str, ctx: Any, container_id: str | None = None) -> list[dict[str, Any]]:
+    """The calling customer's missing and seized items, optionally on one container (CU-17).
+
+    Raises:
+        InsufficientPermissionsError: The caller has no customer record.
+    """
+    customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
+    if not customer:
+        raise InsufficientPermissionsError("Only a customer can list their own missing and seized items")
+    rows = repo.list_customer_items(tenant_id, str(customer["id"]), container_id)
+    return [_fmt_customer_item(r) for r in rows]
+
+
+def _fmt_customer_item(row: dict[str, Any]) -> dict[str, Any]:
+    """A missing or seized item as the customer sees it: no staff notes, no staff names."""
+    return {
+        "id": str(row["id"]),
+        "kind": row["kind"],
+        "container_id": str(row["container_id"]) if row.get("container_id") else None,
+        "container_number": row.get("container_number"),
+        "carton_tags": list(row.get("carton_tags") or []),
+        "description": row.get("description"),
+        "status": row["status"],
+        "reported_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+        "refund": (
+            {
+                "id": str(row["refund_request_id"]),
+                "amount_ngn": row.get("refund_amount_ngn"),
+                "status": row.get("refund_status"),
+            }
+            if row.get("refund_request_id")
+            else None
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Missing item operations
 # ---------------------------------------------------------------------------
 
@@ -897,6 +1041,7 @@ def log_missing_item(
         target_role=str(UserRole.CHINA_OFFICE_STAFF),
     )
     hydrated = repo.get_missing_item_by_id(tenant_id, str(item["id"])) or item
+    _notify_item_customer(tenant_id, hydrated, _MISSING_ITEM_EVENTS[MissingItemStatus.reported])
     return _fmt_missing(hydrated)
 
 
@@ -1021,6 +1166,10 @@ def update_missing_item(
     )
 
     result = _fmt_missing(updated)
+    if status != current_status:
+        # ``item`` carries the joined container; ``updated`` is the bare row.
+        joined = {"container_id": item.get("container_id"), "container_number": item.get("container_number")}
+        _notify_item_customer(tenant_id, {**item, **updated, **joined}, _MISSING_ITEM_EVENTS.get(status))
 
     if refund_row is not None:
         log_audit(
@@ -1089,6 +1238,7 @@ def log_seized_item(
         ip_address=ip_address,
     )
     hydrated = repo.get_seized_item_by_id(tenant_id, str(item["id"])) or item
+    _notify_item_customer(tenant_id, hydrated, _SEIZED_ITEM_EVENTS[SeizedItemStatus.seized])
     return _fmt_seized(hydrated)
 
 
@@ -1178,6 +1328,12 @@ def update_seized_item(
     )
 
     result = _fmt_seized(updated)
+    if recovery_status != current_status:
+        _notify_item_customer(
+            tenant_id,
+            {**item, **updated, "container_number": item.get("container_number")},
+            _SEIZED_ITEM_EVENTS.get(recovery_status),
+        )
 
     if refund_row is not None:
         log_audit(

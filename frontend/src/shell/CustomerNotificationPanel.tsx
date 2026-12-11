@@ -32,6 +32,8 @@ function customerNotificationPath(n: CustomerNotification): string | null {
   if (n.entity_type === 'refund_request') return `/my-refunds/${n.entity_id}`
   if (n.entity_type === 'damage_claim') return `/my-claims/${n.entity_id}`
   if (n.entity_type === 'billing') return `/my-billing/${n.entity_id}`
+  // Missing and seized cartons (journey audit CU-17) open the shipment they were on.
+  if (n.entity_type === 'container') return `/my-shipments/${n.entity_id}`
   return null
 }
 

@@ -15,6 +15,7 @@ Routes:
                                               (investigating / found_and_shipping and notes only)
   POST  /v1/claims/seized-items             — nigeria_office_staff
   PATCH /v1/claims/seized-items/{id}        — nigeria_office_staff
+  GET   /v1/claims/my-items[?container_id=] — customer (own missing and seized items, journey audit CU-17)
 """
 
 import json
@@ -196,6 +197,22 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
             if method == "GET":
                 ctx.assert_role(*_CLAIM_READ_ROLES)
                 return success(service.get_claim_policy(ctx.tenant_id), request_id=request_id)
+            raise ResourceNotFoundError("route", path)
+
+        # GET /v1/claims/my-items[?container_id=] — the calling customer's own missing and seized items, with any
+        # compensation refund (journey audit CU-17). Customers only: staff use the missing/seized item lists.
+        if sub == "my-items":
+            if method == "GET":
+                ctx.assert_role(UserRole.CUSTOMER)
+                container_id = _qp(event, "container_id") or None
+                if container_id is not None:
+                    try:
+                        container_id = str(uuid.UUID(str(container_id)))
+                    except ValueError as exc:
+                        raise ValidationError(
+                            "container_id must be a UUID", field_errors={"container_id": "must be a UUID"}
+                        ) from exc
+                return success(service.list_my_items(ctx.tenant_id, ctx, container_id), request_id=request_id)
             raise ResourceNotFoundError("route", path)
 
         # sub is None or a claim UUID

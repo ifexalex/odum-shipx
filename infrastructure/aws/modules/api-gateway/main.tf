@@ -117,9 +117,10 @@ locals {
     "PATCH /v1/claims/{id}/resolve"                       = "claims"
     "POST /v1/claims/{id}/evidence/{evidence-id}/confirm" = "claims"
 
-    # --- Claims extension (5 routes) ----------------------------------------
+    # --- Claims extension (7 routes) ----------------------------------------
     "GET /v1/claims/stats"              = "claims"
     "GET /v1/claims/policy"             = "claims"
+    "GET /v1/claims/my-items"           = "claims"
     "GET /v1/claims/missing-items"      = "claims"
     "GET /v1/claims/missing-items/{id}" = "claims"
     "GET /v1/claims/seized-items"       = "claims"

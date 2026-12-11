@@ -227,6 +227,24 @@ export interface ClaimStats {
   closed: number
 }
 
+/**
+ * One of the signed-in customer's own missing or seized items (`GET /v1/claims/my-items`, journey audit CU-17).
+ * `status` is a `MissingItemStatus` for `kind: 'missing'` and a `SeizedItemStatus` for `kind: 'seized'`. `refund` is
+ * the compensation refund, when staff opened one. Staff notes and names are never included.
+ */
+export interface CustomerItem {
+  id: string
+  kind: 'missing' | 'seized'
+  container_id: string | null
+  container_number: string | null
+  carton_tags: string[]
+  description: string | null
+  status: string
+  reported_at: string
+  updated_at: string | null
+  refund: { id: string; amount_ngn: string; status: string } | null
+}
+
 export const claimsApi = {
   list: (params: ClaimListParams = {}) =>
     apiRequestList<Claim>({
@@ -244,6 +262,14 @@ export const claimsApi = {
 
   /** The tenant's damage claim window, so the portal states the rule the API enforces (journey audit CU-13). */
   policy: () => apiRequest<ClaimPolicy>({ method: 'GET', path: '/v1/claims/policy' }),
+
+  /** The signed-in customer's own missing and seized items, optionally on one container (journey audit CU-17). */
+  listMine: (containerId?: string) =>
+    apiRequest<CustomerItem[]>({
+      method: 'GET',
+      path: '/v1/claims/my-items',
+      query: containerId ? { container_id: containerId } : undefined,
+    }),
 
   file: (body: FileDamageClaimInput, idempotencyKey: string) =>
     apiRequest<Claim>({ method: 'POST', path: '/v1/claims', body, idempotencyKey }),

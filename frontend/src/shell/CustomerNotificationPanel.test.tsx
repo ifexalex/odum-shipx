@@ -42,6 +42,7 @@ function renderPanel(open = true, onClose = vi.fn()) {
         <Routes>
           <Route path="/my-billing" element={<CustomerNotificationPanel open={open} onClose={onClose} />} />
           <Route path="/my-refunds/:id" element={<div>Refund destination page</div>} />
+          <Route path="/my-shipments/:code" element={<div>Shipment destination page</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -210,5 +211,28 @@ describe('CustomerNotificationPanel', () => {
 
     await screen.findByText('Payment claim rejected')
     expect(screen.queryByRole('button', { name: /new announcement/i })).toBeNull()
+  })
+})
+
+describe('CustomerNotificationPanel — missing and seized cartons (journey audit CU-17)', () => {
+  it('a missing-carton notice opens the shipment it was on', async () => {
+    vi.mocked(customerNotificationsApi.list).mockResolvedValue({
+      data: [
+        makeNotif({
+          id: 'n-item',
+          event_type: 'missing_item_reported',
+          entity_type: 'container',
+          entity_id: 'cont-9',
+          title: 'Some of your cartons are missing',
+          body: '2 cartons (A12, A13) from container MSCU1234567 are missing.',
+        }),
+      ],
+      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
+    })
+    vi.mocked(customerNotificationsApi.markRead).mockResolvedValue(makeNotif({ id: 'n-item', is_read: true }))
+    renderPanel(true, vi.fn())
+
+    await userEvent.click(await screen.findByText('Some of your cartons are missing'))
+    expect(await screen.findByText('Shipment destination page')).toBeInTheDocument()
   })
 })
