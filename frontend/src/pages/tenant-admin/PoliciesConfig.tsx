@@ -52,6 +52,7 @@ const POLICY_LABELS: Record<PolicyKey, string> = {
   reminder_days: 'Storage pickup reminders',
   claims: 'Damage claim window',
   release_note: 'Release note validity',
+  cbm_dispute: 'CBM disputes after payment',
 }
 
 function summarizePolicyValue(key: PolicyKey, val: Record<string, unknown> | null): string {
@@ -78,6 +79,9 @@ function summarizePolicyValue(key: PolicyKey, val: Record<string, unknown> | nul
   }
   if (key === 'release_note') {
     return val.validity_days == null ? 'Matches the free storage period' : `${String(val.validity_days)} days`
+  }
+  if (key === 'cbm_dispute') {
+    return `${String(val.paid_window_days ?? 14)} days after the invoice`
   }
   return JSON.stringify(val)
 }
@@ -258,6 +262,9 @@ function PoliciesConfigForm({
     initial.policies.release_note.validity_days == null ? '' : String(initial.policies.release_note.validity_days),
   )
   const graceDays = initial.policies.storage_fee.grace_period_days
+
+  // How long a paid invoice can still be disputed (JD-8)
+  const [disputeWindow, setDisputeWindow] = useState(String(initial.policies.cbm_dispute.paid_window_days))
 
   async function savePolicy(
     key: PolicyKey,
@@ -480,6 +487,25 @@ function PoliciesConfigForm({
           value={noteValidity}
           onChange={(e) => setNoteValidity(e.target.value)}
           helper={`Leave empty to match the free storage period (${plural(graceDays, 'day')}).`}
+        />
+      </PolicyCardShell>
+
+      <PolicyCardShell
+        policyKey="cbm_dispute"
+        title="CBM disputes after payment"
+        description="Customers can dispute the CBM on an unpaid invoice at any time. Once they have paid, they can still dispute it for this many days after the invoice date; a correction comes back to them as a refund or account credit."
+        scheduled={initial.scheduled.cbm_dispute}
+        defaultEffectiveDate={initial.default_effective_date}
+        saving={savingKey === 'cbm_dispute'}
+        onSave={(eff) => void savePolicy('cbm_dispute', { paid_window_days: Number(disputeWindow) }, eff)}
+      >
+        <Field
+          label="Days after the invoice date"
+          name="cbm_dispute_paid_window_days"
+          type="number"
+          value={disputeWindow}
+          onChange={(e) => setDisputeWindow(e.target.value)}
+          helper="Customers see the last day on a paid invoice."
         />
       </PolicyCardShell>
 

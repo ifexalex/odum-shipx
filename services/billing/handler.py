@@ -581,6 +581,7 @@ def _dispute_action_routes(
             actor_id=ctx.user_id,
             ip_address=ip_address,
             actor_role=str(ctx.role),
+            request_id=request_id,
         )
         return success(result, request_id=request_id)
 
@@ -610,6 +611,7 @@ def _dispute_action_routes(
             actor_id=ctx.user_id,
             ctx=ctx,
             ip_address=ip_address,
+            request_id=request_id,
         )
         return success(result, request_id=request_id)
 

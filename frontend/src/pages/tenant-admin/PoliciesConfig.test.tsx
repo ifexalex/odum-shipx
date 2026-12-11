@@ -27,6 +27,7 @@ const SAMPLE_POLICIES: TenantPoliciesResponse = {
     reminder_days: { storage_first_reminder: 7, storage_final_reminder: 13 },
     claims: { window_days: 7 },
     release_note: { validity_days: null },
+    cbm_dispute: { paid_window_days: 14 },
   },
   scheduled: {},
   history: [],
@@ -75,6 +76,23 @@ describe('PoliciesConfig (TC-01)', () => {
     expect(configApi.updatePolicy).toHaveBeenCalledWith({
       policy_key: 'claims',
       value: { window_days: 14 },
+      effective_date: '2026-11-29',
+    })
+  })
+
+  it('saves how long a paid invoice can be disputed (journey audit JD-8)', async () => {
+    vi.mocked(configApi.updatePolicy).mockResolvedValue(SAMPLE_POLICIES)
+    render(withQuery(<MemoryRouter><PoliciesConfig /></MemoryRouter>))
+
+    const input = await screen.findByLabelText(/days after the invoice date/i)
+    expect(input).toHaveValue(14)
+    await userEvent.clear(input)
+    await userEvent.type(input, '30')
+    await userEvent.click(screen.getByRole('button', { name: /save cbm disputes after payment/i }))
+
+    expect(configApi.updatePolicy).toHaveBeenCalledWith({
+      policy_key: 'cbm_dispute',
+      value: { paid_window_days: 30 },
       effective_date: '2026-11-29',
     })
   })
