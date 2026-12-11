@@ -905,3 +905,22 @@ Six new customer events, sent through `shared/customer_notifications.notify_cust
 - **WhatsApp:** the six templates are new. Until the owner submits them to Meta once (`scripts/create_wa_templates.py`, see `whatsapp_templates.md`), a WhatsApp send fails and falls back to SMS, so customers still get the message.
 - **Bell:** a customer with a portal login also gets a bell entry (entity `refund_request`). Staff get `refund_choice_received` in their bell (target `nigeria_office_staff`) when a customer answers; it carries no bank detail.
 
+
+## Storage reminder timing and wording (journey audit Phase 3a, CU-18, 2026-12-09)
+
+`storage_final_reminder` now goes on the last free day for every grace period, not on a separately configured day (`16_scheduled_jobs.md`). Its text says so: English "has 1 day of free storage remaining. Storage fees begin tomorrow." (unchanged); the Chinese SMS said free storage ends tomorrow (免费仓储明日结束) and now says it ends today (免费仓储今日结束), matching the email. No template, variable or channel changed.
+
+## Free-storage terms on pickup messages, and `storage_fees_started` (journey audit Phase 3b, CU-14, 2026-12-10)
+
+**Pickup messages state the free-storage end and rate.** `pickup_code_issued` (and `release_note_generated`, sent only where pickup codes are not configured) now carry two more template values when the tenant charges storage: `free_storage_until` (`YYYY-MM-DD`) and `storage_daily_fee_ngn` (e.g. `1,500.00`).
+- `format_sms` appends " Free storage until {free_storage_until}, then NGN {storage_daily_fee_ngn} per carton per day." (Chinese: "免费仓储至 …，之后每件每天 NGN …。").
+- The clause is added only to the platform's own text, and only when both values are present. A tenant's own SMS template is left as written, and a tenant without storage fees sends the message unchanged.
+- The email shows both values in its details table, labelled "Free storage until" and "Storage fee per carton per day (NGN)".
+- `WA_TEMPLATE_PARAMS` for `release_note_generated` is unchanged, so its WhatsApp template keeps its parameters. `pickup_code_issued` has no WhatsApp template.
+
+**New event `storage_fees_started`** (operational, so it is sent whatever the customer's preferences).
+- Sent by the storage-fee job on an invoice's first storage charge (`16_scheduled_jobs.md`), through `shared/customer_notifications.notify_customer`. The customer also gets a localized bell entry, linked to the invoice, when they have a login.
+- Template data: `reference_number`, `carton_count`, `amount_ngn` (the day's charge, which is the daily cost while the carton count holds) and `balance_ngn` (the invoice's new balance).
+- SMS: "{company}: Free storage for release note {ref} has ended. Your {n} uncollected cartons now cost NGN {amount} a day. Balance due: NGN {balance}."
+- Email subject: "Storage fees have started on your goods".
+- WhatsApp: `storage_fees_started` / `storage_fees_started_zh`, with parameters `reference_number, carton_count, amount_ngn, balance_ngn`. **The templates must be submitted to Meta (owner action, `whatsapp_templates.md`).** Until they are approved, the WhatsApp send fails and the SMS fallback carries the message.

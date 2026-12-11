@@ -90,6 +90,10 @@ export interface Claim {
   description: string | null
   inspection_method: InspectionMethod | null
   cartons_affected: string[]
+  /** Filed after the tenant's claim window; staff accepted it with a reason (journey audit CU-13, JD-5). */
+  filed_late: boolean
+  /** Staff's reason for accepting a late claim. Staff's `GET /v1/claims/{id}` only; never sent to the customer. */
+  late_reason?: string | null
   upload_urls: null
   created_at: string
   /** On `GET /v1/claims/{id}` only (not on the list). */
@@ -133,6 +137,14 @@ export interface FileDamageClaimInput {
   description: string
   cartons_affected?: string[]
   customer_id?: string  // staff-only; omitted when customer files own claim
+  /** Staff only: why a claim after the claim window is accepted. The API asks for it (`LATE_REASON_REQUIRED`). */
+  late_reason?: string
+}
+
+/** `GET /v1/claims/policy`: how long after collecting their goods a customer may file a damage claim. */
+export interface ClaimPolicy {
+  window_days: number
+  starts: 'pickup'
 }
 
 export interface StartInspectionInput {
@@ -229,6 +241,9 @@ export const claimsApi = {
 
   get: (id: string) =>
     apiRequest<Claim>({ method: 'GET', path: `/v1/claims/${id}` }),
+
+  /** The tenant's damage claim window, so the portal states the rule the API enforces (journey audit CU-13). */
+  policy: () => apiRequest<ClaimPolicy>({ method: 'GET', path: '/v1/claims/policy' }),
 
   file: (body: FileDamageClaimInput, idempotencyKey: string) =>
     apiRequest<Claim>({ method: 'POST', path: '/v1/claims', body, idempotencyKey }),

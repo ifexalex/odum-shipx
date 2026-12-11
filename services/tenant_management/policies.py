@@ -5,7 +5,9 @@ Manages:
   - ``refund_threshold_usd`` (staff_limit, requires_manager_above)
   - ``credit_defaults``      (default_credit_limit_ngn, default_credit_terms_days)
   - ``dispute_escalation``   (enabled, auto_escalate_days)
-  - ``reminder_days``        (storage_first_reminder, storage_final_reminder)
+  - ``reminder_days``        (storage_first_reminder; the final reminder is the last free day)
+  - ``claims``               (window_days)
+  - ``release_note``         (validity_days, or None to follow the grace period)
 
 Every save writes an append-only row to ``tenant_policy_history`` with a chosen
 ``effective_date`` (default tomorrow UTC) and audits the change with before/after states.
@@ -28,6 +30,28 @@ from shared.tenant_policies import POLICY_DEFAULTS, POLICY_KEYS, resolve_policy_
 from . import repository as repo
 
 logger = logging.getLogger(__name__)
+
+
+def _bounded_int(raw: dict[str, Any], field: str, *, default: int, low: int, high: int) -> int:
+    """``raw[field]`` (or ``default``) as a whole number in ``[low, high]``.
+
+    Raises:
+        ValidationError: Not a whole number, or out of range.
+    """
+    value = raw.get(field, default)
+    not_whole = ValidationError(f"{field} must be a whole number", field_errors={f"value.{field}": "Must be a whole number"})
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise not_whole
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise not_whole from exc
+    if number != float(value) or number < low or number > high:
+        raise ValidationError(
+            f"{field} must be a whole number between {low} and {high}",
+            field_errors={f"value.{field}": f"Must be between {low} and {high}"},
+        )
+    return number
 
 
 def _validate_policy_value(policy_key: str, raw: dict[str, Any]) -> dict[str, Any]:
@@ -125,25 +149,18 @@ def _validate_policy_value(policy_key: str, raw: dict[str, Any]) -> dict[str, An
         }
 
     if policy_key == "reminder_days":
-        try:
-            first_day = int(raw.get("storage_first_reminder", 7))
-            final_day = int(raw.get("storage_final_reminder", 13))
-        except Exception as exc:
-            raise ValidationError("Invalid reminder_days values", field_errors={"value": "Must be integers"}) from exc
-        if first_day < 1 or first_day > 365 or final_day < 1 or final_day > 365:
-            raise ValidationError(
-                "Reminder days must be between 1 and 365",
-                field_errors={"value": "Days must be between 1 and 365"},
-            )
-        if first_day >= final_day:
-            raise ValidationError(
-                "First reminder day must be earlier than final reminder day",
-                field_errors={"value.storage_first_reminder": "Must be less than storage_final_reminder"},
-            )
-        return {
-            "storage_first_reminder": first_day,
-            "storage_final_reminder": final_day,
-        }
+        # The final reminder always goes on the last free day (journey audit CU-18), so only the first is set here.
+        # A stored or submitted ``storage_final_reminder`` is ignored.
+        first_day = _bounded_int(raw, "storage_first_reminder", default=7, low=1, high=365)
+        return {"storage_first_reminder": first_day}
+
+    if policy_key == "claims":
+        return {"window_days": _bounded_int(raw, "window_days", default=7, low=1, high=365)}
+
+    if policy_key == "release_note":
+        if raw.get("validity_days") is None:
+            return {"validity_days": None}
+        return {"validity_days": _bounded_int(raw, "validity_days", default=14, low=1, high=365)}
 
     raise ValidationError(f"Unsupported policy_key '{policy_key}'")
 

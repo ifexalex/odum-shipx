@@ -10,6 +10,9 @@ from shared import pickup_code
 from shared.exceptions import BusinessRuleViolationError, ResourceNotFoundError, ServiceUnavailableError
 from shared.tenant_context import TenantContext, UserRole
 
+# Release notes here carry no storage terms or unpaid storage (Phase 3b's storage paths are tested on their own).
+pytestmark = pytest.mark.usefixtures("no_storage_charges")
+
 TENANT = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 NOTE_ID = "11111111-1111-1111-1111-111111111111"
 PEPPER = "unit-test-pepper-0123456789"

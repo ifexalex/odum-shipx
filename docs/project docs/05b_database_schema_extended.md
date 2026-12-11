@@ -793,3 +793,22 @@ Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits f
 - Registered in `shared.tenant_data.TENANT_TABLES` with `code_hash` omitted from tenant exports.
 - Downgrade drops the table.
 
+## Migration 112 — claim window and release note validity policies (journey audit Phase 3a, 2026-12-09)
+
+- **`damage_claim.late_reason TEXT`**, `CHECK (late_reason IS NULL OR char_length(btrim(late_reason)) BETWEEN 1 AND 1000)`. Why staff accepted a claim after the tenant's claim window (CU-13, JD-5 A); `NULL` means the claim was on time. Customers never see it.
+- **`tenant_policy_history.policy_key`** CHECK (`tenant_policy_history_policy_key_check`, from migration 079) also allows `claims` and `release_note`. Their defaults live in `shared.tenant_policies.POLICY_DEFAULTS`, so no rows are written.
+- No RLS change: both tables keep their tenant policies.
+- Downgrade deletes `claims` / `release_note` rows from `tenant_policy_history` and `tenant_config`, restores the five-key CHECK and drops the column.
+
+## Migration 113 — storage allowance on the release note (journey audit Phase 3b, JD-4, 2026-12-10)
+
+`release_note` gains the record of Nigeria office staff letting goods go with storage fees unpaid (`POST /v1/release-notes/{id}/storage-override`, `13_api_payment_release.md`):
+
+- **`storage_override_amount_ngn NUMERIC(14,2)`**, `CHECK (> 0)`: the unpaid storage when the allowance was given. A pickup is allowed while the invoice's unpaid storage is at most this amount.
+- **`storage_override_by UUID REFERENCES tenant_user(id)`** and **`storage_override_by_name TEXT`**: who allowed it, with the name kept as it was then (like `credit_granted_by` / `credit_granted_by_name`).
+- **`storage_override_reason TEXT`**, `CHECK (char_length(btrim(...)) BETWEEN 1 AND 1000)`.
+- **`storage_override_at TIMESTAMPTZ`**.
+- **`release_note_storage_override_complete`** CHECK: the amount, reason and time are all set or all `NULL`.
+- No RLS or grant change: the table keeps its tenant policy, and `logistics_app` already has `UPDATE` on it. Every allowance is also in `audit_log` (`allow_unpaid_storage_pickup`).
+- Downgrade drops the constraint and the five columns.
+

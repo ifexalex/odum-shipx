@@ -117,8 +117,9 @@ locals {
     "PATCH /v1/claims/{id}/resolve"                       = "claims"
     "POST /v1/claims/{id}/evidence/{evidence-id}/confirm" = "claims"
 
-    # --- Claims extension (4 routes) ----------------------------------------
+    # --- Claims extension (5 routes) ----------------------------------------
     "GET /v1/claims/stats"              = "claims"
+    "GET /v1/claims/policy"             = "claims"
     "GET /v1/claims/missing-items"      = "claims"
     "GET /v1/claims/missing-items/{id}" = "claims"
     "GET /v1/claims/seized-items"       = "claims"
@@ -146,6 +147,7 @@ locals {
     "POST /v1/release-notes/{id}/split"                   = "payment_release"
     "POST /v1/release-notes/{id}/reissue"                 = "payment_release"
     "POST /v1/release-notes/{id}/pickup-code"             = "payment_release"
+    "POST /v1/release-notes/{id}/storage-override"        = "payment_release"
 
     # --- Refunds (9 routes) -------------------------------------------------
     "POST /v1/refunds"                       = "refunds"

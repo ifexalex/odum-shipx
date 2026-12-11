@@ -23,6 +23,7 @@ function claim(overrides: Partial<Claim> = {}): Claim {
     description: 'Soaked cartons',
     inspection_method: null,
     cartons_affected: ['T1'],
+    filed_late: false,
     upload_urls: null,
     created_at: '2026-11-10T10:00:00Z',
     ...overrides,

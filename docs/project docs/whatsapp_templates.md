@@ -154,6 +154,16 @@ Your refund of NGN {{2}} from {{1}} was not approved. Reason: {{3}}. Contact us 
 
 **Owner action, once:** submit them with `scripts/create_wa_templates.py` and wait for Meta's approval. Until then the WhatsApp send fails and the message goes by SMS, so nothing is lost. The bodies are checked against `WA_TEMPLATE_PARAMS` by the script's own validation.
 
+### Storage template (journey audit Phase 3b, 2026-12-10)
+
+`storage_fees_started` / `storage_fees_started_zh`, category UTILITY, 5 parameters: `{{1}}` company, then `reference_number`, `carton_count`, `amount_ngn`, `balance_ngn`. Sent on an invoice's first storage charge (CU-14).
+
+```
+Free storage with {{1}} for release note {{2}} has ended. Your {{3}} uncollected cartons now cost NGN {{4}} a day. Balance due: NGN {{5}}. Collect your goods to stop the charges.
+```
+
+**Owner action, once:** submit it with the refund templates (`scripts/create_wa_templates.py`). Until it is approved, the SMS fallback carries the message.
+
 ---
 
 ## Which to create first

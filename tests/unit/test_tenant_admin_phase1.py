@@ -89,7 +89,8 @@ class TestTC01EffectiveDatedPolicies:
                 actor_id=ADMIN_ID,
             )
 
-    def test_update_policy_rejects_invalid_reminder_order(self) -> None:
+    def test_update_policy_rejects_an_invalid_first_reminder(self) -> None:
+        """The final reminder follows the grace period (journey audit CU-18); only the first day is validated."""
         from services.tenant_management import policies
 
         tomorrow = datetime.now(UTC).date() + timedelta(days=1)
@@ -97,7 +98,7 @@ class TestTC01EffectiveDatedPolicies:
             policies.update_tenant_policy(
                 TENANT_ID,
                 "reminder_days",
-                {"storage_first_reminder": 14, "storage_final_reminder": 7},
+                {"storage_first_reminder": 0},
                 tomorrow,
                 actor_id=ADMIN_ID,
             )

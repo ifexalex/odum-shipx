@@ -6,7 +6,9 @@
  *   - Refund & claim staff approval limit (USD)
  *   - Default customer credit limit & payment terms (NGN / days)
  *   - CBM dispute auto-escalation (enabled, days)
- *   - Storage pickup reminder days (first & final reminder)
+ *   - Storage pickup reminders (the first reminder's day; the final one is always the last free day, CU-18)
+ *   - Damage claim window, in days after the customer collects (journey audit CU-13, JD-5)
+ *   - Release note validity, in days or following the grace period (journey audit NS-04)
  *
  * Every save takes an effective date (defaulting to tomorrow UTC) and records an
  * append-only history row so historical storage fees are never repriced.
@@ -35,7 +37,7 @@ import {
 } from '../../design/components'
 import { toast } from '../../design/toast'
 import { useQuota } from '../../hooks/useQuota'
-import { formatDate, formatDateTime, formatNgn } from '../../lib/format'
+import { formatDate, formatDateTime, formatNgn, plural } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { FeatureGate } from '../../shell/FeatureGate'
 import { PageHeader } from '../../shell/PageHeader'
@@ -48,6 +50,8 @@ const POLICY_LABELS: Record<PolicyKey, string> = {
   credit_defaults: 'Default customer credit',
   dispute_escalation: 'Dispute auto-escalation',
   reminder_days: 'Storage pickup reminders',
+  claims: 'Damage claim window',
+  release_note: 'Release note validity',
 }
 
 function summarizePolicyValue(key: PolicyKey, val: Record<string, unknown> | null): string {
@@ -67,7 +71,13 @@ function summarizePolicyValue(key: PolicyKey, val: Record<string, unknown> | nul
     return `Auto-escalate after ${val.auto_escalate_days ?? 5}d`
   }
   if (key === 'reminder_days') {
-    return `Day ${val.storage_first_reminder ?? 7} & Day ${val.storage_final_reminder ?? 13}`
+    return `Day ${val.storage_first_reminder ?? 7}, then the last free day`
+  }
+  if (key === 'claims') {
+    return `${val.window_days ?? 7} days after collection`
+  }
+  if (key === 'release_note') {
+    return val.validity_days == null ? 'Matches the free storage period' : `${String(val.validity_days)} days`
   }
   return JSON.stringify(val)
 }
@@ -237,9 +247,17 @@ function PoliciesConfigForm({
   const [dispEnabled, setDispEnabled] = useState(initial.policies.dispute_escalation.enabled)
   const [dispDays, setDispDays] = useState(String(initial.policies.dispute_escalation.auto_escalate_days))
 
-  // Reminder days
+  // Reminder days (the final reminder follows the grace period)
   const [remFirst, setRemFirst] = useState(String(initial.policies.reminder_days.storage_first_reminder))
-  const [remFinal, setRemFinal] = useState(String(initial.policies.reminder_days.storage_final_reminder))
+
+  // Damage claim window
+  const [claimWindow, setClaimWindow] = useState(String(initial.policies.claims.window_days))
+
+  // Release note validity ('' follows the grace period)
+  const [noteValidity, setNoteValidity] = useState(
+    initial.policies.release_note.validity_days == null ? '' : String(initial.policies.release_note.validity_days),
+  )
+  const graceDays = initial.policies.storage_fee.grace_period_days
 
   async function savePolicy(
     key: PolicyKey,
@@ -408,37 +426,61 @@ function PoliciesConfigForm({
       <PolicyCardShell
         policyKey="reminder_days"
         title="Storage pickup reminders"
-        description="Days after release-note issuance on which customers receive first and final pickup reminders."
+        description="Customers are reminded to collect before storage fees start. The final reminder always goes on the last free day, the day before fees begin."
         scheduled={initial.scheduled.reminder_days}
         defaultEffectiveDate={initial.default_effective_date}
         saving={savingKey === 'reminder_days'}
+        onSave={(eff) => void savePolicy('reminder_days', { storage_first_reminder: Number(remFirst) }, eff)}
+      >
+        <Field
+          label="First reminder (day)"
+          name="storage_first_reminder"
+          type="number"
+          value={remFirst}
+          onChange={(e) => setRemFirst(e.target.value)}
+          helper={`With ${plural(graceDays, 'free day')}, the final reminder goes on day ${graceDays}. A first reminder on or after that day moves to halfway through.`}
+        />
+      </PolicyCardShell>
+
+      <PolicyCardShell
+        policyKey="claims"
+        title="Damage claim window"
+        description="How long customers have to report damage after they collect their goods. Staff can still accept a later claim if they record a reason."
+        scheduled={initial.scheduled.claims}
+        defaultEffectiveDate={initial.default_effective_date}
+        saving={savingKey === 'claims'}
+        onSave={(eff) => void savePolicy('claims', { window_days: Number(claimWindow) }, eff)}
+      >
+        <Field
+          label="Days after collection"
+          name="claim_window_days"
+          type="number"
+          value={claimWindow}
+          onChange={(e) => setClaimWindow(e.target.value)}
+          helper="Customers see this number on their shipments."
+        />
+      </PolicyCardShell>
+
+      <PolicyCardShell
+        policyKey="release_note"
+        title="Release note validity"
+        description="How long a release note can be used at the warehouse before it has to be reissued."
+        scheduled={initial.scheduled.release_note}
+        defaultEffectiveDate={initial.default_effective_date}
+        saving={savingKey === 'release_note'}
         onSave={(eff) =>
-          void savePolicy(
-            'reminder_days',
-            {
-              storage_first_reminder: Number(remFirst),
-              storage_final_reminder: Number(remFinal),
-            },
-            eff,
-          )
+          void savePolicy('release_note', { validity_days: noteValidity.trim() === '' ? null : Number(noteValidity) }, eff)
         }
       >
-        <div className={styles.profileGrid}>
-          <Field
-            label="First reminder (day)"
-            name="storage_first_reminder"
-            type="number"
-            value={remFirst}
-            onChange={(e) => setRemFirst(e.target.value)}
-          />
-          <Field
-            label="Final reminder (day)"
-            name="storage_final_reminder"
-            type="number"
-            value={remFinal}
-            onChange={(e) => setRemFinal(e.target.value)}
-          />
-        </div>
+        <Field
+          label="Valid for (days)"
+          name="release_note_validity_days"
+          type="number"
+          optional
+          value={noteValidity}
+          onChange={(e) => setNoteValidity(e.target.value)}
+          helper={`Leave empty to match the free storage period (${plural(graceDays, 'day')}).`}
+        />
       </PolicyCardShell>
 
       <Card padding="default">

@@ -14,9 +14,10 @@ Implement the Claims Lambda service: damage claim filing, inspection workflow, e
 
 | Method | Path | Roles |
 |---|---|---|
-| POST | `/v1/claims` | customer, nigeria_office_staff |
+| POST | `/v1/claims` | customer, nigeria_office_staff, tenant_admin (staff on a customer's behalf; tenant_admin added 2026-12-09, journey audit Phase 3a) |
 | GET | `/v1/claims` | nigeria_office_staff, tenant_admin, customer (own) — sortable via `?sort=&direction=` (`sort` must be one allowlisted identifier, else `422`; hardened 2026-09-23 — see `00_CROSS_CUTTING_STANDARDS.md` §2.2) |
 | GET | `/v1/claims/{id}` | same |
+| GET | `/v1/claims/policy` | nigeria_office_staff, tenant_admin, customer — the tenant's damage claim window (2026-12-09, journey audit CU-13) |
 | PATCH | `/v1/claims/{id}/inspect` | nigeria_office_staff |
 | PATCH | `/v1/claims/{id}/resolve` | nigeria_office_staff, tenant_admin |
 | POST | `/v1/uploads/presigned-url` | customer, nigeria_office_staff |
@@ -107,6 +108,8 @@ filed → under_inspection → inspection_complete → pending_resolution → re
 
 ### File Claim (POST /claims)
 1. Validate cartons_affected exist in tenant scope
+1a. The customer must have goods on the container (an approved or pending packing list). A customer filing against another container gets 404; staff filing for a customer with no goods on it get 422 `CUSTOMER_NOT_ON_CONTAINER` (2026-12-09).
+1b. Apply the claim window (2026-12-09, journey audit CU-13, JD-5 A): see "Claim window" below.
 2. Create `damage_claim` record (status = 'filed')
 3. Generate presigned S3 upload URLs (scoped to `{tenant_id}/claims/{claim_id}/`)
 4. Publish `DamageClaimFiled` event
@@ -274,3 +277,20 @@ Tests: `tests/unit/test_claims.py` (`TestChinaOfficeAndMissingItems`, `TestChina
 **New route:** `POST /v1/claims/{id}/evidence/{evidence_id}/confirm` — customer (own claim), nigeria_office_staff. Call it after the PUT to storage. Returns the evidence file (`id`, `file_name`, `file_type`, `file_size_bytes`, `uploaded_at`). The row written at presign time is not listed until the client confirms the upload. The confirm call reads the stored file's size; a file over 5 MB is deleted, with its row, and refused (422 `FILE_TOO_LARGE`); nothing at the key is 422 `UPLOAD_NOT_FOUND` (the row stays hidden). Confirming twice returns the same result without reading storage again. This is the size check that holds on Azure, where an upload SAS cannot bind the length (AWS already refuses a different length at the PUT). Each upload's key now ends `{32 hex}-{safe name}`, so two uploads of one name never overwrite each other; `file_name` stays the plain name. Rows from before migration 069 were backfilled as confirmed. `GET /v1/claims/{id}` lists confirmed evidence only.
 
 **Ground-truth gap found and fixed:** `POST /v1/uploads/presigned-url` checked only that the claim was in the caller's tenant, so a customer could attach files to another customer's claim. Presign and confirm now use the same check as `GET /v1/claims/{id}`: another customer's claim is a 404.
+
+## Claim window (journey audit Phase 3a, CU-13, owner decision JD-5 A, 2026-12-09)
+
+The portal told customers "File a damage claim within 7 days of delivery", but `file_claim` accepted a claim on any arrived container at any time, and no tenant setting existed.
+
+- **Policy `claims.window_days`** (default 7, 1–365), effective-dated like the other tenant policies (`07_api_tenant_management.md`). The window runs from the customer's **last collection** from the container (`MAX(pickup_record.pickup_date)` through `release_note.container_id`, `repository.latest_pickup_date`). Before any collection the window has not started: damage found at the warehouse is always on time. The last day of the window is on time.
+- **Customer after the window:** 422 `rule_id: CLAIM_WINDOW_CLOSED`, "Damage must be reported within N days of collecting your goods, and the time for this shipment ended on D Month YYYY. Please contact us if you still need to report damage now." A `late_reason` from a customer is ignored.
+- **Staff after the window:** 422 `rule_id: LATE_REASON_REQUIRED` unless the body carries `late_reason` (string, at most 1000 characters, trimmed, not blank). With one the claim is filed and the reason stored in `damage_claim.late_reason` (migration 112). The audit `after_state` carries `filed_late: true` and the reason. A reason sent with an on-time claim is not stored.
+- **Response:** every claim (list and detail) carries `filed_late` (boolean). Staff's `GET /v1/claims/{id}` also carries `late_reason`; a customer's never does.
+- **`GET /v1/claims/policy`** → `{"window_days": 7, "starts": "pickup"}`, so the portal copy states the rule the API enforces. Gateway route added (`04c`).
+
+**Ground-truth gaps found and fixed:**
+- The staff claim list's "Log claim" button linked to `/claims/new`, a route that never existed (it matched `/claims/:id` and failed to load claim "new"). It now opens a form that files on a customer's behalf (`FileClaimModal`).
+- `POST /v1/claims` allowed `nigeria_office_staff` and `customer` only, while the UI showed "Log claim" to tenant admins, who then got 403. Tenant admins may now file, scoped as staff (`must_scope_to_customer(NIGERIA_OFFICE_STAFF, TENANT_ADMIN)` in both the handler and the service).
+- Staff filing never checked that the customer had goods on the container. It does now (`CUSTOMER_NOT_ON_CONTAINER`).
+
+Tests: `tests/unit/test_claim_window_policies.py`, `tests/db/test_claim_window.py` (real schema, migration 112).

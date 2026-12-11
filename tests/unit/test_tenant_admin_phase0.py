@@ -6,10 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from services.payment_release import service as pr_service
 from services.tenant_management.models import WebhookEventType
 from shared import http_routing
 from shared.tenant_context import TenantContext, UserRole
+
+# Release notes here carry no storage terms or unpaid storage (Phase 3b's storage paths are tested on their own).
+pytestmark = pytest.mark.usefixtures("no_storage_charges")
 
 ROOT = Path(__file__).resolve().parents[2]
 

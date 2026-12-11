@@ -762,4 +762,6 @@ Both imports (`POST /v1/packing-lists/import`, the manifest import) check the st
   - Optional `customer_id={uuid}`: renders a **Customer Offload List** PDF combining all approved packing lists' items for that single customer on the manifest.
 - Validation & isolation: unknown `variant` → 422 `VALIDATION_ERROR`; malformed `customer_id` or a customer with no approved packing lists on the manifest → 404 `RESOURCE_NOT_FOUND`. `get_items_for_manifest` scopes strictly by `pl.tenant_id`, `pl.container_id`, `pl.status = 'approved'`, and optional `pl.customer_id`. Filename stem is `manifest_offload_{container}` (or `manifest_offload_{container}_{customer_short}` for single-customer exports).
 
+## Release note PDF — free storage (journey audit Phase 3b, CU-14, 2026-12-10)
 
+When the tenant charges storage, `build_meta_pairs` adds **"Free storage until"**, e.g. "15 Dec 2026, then ₦500.00 per carton per day". `export_release_note_pdf` gets the values from `_release_note_storage_terms`: the chain's start (`payment_release.repository.get_storage_started_at`) and `shared.storage_terms.storage_terms`. A tenant without storage fees prints no line. Tests: `tests/unit/test_storage_notices.py::TestPrintedReleaseNote`.

@@ -48,7 +48,11 @@ For each tenant where storage_fee.enabled = TRUE:
             INSERT storage_fee_log            -- ON CONFLICT (billing_id, accrual_date) DO NOTHING
             UPDATE billing: total_ngn += fee, status recomputed   -- shared.billing_money.adjust_billing
           Publish StorageFeeAccrued event     -- after commit
+          If the invoice had no storage_fee_log row before today:
+            notify_customer("storage_fees_started")   -- after commit (journey audit CU-14)
 ```
+
+**The first charge tells the customer (journey audit CU-14, 2026-12-10).** The first storage charge on an invoice used to arrive with no message: the customer saw a larger balance and nothing else. Now, after the transaction commits, the job checks whether the invoice had a `storage_fee_log` row before today (`_has_earlier_storage_charge`; a waived row counts, since the customer was told then). If not, it sends `storage_fees_started` through `shared/customer_notifications.notify_customer` with `reference_number`, `carton_count`, `amount_ngn` (the day's charge) and `balance_ngn` (the invoice's new balance from `adjust_billing`), plus a bell entry linked to the invoice (`15_api_notifications.md`). This depends on "first ever", not "day 1 after the grace period", so a missed run does not skip the notice. A notification failure never fails the accrual. The note query now also selects `reference_number`.
 
 **Updated 2026-11-14.** The log row and the invoice update used to be two separate commits: if the second failed, the
 unique `(billing_id, accrual_date)` key blocked every retry and the fee was logged but never charged. They now commit
@@ -94,14 +98,21 @@ For each cbm_dispute with status = 'submitted':
 
 ```
 For each tenant where storage_fee.enabled = TRUE:
-  reminder_days = tenant_config.reminder_days
+  grace = storage_fee.grace_period_days
+  first, final = reminder_schedule(grace, reminder_days.storage_first_reminder)
   For each release_note with status = 'active' and unreleased cartons:
-    days_since = (NOW() - authorized_at).days
-    if days_since == reminder_days.storage_first_reminder (default 7):
+    days_since = (today - storage start of the note's chain).days
+    if days_since == first:
       Send "goods ready for pickup, X days free storage remaining"
-    if days_since == reminder_days.storage_final_reminder (default 13):
-      Send "storage fees begin tomorrow"
+    if days_since == final (== grace, the last free day):
+      Send "free storage ends today, fees begin tomorrow"
 ```
+
+**Reminders follow the grace period (journey audit CU-18, 2026-12-09).** The final reminder day was a separate setting (`storage_final_reminder`, default 13). With the default 14-day grace it went a day early (fees accrue once more than `grace` days have passed, so from day 15), and with a 7-day grace its "fees begin tomorrow" arrived six days after fees began. Now `reminder_schedule(grace, first)`:
+- final = `grace` (the last free day), or none when `grace` is 0;
+- first = the configured day when it is before `grace`, otherwise `grace // 2`, or none when that is 0 (a one-day grace gets only the final reminder).
+
+The Chinese final-reminder SMS said free storage ends tomorrow; it now says it ends today, like the English text and the email (`15_api_notifications.md`). Tests: `tests/unit/test_claim_window_policies.py::TestReminderSchedule`, which also checks against `storage_fee._accrue_for_note` that the final reminder's day carries no fee and the next day does.
 
 ## File: `services/scheduled/data_cleanup.py`
 

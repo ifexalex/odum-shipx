@@ -20,6 +20,8 @@ Routes:
   POST  /v1/release-notes/{id}/reissue          — tenant_admin, nigeria_office_staff
   POST  /v1/release-notes/{id}/pickup-code      — tenant_admin, nigeria_office_staff (a fresh code, sent to the
                                                   customer; the response says where, never what)
+  POST  /v1/release-notes/{id}/storage-override — tenant_admin, nigeria_office_staff (let the goods go with the
+                                                  invoice's storage fees unpaid, with a reason; JD-4)
   GET   /v1/warehouses                          — tenant_admin, nigeria_office_staff, warehouse_attendant
   POST  /v1/warehouses                          — tenant_admin
   PATCH /v1/warehouses/{id}/set-default         — tenant_admin
@@ -59,6 +61,7 @@ from .models import (
     RecordPickupRequest,
     RejectPaymentClaimRequest,
     SplitReleaseNoteRequest,
+    StorageOverrideRequest,
     UpdateWarehouseRequest,
     VerifyOnlinePaymentRequest,
 )
@@ -105,6 +108,11 @@ _CLAIM_REVIEW_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
 )
 _REISSUE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
+# Who may let goods go with storage fees unpaid (journey audit JD-4): the Nigeria office, not the warehouse.
+_STORAGE_OVERRIDE_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
@@ -515,6 +523,21 @@ def _release_note_routes(
                 result = service.reissue_pickup_code(
                     ctx.tenant_id,
                     note_id,
+                    actor_id=ctx.user_id,
+                    ctx=ctx,
+                    request_id=request_id,
+                    ip_address=ip_address,
+                )
+                return success(result, request_id=request_id)
+
+            # POST /v1/release-notes/{id}/storage-override — let the goods go with storage unpaid (JD-4)
+            if action == "storage-override" and method == "POST":
+                ctx.assert_role(*_STORAGE_OVERRIDE_ROLES)
+                req = parse_validated(StorageOverrideRequest, _parse_body(event))
+                result = service.allow_pickup_with_unpaid_storage(
+                    ctx.tenant_id,
+                    note_id,
+                    req.reason,
                     actor_id=ctx.user_id,
                     ctx=ctx,
                     request_id=request_id,

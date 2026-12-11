@@ -29,6 +29,7 @@ function makeClaim(status: Claim['status']): Claim {
     description: 'stub',
     inspection_method: null,
     cartons_affected: [],
+    filed_late: false,
     upload_urls: null,
     created_at: '2026-06-01T10:00:00Z',
   }
@@ -50,7 +51,7 @@ describe('canResolveClaim', () => {
 describe('canFileClaim', () => {
   it('allows nigeria', () => expect(canFileClaim('nigeria_office_staff')).toBe(true))
   it('allows customer', () => expect(canFileClaim('customer')).toBe(true))
-  it('blocks tenant_admin', () => expect(canFileClaim('tenant_admin')).toBe(false))
+  it('allows tenant_admin, on behalf of a customer', () => expect(canFileClaim('tenant_admin')).toBe(true))
   it('blocks china', () => expect(canFileClaim('china_office_staff')).toBe(false))
 })
 

@@ -9,7 +9,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -28,7 +28,9 @@ from shared.exceptions import (
 from shared.notifications import enqueue_notification, enqueue_notifications
 from shared.providers import get_storage_provider
 from shared.staff_notifications import notify_staff
+from shared.storage_terms import NO_STORAGE_RESPONSE, StorageTerms, storage_terms, unpaid_storage_ngn
 from shared.tenant_context import UserRole
+from shared.tenant_policies import release_note_valid_until
 from shared.validation import safe_filename
 
 from . import repository as repo
@@ -1074,7 +1076,7 @@ def generate_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": getattr(req, "approval_notes", None),
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": warehouse_id,
                 "payment_record_id": None,  # ON CREDIT until a payment is confirmed and linked
                 "is_on_credit": is_on_credit,
@@ -1121,13 +1123,19 @@ def generate_release_note(
         note["warehouse_phone"] = warehouse_row.get("phone")
 
     sent_pickup = _issue_pickup_code(tenant_id, note, request_id)
+    storage = _storage_view(tenant_id, note)
     if not sent_pickup and not pickup_code.is_configured():
+        terms = _note_storage_terms(tenant_id, note)
         _notify_customer(
             tenant_id,
             str(billing["customer_id"]),
             "release_note_generated",
             request_id,
-            {"reference_number": reference_number, "carton_count": str(total_cartons)},
+            {
+                "reference_number": reference_number,
+                "carton_count": str(total_cartons),
+                **(terms.message_vars() if terms else {}),
+            },
             bell_title="Release note ready",
             bell_body=f"Release note {reference_number} is ready for collection ({total_cartons} cartons).",
             entity_type="release_note",
@@ -1177,7 +1185,135 @@ def generate_release_note(
         ip_address=ip_address,
     )
 
-    return _fmt_release_note(note, billing, total_cartons_for_customer)
+    return _fmt_release_note(note, billing, total_cartons_for_customer, storage=storage)
+
+
+# ---------------------------------------------------------------------------
+# Free storage and unpaid storage at pickup (journey audit CU-14, JD-4)
+# ---------------------------------------------------------------------------
+
+# Invoices whose balance staff already agreed to let go with the goods (a credit release), or that owe nothing: unpaid
+# storage on them does not stop a pickup.
+_STORAGE_CHECK_EXEMPT_STATUSES = frozenset({"released_with_outstanding", "waived", "cancelled"})
+
+
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return None
+
+
+def _note_storage_terms(tenant_id: str, note: dict[str, Any]) -> StorageTerms | None:
+    """The tenant's storage terms for a release note's chain, or None when the tenant charges no storage."""
+    started_on = _as_date(repo.get_storage_started_at(tenant_id, str(note["id"])) or note.get("created_at"))
+    return storage_terms(tenant_id, started_on) if started_on else None
+
+
+def _unpaid_storage(tenant_id: str, note: dict[str, Any]) -> tuple[Decimal, str | None]:
+    """The unpaid storage on a release note's invoice and the invoice's status, read fresh."""
+    position = repo.get_billing_storage_position(tenant_id, str(note["billing_id"]))
+    if not position:
+        return Decimal("0"), None
+    return unpaid_storage_ngn(position.get("storage_fees_ngn"), position.get("balance_ngn")), position.get("status")
+
+
+def _storage_blocks_pickup(billing_status: str | None, unpaid: Decimal, allowed_ngn: Any) -> bool:
+    """Whether unpaid storage stops a pickup: it does unless staff allowed at least that much to go unpaid (JD-4)."""
+    if unpaid <= 0 or billing_status in _STORAGE_CHECK_EXEMPT_STATUSES:
+        return False
+    return allowed_ngn is None or Decimal(str(allowed_ngn)) < unpaid
+
+
+def _fmt_storage_override(note: dict[str, Any]) -> dict[str, Any] | None:
+    amount = note.get("storage_override_amount_ngn")
+    if amount is None:
+        return None
+    at = note.get("storage_override_at")
+    return {
+        "amount_ngn": f"{Decimal(str(amount)):.2f}",
+        "by_name": note.get("storage_override_by_name"),
+        "reason": note.get("storage_override_reason"),
+        "at": at.isoformat() if isinstance(at, (datetime, date)) else (str(at) if at else None),
+    }
+
+
+def _storage_view(tenant_id: str, note: dict[str, Any]) -> dict[str, Any]:
+    """A release note's free-storage terms, unpaid storage and any staff allowance, for its response."""
+    terms = _note_storage_terms(tenant_id, note)
+    unpaid, billing_status = _unpaid_storage(tenant_id, note)
+    blocked = note.get("status") == "active" and _storage_blocks_pickup(
+        billing_status, unpaid, note.get("storage_override_amount_ngn")
+    )
+    return {
+        **(terms.as_response() if terms else NO_STORAGE_RESPONSE),
+        "unpaid_storage_ngn": f"{unpaid:.2f}",
+        "storage_override": _fmt_storage_override(note),
+        "pickup_blocked_by_storage": blocked,
+    }
+
+
+def allow_pickup_with_unpaid_storage(
+    tenant_id: str,
+    note_id: str,
+    reason: str,
+    actor_id: str,
+    ctx: Any,
+    request_id: str = "",
+    ip_address: str | None = None,
+) -> dict[str, Any]:
+    """Let a release note's goods go although storage fees on its invoice are unpaid (journey audit JD-4).
+
+    Nigeria office staff or a tenant admin give a reason. The allowance covers the storage unpaid now: a fee that
+    accrues afterwards stops the pickup again until it is paid or allowed anew. Audited.
+
+    Raises:
+        ResourceNotFoundError: No such release note in this tenant.
+        BusinessRuleViolationError: ``RELEASE_NOTE_NOT_ACTIVE`` or ``NO_UNPAID_STORAGE``.
+    """
+    note = repo.get_release_note_by_id(tenant_id, note_id)
+    if not note:
+        raise ResourceNotFoundError("release_note", note_id)
+    not_active = BusinessRuleViolationError(
+        "Only an active release note's pickup can be allowed.",
+        rule_id="RELEASE_NOTE_NOT_ACTIVE",
+    )
+    if note["status"] != "active":
+        raise not_active
+    unpaid, billing_status = _unpaid_storage(tenant_id, note)
+    if not _storage_blocks_pickup(billing_status, unpaid, None):
+        raise BusinessRuleViolationError(
+            "No storage fees are unpaid on this invoice, so the pickup needs no allowance.",
+            rule_id="NO_UNPAID_STORAGE",
+        )
+
+    actor_name = repo.get_tenant_user_name(tenant_id, actor_id)
+    row = repo.set_storage_override(
+        tenant_id,
+        note_id,
+        amount_ngn=unpaid,
+        # The column references tenant_user: an actor without a row there (none today) is kept by name only.
+        actor_id=actor_id if actor_name else None,
+        actor_name=actor_name,
+        reason=reason,
+    )
+    if row is None:
+        raise not_active
+
+    previous = note.get("storage_override_amount_ngn")
+    log_audit(
+        tenant_id=tenant_id,
+        entity_type="release_note",
+        entity_id=note_id,
+        action="allow_unpaid_storage_pickup",
+        actor_id=actor_id,
+        actor_role=str(ctx.role),
+        before_state={"storage_override_amount_ngn": f"{Decimal(str(previous)):.2f}" if previous is not None else None},
+        after_state={"storage_override_amount_ngn": f"{unpaid:.2f}", "billing_id": str(note["billing_id"]), "reason": reason},
+        ip_address=ip_address,
+    )
+    return get_release_note(tenant_id, note_id, ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -1214,6 +1350,13 @@ def _issue_pickup_code(
         if repo.set_pickup_code(tenant_id, note_id, code_hash) is None:
             return []
 
+        # The free-storage end and daily rate go with the code (journey audit CU-14).
+        terms = _note_storage_terms(tenant_id, note)
+        template_vars = {
+            "reference_number": note.get("reference_number", ""),
+            "pickup_code": code,
+            **(terms.message_vars() if terms else {}),
+        }
         sent: list[str] = []
         for channel, address in addresses:
             if not address:
@@ -1224,7 +1367,7 @@ def _issue_pickup_code(
                     channel=channel,
                     recipient=str(address),
                     template_id="pickup_code_issued",
-                    template_vars={"reference_number": note.get("reference_number", ""), "pickup_code": code},
+                    template_vars=template_vars,
                     locale=str(contact.get("locale") or "en"),
                     request_id=request_id,
                     customer_id=str(note["customer_id"]),
@@ -1680,7 +1823,10 @@ def get_release_note(tenant_id: str, note_id: str, ctx: Any) -> dict[str, Any]:
             raise ResourceNotFoundError("release_note", note_id)
 
     total_cartons_for_customer = int(note.get("billing_total_cartons") or 0)
-    formatted = _fmt_release_note(note, note, total_cartons_for_customer)
+    formatted = _fmt_release_note(note, note, total_cartons_for_customer, storage=_storage_view(tenant_id, note))
+    if _is_customer_only(ctx):
+        # Who allowed unpaid storage, and why, is the office's own record.
+        formatted["storage_override"] = None
     pickup_rows = repo.list_pickup_records_for_release_note(tenant_id, note_id)
     formatted["pickup_records"] = [
         {
@@ -1792,7 +1938,7 @@ def split_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": req.notes,
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": note.get("warehouse_id"),
                 "packing_list_invoice_numbers": list(note.get("packing_list_invoice_numbers") or []),
                 "is_on_credit": bool(note.get("is_on_credit", False)),
@@ -1840,7 +1986,9 @@ def split_release_note(
     )
 
     total_cartons_for_customer = int((billing or {}).get("total_cartons") or 0)
-    return _fmt_release_note(child_note, billing or note, total_cartons_for_customer)
+    return _fmt_release_note(
+        child_note, billing or note, total_cartons_for_customer, storage=_storage_view(tenant_id, child_note)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1956,7 +2104,7 @@ def reissue_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": note.get("notes"),
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": note.get("warehouse_id"),
                 "is_on_credit": bool(note.get("is_on_credit", False)),
                 "credit_granted_by": note.get("credit_granted_by"),
@@ -1995,13 +2143,13 @@ def reissue_release_note(
         after_state={
             "reference_number": reference_number,
             "parent_release_note_id": note_id,
-            "valid_until": str(date.today() + timedelta(days=14)),
+            "valid_until": str(new_note.get("valid_until")),
         },
         ip_address=ip_address,
     )
 
     total_cartons_for_customer = int((billing or {}).get("total_cartons") or int(note.get("billing_total_cartons") or 0))
-    return _fmt_release_note(new_note, billing or note, total_cartons_for_customer)
+    return _fmt_release_note(new_note, billing or note, total_cartons_for_customer, storage=_storage_view(tenant_id, new_note))
 
 
 # ---------------------------------------------------------------------------
@@ -2036,6 +2184,18 @@ def record_pickup(
             "This release note has expired and cannot be used for pickup — ask staff to reissue it.",
             rule_id="RELEASE_NOTE_EXPIRED",
         )
+
+    # Unpaid storage stops the goods unless Nigeria staff allowed it (journey audit JD-4). Checked before the pickup
+    # code, so a refused pickup does not count against the code.
+    unpaid_storage, billing_status = _unpaid_storage(tenant_id, note)
+    storage_allowed_ngn = note.get("storage_override_amount_ngn")
+    if _storage_blocks_pickup(billing_status, unpaid_storage, storage_allowed_ngn):
+        raise BusinessRuleViolationError(
+            f"NGN {unpaid_storage:,.2f} of storage fees on this invoice are unpaid. The customer must pay them, or "
+            "Nigeria office staff must allow this pickup, before the goods can go.",
+            rule_id="STORAGE_FEES_OUTSTANDING",
+        )
+    storage_released_unpaid = unpaid_storage > 0 and billing_status not in _STORAGE_CHECK_EXEMPT_STATUSES
 
     if req.is_delegate:
         missing = [
@@ -2210,6 +2370,9 @@ def record_pickup(
             "release_note_status": note_status,
             "cartons_count": req.cartons_released,
             "pickup_code_verified": code_checked,
+            # Goods that left with storage unpaid, on a staff allowance (JD-4).
+            "unpaid_storage_ngn": f"{unpaid_storage:.2f}" if storage_released_unpaid else None,
+            "storage_override_amount_ngn": str(storage_allowed_ngn) if storage_released_unpaid else None,
         },
         ip_address=ip_address,
     )
@@ -2251,7 +2414,14 @@ def _first_present(*sources_and_keys: tuple[dict[str, Any], str]) -> Any:
     return None
 
 
-def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_cartons_for_customer: int) -> dict[str, Any]:
+def _fmt_release_note(
+    note: dict[str, Any],
+    billing: dict[str, Any],
+    total_cartons_for_customer: int,
+    *,
+    storage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A release note's response. ``storage`` (from `_storage_view`) adds its storage fields; the list leaves them out."""
     tags = note.get("carton_tags") or []
     status = note["status"]
     # `or "0"` would be wrong here — Decimal("0.00") is falsy, so a genuinely
@@ -2265,7 +2435,7 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
     if status == "picked_up" and cartons_picked_up == 0:
         cartons_picked_up = total_cartons
     cartons_remaining = max(0, total_cartons - cartons_picked_up)
-    return {
+    formatted = {
         "id": str(note["id"]),
         "reference_number": note["reference_number"],
         "customer_name": note.get("customer_name"),
@@ -2303,7 +2473,7 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
         "balance_ngn": str(balance_ngn) if balance_ngn is not None else "0",
         "total_ngn": str(total_ngn) if total_ngn is not None else "0",
         "debt_due_date": str(note["debt_due_date"]) if note.get("debt_due_date") else None,
-        # Expiry fields — valid_until is set when the note is issued (14-day window).
+        # Expiry fields — valid_until is set when the note is issued (release_note policy, NS-04).
         # expired_at is the updated_at timestamp when status transitioned to expired.
         "valid_until": str(note["valid_until"]) if note.get("valid_until") else None,
         "expired_at": str(note.get("updated_at")) if status == "expired" else None,
@@ -2321,6 +2491,9 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
         and int(note.get("pickup_code_failed_attempts") or 0) >= pickup_code.MAX_FAILED_ATTEMPTS,
         "pickup_code_configured": pickup_code.is_configured(),
     }
+    if storage:
+        formatted.update(storage)
+    return formatted
 
 
 # ---------------------------------------------------------------------------

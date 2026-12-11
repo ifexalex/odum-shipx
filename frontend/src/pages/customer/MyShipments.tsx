@@ -11,10 +11,12 @@ import { Banner, Button, Card, EmptyState, Icon, Mono, QuickActionCard, StatCard
 import { SectionHead } from '../../shell/SectionHead'
 import { useSession } from '../../auth/useSession'
 import { useCustomerBillingSummary } from '../../hooks/useBilling'
+import { useClaimPolicy } from '../../hooks/useClaims'
 import { CustomerStepper } from './CustomerStepper'
 import { groupShipmentsByContainer, packingListSummaryLabel, stagedGroup } from './containerGroups'
 import styles from './MyShipments.module.css'
 import { formatCbm, formatDate, formatNgn, formatNgnCompact, plural, todayIso } from '../../lib/format'
+import { claimWindowCopy } from './claimWindow'
 import { ACTIVE_STAGES, activeSummary, arrivalLabel, shipmentStage } from './shipmentStage'
 import { ShipmentStatusBadge } from './ShipmentStatusBadge'
 import { PageHeader } from '../../shell/PageHeader'
@@ -78,6 +80,7 @@ export function MyShipments(): JSX.Element {
   // What is owed comes from the server over every invoice (CU-03): summing this page counted cancelled, waived and
   // carried-over invoices as owed, and missed any invoice past the first 50. Non-fatal like the list above.
   const { data: billingSummary } = useCustomerBillingSummary()
+  const { data: claimPolicy } = useClaimPolicy()
 
   // Group packing lists into containers so each physical container appears once (billing, tracking,
   // ETA, release notes and claims are all container-scoped). Packing lists live inside the detail view.
@@ -356,7 +359,7 @@ export function MyShipments(): JSX.Element {
           <QuickActionCard
             icon="warn"
             title="Report damaged cargo"
-            sub="File a damage claim within 7 days of delivery"
+            sub={claimWindowCopy(claimPolicy?.window_days)}
             cta="File a claim"
             onAction={() => navigate('/my-claims/new')}
           />

@@ -7,7 +7,9 @@ Policies stored in ``tenant_config`` (for defaults/bootstrap) and ``tenant_polic
 * ``refund_threshold_usd`` — ``staff_limit``, ``requires_manager_above``
 * ``credit_defaults``      — ``default_credit_limit_ngn``, ``default_credit_terms_days``
 * ``dispute_escalation``   — ``enabled``, ``auto_escalate_days``
-* ``reminder_days``        — ``storage_first_reminder``, ``storage_final_reminder``
+* ``reminder_days``        — ``storage_first_reminder`` (the final reminder always goes on the last free day)
+* ``claims``               — ``window_days``: how long after collecting their goods a customer may file a damage claim
+* ``release_note``         — ``validity_days``: how long a release note stays valid; ``None`` follows the grace period
 
 Reading any policy for ``as_of_date`` (default today UTC) resolves the latest history row
 whose ``effective_date <= as_of_date``. If only future history rows exist (a change scheduled
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from shared.db import execute_with_tenant
@@ -35,6 +37,8 @@ POLICY_KEYS: tuple[str, ...] = (
     "credit_defaults",
     "dispute_escalation",
     "reminder_days",
+    "claims",
+    "release_note",
 )
 
 POLICY_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -57,9 +61,17 @@ POLICY_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "reminder_days": {
         "storage_first_reminder": 7,
-        "storage_final_reminder": 13,
+    },
+    "claims": {
+        "window_days": 7,
+    },
+    "release_note": {
+        "validity_days": None,
     },
 }
+
+# A release note's validity when the tenant follows the grace period but has none (fees from the first day).
+_FALLBACK_RELEASE_NOTE_VALIDITY_DAYS = 14
 
 
 def _as_dict(raw: Any) -> dict[str, Any]:
@@ -140,3 +152,21 @@ def resolve_policy_for_date(
         return {**defaults, **_as_dict(cfg_rows[0]["config_value"])}
 
     return defaults
+
+
+def release_note_validity_days(tenant_id: str, as_of_date: date | None = None) -> int:
+    """How many days a release note issued on ``as_of_date`` stays valid (journey audit NS-04).
+
+    The tenant's ``release_note.validity_days`` when set; otherwise the free-storage grace period, so a note does not
+    expire while storage is still free. A tenant with no grace period falls back to 14 days.
+    """
+    configured = resolve_policy_for_date(tenant_id, "release_note", as_of_date).get("validity_days")
+    if configured is not None:
+        return int(configured)
+    grace = int(resolve_policy_for_date(tenant_id, "storage_fee", as_of_date).get("grace_period_days") or 0)
+    return grace if grace >= 1 else _FALLBACK_RELEASE_NOTE_VALIDITY_DAYS
+
+
+def release_note_valid_until(tenant_id: str, issued_on: date) -> date:
+    """The ``valid_until`` date for a release note issued on ``issued_on``."""
+    return issued_on + timedelta(days=release_note_validity_days(tenant_id, issued_on))

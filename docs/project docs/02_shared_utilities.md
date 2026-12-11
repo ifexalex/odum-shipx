@@ -1020,3 +1020,16 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 ## `shared/` changes — plan prices from one source (migration 096, 2026-12-03)
 
 - **`shared/tier_limits.get_all_plan_pricing()`**: each tier's `{name, version, monthly_price_usd, monthly_price_ngn, description}` from its active plan version (an annual price counts a twelfth; `monthly_price_ngn` is `None` without a naira price). Falls back to `DEFAULT_PLAN_CATALOG` only when the read fails. The `plan_pricing` setting is no longer read (`PLAN_PRICING_SETTING_KEY` kept for migration history) and `_read_setting` is gone again (it had been restored only for that setting).
+
+## `shared/` changes — journey audit Phase 3a (migration 112, 2026-12-09)
+
+- **`shared/tenant_policies`**: `POLICY_KEYS` gains `claims` (`{window_days: 7}`) and `release_note` (`{validity_days: None}`); `reminder_days` defaults to `{storage_first_reminder: 7}` only (the final reminder follows the grace period, CU-18). New `release_note_validity_days(tenant_id, as_of_date=None)` (the set validity, else the grace period, else 14) and `release_note_valid_until(tenant_id, issued_on)`, used by every path that issues a release note (NS-04).
+
+## `shared/` changes — journey audit Phase 3b (migration 113, 2026-12-10)
+
+- **New `shared/storage_terms`**: one statement of the storage rule for the release note, the pickup message and the pickup check, so what the customer is told cannot drift from what the storage job charges (CU-14, JD-4).
+  - `StorageTerms(started_on, grace_period_days, daily_fee_per_carton_ngn)`; `.free_until` (start + grace, the last free day), `.as_response()`, `.message_vars()`.
+  - `storage_terms(tenant_id, started_on, as_of_date=None) -> StorageTerms | None`: `None` when the `storage_fee` policy is off, the plan lacks `automated_storage_fees`, the rate is not above zero, or the policy cannot be read. These are the cases in which the job charges nothing.
+  - `NO_STORAGE_RESPONSE`: the response fields for a tenant without storage fees.
+  - `unpaid_storage_ngn(storage_fees_ngn, balance_ngn) -> Decimal`: `max(0, min(fees, balance))`. Payments count against the goods first.
+- **`shared/notification_consent`**: `storage_fees_started` is an operational event.

@@ -53,8 +53,11 @@ init_tracing()
 
 logger = logging.getLogger(__name__)
 
+# Who may file a claim: the customer, or staff on their behalf (journey audit Phase 3a: tenant admins too, who
+# already read and resolve claims and were shown a "Log claim" button the API refused).
 _CLAIM_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.TENANT_ADMIN,
     UserRole.CUSTOMER,
 )
 _CLAIM_READ_ROLES = (
@@ -187,6 +190,14 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
                 return success(service.get_claim_stats(ctx.tenant_id), request_id=request_id)
             raise ResourceNotFoundError("route", path)
 
+        # GET /v1/claims/policy — the tenant's damage claim window, so the portal copy states the rule the API
+        # enforces (journey audit CU-13). Anyone who can read claims.
+        if sub == "policy":
+            if method == "GET":
+                ctx.assert_role(*_CLAIM_READ_ROLES)
+                return success(service.get_claim_policy(ctx.tenant_id), request_id=request_id)
+            raise ResourceNotFoundError("route", path)
+
         # sub is None or a claim UUID
         return _claim_routes(event, parts, method, ctx, request_id, ip_address, sub)
 
@@ -214,7 +225,9 @@ def _claim_routes(
             body = _parse_body(event)
             req = parse_validated(FileDamageClaimRequest, body)
             customer_id_override = (
-                body.get("customer_id") if not ctx.must_scope_to_customer(UserRole.NIGERIA_OFFICE_STAFF) else None
+                body.get("customer_id")
+                if not ctx.must_scope_to_customer(UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
+                else None
             )
             result = service.file_claim(
                 tenant_id,

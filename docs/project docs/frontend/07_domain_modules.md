@@ -2480,6 +2480,31 @@ A customer with multiple packing lists in the same container previously saw one 
 
 
 
+## Implementation notes — claim window, staff claim form, policy cards (journey audit CU-13, NS-04, CU-18, Phase 3a, 2026-12-09)
+
+- **Wire format:** every claim carries `filed_late` (boolean); staff's claim detail also carries `late_reason`. `POST /v1/claims` takes `late_reason` (staff). New `GET /v1/claims/policy` → `{window_days, starts: 'pickup'}`. `GET /v1/tenant/policies` adds `policies.claims {window_days}` and `policies.release_note {validity_days | null}`; `reminder_days.storage_final_reminder` is now optional and ignored.
+- `api/claims.ts`: `Claim.filed_late`, `Claim.late_reason?`, `FileDamageClaimInput.late_reason?`, `ClaimPolicy`, `claimsApi.policy()`; `api/keys.ts`: `claimKeys.policy()`; `hooks/useClaims.ts`: `useClaimPolicy()` (5-minute stale time).
+- `api/claimsRules.ts`: `CLAIMABLE_CONTAINER_STATUSES` (shared by the customer and staff forms; `MyClaimsNew` uses it), and `canFileClaim` now allows `tenant_admin`.
+- **Customer copy:** `pages/customer/claimWindow.ts` `claimWindowCopy(days)`: "Report damage within N days of collecting your goods", or "soon after you collect your goods" while the setting loads. Used on `MyShipments` (the "Report damaged cargo" card) and `MyShipmentDetail` (the claim prompt), which both said a fixed 7 days "of delivery". A refused late claim shows the API's message on `MyClaimsNew`.
+- **Staff claim form (`pages/nigeria/FileClaimModal.tsx`, new):** opened by "Log claim" on `ClaimList` (Nigeria staff and tenant admins). Arrived containers → customers with approved or pending lists on it → optional carton chips → description. On `LATE_REASON_REQUIRED` it shows the API's message and a required "Reason for accepting it late" field, and the button becomes "Accept late claim"; the retry uses a new idempotency key. On success it opens the new claim.
+- **`ClaimDetail`:** "Accepted late" with staff's reason in Claim details.
+- **`PoliciesConfig`:** new "Damage claim window" (days after collection) and "Release note validity" (days; empty follows the grace period, shown in the helper) cards. "Storage pickup reminders" keeps only the first day; its helper states the final reminder's day from the grace period. History summaries cover the new keys.
+- **Ground-truth gaps found:** "Log claim" linked to `/claims/new`, which was never a route (it loaded claim "new" and failed); tenant admins saw the button but the API refused them (403). Both fixed.
+- **Tests:** `FileClaimModal.test.tsx`, `claimWindow.test.ts`, `ClaimList.test.tsx`, `ClaimDetail.test.tsx`, `MyShipments.test.tsx`, `PoliciesConfig.test.tsx`, `claimsRules.test.ts`.
+
+## Implementation notes — free storage, unpaid storage at pickup (journey audit CU-14, JD-4, Phase 3b, 2026-12-10)
+
+- **Wire additions** (`api/releaseNotes.ts`): `ReleaseNote` gains optional `storage_fees_enabled`, `free_storage_until`, `storage_daily_fee_per_carton_ngn`, `unpaid_storage_ngn`, `storage_override` (`StorageOverride {amount_ngn, by_name, reason, at}`, always `null` for a customer) and `pickup_blocked_by_storage`. The detail, create, split and reissue responses carry them; the list does not. New `releaseNotesApi.allowUnpaidStorage(id, reason)` → `POST /v1/release-notes/{id}/storage-override`.
+- **`api/releaseNotesRules.ts`**: `canAllowUnpaidStorage(note, role)`: Nigeria office staff and tenant admins, for an active note that `pickup_blocked_by_storage`.
+- **`pages/nigeria/ReleaseNoteDetail.tsx`**:
+  - The Summary shows "Free storage until {date}, then ₦{rate} per carton per day", "Unpaid storage" and, after an allowance, "Pickup allowed unpaid" with the amount, who, when and why.
+  - While unpaid storage blocks the pickup, a warning banner says so and "Record pickup" is hidden. The banner tells the warehouse that the Nigeria office can allow it, and tells the office that they can.
+  - The office gets an **Allow pickup** header action.
+- **New `pages/nigeria/AllowUnpaidStorageModal.tsx`**: states the unpaid amount and that the allowance covers today only, requires a reason (up to 1000 characters, trimmed), shows the server's refusal, and confirms with a toast.
+- **`pages/warehouse/WarehouseDashboard.tsx`**: the queue rows come from the list, which has no storage fields. The pickup sheet therefore reads the note's detail (`releaseNoteKeys.detail`). When unpaid storage blocks the pickup, it shows a warning and disables **Confirm pickup**. The server refuses with `STORAGE_FEES_OUTSTANDING` either way.
+- **`pages/customer/MyReleaseNote.tsx`**: "Free storage until {date}. After that, ₦{rate} per carton per day until you collect." It also shows a "Storage fees to pay before collection" banner while unpaid storage blocks collection.
+- **Tests**: `AllowUnpaidStorageModal.test.tsx` (4), `ReleaseNoteDetail.test.tsx` (+3), `WarehouseDashboard.test.tsx` (+1; the sheet's detail read is stubbed for the existing tests), `MyReleaseNote.test.tsx` (+3), `releaseNotesRules.test.ts` (+2).
+
 ## Implementation notes — deleting the account while things are open (journey audit CU-15, Phase 3c, 2026-12-09)
 
 - `pages/customer/Account.tsx` (Privacy tab): the "Delete my account" text now says the account can be deleted once goods are collected, invoices paid and claims or refunds closed. A refusal (422 `ACCOUNT_HAS_OPEN_ITEMS`) shows the API's message, which names what is open, in the existing error banner. No wire change beyond the new rule id (it replaces `CUSTOMER_HAS_UNPAID_BALANCE`, which the frontend never matched on).

@@ -35,6 +35,7 @@ const CLAIM_STUB = {
   description: 'Water damage to carton',
   inspection_method: null,
   cartons_affected: ['C001', 'C002'],
+  filed_late: false,
   upload_urls: null,
   created_at: '2026-06-15T10:00:00Z',
 }
@@ -105,6 +106,19 @@ describe('ClaimDetail', () => {
     renderPage('nigeria_office_staff', null)
     await waitFor(() => expect(claimsApi.get).toHaveBeenCalledWith('c1'))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Damage claim DC-20260601-001' })).toBeInTheDocument())
+  })
+
+  it('shows staff why a late claim was accepted (journey audit CU-13, JD-5)', async () => {
+    vi.mocked(claimsApi.get).mockResolvedValue({ ...CLAIM_STUB, filed_late: true, late_reason: 'Customer was abroad' })
+    renderPage('nigeria_office_staff', null)
+    expect(await screen.findByText('Accepted late')).toBeInTheDocument()
+    expect(screen.getByText('Customer was abroad')).toBeInTheDocument()
+  })
+
+  it('says nothing about lateness for an on-time claim', async () => {
+    renderPage('nigeria_office_staff', null)
+    await screen.findByRole('heading', { name: 'Damage claim DC-20260601-001' })
+    expect(screen.queryByText('Accepted late')).not.toBeInTheDocument()
   })
 
   it('shows Start inspection button for nigeria on filed claim', async () => {

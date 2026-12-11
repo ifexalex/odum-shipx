@@ -7,7 +7,7 @@ missing/seized items.
 
 import logging
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -31,6 +31,7 @@ from shared.notifications import enqueue_notifications
 from shared.providers import get_storage_provider
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
+from shared.tenant_policies import resolve_policy_for_date
 
 from . import repository as repo
 from .models import MissingItemStatus, SeizedItemStatus
@@ -94,6 +95,62 @@ def _check_staff_threshold(tenant_id: str, amount_ngn: Decimal, ctx: Any) -> str
 
 
 # ---------------------------------------------------------------------------
+# Claim window (journey audit CU-13, owner decision JD-5 A)
+# ---------------------------------------------------------------------------
+
+
+def get_claim_policy(tenant_id: str) -> dict[str, Any]:
+    """The tenant's claim window today, for the portal copy: ``{"window_days": N, "starts": "pickup"}``."""
+    return {"window_days": _claim_window_days(tenant_id), "starts": "pickup"}
+
+
+def _claim_window_days(tenant_id: str) -> int:
+    return int(resolve_policy_for_date(tenant_id, "claims").get("window_days") or 7)
+
+
+def _claim_window_closed_on(tenant_id: str, customer_id: str, container_id: str) -> tuple[date | None, int]:
+    """The last day a claim is on time, and the window length; ``None`` while the customer has collected nothing.
+
+    The window runs ``window_days`` from the customer's last collection from the container. Damage found before
+    collection (at the warehouse) is always on time.
+    """
+    window_days = _claim_window_days(tenant_id)
+    last_pickup = repo.latest_pickup_date(tenant_id, customer_id, container_id)
+    if last_pickup is None:
+        return None, window_days
+    return last_pickup + timedelta(days=window_days), window_days
+
+
+def _late_reason_for(
+    tenant_id: str, customer_id: str, container_id: str, *, is_customer: bool, late_reason: str | None
+) -> str | None:
+    """Apply the claim window: the reason to store when staff accept a late claim, else ``None``.
+
+    Raises:
+        BusinessRuleViolationError: ``CLAIM_WINDOW_CLOSED`` for a customer after the window; ``LATE_REASON_REQUIRED``
+            for staff after the window without a reason.
+    """
+    closed_on, window_days = _claim_window_closed_on(tenant_id, customer_id, container_id)
+    today = datetime.now(UTC).date()
+    if closed_on is None or today <= closed_on:
+        return None
+    closed_text = f"{closed_on.day} {closed_on:%B %Y}"
+    if is_customer:
+        raise BusinessRuleViolationError(
+            f"Damage must be reported within {window_days} days of collecting your goods, and the time for this "
+            f"shipment ended on {closed_text}. Please contact us if you still need to report damage.",
+            rule_id="CLAIM_WINDOW_CLOSED",
+        )
+    reason = (late_reason or "").strip()
+    if not reason:
+        raise BusinessRuleViolationError(
+            f"The claim window for this shipment closed on {closed_text}. Add a reason to accept the claim late.",
+            rule_id="LATE_REASON_REQUIRED",
+        )
+    return reason
+
+
+# ---------------------------------------------------------------------------
 # Damage claim operations
 # ---------------------------------------------------------------------------
 
@@ -112,7 +169,7 @@ def file_claim(
     For CUSTOMER role: customer_id is derived from ctx.user_id.
     For staff roles: customer_id_override (from request body) is used.
     """
-    is_customer = ctx.must_scope_to_customer(UserRole.NIGERIA_OFFICE_STAFF)
+    is_customer = ctx.must_scope_to_customer(UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
     if is_customer:
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
@@ -131,10 +188,15 @@ def file_claim(
     container_id = repo.resolve_container_id(tenant_id, req.container_id)
     if not container_id:
         raise ResourceNotFoundError("container", req.container_id)
-    if is_customer and not repo.customer_has_cargo_in_container(tenant_id, customer_id, container_id):
-        # Without this, a customer could file a claim against any container
-        # in the tenant by guessing/enumerating numbers, not only their own.
-        raise ResourceNotFoundError("container", req.container_id)
+    if not repo.customer_has_cargo_in_container(tenant_id, customer_id, container_id):
+        if is_customer:
+            # Without this, a customer could file a claim against any container
+            # in the tenant by guessing/enumerating numbers, not only their own.
+            raise ResourceNotFoundError("container", req.container_id)
+        raise BusinessRuleViolationError(
+            "This customer has no goods on that container.",
+            rule_id="CUSTOMER_NOT_ON_CONTAINER",
+        )
 
     container_status = repo.get_container_status(tenant_id, container_id)
     if container_status in _PRE_ARRIVAL_STATUSES:
@@ -142,6 +204,10 @@ def file_claim(
             "A claim can't be filed for a container that has not arrived or has been cancelled.",
             rule_id="CONTAINER_NOT_ARRIVED",
         )
+
+    late_reason = _late_reason_for(
+        tenant_id, customer_id, container_id, is_customer=is_customer, late_reason=getattr(req, "late_reason", None)
+    )
 
     reference = repo.get_next_claim_reference(tenant_id)
     claim = repo.create_damage_claim(
@@ -155,11 +221,15 @@ def file_claim(
             "status": "filed",
             "submitted_by": actor_id,
             "reference": reference,
+            "late_reason": late_reason,
         },
     )
     if claim is None:
         raise RuntimeError("create_damage_claim returned None unexpectedly")
 
+    after_state: dict[str, Any] = {"status": "filed", "container_id": container_id}
+    if late_reason:
+        after_state.update(filed_late=True, late_reason=late_reason)
     log_audit(
         tenant_id=tenant_id,
         entity_type="damage_claim",
@@ -167,7 +237,7 @@ def file_claim(
         action="CREATE",
         actor_id=actor_id,
         actor_role=str(ctx.role),
-        after_state={"status": "filed", "container_id": container_id},
+        after_state=after_state,
         ip_address=ip_address,
     )
 
@@ -254,11 +324,15 @@ def get_claim(tenant_id: str, claim_id: str, ctx: Any) -> dict[str, Any]:
     claim = _claim_for_actor(tenant_id, claim_id, ctx)
     canonical_id = str(claim["id"])
     for_customer = ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-    return {
+    detail = {
         **_fmt_claim(claim),
         "evidence": _evidence_links(tenant_id, canonical_id),
         **_fmt_outcome(repo.get_claim_outcome(tenant_id, canonical_id), for_customer=for_customer),
     }
+    if not for_customer:
+        # Staff's own note on why a late claim was accepted; the customer sees only that it was filed.
+        detail["late_reason"] = claim.get("late_reason")
+    return detail
 
 
 def _evidence_links(tenant_id: str, claim_id: str) -> list[dict[str, Any]]:
@@ -1199,6 +1273,7 @@ def _fmt_claim(row: dict[str, Any]) -> dict[str, Any]:
         "description": row.get("description"),
         "inspection_method": row.get("inspection_method"),
         "cartons_affected": list(cartons),
+        "filed_late": bool(row.get("late_reason")),
         "upload_urls": None,
         "created_at": row.get("created_at"),
     }

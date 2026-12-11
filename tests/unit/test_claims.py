@@ -449,6 +449,7 @@ class TestClaimStateMachine:
 
         with (
             patch.object(service.repo, "resolve_container_id", return_value="container-uuid-001"),
+            patch.object(service.repo, "customer_has_cargo_in_container", return_value=True),
             patch.object(service.repo, "get_container_status", return_value="at_warehouse"),
             patch.object(service.repo, "get_next_claim_reference", return_value="DC-20260709-001"),
             patch.object(service.repo, "create_damage_claim", return_value=created),

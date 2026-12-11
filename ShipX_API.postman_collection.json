@@ -4671,6 +4671,118 @@
           }
         },
         {
+          "name": "Get Tenant Policies",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/policies",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "policies"
+              ]
+            },
+            "description": "Effective policies, scheduled changes and history. `policies` holds storage_fee, refund_threshold_usd, credit_defaults, dispute_escalation, reminder_days ({storage_first_reminder}; the final reminder is the last free day), claims ({window_days}) and release_note ({validity_days}, null = follow the grace period). Journey audit Phase 3a, 2026-12-09."
+          }
+        },
+        {
+          "name": "Update Tenant Policy — claim window",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policy_key\": \"claims\",\n  \"value\": {\"window_days\": 14}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/policies",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "policies"
+              ]
+            },
+            "description": "Days after the customer's last collection in which they may file a damage claim (1–365, default 7; CU-13, JD-5)."
+          }
+        },
+        {
+          "name": "Update Tenant Policy — release note validity",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "tenant_admin"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policy_key\": \"release_note\",\n  \"value\": {\"validity_days\": null}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/tenant/policies",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "tenant",
+                "policies"
+              ]
+            },
+            "description": "Days a release note stays valid (1–365), or null to follow storage_fee.grace_period_days (NS-04). effective_date defaults to tomorrow."
+          }
+        },
+        {
           "name": "Logo — Presign Upload",
           "request": {
             "method": "POST",
@@ -8369,7 +8481,51 @@
                 "v1",
                 "claims"
               ]
-            }
+            },
+            "description": "Customer files for their own goods; staff (nigeria_office_staff, tenant_admin) add `customer_id`. Claim window (journey audit CU-13, 2026-12-09): `claims.window_days` (default 7) from the customer's last collection from the container. After it a customer gets 422 `CLAIM_WINDOW_CLOSED`; staff get 422 `LATE_REASON_REQUIRED` unless they send `late_reason` (≤1000 chars), which is stored and shown to staff only. Staff filing for a customer with no goods on the container: 422 `CUSTOMER_NOT_ON_CONTAINER`. Response carries `filed_late`."
+          }
+        },
+        {
+          "name": "File Damage Claim — staff, after the window",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "{{role}}"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "claim-late-001"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"container_id\": \"{{container_id}}\",\n  \"customer_id\": \"{{customer_id}}\",\n  \"description\": \"Customer reported a crushed carton after the claim window.\",\n  \"late_reason\": \"Customer was abroad; photos were taken at pickup.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/v1/claims",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "claims"
+              ]
+            },
+            "description": "Staff accept a claim after the tenant's claim window by recording why (JD-5 A). Without `late_reason`: 422 `LATE_REASON_REQUIRED`."
           }
         },
         {
@@ -8448,6 +8604,38 @@
               ]
             },
             "description": "One claim. Staff read any claim; a customer reads only their own and gets 404 for anyone else's (not 403, which would confirm the id exists). Response adds `evidence` (each file with a 5-minute `download_url`), `resolution` (decision, amount and `reason`; never the approver or approval level) and `refund` ({id, status, amount_ngn}) alongside the claim fields. `resolution.reason` is what staff typed when deciding: staff always get it; a customer gets it only when the decision went against them (`no_action`), and null for a refund, compensation or discount."
+          }
+        },
+        {
+          "name": "Claim Policy (window)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "{{role}}"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/claims/policy",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "claims",
+                "policy"
+              ]
+            },
+            "description": "The tenant's damage claim window: `{\"window_days\": 7, \"starts\": \"pickup\"}`. Customer, nigeria_office_staff, tenant_admin. The portal states this number (journey audit CU-13, 2026-12-09)."
           }
         },
         {
@@ -9292,7 +9480,8 @@
                 "{{release_note_id}}",
                 "release"
               ]
-            }
+            },
+            "description": "warehouse_attendant. Refused with 422 `STORAGE_FEES_OUTSTANDING` while storage fees on the invoice are unpaid and no Nigeria office allowance covers them (see \"Allow pickup with storage unpaid\"); credit-released invoices are exempt. GET /v1/release-notes/{id} shows `unpaid_storage_ngn` and `pickup_blocked_by_storage`, plus `free_storage_until` and `storage_daily_fee_per_carton_ngn` (journey audit CU-14, JD-4)."
           }
         },
         {
@@ -9584,6 +9773,47 @@
               ]
             },
             "description": "tenant_admin, nigeria_office_staff. Sends the customer a fresh six digit pickup code for an active release note by SMS and email, retires the old one and unlocks the note. Response: `{release_note_id, sent_via}`; the code is never returned. Needs PICKUP_CODE_PEPPER. To record a pickup for a note with a code, add `\"pickup_code\": \"123456\"` to the PATCH .../release body."
+          }
+        },
+        {
+          "name": "Allow pickup with storage unpaid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "nigeria_office_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/release-notes/{{release_note_id}}/storage-override",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "release-notes",
+                "{{release_note_id}}",
+                "storage-override"
+              ]
+            },
+            "description": "tenant_admin, nigeria_office_staff (journey audit JD-4). Lets the warehouse release the goods although storage fees on the invoice are unpaid. `reason` is 1 to 1000 characters. Stores the unpaid storage as the allowance (it covers only that amount: storage charged later stops the pickup again) and audits `allow_unpaid_storage_pickup`. Returns the release note, as GET /v1/release-notes/{id}. 422 RELEASE_NOTE_NOT_ACTIVE, 422 NO_UNPAID_STORAGE. Without an allowance, PATCH .../release refuses 422 STORAGE_FEES_OUTSTANDING while storage is unpaid.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer is paying the storage at the counter\"\n}"
+            }
           }
         }
       ]
