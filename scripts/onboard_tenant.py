@@ -165,7 +165,7 @@ def step_create_default_configs(cur, tenant_id: str) -> None:
         "warehouse_address": {"address": "", "city": "Lagos", "state": "Lagos"},
         "refund_threshold_usd": {"staff_limit": 50, "requires_manager_above": 50},
         "dispute_escalation": {"enabled": True, "auto_escalate_days": 5},
-        "reminder_days": {"storage_first_reminder": 7, "storage_final_reminder": 13},
+        "reminder_days": {"storage_first_reminder": 7},
     }
     for key, value in defaults.items():
         cur.execute(

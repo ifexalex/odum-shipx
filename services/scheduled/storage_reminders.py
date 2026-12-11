@@ -2,11 +2,13 @@
 
 For each tenant with storage_fee.enabled = true:
   For each active release_note with unreleased cartons:
-    days_since = (today - release_note.created_at).days
-    if days_since == storage_first_reminder (default 7):
+    days_since = (today - storage start).days
+    if days_since == the first reminder day:
       Send "goods ready for pickup, X days free storage remaining"
-    if days_since == storage_final_reminder (default 13):
-      Send "storage fees begin tomorrow"
+    if days_since == grace_period_days (the last free day; fees accrue from the next day):
+      Send "free storage ends today, fees begin tomorrow"
+
+The reminder days follow the grace period (journey audit CU-18): see ``reminder_schedule``.
 """
 
 import logging
@@ -26,8 +28,28 @@ init_tracing()
 logger = logging.getLogger(__name__)
 
 _DEFAULT_FIRST_REMINDER = 7
-_DEFAULT_FINAL_REMINDER = 13
 _DEFAULT_GRACE_PERIOD = 14
+
+
+def reminder_schedule(grace_period: int, first_configured: int) -> tuple[int | None, int | None]:
+    """The days after storage starts on which the first and final reminders go, or ``None`` for one not sent.
+
+    Storage fees accrue once more than ``grace_period`` days have passed (``storage_fee._accrue_for_note``), so the
+    last free day is ``grace_period`` and the final reminder ("fees begin tomorrow") goes that day. The first reminder
+    is the tenant's configured day when it falls before the final one, otherwise halfway through the grace period.
+    With no grace period there is no free storage to remind about, and with one day there is room only for the final.
+
+    Args:
+        grace_period: Free storage days (``storage_fee.grace_period_days``).
+        first_configured: The tenant's ``reminder_days.storage_first_reminder``.
+
+    Returns:
+        ``(first_day, final_day)``.
+    """
+    if grace_period < 1:
+        return None, None
+    first = first_configured if 1 <= first_configured < grace_period else grace_period // 2
+    return (first if 1 <= first < grace_period else None), grace_period
 
 
 # ---------------------------------------------------------------------------
@@ -78,9 +100,12 @@ def _process_tenant(tenant_id: str) -> int:
         return 0
 
     reminder_config = _get_reminder_config(tenant_id)
-    first_reminder_day = int(reminder_config.get("storage_first_reminder", _DEFAULT_FIRST_REMINDER))
-    final_reminder_day = int(reminder_config.get("storage_final_reminder", _DEFAULT_FINAL_REMINDER))
     grace_period = int(storage_config.get("grace_period_days", _DEFAULT_GRACE_PERIOD))
+    first_reminder_day, final_reminder_day = reminder_schedule(
+        grace_period, int(reminder_config.get("storage_first_reminder", _DEFAULT_FIRST_REMINDER))
+    )
+    if final_reminder_day is None:
+        return 0
     today = datetime.now(UTC).date()
 
     active_notes = _get_active_release_notes(tenant_id)
@@ -111,7 +136,7 @@ def _maybe_send_reminder(
     tenant_id: str,
     note: dict[str, Any],
     today: date,
-    first_reminder_day: int,
+    first_reminder_day: int | None,
     final_reminder_day: int,
     grace_period: int,
 ) -> int:

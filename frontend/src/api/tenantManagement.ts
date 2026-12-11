@@ -1051,6 +1051,8 @@ export type PolicyKey =
   | 'credit_defaults'
   | 'dispute_escalation'
   | 'reminder_days'
+  | 'claims'
+  | 'release_note'
 
 export interface PolicyHistoryEntry {
   id: string
@@ -1069,7 +1071,12 @@ export interface TenantPoliciesResponse {
     refund_threshold_usd: { staff_limit: number; requires_manager_above: number }
     credit_defaults: { default_credit_limit_ngn: number; default_credit_terms_days: number }
     dispute_escalation: { enabled: boolean; auto_escalate_days: number }
-    reminder_days: { storage_first_reminder: number; storage_final_reminder: number }
+    /** The final reminder always goes on the last free day (journey audit CU-18); a stored final day is ignored. */
+    reminder_days: { storage_first_reminder: number; storage_final_reminder?: number }
+    /** Days after the customer's last collection in which they may file a damage claim (CU-13, JD-5). */
+    claims: { window_days: number }
+    /** Days a release note stays valid; `null` follows the free storage grace period (NS-04). */
+    release_note: { validity_days: number | null }
   }
   scheduled: Partial<Record<PolicyKey, PolicyHistoryEntry>>
   history: PolicyHistoryEntry[]

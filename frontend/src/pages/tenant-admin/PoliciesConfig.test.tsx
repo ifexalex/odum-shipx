@@ -25,6 +25,8 @@ const SAMPLE_POLICIES: TenantPoliciesResponse = {
     credit_defaults: { default_credit_limit_ngn: 200000, default_credit_terms_days: 14 },
     dispute_escalation: { enabled: true, auto_escalate_days: 5 },
     reminder_days: { storage_first_reminder: 7, storage_final_reminder: 13 },
+    claims: { window_days: 7 },
+    release_note: { validity_days: null },
   },
   scheduled: {},
   history: [],
@@ -37,7 +39,7 @@ describe('PoliciesConfig (TC-01)', () => {
     vi.mocked(configApi.getPolicies).mockResolvedValue(SAMPLE_POLICIES)
   })
 
-  it('renders all five policy sections and submits an effective-dated update', async () => {
+  it('renders all seven policy sections and submits an effective-dated update', async () => {
     vi.mocked(configApi.updatePolicy).mockResolvedValue(SAMPLE_POLICIES)
     render(withQuery(<MemoryRouter><PoliciesConfig /></MemoryRouter>))
 
@@ -46,6 +48,8 @@ describe('PoliciesConfig (TC-01)', () => {
     expect(screen.getByText('Default customer credit')).toBeInTheDocument()
     expect(screen.getByText('Dispute auto-escalation')).toBeInTheDocument()
     expect(screen.getByText('Storage pickup reminders')).toBeInTheDocument()
+    expect(screen.getByText('Damage claim window')).toBeInTheDocument()
+    expect(screen.getByText('Release note validity')).toBeInTheDocument()
 
     const limitInput = screen.getByLabelText(/staff approval limit/i)
     await userEvent.clear(limitInput)
@@ -55,6 +59,58 @@ describe('PoliciesConfig (TC-01)', () => {
     expect(configApi.updatePolicy).toHaveBeenCalledWith({
       policy_key: 'refund_threshold_usd',
       value: { staff_limit: 100 },
+      effective_date: '2026-11-29',
+    })
+  })
+
+  it('saves the claim window (journey audit CU-13, JD-5)', async () => {
+    vi.mocked(configApi.updatePolicy).mockResolvedValue(SAMPLE_POLICIES)
+    render(withQuery(<MemoryRouter><PoliciesConfig /></MemoryRouter>))
+
+    const input = await screen.findByLabelText(/days after collection/i)
+    await userEvent.clear(input)
+    await userEvent.type(input, '14')
+    await userEvent.click(screen.getByRole('button', { name: /save damage claim window/i }))
+
+    expect(configApi.updatePolicy).toHaveBeenCalledWith({
+      policy_key: 'claims',
+      value: { window_days: 14 },
+      effective_date: '2026-11-29',
+    })
+  })
+
+  it('release note validity left empty follows the grace period (NS-04)', async () => {
+    vi.mocked(configApi.updatePolicy).mockResolvedValue(SAMPLE_POLICIES)
+    render(withQuery(<MemoryRouter><PoliciesConfig /></MemoryRouter>))
+
+    expect(await screen.findByText(/leave empty to match the free storage period \(14 days\)/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /save release note validity/i }))
+    expect(configApi.updatePolicy).toHaveBeenLastCalledWith({
+      policy_key: 'release_note',
+      value: { validity_days: null },
+      effective_date: '2026-11-29',
+    })
+
+    await userEvent.type(screen.getByLabelText(/valid for/i), '30')
+    await userEvent.click(screen.getByRole('button', { name: /save release note validity/i }))
+    expect(configApi.updatePolicy).toHaveBeenLastCalledWith({
+      policy_key: 'release_note',
+      value: { validity_days: 30 },
+      effective_date: '2026-11-29',
+    })
+  })
+
+  it('reminders send only the first day; the final one follows the grace period (CU-18)', async () => {
+    vi.mocked(configApi.updatePolicy).mockResolvedValue(SAMPLE_POLICIES)
+    render(withQuery(<MemoryRouter><PoliciesConfig /></MemoryRouter>))
+
+    expect(await screen.findByText(/the final reminder goes on day 14/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/final reminder \(day\)/i)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /save storage pickup reminders/i }))
+
+    expect(configApi.updatePolicy).toHaveBeenCalledWith({
+      policy_key: 'reminder_days',
+      value: { storage_first_reminder: 7 },
       effective_date: '2026-11-29',
     })
   })

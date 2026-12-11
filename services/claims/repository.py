@@ -175,19 +175,40 @@ def customer_has_cargo_in_container(tenant_id: str, customer_id: str, container_
     return bool(rows)
 
 
+def latest_pickup_date(tenant_id: str, customer_id: str, container_id: str) -> date | None:
+    """The last day this customer collected goods from this container, or None if they have collected nothing.
+
+    The damage claim window runs from this day (journey audit CU-13, JD-5): a customer who collects in batches has
+    until the window after their last collection.
+    """
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT MAX(pr.pickup_date) AS last_pickup
+        FROM pickup_record pr
+        JOIN release_note rn ON rn.id = pr.release_note_id AND rn.tenant_id = pr.tenant_id
+        WHERE pr.tenant_id = %(tenant_id)s
+          AND pr.customer_id = %(customer_id)s
+          AND rn.container_id = %(container_id)s
+        """,
+        {"tenant_id": tenant_id, "customer_id": customer_id, "container_id": container_id},
+    )
+    return rows[0]["last_pickup"] if rows else None
+
+
 def create_damage_claim(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
     return execute_write_with_tenant(
         tenant_id,
         """
         INSERT INTO damage_claim (
             tenant_id, customer_id, container_id,
-            cartons_affected, description, status, submitted_by, reference
+            cartons_affected, description, status, submitted_by, reference, late_reason
         ) VALUES (
             %(tenant_id)s, %(customer_id)s, %(container_id)s,
-            %(cartons_affected)s, %(description)s, %(status)s, %(submitted_by)s, %(reference)s
+            %(cartons_affected)s, %(description)s, %(status)s, %(submitted_by)s, %(reference)s, %(late_reason)s
         ) RETURNING *
         """,
-        data,
+        {"late_reason": None, **data},
     )
 
 

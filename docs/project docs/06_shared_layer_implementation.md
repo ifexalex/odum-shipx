@@ -519,3 +519,6 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/invites.has_recent_invite(tenant_id, customer_id, within)`** (new): a live invite created within `within`. The public sign-up's claim link (CU-10) is skipped while one exists, because every re-issue invalidates the previous link and sends another message. See `07_api_tenant_management.md`.
 
+## `shared/` changes — journey audit Phase 3a (migration 112, 2026-12-09)
+
+- **`shared/tenant_policies`**: `POLICY_KEYS` gains `claims` (`{window_days: 7}`) and `release_note` (`{validity_days: None}`); `reminder_days` defaults to `{storage_first_reminder: 7}` only (the final reminder follows the grace period, CU-18). New `release_note_validity_days(tenant_id, as_of_date=None)` (the set validity, else the grace period, else 14) and `release_note_valid_until(tenant_id, issued_on)`, used by every path that issues a release note (NS-04).

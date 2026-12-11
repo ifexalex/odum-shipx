@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { claimsApi, type ClaimListParams, type FileDamageClaimInput } from '../api/claims'
 import { claimKeys } from '../api/keys'
+import { STALE_5_MIN } from '../lib/queryClient'
 import { useCursorPagination } from './useCursorPagination'
 
 export function useClaimList(params: ClaimListParams = {}) {
@@ -8,6 +9,15 @@ export function useClaimList(params: ClaimListParams = {}) {
     claimKeys.list(params as Record<string, unknown>),
     (cursor) => claimsApi.list({ ...params, cursor }),
   )
+}
+
+/** The tenant's damage claim window in days (`GET /v1/claims/policy`). Rarely changes, so read once per session. */
+export function useClaimPolicy() {
+  return useQuery({
+    queryKey: claimKeys.policy(),
+    queryFn: () => claimsApi.policy(),
+    staleTime: STALE_5_MIN,
+  })
 }
 
 export function useClaim(id: string) {

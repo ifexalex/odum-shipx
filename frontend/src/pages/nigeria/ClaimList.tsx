@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { claimsApi, type Claim, type DamageClaimStatus } from '../../api/claims'
+import { canFileClaim } from '../../api/claimsRules'
 import { claimKeys } from '../../api/keys'
 import { STALE_5_MIN } from '../../lib/queryClient'
 import { Badge, Button, Chip, DateRangeFilter, ListFooter, Mono, StatCard, StatusBadge, Table, UserCell, SearchField, EmptyState, ErrorState } from '../../design/components'
@@ -15,6 +16,7 @@ import { FilterBar } from '../../shell/FilterBar'
 import { ListPage, StatRow } from '../../shell/ListPage'
 import { statusLabel } from '../../design/status'
 import { PageHeader } from '../../shell/PageHeader'
+import { FileClaimModal } from './FileClaimModal'
 
 // 'Claim ID' (reference, text) defaults asc; 'Filed' (created_at) defaults
 // desc (newest first) — same convention as BillingList/ContainerList.
@@ -51,7 +53,9 @@ export function ClaimList(): JSX.Element {
   // opt-in-only rationale as BillingList/ContainerList's date filters.
   const filedRange = useDateRangeFilter()
 
-  const isStaff = session?.role === 'nigeria_office_staff' || session?.role === 'tenant_admin'
+  // Staff file on a customer's behalf, including late claims with a reason (journey audit CU-13, JD-5).
+  const canFile = session?.role !== undefined && session.role !== 'customer' && canFileClaim(session.role)
+  const [filing, setFiling] = useState(false)
 
   // Tenant-wide claim aggregates — SQL-computed server-side (GET /v1/claims/stats)
   // so the figures stay correct as claims grow to tens of thousands, instead of
@@ -79,8 +83,8 @@ export function ClaimList(): JSX.Element {
           <PageHeader
             title="Damage claims"
             primary={
-              isStaff && (
-                <Button variant="primary" icon="plus" onClick={() => navigate('/claims/new')}>
+              canFile && (
+                <Button variant="primary" icon="plus" onClick={() => setFiling(true)}>
                   Log claim
                 </Button>
               )
@@ -278,6 +282,15 @@ export function ClaimList(): JSX.Element {
           onSort={onSort}
         />
       </ListPage>
+      {filing && (
+        <FileClaimModal
+          onCancel={() => setFiling(false)}
+          onSuccess={(created) => {
+            setFiling(false)
+            navigate(`/claims/${created.id}`)
+          }}
+        />
+      )}
     </>
   )
 }

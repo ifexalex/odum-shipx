@@ -9,7 +9,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -29,6 +29,7 @@ from shared.notifications import enqueue_notification, enqueue_notifications
 from shared.providers import get_storage_provider
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
+from shared.tenant_policies import release_note_valid_until
 from shared.validation import safe_filename
 
 from . import repository as repo
@@ -1074,7 +1075,7 @@ def generate_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": getattr(req, "approval_notes", None),
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": warehouse_id,
                 "payment_record_id": None,  # ON CREDIT until a payment is confirmed and linked
                 "is_on_credit": is_on_credit,
@@ -1792,7 +1793,7 @@ def split_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": req.notes,
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": note.get("warehouse_id"),
                 "packing_list_invoice_numbers": list(note.get("packing_list_invoice_numbers") or []),
                 "is_on_credit": bool(note.get("is_on_credit", False)),
@@ -1956,7 +1957,7 @@ def reissue_release_note(
                 "status": "active",
                 "issued_by": actor_id,
                 "notes": note.get("notes"),
-                "valid_until": date.today() + timedelta(days=14),
+                "valid_until": release_note_valid_until(tenant_id, date.today()),
                 "warehouse_id": note.get("warehouse_id"),
                 "is_on_credit": bool(note.get("is_on_credit", False)),
                 "credit_granted_by": note.get("credit_granted_by"),
@@ -1995,7 +1996,7 @@ def reissue_release_note(
         after_state={
             "reference_number": reference_number,
             "parent_release_note_id": note_id,
-            "valid_until": str(date.today() + timedelta(days=14)),
+            "valid_until": str(new_note.get("valid_until")),
         },
         ip_address=ip_address,
     )
@@ -2303,7 +2304,7 @@ def _fmt_release_note(note: dict[str, Any], billing: dict[str, Any], total_carto
         "balance_ngn": str(balance_ngn) if balance_ngn is not None else "0",
         "total_ngn": str(total_ngn) if total_ngn is not None else "0",
         "debt_due_date": str(note["debt_due_date"]) if note.get("debt_due_date") else None,
-        # Expiry fields — valid_until is set when the note is issued (14-day window).
+        # Expiry fields — valid_until is set when the note is issued (release_note policy, NS-04).
         # expired_at is the updated_at timestamp when status transitioned to expired.
         "valid_until": str(note["valid_until"]) if note.get("valid_until") else None,
         "expired_at": str(note.get("updated_at")) if status == "expired" else None,

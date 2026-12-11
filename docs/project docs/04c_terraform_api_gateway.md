@@ -94,6 +94,7 @@ POST   /v1/billing/{id}/dispute            → billing Lambda
 
 POST   /v1/claims                          → claims Lambda
 GET    /v1/claims                          → claims Lambda
+GET    /v1/claims/policy                   → claims Lambda
 GET    /v1/claims/{id}                     → claims Lambda
 PATCH  /v1/claims/{id}/inspect             → claims Lambda
 PATCH  /v1/claims/{id}/resolve             → claims Lambda
@@ -186,6 +187,7 @@ local dev and would have returned 404 in AWS — the third occurrence of this gr
 |---|---|
 | Billing | `GET/POST /v1/billing`, `PATCH /v1/billing/{id}/cancel`, `…/apply-carryover`, `POST …/{billing-id}/storage-fees/waive` |
 | Claims | `POST /v1/claims/missing-items`, `POST /v1/claims/seized-items` |
+| Claims (policy) | `GET /v1/claims/policy` (journey audit CU-13, 2026-12-09) |
 | Packing lists | `POST /v1/packing-lists/bulk-submit|bulk-approve|bulk-reject` |
 | Excel service | `POST /v1/manifests/import`; PDFs `GET /v1/packing-lists/{id}/pdf`, `/v1/release-notes/{id}/pdf`, `/v1/payments/{id}/receipt/pdf` |
 | Payments / warehouses | `POST /v1/payments/{billing-id}/verify`, `GET/POST /v1/warehouses`, `PATCH /v1/warehouses/{id}`, `PATCH /v1/warehouses/{id}/set-default`, `PATCH /v1/warehouses/{id}/deactivate`, `DELETE /v1/warehouses/{id}` |

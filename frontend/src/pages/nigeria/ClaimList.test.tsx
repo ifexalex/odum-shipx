@@ -36,15 +36,16 @@ const CLAIM_STUB = {
   description: 'Water damage to carton',
   inspection_method: null,
   cartons_affected: ['C001', 'C002'],
+  filed_late: false,
   upload_urls: null,
   created_at: '2026-06-15T10:00:00Z',
 }
 
-function renderPage() {
+function renderPage(ctx: SessionContextValue = makeCtx()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter><SessionContext.Provider value={makeCtx()}><ClaimList /></SessionContext.Provider></MemoryRouter>
+      <MemoryRouter><SessionContext.Provider value={ctx}><ClaimList /></SessionContext.Provider></MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -141,5 +142,20 @@ describe('ClaimList', () => {
         expect.objectContaining({ created_after: '2026-01-01', created_before: '2026-01-31' }),
       ),
     )
+  })
+
+  // "Log claim" linked to /claims/new, a route that never existed; it now opens the staff claim form (CU-13, JD-5).
+  it('Log claim opens the claim form for staff and tenant admins', async () => {
+    vi.mocked(claimsApi.list).mockResolvedValue({ data: [], meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } } })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: /log claim/i }))
+    expect(await screen.findByRole('dialog', { name: /file a damage claim/i })).toBeInTheDocument()
+  })
+
+  it('a tenant admin can log a claim too', async () => {
+    vi.mocked(claimsApi.list).mockResolvedValue({ data: [], meta: { pagination: { has_more: false, next_cursor: null, total_count: 0 } } })
+    const ctx = makeCtx()
+    renderPage({ ...ctx, session: { ...ctx.session!, role: 'tenant_admin', roles: ['tenant_admin'] } })
+    expect(await screen.findByRole('button', { name: /log claim/i })).toBeInTheDocument()
   })
 })

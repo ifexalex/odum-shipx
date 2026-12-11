@@ -793,3 +793,9 @@ Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits f
 - Registered in `shared.tenant_data.TENANT_TABLES` with `code_hash` omitted from tenant exports.
 - Downgrade drops the table.
 
+## Migration 112 — claim window and release note validity policies (journey audit Phase 3a, 2026-12-09)
+
+- **`damage_claim.late_reason TEXT`**, `CHECK (late_reason IS NULL OR char_length(btrim(late_reason)) BETWEEN 1 AND 1000)`. Why staff accepted a claim after the tenant's claim window (CU-13, JD-5 A); `NULL` means the claim was on time. Customers never see it.
+- **`tenant_policy_history.policy_key`** CHECK (`tenant_policy_history_policy_key_check`, from migration 079) also allows `claims` and `release_note`. Their defaults live in `shared.tenant_policies.POLICY_DEFAULTS`, so no rows are written.
+- No RLS change: both tables keep their tenant policies.
+- Downgrade deletes `claims` / `release_note` rows from `tenant_policy_history` and `tenant_config`, restores the five-key CHECK and drops the column.

@@ -455,13 +455,17 @@ export function ClaimDetail(): JSX.Element {
       </Section>
 
       {/* Claim context */}
-      {(claim.description || claim.inspection_method) && (
+      {(claim.description || claim.inspection_method || claim.filed_late) && (
         <Section title="Claim details">
           {claim.description && (
-            <Kvp label="Description" value={claim.description} divider={!!claim.inspection_method} />
+            <Kvp label="Description" value={claim.description} divider={!!claim.inspection_method || claim.filed_late} />
           )}
           {claim.inspection_method && (
-            <Kvp label="Inspection method" value={inspectionMethodLabel(claim.inspection_method)} divider={false} />
+            <Kvp label="Inspection method" value={inspectionMethodLabel(claim.inspection_method)} divider={claim.filed_late} />
+          )}
+          {/* Accepted after the tenant's claim window, with staff's reason (journey audit CU-13, JD-5). */}
+          {claim.filed_late && (
+            <Kvp label="Accepted late" value={claim.late_reason ?? 'After the claim window'} divider={false} />
           )}
         </Section>
       )}

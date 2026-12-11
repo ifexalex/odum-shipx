@@ -529,7 +529,7 @@ def seed_tenant_a(cur) -> dict:
     create_config(cur, tid, "warehouse_address", {"address": "1 Apapa Road", "city": "Lagos", "state": "Lagos"})
     create_config(cur, tid, "refund_threshold_usd", {"staff_limit": 50, "requires_manager_above": 50})
     create_config(cur, tid, "dispute_escalation", {"enabled": True, "auto_escalate_days": 5})
-    create_config(cur, tid, "reminder_days", {"storage_first_reminder": 7, "storage_final_reminder": 13})
+    create_config(cur, tid, "reminder_days", {"storage_first_reminder": 7})
 
     # 5 customer profiles, all @acmeshipping.com, each linked via user_id to
     # the tenant_user row created above — every one of them is a real login.

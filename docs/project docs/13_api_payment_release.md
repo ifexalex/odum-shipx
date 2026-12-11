@@ -228,7 +228,7 @@ Tests: `test_notification_identifies_the_customer_and_payment_source`, `test_not
 ### Create Release Note
 1. Generate reference_number: `{tenant_short}-RN-{YYYYMMDD}-{sequence}`
 2. Determine is_partial_release (requested cartons < total customer cartons)
-3. Insert `release_note` record (status = 'active', `valid_until = today + 14 days`)
+3. Insert `release_note` record (status = 'active', `valid_until = today + release_note validity`, tenant policy, see below)
 4. Publish `ReleaseNoteGenerated` event (triggers SMS/WhatsApp/Email)
 
 ### Duplicate / over-release guard (BR-RN-DUPLICATE-001, BR-RN-OVERRELEASE-001)
@@ -376,11 +376,11 @@ On success: publishes `ReleaseNoteSplit` event; returns the new child release no
 
 ## POST /v1/release-notes/{id}/reissue
 
-Re-issues an expired release note with a fresh 14-day validity window.
+Re-issues an expired release note with a fresh validity window (the tenant's `release_note` policy, see "Release note validity" below).
 
 - Only notes with `status = 'expired'` may be re-issued.
 - Creates a new release note with the same `billing_id`, `customer_id`, `container_id`, and `carton_tags`.
-- Sets `parent_release_note_id = original note id` and `valid_until = today + 14 days`.
+- Sets `parent_release_note_id = original note id` and `valid_until = today + the tenant's release note validity`.
 - The original expired note is preserved for audit purposes.
 - Publishes `ReleaseNoteReissued` event.
 - A note that was already re-issued is refused (422): "This expired release note has already been re-issued. Re-issue the newer note instead." A re-issue child is a non-cancelled child created after the parent's `valid_until` (`repository.has_reissue_child`); a split child, made while the parent was active, does not count.
@@ -415,7 +415,7 @@ Response: the new release note (same shape as `GET /v1/release-notes/{id}`).
 }
 ```
 
-- `valid_until`: ISO date string set at creation (`today + 14 days`).
+- `valid_until`: ISO date string set at creation (`today + the tenant's release note validity`).
 - `expired_at`: ISO datetime string when status flipped to `expired` (proxy: `updated_at`), null otherwise.
 - `storage_fees_ngn`: outstanding storage fees from the linked billing record (string); `"0"` when none.
 - `parent_release_note_id`: non-null on split and re-issued notes.
@@ -470,7 +470,7 @@ expired → active (via POST /{id}/reissue — creates new note; original stays 
 - [x] Partial release proportional payment calculation
 - [x] Release with outstanding creates carryover_ledger entry and sets `billing.released_with_outstanding = true`
 - [x] Reference number auto-generated with tenant prefix
-- [x] `valid_until` set to today + 14 days on every new release note (create, split, reissue)
+- [x] `valid_until` set from the tenant's release note validity on every new release note (create, split, reissue) — ~~today + 14 days~~ until 2026-12-09
 - [x] Pickup records delegate details captured (`collected_by_name` nullable)
 - [x] Shipment tracking updated to `picked_up` when all customer cartons released
 - [x] Container status auto-updated to `fully_released` when all customers done
@@ -694,3 +694,9 @@ Owner decisions JD-1 (A, with the fee billed to the tenant) and JD-2 (A), 2026-1
 **Wire format:** no route added. `process_webhook_payment`'s internal result gains `invoice_number`, `overpayment_ngn` and `auto_release_note`.
 
 Covered by `tests/unit/test_dva_unapplied.py` (rewritten: in-memory books, so redelivery and crash recovery run for real), `tests/unit/test_gateway_payment_release.py`, `tests/unit/test_paystack_dva.py` (fee split), `tests/unit/test_message_overage.py::TestDvaFees` and `tests/db/test_dva_allocation.py`.
+
+## Release note validity (journey audit Phase 3a, NS-04, 2026-12-09)
+
+Every path that issues a note (create, split, reissue) set `valid_until = today + 14 days`, whatever the tenant's free-storage period. With 30 free days a note expired on day 14 and had to be reissued for no reason (setting up the CU-02 reissue chain); with 7 free days fees ran for a week while the note was still valid.
+
+`valid_until` is now `shared.tenant_policies.release_note_valid_until(tenant_id, today)`: the tenant's `release_note.validity_days` when set, otherwise `storage_fee.grace_period_days`, otherwise (no grace period) 14 days. The reissue audit entry records the stored `valid_until`. The split-versus-reissue test (`child.created_at > parent.valid_until`) is unchanged, so it works for any validity. Policy admin: `07_api_tenant_management.md`. Tests: `tests/unit/test_claim_window_policies.py::TestReleaseNoteValidity` (including a source check that no fixed `timedelta(days=14)` remains), `tests/db/test_claim_window.py::TestReleaseNoteValidityPolicy`.

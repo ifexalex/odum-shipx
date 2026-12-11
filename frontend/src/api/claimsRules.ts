@@ -3,7 +3,7 @@ import type { Claim, MissingItemStatus } from './claims'
 
 const _INSPECT_ROLES: UserRole[] = ['nigeria_office_staff']
 const _RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _FILE_CLAIM_ROLES: UserRole[] = ['nigeria_office_staff', 'customer']
+const _FILE_CLAIM_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin', 'customer']
 const _ITEM_WRITE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
 
 export function canStartInspection(claim: Claim, role: UserRole): boolean {
@@ -14,6 +14,12 @@ export function canResolveClaim(claim: Claim, role: UserRole): boolean {
   const resolvable: Claim['status'][] = ['under_inspection', 'inspection_complete', 'pending_resolution']
   return _RESOLVE_ROLES.includes(role) && resolvable.includes(claim.status)
 }
+
+/**
+ * Container statuses on which a damage claim may be filed: the cargo has reached Nigeria. Mirrors the complement of
+ * `services/claims/service.py::_PRE_ARRIVAL_STATUSES` (loading, sealed, in_transit, cancelled).
+ */
+export const CLAIMABLE_CONTAINER_STATUSES: readonly string[] = ['arrived', 'customs_clearance', 'cleared', 'at_warehouse', 'fully_released']
 
 export function canFileClaim(role: UserRole): boolean {
   return _FILE_CLAIM_ROLES.includes(role)

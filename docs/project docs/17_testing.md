@@ -2882,3 +2882,15 @@ the log.
 - **Frontend:** `manifest.test.ts` (+2), `ManifestDetail.test.tsx` (+4: name/phone search with normalized digits, 25/page pagination + Load more, row click → `/manifests/:id/customers/:customerId`, Summary vs Offload PDF menu), `ManifestCustomerDetail.test.tsx` (3: combined multi-PL items, single-customer offload PDF, missing cartons), plus full design/route/breadcrumb/title/toast guardrail suites (61 files, 1,108 tests).
 
 
+
+## Journey audit Phase 3a: claim window, release note validity, storage reminders (CU-13, NS-04, CU-18, 2026-12-09)
+
+- **`tests/unit/test_claim_window_policies.py`** (41):
+  - `reminder_schedule` for grace periods 0, 1, 2, 7, 14 and 30; against `storage_fee._accrue_for_note`, the final reminder's day carries no fee and the next day does; a 7-day grace sends the final reminder on day 7; no grace, no reminders.
+  - Policy validation: `claims.window_days` (1–365, whole numbers, not booleans), `release_note.validity_days` (`null` or 1–365), `reminder_days` keeps only the first day.
+  - Release note validity: set, following the grace period, 14 with no grace; `valid_until` from the issue day; a source check that no fixed `timedelta(days=14)` remains and all three issue paths use the policy.
+  - `file_claim`: on time, last day, after the window (customer refused), the tenant's window length, nothing collected yet, staff without and with a reason (stored, trimmed, audited), a tenant admin files as staff, the reason's length limit.
+  - `GET /v1/claims/policy` for customer, Nigeria staff and tenant admin; China staff 403; only GET; the gateway route.
+- **`tests/db/test_claim_window.py`** (16, real schema, migration 112): the window from the last collection, the last day on time, another container's collection does not count, the tenant's window through `update_tenant_policy`, a customer's reason ignored, staff need a reason and the stored one is shown to staff only, `CUSTOMER_NOT_ON_CONTAINER`, the `late_reason` CHECK, release note validity through the saved policies, the listed defaults.
+- `tests/unit/test_tenant_admin_phase1.py`: the reminder-order test became `test_update_policy_rejects_an_invalid_first_reminder`. `tests/unit/test_claims.py`: the staff filing test stubs the goods-on-container check.
+- **Frontend:** `FileClaimModal.test.tsx` (arrived containers and customers with goods only, an on-time claim, the late-reason flow under a new idempotency key, other refusals), `claimWindow.test.ts`, `ClaimList.test.tsx` (+2: "Log claim" opens the form; tenant admins see it), `ClaimDetail.test.tsx` (+2: "Accepted late" with the reason, nothing for an on-time claim), `MyShipments.test.tsx` (+1: the tenant's window, not "7 days of delivery"), `PoliciesConfig.test.tsx` (+3: claim window, release note validity empty = grace, reminders send only the first day), `claimsRules.test.ts` (tenant admins may file).
