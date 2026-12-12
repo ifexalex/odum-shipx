@@ -289,3 +289,7 @@ Staff can still review or settle a refund that waits for the customer. The staff
   - Migration 115 adds `refund_request.reviewed_by`; `PATCH /v1/refunds/{id}/review` persists `reviewed_by = ctx.user_id`.
   - Non-admin approvers (`finance_manager` or `accounting_staff`) cannot approve a refund they reviewed (`reviewed_by == ctx.user_id` → `422 SELF_APPROVAL_FORBIDDEN`) or process a refund they approved (`approved_by == ctx.user_id` → `422 SELF_APPROVAL_FORBIDDEN`). `tenant_admin` retains override authority for small-team tenants.
   - `PATCH /v1/refunds/{id}/reject` enforces the `head_of_finance` / threshold check in **all** rejectable states (closing the prior gap where `accounting_staff` could reject a high-value refund before it reached `pending_approval`).
+
+## Bulk Bank Transfer Payout Export (Finance Phase 2, 2026-12-12)
+
+- **`GET /v1/refunds/payout-batch/export?format=csv|xlsx`** (default `csv`): Restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin` (routed to `excel` Lambda). Exports all `status='approved'` bank-transfer refunds (`customer_choice <> 'credit_next_shipment'`, `bank_name IS NOT NULL`) with decrypted `account_number` and `account_name`, formula-safe serialization, S3 presigned URL, and PII-free audit metadata (`row_count` only).

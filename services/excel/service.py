@@ -1468,6 +1468,91 @@ def export_receivables_list(
     )
 
 
+def export_cashbook_payments(
+    tenant_id: str,
+    filters: dict[str, Any],
+    *,
+    fmt: str,
+    actor_id: str | None,
+    actor_role: str,
+) -> dict[str, Any]:
+    """Formula-safe Daily Cashbook export of recorded payments and reversals (Phase 2)."""
+    from ._tables import Column
+
+    columns = [
+        Column("payment_date", "Payment Date", "date"),
+        Column("created_at", "Recorded At", "date"),
+        Column("entry_type", "Entry Type", "text"),
+        Column("receipt_number", "Receipt #", "text"),
+        Column("invoice_number", "Invoice #", "text"),
+        Column("container_number", "Container", "text"),
+        Column("customer_name", "Customer", "text"),
+        Column("customer_phone", "Phone", "text"),
+        Column("payment_method", "Method", "text"),
+        Column("reference_number", "Reference", "text"),
+        Column("amount_ngn", "Amount (NGN)", "money"),
+        Column("recorded_by_name", "Recorded By", "text"),
+        Column("notes", "Notes", "text"),
+    ]
+    rows, truncated = repo.get_cashbook_payments(tenant_id, filters, limit=EXPORT_ROW_LIMIT)
+    return _list_export(
+        tenant_id,
+        entity_type="payment_record",
+        noun="payments",
+        sheet_title="Daily Cashbook",
+        columns=columns,
+        rows=rows,
+        truncated=truncated,
+        fmt=fmt,
+        filters=filters,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        stem_noun="cashbook",
+    )
+
+
+def export_refund_payout_batch(
+    tenant_id: str,
+    *,
+    fmt: str,
+    actor_id: str | None,
+    actor_role: str,
+) -> dict[str, Any]:
+    """Formula-safe bulk bank transfer payout CSV/XLSX for approved bank refunds (Phase 2).
+
+    Decrypts beneficiary account numbers/names strictly for the downloadable file; audit
+    snapshots record only row count and filter metadata (zero bank PII).
+    """
+    from ._tables import Column
+
+    columns = [
+        Column("id", "Refund ID", "text"),
+        Column("customer_name", "Customer Name", "text"),
+        Column("bank_name", "Bank Name", "text"),
+        Column("account_number", "Account Number", "text"),
+        Column("account_name", "Account Name", "text"),
+        Column("payout_amount_ngn", "Amount (NGN)", "money"),
+        Column("narration", "Narration", "text"),
+        Column("refund_type", "Refund Type", "text"),
+        Column("approved_at", "Approved At", "date"),
+    ]
+    rows, truncated = repo.get_approved_bank_refunds_for_payout(tenant_id, limit=EXPORT_ROW_LIMIT)
+    return _list_export(
+        tenant_id,
+        entity_type="refund_request",
+        noun="payouts",
+        sheet_title="Refund Payout Batch",
+        columns=columns,
+        rows=rows,
+        truncated=truncated,
+        fmt=fmt,
+        filters={"status": "approved", "payout_channel": "bank_transfer"},
+        actor_id=actor_id,
+        actor_role=actor_role,
+        stem_noun="refund_payout_batch",
+    )
+
+
 _MANIFEST_PDF_VARIANTS = frozenset({"summary", "offload"})
 
 

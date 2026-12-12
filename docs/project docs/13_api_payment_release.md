@@ -735,3 +735,18 @@ Every path that issues a note (create, split, reissue) set `valid_until = today 
 
 - **Clean cutover:** Payment confirmation (`POST /v1/payments`, `PATCH /v1/payments/claims/{id}/confirm|reject`) and unpaid-storage release overrides (`POST /v1/release-notes/{id}/storage-override`) are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin`. `nigeria_office_staff` retains release-note generation for paid/waived invoices, split release, pickup-code resend, and submitting credit-release requests (`POST /v1/release-notes/credit-requests`).
 - **Credit release authorization & SoD (G11):** `finance_manager` and `tenant_admin` can authorize credit releases (`POST /v1/release-notes` with `release_with_outstanding=true`, `PATCH /v1/release-notes/credit-requests/{id}/approve|reject`). Non-admin approvers (`finance_manager`) cannot approve a credit-release request they submitted themselves (`422 SELF_APPROVAL_FORBIDDEN`), and requests flagged `exceeds_credit_limit=true` (customer exposure above their credit limit) remain strictly `tenant_admin`-only (`403 INSUFFICIENT_PERMISSIONS`).
+
+### Tier 2 Finance Phase 2 — Reconciliation Queue, Unapplied DVA & Payment Reversals (2026-12-12)
+
+All endpoints below are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin` (`403` for `nigeria_office_staff`):
+
+- **`GET /v1/payments/claims`:** Cross-invoice cursor-paginated queue of customer payment claims (`status=pending|confirmed|rejected`, `customer_id`, `billing_id`) joined with invoice and customer metadata.
+- **`GET /v1/payments/unapplied-receipts`:** Cursor-paginated list of held DVA transfers (`status=open|allocated|refunded|dismissed|resolved`, `customer_id`).
+- **`POST /v1/payments/unapplied-receipts/{id}/allocate`:** Atomically locks an `open` receipt, validates target invoice belongs to the same customer (`422 CUSTOMER_MISMATCH`), records the real payment via `confirm_payment`, marks the receipt `allocated` with `allocated_billing_id`/`allocated_payment_id`, audits, and notifies the customer.
+- **`POST /v1/payments/unapplied-receipts/{id}/refund`:** Atomically opens a customer-choice overpayment `refund_request` (`status='pending_review'`, `customer_choice=NULL`), links `refund_request_id`, marks receipt `refunded`, audits, and sends `refund_awaiting_choice`.
+- **`PATCH /v1/payments/unapplied-receipts/{id}/dismiss`:** `finance_manager` / `tenant_admin` only; requires `reason` (5–1000 chars), marks receipt `dismissed` and audits.
+- **`POST /v1/payments/{id}/reversal-requests`:** Finance/Admin requests an audited reversal of a positive non-reversal `payment_record` (`422 PAYMENT_NOT_REVERSIBLE` on negative/reversing rows, `409 DUPLICATE_RESOURCE` if an open or approved reversal exists). Notifies `finance_manager` and `tenant_admin`.
+- **`GET /v1/payments/reversal-requests`:** Cursor-paginated list (`status`, `billing_id`, `payment_record_id`).
+- **`PATCH /v1/payments/reversal-requests/{id}/approve`:** `finance_manager` / `tenant_admin` only. Enforces maker-checker SoD (`422 SELF_APPROVAL_FORBIDDEN` if a non-admin approver submitted the request). Atomically inserts a negative reversing `payment_record` (`reversal_of_payment_id`), recalculates `billing.amount_paid_ngn` and `status` (reopening `paid` invoices when reversed), and stamps `reversing_payment_id`.
+- **`PATCH /v1/payments/reversal-requests/{id}/reject`:** `finance_manager` / `tenant_admin` only; requires `rejection_reason` (5–1000 chars).
+- **Tests:** `tests/unit/test_finance_phase2_recon_reversals.py` (17), `tests/db/test_finance_phase2_recon_reversals.py` (5, real Postgres).

@@ -288,3 +288,63 @@ class DvaQuoteRequest(BaseModel):
             if parsed not in seen:
                 seen.append(parsed)
         return seen
+
+
+class AllocateUnappliedReceiptRequest(BaseModel):
+    """Allocate an open unapplied DVA receipt to a specific invoice belonging to the same customer."""
+
+    billing_id: str = Field(..., min_length=1, max_length=64)
+    notes: str | None = Field(None, max_length=1000)
+
+    @field_validator("billing_id")
+    @classmethod
+    def check_billing_uuid(cls, v: str) -> str:
+        return str(uuid.UUID(str(v).strip()))
+
+
+class RefundUnappliedReceiptRequest(BaseModel):
+    """Convert an open unapplied DVA receipt into a customer-choice overpayment refund request."""
+
+    notes: str | None = Field(None, max_length=1000)
+
+
+class DismissUnappliedReceiptRequest(BaseModel):
+    """Dismiss an open unapplied DVA receipt (finance_manager / tenant_admin only)."""
+
+    reason: str = Field(..., min_length=5, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def strip_reason(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 5:
+            raise ValueError("Reason must be at least 5 characters")
+        return cleaned
+
+
+class CreatePaymentReversalRequest(BaseModel):
+    """Request an audited reversal of a previously recorded positive payment."""
+
+    reason: str = Field(..., min_length=5, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def strip_reason(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 5:
+            raise ValueError("Reason must be at least 5 characters")
+        return cleaned
+
+
+class RejectPaymentReversalRequest(BaseModel):
+    """Reject a pending payment reversal request with a mandatory reason."""
+
+    rejection_reason: str = Field(..., min_length=5, max_length=1000)
+
+    @field_validator("rejection_reason")
+    @classmethod
+    def strip_rejection_reason(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 5:
+            raise ValueError("Rejection reason must be at least 5 characters")
+        return cleaned

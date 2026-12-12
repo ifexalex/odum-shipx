@@ -131,10 +131,20 @@ locals {
     "POST /v1/payments/{billing-id}/confirm"    = "payment_release"
     # Manual bank-transfer payment claims — customer's "I've made this
     # payment" submission with mandatory evidence, reviewed by staff.
-    "GET /v1/payments/{billing-id}/claims"                = "payment_release"
-    "PATCH /v1/payments/claims/{id}/confirm"              = "payment_release"
-    "PATCH /v1/payments/claims/{id}/reject"               = "payment_release"
-    "GET /v1/payments/claims/{id}/evidence-url"           = "payment_release"
+    "GET /v1/payments/claims"                   = "payment_release"
+    "GET /v1/payments/{billing-id}/claims"      = "payment_release"
+    "PATCH /v1/payments/claims/{id}/confirm"    = "payment_release"
+    "PATCH /v1/payments/claims/{id}/reject"     = "payment_release"
+    "GET /v1/payments/claims/{id}/evidence-url" = "payment_release"
+    # DVA unapplied receipts & maker-checker payment reversals (Finance Phase 2)
+    "GET /v1/payments/unapplied-receipts"                 = "payment_release"
+    "POST /v1/payments/unapplied-receipts/{id}/allocate"  = "payment_release"
+    "POST /v1/payments/unapplied-receipts/{id}/refund"    = "payment_release"
+    "PATCH /v1/payments/unapplied-receipts/{id}/dismiss"  = "payment_release"
+    "POST /v1/payments/{id}/reversal-requests"            = "payment_release"
+    "GET /v1/payments/reversal-requests"                  = "payment_release"
+    "PATCH /v1/payments/reversal-requests/{id}/approve"   = "payment_release"
+    "PATCH /v1/payments/reversal-requests/{id}/reject"    = "payment_release"
     "POST /v1/release-notes"                              = "payment_release"
     "GET /v1/release-notes"                               = "payment_release"
     "GET /v1/release-notes/stats"                         = "payment_release"
@@ -176,6 +186,8 @@ locals {
     "GET /v1/containers/export"            = "excel"
     "GET /v1/billing/report/export"        = "excel"
     "GET /v1/billing/receivables/export"   = "excel"
+    "GET /v1/billing/payments/export"      = "excel"
+    "GET /v1/refunds/payout-batch/export"  = "excel"
     "GET /v1/customers/{id}/statement/pdf" = "excel"
 
     # --- Customers (6 routes) -----------------------------------------------

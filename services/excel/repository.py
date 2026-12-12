@@ -804,3 +804,99 @@ def insert_manifest_items(tenant_id: str, items: list[dict[str, Any]]) -> None:
             """,
             item,
         )
+
+
+def get_cashbook_payments(
+    tenant_id: str,
+    filters: dict[str, Any],
+    limit: int = 10_000,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Fetch recorded payments (including negative reversals) for the Daily Cashbook export."""
+    conditions = ["pr.tenant_id = %(tenant_id)s"]
+    params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit + 1}
+
+    if filters.get("created_after"):
+        conditions.append("pr.created_at >= %(created_after)s::timestamptz")
+        params["created_after"] = filters["created_after"]
+    if filters.get("created_before"):
+        conditions.append("pr.created_at <= %(created_before)s::timestamptz")
+        params["created_before"] = filters["created_before"]
+    if filters.get("payment_method"):
+        conditions.append("pr.payment_method = %(payment_method)s")
+        params["payment_method"] = filters["payment_method"]
+
+    where_sql = " AND ".join(conditions)
+    rows = execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT pr.id,
+               pr.payment_date,
+               pr.created_at,
+               pr.receipt_number,
+               pr.payment_method,
+               pr.reference_number,
+               pr.amount_ngn,
+               CASE WHEN pr.reversal_of_payment_id IS NOT NULL THEN 'Reversal' ELSE 'Receipt' END AS entry_type,
+               pr.notes,
+               b.invoice_number,
+               c.name AS customer_name,
+               c.phone AS customer_phone,
+               co.container_number,
+               u.full_name AS recorded_by_name
+        FROM payment_record pr
+        LEFT JOIN billing b ON b.id = pr.billing_id AND b.tenant_id = pr.tenant_id
+        LEFT JOIN customer c ON c.id = b.customer_id AND c.tenant_id = b.tenant_id
+        LEFT JOIN container co ON co.id = b.container_id AND co.tenant_id = b.tenant_id
+        LEFT JOIN tenant_user u ON u.id = pr.recorded_by AND u.tenant_id = pr.tenant_id
+        WHERE {where_sql}
+        ORDER BY pr.payment_date DESC, pr.created_at DESC
+        LIMIT %(limit)s
+        """,
+        params,
+    )
+    truncated = len(rows) > limit
+    return rows[:limit], truncated
+
+
+def get_approved_bank_refunds_for_payout(
+    tenant_id: str,
+    limit: int = 5_000,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Fetch approved bank-transfer refunds with decrypted beneficiary details for bulk bank payout."""
+    from shared.encryption import decrypt_field
+
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT rr.id,
+               rr.refund_type,
+               COALESCE(rr.amount_approved_ngn, rr.amount_ngn) AS payout_amount_ngn,
+               rr.bank_name,
+               rr.account_number,
+               rr.account_name,
+               rr.approved_at,
+               c.name AS customer_name,
+               b.invoice_number
+        FROM refund_request rr
+        LEFT JOIN customer c ON c.id = rr.customer_id AND c.tenant_id = rr.tenant_id
+        LEFT JOIN billing b ON b.id = rr.billing_id AND b.tenant_id = rr.tenant_id
+        WHERE rr.tenant_id = %s
+          AND rr.status = 'approved'
+          AND COALESCE(rr.customer_choice, 'immediate_refund') <> 'credit_next_shipment'
+          AND rr.bank_name IS NOT NULL
+        ORDER BY rr.approved_at ASC NULLS LAST, rr.created_at ASC
+        LIMIT %s
+        """,
+        (tenant_id, limit + 1),
+    )
+    truncated = len(rows) > limit
+    decrypted: list[dict[str, Any]] = []
+    for row in rows[:limit]:
+        item = dict(row)
+        item["account_number"] = decrypt_field(item.get("account_number")) or ""
+        item["account_name"] = decrypt_field(item.get("account_name")) or ""
+        short_id = str(item["id"])[:8].upper()
+        inv = item.get("invoice_number") or short_id
+        item["narration"] = f"ShipX Refund {inv}"
+        decrypted.append(item)
+    return decrypted, truncated
