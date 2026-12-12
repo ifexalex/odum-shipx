@@ -32,6 +32,7 @@ import {
   ExportButton,
   Field,
   Kvp,
+  LinesSkeleton,
   Modal,
   Mono,
   Select,
@@ -115,7 +116,7 @@ function AllocateReceiptModal({
         </div>
         {error && <Banner variant="error">{error}</Banner>}
         {customerInvoices.isLoading ? (
-          <p className={styles.mutedNote}>Loading customer invoices…</p>
+          <LinesSkeleton label="Loading customer invoices" lines={2} />
         ) : payableInvoices.length === 0 ? (
           <Banner variant="warning">
             No payable invoices exist for this customer. Consider opening a refund instead.

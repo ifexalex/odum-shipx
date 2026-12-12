@@ -18,7 +18,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   background: var(--color-surface);
 }
 
@@ -37,7 +37,7 @@
 
 .healthSub {
   font-size: var(--text-sm);
-  color: var(--color-ink-muted);
+  color: var(--color-ink-3);
 }
 
 .sectionGrid {
@@ -73,10 +73,10 @@
 
 .mutedNote {
   font-size: var(--text-sm);
-  color: var(--color-ink-muted);
+  color: var(--color-ink-3);
   margin: 0;
 }
 
 .amountNeg {
-  color: var(--color-error-dark);
+  color: var(--color-error-strong);
 }
