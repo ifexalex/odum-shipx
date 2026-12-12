@@ -321,7 +321,7 @@ export function PeriodClosePage(): JSX.Element {
                 { title: 'Type', type: 'status' },
                 { title: 'Customer' },
                 { title: 'Invoice' },
-                { title: 'Amount', type: 'money' },
+                { title: 'Amount (₦)', type: 'money' },
                 { title: 'Issued', type: 'date' },
                 { title: 'Actions' },
               ]}
