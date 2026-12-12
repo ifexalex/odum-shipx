@@ -261,3 +261,17 @@ Added 11 routes in `infrastructure/aws/modules/api-gateway/main.tf` (mirrored in
 - `PATCH /v1/payments/reversal-requests/{id}/reject` → `payment_release`
 - `GET /v1/billing/payments/export` → `excel`
 - `GET /v1/refunds/payout-batch/export` → `excel`
+
+### Finance Phase 4 Routes — Container Costing & Container P&L (2026-12-12)
+
+Added 10 routes in `infrastructure/aws/modules/api-gateway/main.tf` (mirrored in `shared/http_routing.py`):
+- `GET /v1/containers/{id}/costs` → `billing`
+- `POST /v1/containers/{id}/costs` → `billing`
+- `POST /v1/containers/{id}/costs/receipt-upload-url` → `billing`
+- `PATCH /v1/containers/{id}/costs/{cost-id}` → `billing`
+- `DELETE /v1/containers/{id}/costs/{cost-id}` → `billing`
+- `POST /v1/containers/{id}/costs/{cost-id}/approve` → `billing`
+- `POST /v1/containers/{id}/costs/{cost-id}/pay` → `billing`
+- `GET /v1/containers/{id}/pnl` → `billing`
+- `GET /v1/finance/pnl` → `billing`
+- `GET /v1/finance/pnl/export` → `excel`

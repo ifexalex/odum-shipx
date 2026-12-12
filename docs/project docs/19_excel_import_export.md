@@ -775,3 +775,7 @@ When the tenant charges storage, `build_meta_pairs` adds **"Free storage until"*
 
 - **`GET /v1/billing/payments/export?format=xlsx|csv&created_after=&created_before=&payment_method=`:** Finance/Admin only (`_BILLING_LIST_EXPORT_ROLES`). Formula-safe Daily Cashbook covering all recorded payments and negative reversing entries (`entry_type = Receipt|Reversal`), invoice/container/customer metadata, payment method, reference, and staff recorder.
 - **`GET /v1/refunds/payout-batch/export?format=csv|xlsx`** (default `csv`): Finance/Admin only (`_BILLING_EXPORT_ROLES`, `/v1/refunds/` added to `_EXCEL_EXPORT_PREFIXES` in `shared/http_routing.py`). Formula-safe bulk bank transfer payout batch for `status='approved'` bank refunds with decrypted beneficiary details (`Refund ID`, `Customer Name`, `Bank Name`, `Account Number`, `Account Name`, `Amount (NGN)`, `Narration`, `Refund Type`, `Approved At`).
+
+## Finance Phase 4 Export — Portfolio Container P&L (2026-12-12)
+
+- **`GET /v1/finance/pnl/export?format=xlsx|csv&created_after=&created_before=`:** Finance/Admin only (`_BILLING_EXPORT_ROLES`, `/v1/finance/` added to `_EXCEL_EXPORT_PREFIXES` in `shared/http_routing.py`). Formula-safe export of portfolio container P&L (`Container`, `Status`, `Created At`, `Billed (NGN)`, `Collected (NGN)`, `Refunds (NGN)`, `Net Revenue (NGN)`, `Total Costs (NGN)`, `Pass-Through Duty (NGN)`, `Gross Margin (NGN)`, `Margin (%)`).

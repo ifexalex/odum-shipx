@@ -81,6 +81,7 @@ def world(admin):
             "packing_list",
             "manifest",
             "container_event",  # a pickup that clears a container writes one (→ container)
+            "container_cost",
             "container",
             "customer",
             "tenant_user",

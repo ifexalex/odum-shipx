@@ -46,6 +46,7 @@ const PaymentFailed = lazyNamed(customerArea, 'PaymentFailed')
 const PaymentSuccess = lazyNamed(customerArea, 'PaymentSuccess')
 const MyRefund = lazyNamed(customerArea, 'MyRefund')
 const FinanceDashboard = lazyNamed(financeArea, 'FinanceDashboard')
+const FinancePnlPage = lazyNamed(financeArea, 'FinancePnlPage')
 const ReconciliationPage = lazyNamed(financeArea, 'ReconciliationPage')
 const CreditRequestsPage = lazyNamed(financeArea, 'CreditRequestsPage')
 const FinanceRatesPage = lazyNamed(financeArea, 'FinanceRatesPage')
@@ -187,6 +188,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/finance/reconciliation': <ReconciliationPage />,
   '/finance/credit-requests': <CreditRequestsPage />,
   '/finance/rates': <FinanceRatesPage />,
+  '/finance/pnl': <FinancePnlPage />,
   '/profile': <StaffProfile />,
   '/admin/reports': <TenantReports />,
   '/admin/notifications/log': <NotificationLog />,

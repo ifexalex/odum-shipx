@@ -33,6 +33,7 @@ ROUTES: list[tuple[str, str]] = [
     ("/v1/webhooks/payment", "payment_release"),
     ("/v1/webhooks/whatsapp", "notification"),
     ("/v1/billing", "billing"),
+    ("/v1/finance", "billing"),
     ("/v1/refunds", "refunds"),
     ("/v1/claims", "claims"),
     ("/v1/uploads", "claims"),  # presigned URL lives in claims handler
@@ -56,7 +57,14 @@ ROUTES: list[tuple[str, str]] = [
 # before the general prefix table. Only packing-lists, manifests, billing, and
 # containers have excel exports; other /export paths (e.g.
 # /v1/customers/{id}/export) belong to their own service handlers.
-_EXCEL_EXPORT_PREFIXES = ("/v1/packing-lists/", "/v1/manifests/", "/v1/billing/", "/v1/containers/", "/v1/refunds/")
+_EXCEL_EXPORT_PREFIXES = (
+    "/v1/packing-lists/",
+    "/v1/manifests/",
+    "/v1/billing/",
+    "/v1/containers/",
+    "/v1/refunds/",
+    "/v1/finance/",
+)
 # PDF document generators all live in the excel service, but their paths sit
 # under other resources' prefixes (/v1/release-notes/, /v1/payments/), which
 # ROUTES would otherwise hand to payment_release. Production API Gateway routes
@@ -148,6 +156,9 @@ def resolve_service(path: str) -> str | None:
         # GET /v1/containers/{id}/packing-lists — sub-resource alias handled by
         # packing_list/handler.py's _container_packing_lists(), not tracking.
         return "packing_list"
+    if path_no_qs.startswith("/v1/containers/") and ("/costs" in path_no_qs or path_no_qs.endswith("/pnl")):
+        # Container costing (vendor AP) and Container P&L live in billing (Finance Phase 4).
+        return "billing"
     if path_no_qs.startswith("/v1/platform/tenants/") and path_no_qs.endswith("/usage"):
         # Per-tenant usage lives in the metering handler (API GW routes it there
         # in production); everything else under /v1/platform is tenant_management.

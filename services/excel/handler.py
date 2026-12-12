@@ -505,6 +505,19 @@ def _dispatch(
         )
         return success(result, request_id=request_id)
 
+    # GET /v1/finance/pnl/export — Portfolio Container P&L export (Finance Phase 4)
+    if resource == "finance" and len(parts) == 4 and parts[2] == "pnl" and parts[3] == "export" and method == "GET":
+        ctx.assert_role(*_BILLING_LIST_EXPORT_ROLES)
+        pnl_query = parse_validated(ReportExportQuery, _query_params(event))
+        result = service.export_portfolio_pnl(
+            tenant_id,
+            pnl_query.filters(),
+            fmt=pnl_query.format,
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
     # GET /v1/billing/report/export — the reports page's billing by container, every container in its period
     if resource == "billing" and len(parts) == 4 and parts[2] == "report" and parts[3] == "export" and method == "GET":
         ctx.assert_role(*_BILLING_LIST_EXPORT_ROLES)

@@ -2540,3 +2540,10 @@ A customer with multiple packing lists in the same container previously saw one 
   - `FinanceRatesPage` (`/finance/rates`): Read-only FX rate, CBM tariff, charge types, and active tenant policies reference.
 - **Enhancements on shared Finance views:** `RefundList` adds the `approved` status filter chip and bulk bank payout export (`ExportButton` → CSV/XLSX); `PaymentsTable` (`BillingDetail`) adds an audited Request Reversal modal on positive payments for Finance/Admin.
 - **Tests:** `FinanceDashboard.test.tsx`, `ReconciliationPage.test.tsx`, `CreditAndRates.test.tsx`, `roleHome.test.ts`, `breadcrumbs.test.tsx`, `navConfig.test.ts`, `e2e/flows/auth.spec.ts`.
+
+## Implementation notes — Container Costing & Container P&L UI (Phase 4, 2026-12-12)
+
+- **API client & status registry:** Added `src/api/financePnl.ts` and `containerCost` status specs (`draft`, `approved`, `paid`, `cancelled`) in `src/design/status.ts`.
+- **Container `Costs & P&L` tab (`src/pages/finance/ContainerCostsTab.tsx`, mounted in `ContainerDetail.tsx`):** Strictly visible only to `accounting_staff`, `finance_manager`, and `tenant_admin` (hidden from China/Nigeria/Warehouse ops). Shows single-container P&L KPIs (Net Revenue, Total Costs, Pass-Through Duty, Gross Margin %), multi-currency Add Expense modal (with live NGN preview, WHT %, pass-through duty switch), FM/TA Approve & Record Payment actions with maker-checker SoD guards, and Draft cancellation.
+- **Portfolio Container P&L (`src/pages/finance/FinancePnlPage.tsx`, `/finance/pnl`):** Portfolio summary KPIs, date range filter, per-container profitability table linking straight into each container, and Excel/CSV export (`GET /v1/finance/pnl/export`).
+- **Tests:** `ContainerPnl.test.tsx`, `ContainerDetail.test.tsx`, `navConfig.test.ts`, `breadcrumbs.test.tsx`.

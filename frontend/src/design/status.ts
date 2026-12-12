@@ -181,6 +181,13 @@ const paymentReversal = {
   rejected: { label: 'Rejected', variant: 'neutral' },
 } as const satisfies Record<'pending_approval' | 'approved' | 'rejected', StatusEntry>
 
+const containerCost = {
+  draft: { label: 'Draft', variant: 'warning' },
+  approved: { label: 'Approved', variant: 'info' },
+  paid: { label: 'Paid', variant: 'success' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
+} as const satisfies Record<'draft' | 'approved' | 'paid' | 'cancelled', StatusEntry>
+
 const tenant = {
   active: { label: 'Active', variant: 'success' },
   suspended: { label: 'Suspended', variant: 'error' },
@@ -377,6 +384,7 @@ export const STATUS_REGISTRY = {
   paymentClaim,
   unappliedReceipt,
   paymentReversal,
+  containerCost,
   notification,
   tenant,
   onboardingRequest,

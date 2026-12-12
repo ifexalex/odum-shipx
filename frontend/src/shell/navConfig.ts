@@ -85,6 +85,7 @@ const FINANCE_MONEY_GROUP: NavLinkGroup = {
     { icon: 'card', label: 'Receivables', path: '/admin/receivables' },
     { icon: 'refresh', label: 'Refunds', path: '/refunds' },
     { icon: 'flag', label: 'Credit requests', path: '/finance/credit-requests' },
+    { icon: 'ship', label: 'Container P&L', path: '/finance/pnl' },
   ],
 }
 
