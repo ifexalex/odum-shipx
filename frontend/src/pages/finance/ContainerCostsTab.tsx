@@ -252,7 +252,7 @@ export function ContainerCostsTab({ containerId }: { containerId: string }): JSX
                   {c.status === 'draft' && (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="danger-ghost"
                       disabled={busyId === c.id}
                       onClick={() => void handleDelete(c)}
                     >
