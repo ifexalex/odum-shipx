@@ -433,9 +433,9 @@ class TestClaimStateMachine:
             ctx = _ctx(UserRole.CUSTOMER, user_id="user-customer")
             service.file_claim(TENANT_ID, req, actor_id="user-customer", ctx=ctx)
 
-        assert mock_notify.call_count == 2
+        assert mock_notify.call_count == 4
         roles = {c.kwargs["target_role"] for c in mock_notify.call_args_list}
-        assert roles == {"nigeria_office_staff", "tenant_admin"}
+        assert roles == {"nigeria_office_staff", "accounting_staff", "finance_manager", "tenant_admin"}
         assert all(c.kwargs["event_type"] == "damage_claim_filed" for c in mock_notify.call_args_list)
 
     def test_staff_filing_a_claim_on_a_customers_behalf_does_not_self_notify(self):
@@ -867,7 +867,7 @@ class TestResolvingAgainstTheCustomerNeedsAReason:
             "pathParameters": {},
         }
         with (
-            patch("services.claims.handler.get_tenant_context", return_value=_ctx(UserRole.NIGERIA_OFFICE_STAFF)),
+            patch("services.claims.handler.get_tenant_context", return_value=_ctx(UserRole.ACCOUNTING_STAFF)),
             patch("services.claims.service.resolve_claim") as resolve,
         ):
             response = handler.lambda_handler(event, None)
@@ -977,7 +977,7 @@ class TestMissingItemCompensation:
                 "confirmed_lost",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("10000"),
             )
             assert result["refund_request_id"] == "refund-new-001"
@@ -1023,7 +1023,7 @@ class TestMissingItemCompensation:
                 "investigating",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.TENANT_ADMIN),
                 refund_amount_ngn=Decimal("5000"),
             )
             mock_create.assert_not_called()
@@ -1132,13 +1132,24 @@ class TestChinaOfficeAndMissingItems:
             ),
             patch("services.claims.service.log_audit"),
         ):
+            # Nigeria staff can confirm loss operationally, but cannot set compensation; Finance/Admin awards compensation.
+            with pytest.raises(InsufficientPermissionsError):
+                service.update_missing_item(
+                    TENANT_ID_C,
+                    "missing-001",
+                    "confirmed_lost",
+                    None,
+                    actor_id="u",
+                    ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                    refund_amount_ngn=Decimal("10000"),
+                )
             result = service.update_missing_item(
                 TENANT_ID_C,
                 "missing-001",
                 "confirmed_lost",
                 None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("10000"),
             )
         assert result["refund_request_id"] == "r1"
@@ -1257,7 +1268,7 @@ class TestSeizedItemCompensation:
                 "permanently_lost",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("20000"),
             )
             assert result["refund_request_id"] == "refund-sz-001"
@@ -1281,7 +1292,7 @@ class TestSeizedItemCompensation:
                 status,
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.TENANT_ADMIN),
                 refund_amount_ngn=Decimal("20000"),
             )
         mock_create.assert_not_called()
@@ -1306,7 +1317,7 @@ class TestSeizedItemCompensation:
                 "under_review",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.TENANT_ADMIN),
                 refund_amount_ngn=Decimal("5000"),
             )
             mock_create.assert_not_called()
@@ -1390,7 +1401,7 @@ class TestMissingSeizedItemAuditLogging:
                 "confirmed_lost",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("10000"),
             )
 
@@ -1436,7 +1447,7 @@ class TestMissingSeizedItemAuditLogging:
                 "permanently_lost",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("20000"),
             )
 
@@ -1870,7 +1881,7 @@ class TestClaimsWritesAreGuarded:
                 "permanently_lost",
                 notes=None,
                 actor_id="u",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
                 refund_amount_ngn=Decimal("20000"),
             )
 

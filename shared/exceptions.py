@@ -99,9 +99,9 @@ class BusinessRuleViolationError(LogisticsBaseError):
 
 
 class SelfApprovalForbiddenError(LogisticsBaseError):
-    def __init__(self) -> None:
+    def __init__(self, message: str = "You cannot approve your own submission") -> None:
         super().__init__(
-            message="You cannot approve your own submission",
+            message=message,
             error_code="SELF_APPROVAL_FORBIDDEN",
             status_code=422,
         )

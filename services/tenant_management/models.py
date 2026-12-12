@@ -32,6 +32,8 @@ class TenantUserRole(StrEnum):
     tenant_admin = "tenant_admin"
     china_office_staff = "china_office_staff"
     nigeria_office_staff = "nigeria_office_staff"
+    accounting_staff = "accounting_staff"
+    finance_manager = "finance_manager"
     warehouse_attendant = "warehouse_attendant"
     customer = "customer"
 

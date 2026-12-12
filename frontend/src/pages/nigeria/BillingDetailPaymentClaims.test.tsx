@@ -22,7 +22,7 @@ vi.mock('../../api/billing', () => ({
   paymentClaimApi: { listForBilling: vi.fn(), confirm: vi.fn(), reject: vi.fn(), getEvidenceUrl: vi.fn() },
 }))
 
-function makeSession(role = 'nigeria_office_staff'): Session {
+function makeSession(role = 'accounting_staff'): Session {
   return {
     tenantId: 't1', userId: 'u1', name: null,
     role: role as Session['role'], roles: [role as Session['role']],
@@ -30,7 +30,7 @@ function makeSession(role = 'nigeria_office_staff'): Session {
     expiresAt: Date.now() + 60_000, tokenType: 'cognito',
   }
 }
-function makeCtx(role = 'nigeria_office_staff'): SessionContextValue {
+function makeCtx(role = 'accounting_staff'): SessionContextValue {
   return {
     session: makeSession(role), status: 'authenticated',
     login: vi.fn(), logout: vi.fn(), refreshNow: vi.fn(), setActiveRole: vi.fn(),
@@ -56,7 +56,7 @@ const CLAIM = {
   reviewed_at: null, payment_record_id: null, submitted_at: '2026-09-07T10:00:00Z',
 }
 
-function renderPage(role = 'nigeria_office_staff') {
+function renderPage(role = 'accounting_staff') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
@@ -76,9 +76,9 @@ beforeEach(() => {
 })
 
 describe('BillingDetail — staff payment-claim review', () => {
-  it('shows a pending claim with Confirm/Reject for nigeria_office_staff', async () => {
+  it('shows a pending claim with Confirm/Reject for accounting_staff and hides it for nigeria_office_staff', async () => {
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([CLAIM])
-    renderPage('nigeria_office_staff')
+    renderPage('accounting_staff')
 
     expect(await screen.findByText('Payment claims')).toBeInTheDocument()
     expect(screen.getByText('receipt.jpg')).toBeInTheDocument()
@@ -90,7 +90,7 @@ describe('BillingDetail — staff payment-claim review', () => {
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([CLAIM])
     vi.mocked(paymentClaimApi.confirm).mockResolvedValue({ ...CLAIM, status: 'confirmed' })
     vi.mocked(billingApi.get).mockResolvedValue({ ...BILLING_STUB, payment_status: 'paid', total_paid_ngn: '174375.00', outstanding_ngn: '0' })
-    renderPage('nigeria_office_staff')
+    renderPage('accounting_staff')
 
     await screen.findByText('Payment claims')
     await userEvent.click(screen.getByRole('button', { name: /^confirm$/i }))
@@ -102,7 +102,7 @@ describe('BillingDetail — staff payment-claim review', () => {
   it('rejecting requires a reason before it can be submitted', async () => {
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([CLAIM])
     vi.mocked(paymentClaimApi.reject).mockResolvedValue({ ...CLAIM, status: 'rejected', rejection_reason: 'no match' })
-    renderPage('nigeria_office_staff')
+    renderPage('accounting_staff')
 
     await screen.findByText('Payment claims')
     await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
@@ -121,7 +121,7 @@ describe('BillingDetail — staff payment-claim review', () => {
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([CLAIM])
     vi.mocked(paymentClaimApi.getEvidenceUrl).mockResolvedValue({ url: 'https://s3.example.com/signed-receipt.jpg' })
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
-    renderPage('nigeria_office_staff')
+    renderPage('accounting_staff')
 
     await screen.findByText('Payment claims')
     await userEvent.click(screen.getByRole('button', { name: /receipt\.jpg/i }))
@@ -131,7 +131,7 @@ describe('BillingDetail — staff payment-claim review', () => {
 
   it('renders no payment-claims section when there are none', async () => {
     vi.mocked(paymentClaimApi.listForBilling).mockResolvedValue([])
-    renderPage('nigeria_office_staff')
+    renderPage('accounting_staff')
 
     await waitFor(() => expect(screen.getByText('ACME001')).toBeInTheDocument())
     expect(screen.queryByText('Payment claims')).toBeNull()

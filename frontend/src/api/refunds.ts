@@ -100,6 +100,9 @@ export interface Refund {
   approval_level: ApprovalLevel | null
   debt_check_passed: boolean | null
   debt_check_notes: string | null
+  /** Staff-only: user IDs of the reviewer and approver for maker-checker SoD checks (G5). */
+  reviewed_by?: string | null
+  approved_by?: string | null
   created_at: string
   approved_at?: string | null
   processed_at?: string | null

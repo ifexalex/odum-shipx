@@ -105,6 +105,7 @@ def _fetch_credit_release_items(tenant_id: str, actor_id: str) -> list[dict[str,
                     str(row["customer_credit_limit_ngn"]) if row.get("customer_credit_limit_ngn") is not None else None
                 ),
                 "exceeds_credit_limit": bool(row.get("exceeds_credit_limit")),
+                "requires_tenant_admin": bool(row.get("exceeds_credit_limit")),
                 "requested_by": req_by,
                 "requested_by_name": row.get("requested_by_name"),
                 "self_requested": req_by == actor_id if req_by else False,
@@ -306,14 +307,19 @@ def get_tenant_approvals(
     actor_id: str,
     item_type: str | None = None,
     counts_only: bool = False,
+    include_announcements: bool = True,
 ) -> dict[str, Any]:
-    """Return pending approval counts and (unless ``counts_only``) the unified queue."""
+    """Return pending approval counts and (unless ``counts_only``) the unified queue.
+
+    When ``include_announcements`` is False (e.g. ``finance_manager`` without ``tenant_admin``),
+    announcement requests are omitted from both counts and items.
+    """
     staff_limit_usd, staff_limit_ngn = _staff_limit_ngn(tenant_id)
 
     credit_items = _fetch_credit_release_items(tenant_id, actor_id)
     refund_items = _fetch_refund_items(tenant_id, actor_id, staff_limit_ngn)
     claim_items = _fetch_claim_items(tenant_id, actor_id, staff_limit_ngn)
-    announcement_items = _fetch_announcement_items(tenant_id, actor_id)
+    announcement_items = _fetch_announcement_items(tenant_id, actor_id) if include_announcements else []
 
     counts = {
         "credit_release": len(credit_items),

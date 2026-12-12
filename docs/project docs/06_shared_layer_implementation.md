@@ -536,3 +536,9 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/tenant_policies`**: `POLICY_KEYS` gains `cbm_dispute` (`{paid_window_days: 14}`): how many days after the invoice date a paid invoice can still have its CBM disputed (JD-8). Validated (1–365) in `services/tenant_management/policies.py`; read by `services/billing/service._paid_dispute_window_days`. Migration 114 widens the `policy_key` CHECK.
 - **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `cbm_dispute_acknowledged`, `cbm_dispute_adjusted` and `cbm_dispute_upheld` (CU-16): messages about a dispute the customer filed, sent whatever their marketing preferences. They go through `shared/customer_notifications.notify_customer`.
+
+### Tier 2 Finance Roles & SoD Phase 1 (2026-12-12)
+
+- **`shared/tenant_context.py`**: Added `UserRole.ACCOUNTING_STAFF = "accounting_staff"` and `UserRole.FINANCE_MANAGER = "finance_manager"`, plus `FINANCE_ROLES` and `FINANCE_APPROVER_ROLES`.
+- **`shared/role_permissions.py`**: Separated `billing.write` from `billing.read` (`nigeria_office_staff` keeps read-only single-invoice lookup; financial writes belong to Finance/Admin), added `accounting_staff` and `finance_manager` to the canonical permission matrix.
+- **`shared/exceptions.py`**: `SelfApprovalForbiddenError` now accepts an optional custom `message` parameter so billing dispute repricing, credit-release approvals, and refund SoD checks return clear domain-specific error messages (`422 SELF_APPROVAL_FORBIDDEN`).

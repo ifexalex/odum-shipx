@@ -62,13 +62,16 @@ _CLAIM_ROLES = (
 )
 _CLAIM_READ_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.CUSTOMER,
 )
 _INSPECT_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
 _RESOLVE_ROLES = (
-    UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
 )
 _UPLOAD_ROLES = (
     UserRole.CUSTOMER,
@@ -186,7 +189,7 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
         # status chips. Staff only (tenant-wide, not per-customer), SQL-computed.
         if sub == "stats":
             if method == "GET":
-                ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+                ctx.assert_role(*_ITEM_READ_ROLES)
                 return success(service.get_claim_stats(ctx.tenant_id), request_id=request_id)
             raise ResourceNotFoundError("route", path)
 
@@ -372,12 +375,29 @@ def _upload_routes(
 # ---------------------------------------------------------------------------
 
 
-_ITEM_READ_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
+_ITEM_READ_ROLES = (
+    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.TENANT_ADMIN,
+)
 # The China office records the supply and loading check on a missing item (PRD FR-DC-005/006, audit UX-08), so it
 # reads missing items and may update their investigation. It does not read seized items, and the service refuses it
-# any compensation or any decision.
+# any compensation or any decision. Finance/Admin award financial compensation; Nigeria updates investigation status.
 _MISSING_ITEM_READ_ROLES = (*_ITEM_READ_ROLES, UserRole.CHINA_OFFICE_STAFF)
-_MISSING_ITEM_UPDATE_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.CHINA_OFFICE_STAFF)
+_MISSING_ITEM_UPDATE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.CHINA_OFFICE_STAFF,
+)
+_SEIZED_ITEM_UPDATE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
 
 
 def _compensation_amount(body: dict[str, Any]) -> Decimal | None:
@@ -514,7 +534,7 @@ def _seized_item_routes(
 
         # PATCH /v1/claims/seized-items/{id}
         if method == "PATCH":
-            ctx.assert_role(*_STAFF_ROLES)
+            ctx.assert_role(*_SEIZED_ITEM_UPDATE_ROLES)
             body = _parse_body(event)
             recovery_status = body.get("recovery_status") or body.get("status", "")
             notes = body.get("notes")

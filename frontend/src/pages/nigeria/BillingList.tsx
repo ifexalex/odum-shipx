@@ -3,6 +3,7 @@ import { useState, type JSX } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { billingApi, type Billing, type PaymentStatus } from '../../api/billing'
 import { canGenerateInvoices, isCarriedOver } from '../../api/billingRules'
+import { isFinanceOrAdminRole } from '../../auth/permissions'
 import { billingKeys } from '../../api/keys'
 import { formatNgnCompact, formatDate, formatNgn } from '../../lib/format'
 import { STALE_5_MIN } from '../../lib/queryClient'
@@ -55,8 +56,12 @@ type OpenModalTarget = 'payment' | 'release'
 // AdminCustomerDetail already passes state when opening a billing; this list
 // was the outlier that did not.
 /** The row's next step, or nothing: opening the row itself is how you view a record (FD-13). */
-function rowAction(b: Billing, openBilling: (b: Billing, modal?: OpenModalTarget) => void): JSX.Element | null {
-  if ((b.pending_payment_claims_count ?? 0) > 0) {
+function rowAction(
+  b: Billing,
+  openBilling: (b: Billing, modal?: OpenModalTarget) => void,
+  canManagePayments: boolean,
+): JSX.Element | null {
+  if (canManagePayments && (b.pending_payment_claims_count ?? 0) > 0) {
     return (
       <Button variant="primary" size="sm" icon="check" mutates={false}
         onClick={(e) => { e.stopPropagation(); openBilling(b) }}>
@@ -64,7 +69,7 @@ function rowAction(b: Billing, openBilling: (b: Billing, modal?: OpenModalTarget
       </Button>
     )
   }
-  if ((b.payment_status === 'unpaid' || b.payment_status === 'partially_paid') && !isCarriedOver(b)) {
+  if (canManagePayments && (b.payment_status === 'unpaid' || b.payment_status === 'partially_paid') && !isCarriedOver(b)) {
     return (
       <Button variant="secondary" size="sm" icon="coin" mutates={false}
         onClick={(e) => { e.stopPropagation(); openBilling(b, 'payment') }}>
@@ -106,7 +111,7 @@ export function BillingList(): JSX.Element {
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [pendingClaimsOnly, setPendingClaimsOnly] = useState(false)
 
-  const isAdmin = session?.role === 'tenant_admin'
+  const isFinanceOrAdmin = session ? isFinanceOrAdminRole(session.role) : false
   const canGenerate = session ? canGenerateInvoices(session.role) : false
   const [generateOpen, setGenerateOpen] = useState(false)
 
@@ -131,6 +136,7 @@ export function BillingList(): JSX.Element {
   const { data: stats } = useQuery({
     queryKey: billingKeys.stats(),
     queryFn: () => billingApi.stats(),
+    enabled: isFinanceOrAdmin,
     staleTime: STALE_5_MIN,
   })
 
@@ -195,7 +201,7 @@ export function BillingList(): JSX.Element {
             )
           }
           actions={
-            isAdmin && <ExportButton formats={['xlsx', 'csv']} onExport={exportList.onExport} />
+            isFinanceOrAdmin && <ExportButton formats={['xlsx', 'csv']} onExport={exportList.onExport} />
           }
         />
       }
@@ -222,42 +228,44 @@ export function BillingList(): JSX.Element {
           )}
         </>
       }
-      // Four numbers to act on, each a filter (FD-18). "Paid this month" was history and "Total records" filler.
+      // Four numbers to act on, each a filter (FD-18). Restricted to Finance & Admin (Nigeria ops is invoice read-only).
       stats={
-        <StatRow>
-          <StatCard
-            label="Outstanding"
-            value={formatNgnCompact(stats?.outstanding_ngn)}
-            sublabel="still owed"
-            icon="warn"
-            selected={sameStatuses(OWED)}
-            onSelect={() => selectStatuses(OWED)}
-          />
-          <StatCard
-            label="Overdue (30+ days)"
-            value={stats?.overdue ?? 0}
-            sublabel="owed for over a month"
-            icon="clock"
-            selected={overdueOnly}
-            onSelect={selectOverdue}
-          />
-          <StatCard
-            label={statusLabel('invoice', 'unpaid')}
-            value={stats?.unpaid ?? 0}
-            sublabel="nothing paid yet"
-            icon="coin"
-            selected={sameStatuses(['unpaid'])}
-            onSelect={() => selectStatuses(['unpaid'])}
-          />
-          <StatCard
-            label={statusLabel('invoice', 'partially_paid')}
-            value={stats?.partially_paid ?? 0}
-            sublabel="part of it paid"
-            icon="card"
-            selected={sameStatuses(['partially_paid'])}
-            onSelect={() => selectStatuses(['partially_paid'])}
-          />
-        </StatRow>
+        isFinanceOrAdmin ? (
+          <StatRow>
+            <StatCard
+              label="Outstanding"
+              value={formatNgnCompact(stats?.outstanding_ngn)}
+              sublabel="still owed"
+              icon="warn"
+              selected={sameStatuses(OWED)}
+              onSelect={() => selectStatuses(OWED)}
+            />
+            <StatCard
+              label="Overdue (30+ days)"
+              value={stats?.overdue ?? 0}
+              sublabel="owed for over a month"
+              icon="clock"
+              selected={overdueOnly}
+              onSelect={selectOverdue}
+            />
+            <StatCard
+              label={statusLabel('invoice', 'unpaid')}
+              value={stats?.unpaid ?? 0}
+              sublabel="nothing paid yet"
+              icon="coin"
+              selected={sameStatuses(['unpaid'])}
+              onSelect={() => selectStatuses(['unpaid'])}
+            />
+            <StatCard
+              label={statusLabel('invoice', 'partially_paid')}
+              value={stats?.partially_paid ?? 0}
+              sublabel="part of it paid"
+              icon="card"
+              selected={sameStatuses(['partially_paid'])}
+              onSelect={() => selectStatuses(['partially_paid'])}
+            />
+          </StatRow>
+        ) : undefined
       }
       filters={
         <FilterBar
@@ -267,12 +275,14 @@ export function BillingList(): JSX.Element {
               <Chip active={activeStatuses === null && !overdueOnly && !pendingClaimsOnly} onClick={clearStatus}>
                 All{stats && <span className={styles.chipCount}>{stats.total}</span>}
               </Chip>
-              <Chip active={pendingClaimsOnly} onClick={selectPendingClaims}>
-                Pending claims
-                {stats && (
-                  <span className={styles.chipCount}>{stats.pending_payment_claims ?? 0}</span>
-                )}
-              </Chip>
+              {isFinanceOrAdmin && (
+                <Chip active={pendingClaimsOnly} onClick={selectPendingClaims}>
+                  Pending claims
+                  {stats && (
+                    <span className={styles.chipCount}>{stats.pending_payment_claims ?? 0}</span>
+                  )}
+                </Chip>
+              )}
               {STATUS_FILTERS.map(({ key, label }) => (
                 <Chip key={key} active={sameStatuses([key])} onClick={() => selectStatuses([key])}>
                   {label}
@@ -393,7 +403,7 @@ export function BillingList(): JSX.Element {
               {b.billed_at ? formatDate(b.billed_at, 'short') : '—'}
             </span>,
             <div key="action" className={styles.rowActions}>
-              {rowAction(b, openBilling)}
+              {rowAction(b, openBilling, isFinanceOrAdmin)}
             </div>,
           ],
         }))}

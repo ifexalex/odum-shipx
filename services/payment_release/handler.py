@@ -74,47 +74,50 @@ logger = logging.getLogger(__name__)
 
 _PAYMENT_ROLES = (
     UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
 )
 _RELEASE_CREATE_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
-_CREDIT_APPROVE_ROLES = (UserRole.TENANT_ADMIN,)
+_CREDIT_APPROVE_ROLES = (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
 _RELEASE_READ_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
     UserRole.CUSTOMER,
 )
 _PICKUP_ROLES = (UserRole.WAREHOUSE_ATTENDANT,)
-_RELEASE_LIST_ROLES = (
-    UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
-    UserRole.WAREHOUSE_ATTENDANT,
-    UserRole.CUSTOMER,
-)
+_RELEASE_LIST_ROLES = _RELEASE_READ_ROLES
 _SPLIT_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
 _CLAIM_READ_ROLES = (
     UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CUSTOMER,
 )
 _CLAIM_REVIEW_ROLES = (
     UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
 )
 _REISSUE_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
-# Who may let goods go with storage fees unpaid (journey audit JD-4): the Nigeria office, not the warehouse.
+# Who may let goods go with storage fees unpaid (journey audit JD-4): Finance/Admin only.
 _STORAGE_OVERRIDE_ROLES = (
     UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
 )
 # Reading the warehouse list is not a Nigeria-side concern only: CHINA_OFFICE_STAFF
 # are the people who create packing lists, and a packing list records which
@@ -124,6 +127,8 @@ _STORAGE_OVERRIDE_ROLES = (
 # displayed as a configuration state. Writing stays tenant_admin-only.
 _WAREHOUSE_READ_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
@@ -418,7 +423,13 @@ def _release_note_routes(
         # row (§9.1, P2-3). Staff/warehouse only: tenant-wide aggregates are
         # not for the customer role.
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.WAREHOUSE_ATTENDANT)
+            ctx.assert_role(
+                UserRole.TENANT_ADMIN,
+                UserRole.FINANCE_MANAGER,
+                UserRole.ACCOUNTING_STAFF,
+                UserRole.NIGERIA_OFFICE_STAFF,
+                UserRole.WAREHOUSE_ATTENDANT,
+            )
             return success(service.get_release_note_stats(ctx.tenant_id), request_id=request_id)
 
     elif note_id == "credit-requests":
@@ -723,7 +734,7 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
                         try:
                             raw_bids = dva_row.get("pending_billing_ids") or []
                             entity_id = str(raw_bids[0]) if isinstance(raw_bids, list) and raw_bids else tenant_id
-                            for role in ("nigeria_office_staff", "tenant_admin"):
+                            for role in ("accounting_staff", "finance_manager", "tenant_admin"):
                                 notify_staff(
                                     tenant_id=tenant_id,
                                     event_type="webhook_payment_unapplied",
@@ -823,7 +834,7 @@ def _webhook_routes(event: dict[str, Any], parts: list[str], method: str, reques
                 exc.message,
             )
             try:
-                for role in ("nigeria_office_staff", "tenant_admin"):
+                for role in ("accounting_staff", "finance_manager", "tenant_admin"):
                     notify_staff(
                         tenant_id=tenant_id,
                         event_type="webhook_payment_unapplied",

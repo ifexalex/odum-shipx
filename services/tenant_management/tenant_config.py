@@ -149,6 +149,8 @@ def get_tenant_config(tenant_id: str, *, ctx: Any = None) -> dict[str, Any]:
     is_staff = ctx.has_role(
         UserRole.CHINA_OFFICE_STAFF,
         UserRole.NIGERIA_OFFICE_STAFF,
+        UserRole.ACCOUNTING_STAFF,
+        UserRole.FINANCE_MANAGER,
         UserRole.WAREHOUSE_ATTENDANT,
     )
     allowed_keys = _STAFF_VISIBLE_CONFIG_KEYS if is_staff else _CUSTOMER_VISIBLE_CONFIG_KEYS

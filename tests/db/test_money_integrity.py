@@ -336,7 +336,7 @@ class TestContainerInvoicingEndToEnd:
             "bale_rate": Decimal("45") if rates else Decimal("0"),
             "effective_from": "",
         }
-        ctx = TenantContext(tenant_id=world["tenant"], user_id=str(uuid.uuid4()), role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=world["tenant"], user_id=str(uuid.uuid4()), role=UserRole.ACCOUNTING_STAFF)
         req = GenerateBillingRequest(container_id=world["containers"][0], customer_id=customer_id)
         with (
             patch.object(service, "get_cbm_rate_config", return_value=config),

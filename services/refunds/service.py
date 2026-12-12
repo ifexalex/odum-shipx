@@ -30,10 +30,16 @@ from . import repository as repo
 
 logger = logging.getLogger(__name__)
 
-# Threshold for damage_or_loss / missing_item / seized_item: above this requires head_of_finance (tenant_admin)
+# Threshold for damage_or_loss / missing_item / seized_item: above this requires head_of_finance
+# (finance_manager or tenant_admin)
 _HOF_THRESHOLD_NGN = Decimal("30000")  # ~$50 USD at typical NGN/USD rates
 _COMPENSATION_REFUND_TYPES = frozenset({"damage_or_loss", "missing_item", "seized_item"})
 _OVERPAYMENT_SETTLEMENT_TYPES = frozenset({"overpayment", "cbm_correction"})
+_REFUND_STAFF_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+)
 
 
 def _with_joined_refs(source: dict[str, Any], updated: dict[str, Any]) -> dict[str, Any]:
@@ -82,7 +88,7 @@ def _check_staff_usd_threshold(tenant_id: str, amount_ngn: Decimal) -> None:
         raise ApprovalThresholdExceededError(
             f"Refund of {amount_ngn:.0f} NGN exceeds the staff approval limit "
             f"({staff_limit_usd} USD / {staff_limit_ngn:.0f} NGN). "
-            "Escalate to tenant_admin for approval.",
+            "Escalate to finance_manager or tenant_admin for approval.",
             staff_limit_usd=float(staff_limit_usd),
             staff_limit_ngn=float(staff_limit_ngn),
             dollar_rate=float(dollar_rate),
@@ -118,7 +124,7 @@ def create_refund(
     record being refunded, the same pattern services/claims/service.py
     uses for filing a claim.
     """
-    is_customer = ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+    is_customer = ctx.must_scope_to_customer(*_REFUND_STAFF_ROLES)
     if is_customer:
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
@@ -258,7 +264,7 @@ def list_refunds(
     another customer's refunds. Includes every refund opened for them: automatic overpayment and CBM-correction ones,
     and compensation from a claim, a missing item or a seized item.
     """
-    customer_view = ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+    customer_view = ctx.must_scope_to_customer(*_REFUND_STAFF_ROLES)
     if customer_view:
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
@@ -279,7 +285,7 @@ def get_refund(tenant_id: str, refund_id: str, ctx: Any) -> dict[str, Any]:
     if not refund:
         raise ResourceNotFoundError("refund_request", refund_id)
 
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_REFUND_STAFF_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(refund["customer_id"]):
             # 404 (not 403) so customers cannot enumerate whether another customer's refund ID exists.
@@ -418,18 +424,19 @@ def choose_refund(
             entity_type="refund_request",
             entity_id=refund_id,
         )
-    notify_staff(
-        tenant_id=tenant_id,
-        event_type="refund_choice_received",
-        entity_type="refund_request",
-        entity_id=refund_id,
-        title="Refund ready for review",
-        body=(
-            f"The customer chose {'a bank transfer' if to_bank else 'credit on their next invoice'} "
-            f"for the NGN {amount} refund on {reference}."
-        ),
-        target_role="nigeria_office_staff",
-    )
+    for role in ("accounting_staff", "finance_manager"):
+        notify_staff(
+            tenant_id=tenant_id,
+            event_type="refund_choice_received",
+            entity_type="refund_request",
+            entity_id=refund_id,
+            title="Refund ready for review",
+            body=(
+                f"The customer chose {'a bank transfer' if to_bank else 'credit on their next invoice'} "
+                f"for the NGN {amount} refund on {reference}."
+            ),
+            target_role=role,
+        )
     return _customer_view(
         _fmt_refund(_with_joined_refs(refund, updated)),
         wrote_the_reason=str(refund.get("requested_by") or "") == ctx.user_id,
@@ -555,12 +562,31 @@ def update_bank_details(
             rule_id="REFUND_IS_CREDIT",
         )
 
+    was_approved = refund["status"] == "approved"
+    if was_approved and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER):
+        raise InsufficientPermissionsError(
+            "Bank details are locked after approval; finance_manager or tenant_admin is required to amend and re-approve."
+        )
+
+    restore_billing_id: str | None = None
+    restore_ngn = Decimal("0")
+    refund_type = refund.get("refund_type") or ""
+    if was_approved and refund_type in _OVERPAYMENT_SETTLEMENT_TYPES and refund.get("billing_id"):
+        restore_billing_id = str(refund["billing_id"])
+        if refund.get("settled_billing_ngn") is not None:
+            restore_ngn = Decimal(str(refund["settled_billing_ngn"]))
+        else:
+            restore_ngn = Decimal(str(refund.get("amount_approved_ngn") or refund["amount_ngn"]))
+
     updated = repo.update_refund_bank_details(
         tenant_id,
         refund_id,
         bank_name=req.bank_name,
         account_number=req.account_number,
         account_name=req.account_name,
+        reset_approval=was_approved,
+        billing_id=restore_billing_id,
+        restore_ngn=restore_ngn if restore_ngn > Decimal("0") else None,
     )
     if not updated:
         raise IllegalTransitionError(
@@ -578,17 +604,36 @@ def update_bank_details(
         actor_id=actor_id,
         actor_role=str(ctx.role),
         before_state={
+            "status": refund["status"],
             "bank_name": refund.get("bank_name"),
             "has_bank_details": bool(refund.get("account_number")),
         },
         after_state={
+            "status": updated.get("status", refund["status"]),
             "bank_name": req.bank_name,
             "account_number": "***",
             "account_name": "***",
             "reason": req.reason,
+            **({"re_approval_required": True} if was_approved else {}),
         },
         ip_address=ip_address,
     )
+
+    if was_approved:
+        amount = _naira(refund.get("amount_approved_ngn") or refund.get("amount_ngn"))
+        for role in ("tenant_admin", "finance_manager"):
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="refund_bank_details_changed_post_approval",
+                entity_type="refund_request",
+                entity_id=refund_id,
+                title="Approved refund bank details changed — re-approval required",
+                body=(
+                    f"Bank details on approved refund of NGN {amount} were changed to {req.bank_name}. "
+                    "Approval has been reset to pending_approval."
+                ),
+                target_role=role,
+            )
 
     customer_id = str(refund.get("customer_id") or "")
     if customer_id:
@@ -653,7 +698,7 @@ def accounts_review(
         if (
             has_debt
             and (refund.get("customer_choice") or "") != "credit_next_shipment"
-            and not ctx.has_role(UserRole.TENANT_ADMIN)
+            and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
         ):
             raise BusinessRuleViolationError(
                 f"Customer has {total_debt:.2f} NGN in outstanding debt; cash refund cannot pass debt check",
@@ -665,6 +710,7 @@ def accounts_review(
             "outstanding_debt_ngn": total_debt,
             "debt_check_passed": True,
             "debt_check_notes": req.debt_check_notes,
+            "reviewed_by": actor_id,
         }
     else:
         new_status = "rejected"
@@ -673,6 +719,7 @@ def accounts_review(
             "outstanding_debt_ngn": total_debt,
             "debt_check_passed": False,
             "debt_check_notes": req.debt_check_notes,
+            "reviewed_by": actor_id,
             "rejected_by": actor_id,
             "rejection_reason": req.debt_check_notes,
         }
@@ -699,6 +746,18 @@ def accounts_review(
     )
     if new_status == "rejected":
         _notify_refund_outcome(tenant_id, refund, updated, request_id)
+    elif new_status == "pending_approval":
+        amount = _naira(refund.get("amount_ngn"))
+        for role in ("finance_manager", "tenant_admin"):
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="refund_pending_approval",
+                entity_type="refund_request",
+                entity_id=refund_id,
+                title="Refund awaiting approval",
+                body=f"Refund of NGN {amount} ({_refund_label(refund)}) passed accounts review and awaits approval.",
+                target_role=role,
+            )
 
     return _fmt_refund(_with_joined_refs(refund, updated))
 
@@ -741,29 +800,36 @@ def approve_refund(
         )
 
     is_admin = ctx.has_role(UserRole.TENANT_ADMIN)
+    is_hof = ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
 
-    # Segregation of duties: non-admin staff cannot approve a refund they raised themselves.
-    if not is_admin and refund.get("requested_by") and str(refund["requested_by"]) == str(actor_id):
-        raise SelfApprovalForbiddenError()
+    # Segregation of duties: non-admin staff cannot approve a refund they raised or reviewed themselves.
+    if not is_admin:
+        if refund.get("requested_by") and str(refund["requested_by"]) == str(actor_id):
+            raise SelfApprovalForbiddenError()
+        if refund.get("reviewed_by") and str(refund["reviewed_by"]) == str(actor_id):
+            raise SelfApprovalForbiddenError("Reviewer cannot approve the same refund request")
 
     # Determine required approval level and enforce role
     if refund_type == "cbm_correction":
         required_level = "head_of_finance"
-        if not is_admin:
-            raise InsufficientPermissionsError("CBM correction refunds require head_of_finance (tenant_admin) approval")
+        if not is_hof:
+            raise InsufficientPermissionsError(
+                "CBM correction refunds require head_of_finance (finance_manager or tenant_admin) approval"
+            )
     elif refund_type in _COMPENSATION_REFUND_TYPES and max(amount_ngn, amount_approved) > _HOF_THRESHOLD_NGN:
         required_level = "head_of_finance"
-        if not is_admin:
+        if not is_hof:
             raise InsufficientPermissionsError(
-                f"Compensation refunds above {_HOF_THRESHOLD_NGN} NGN require head_of_finance (tenant_admin) approval"
+                f"Compensation refunds above {_HOF_THRESHOLD_NGN} NGN require head_of_finance "
+                "(finance_manager or tenant_admin) approval"
             )
     else:
         # overpayment or small compensation — manager level, subject to USD threshold
         required_level = "manager"
 
-    # Enforce refund_threshold_usd.staff_limit for ALL non-tenant_admin callers (fail-closed)
+    # Enforce refund_threshold_usd.staff_limit for callers below Head of Finance (fail-closed)
     # against max(requested, approved) so splitting/reducing cannot bypass the limit.
-    if not is_admin:
+    if not is_hof:
         _check_staff_usd_threshold(tenant_id, max(amount_ngn, amount_approved))
 
     # Resolve settlement mode: explicit approval choice overrides default; credit moves
@@ -881,6 +947,10 @@ def process_refund(
             allowed=["approved"],
         )
 
+    # Maker-checker payout SoD: non-admin approver cannot also mark the same refund disbursed.
+    if not ctx.has_role(UserRole.TENANT_ADMIN) and refund.get("approved_by") and str(refund["approved_by"]) == str(actor_id):
+        raise SelfApprovalForbiddenError("Approver cannot disburse the same refund request")
+
     now = datetime.now(UTC)
     extra: dict[str, Any] = {
         "processed_by": actor_id,
@@ -960,11 +1030,11 @@ def reject_refund(
             allowed=list(_REJECTABLE_STATES),
         )
 
-    # Once a refund is escalated to pending_approval (or approved) and requires HoF authority,
-    # non-admin staff cannot dismiss it unilaterally.
-    is_admin = ctx.has_role(UserRole.TENANT_ADMIN)
+    # Enforce HoF and staff_limit authority for rejecting high-value/HoF refunds in any state
+    # (including pending_review) so low-limit staff cannot unilaterally dismiss HoF refunds.
+    is_hof = ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
     refund_type = refund.get("refund_type") or ""
-    if refund["status"] in ("pending_approval", "approved") and not is_admin:
+    if not is_hof:
         amount_ngn = Decimal(str(refund["amount_ngn"]))
         if refund_type == "cbm_correction" or (refund_type in _COMPENSATION_REFUND_TYPES and amount_ngn > _HOF_THRESHOLD_NGN):
             raise InsufficientPermissionsError("Head-of-finance approval/rejection is required for this refund")
@@ -1035,6 +1105,8 @@ def reject_refund(
 # Staff's working record of a refund: who signed it off, debt check, and internal payout notes. Not the customer's to read.
 _STAFF_ONLY_FIELDS = (
     "approval_level",
+    "reviewed_by",
+    "approved_by",
     "debt_check_passed",
     "debt_check_notes",
     "has_outstanding_debt",
@@ -1097,6 +1169,8 @@ def _fmt_refund(row: dict[str, Any]) -> dict[str, Any]:
         "reason": row.get("reason"),
         "rejection_reason": row.get("rejection_reason"),
         "approval_level": row.get("approval_level"),
+        "reviewed_by": str(row["reviewed_by"]) if row.get("reviewed_by") else None,
+        "approved_by": str(row["approved_by"]) if row.get("approved_by") else None,
         "has_outstanding_debt": row.get("has_outstanding_debt"),
         "outstanding_debt_ngn": (
             Decimal(str(row["outstanding_debt_ngn"])) if row.get("outstanding_debt_ngn") is not None else None

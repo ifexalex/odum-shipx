@@ -143,7 +143,7 @@ class TestBatchAFinancialLogic:
             patch.object(refund_service.repo, "sum_active_refunds_for_billing", return_value=Decimal("2000")),
         ):
             with pytest.raises(BusinessRuleViolationError) as exc_info:
-                refund_service.create_refund(TENANT_ID, req, USER_ID, _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+                refund_service.create_refund(TENANT_ID, req, USER_ID, _ctx(UserRole.ACCOUNTING_STAFF))
             assert exc_info.value.rule_id == "REFUND_EXCEEDS_OVERPAYMENT"
 
     def test_claim_resolve_rejects_discount_on_cancelled_invoice_and_requires_positive_amount(self) -> None:

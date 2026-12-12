@@ -52,6 +52,7 @@ CREATE TABLE tenant_user (
     full_name VARCHAR(255) NOT NULL,
     role VARCHAR(30) NOT NULL CHECK (role IN (
         'tenant_admin', 'china_office_staff', 'nigeria_office_staff',
+        'accounting_staff', 'finance_manager',
         'warehouse_attendant', 'customer'
     )),
     status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deactivated')),
@@ -319,6 +320,7 @@ CREATE TABLE tenant_user_role (
     tenant_id      UUID NOT NULL REFERENCES tenant(id) ON DELETE RESTRICT,
     role           VARCHAR(30) NOT NULL CHECK (role IN (
         'tenant_admin', 'china_office_staff', 'nigeria_office_staff',
+        'accounting_staff', 'finance_manager',
         'warehouse_attendant', 'customer'
     )),
     is_primary     BOOLEAN NOT NULL DEFAULT FALSE,
@@ -457,6 +459,12 @@ lookup is PLATFORM-scoped, like `customer_invite`. See the activation note in `0
 - [x] `tenant_user.locale VARCHAR(10) DEFAULT 'en'` added (migration 026) — EN/ZH notification language
 - [x] `tenant_user_role` join table added (migration 039) — multi-role staff support; `tenant_user.role` kept as primary role, mirrored transactionally by `set_user_roles()`; partial unique index enforces one primary per user; RLS-enabled
 - [x] `container.departure_date` and `packing_list_item` manifest-import fields added (migration 040) — nullable/defaulted, zero regressions; powers `POST /v1/manifests/import`
+- [x] Tier 2 Finance roles (`accounting_staff`, `finance_manager`) added to `tenant_user.role` and `tenant_user_role.role` CHECK constraints, plus `refund_request.reviewed_by UUID REFERENCES tenant_user(id)` for reviewer≠approver SoD (migration 115)
+
+## Tier 2 Finance Roles & Refund SoD (migration 115, 2026-12-12)
+
+- Widens `tenant_user_role_check` on `tenant_user.role` and `tenant_user_role_role_check` on `tenant_user_role.role` to allow `'accounting_staff'` and `'finance_manager'`.
+- Adds `refund_request.reviewed_by UUID NULL REFERENCES tenant_user(id)` (plus index `idx_refund_request_reviewed_by`) so `PATCH /v1/refunds/{id}/review` persists the reviewing actor and `PATCH /v1/refunds/{id}/approve` enforces reviewer ≠ approver maker-checker SoD for non-admin Finance staff.
 
 ## `packing_list_item.batch_ref` (migration 061, 2026-11-12)
 

@@ -15,7 +15,7 @@ vi.mock('../../api/billing', () => ({
   paymentClaimApi: { listForBilling: vi.fn(), confirm: vi.fn(), reject: vi.fn(), getEvidenceUrl: vi.fn() },
 }))
 
-function makeSession(role = 'nigeria_office_staff', userId = 'u1'): Session {
+function makeSession(role = 'accounting_staff', userId = 'u1'): Session {
   return {
     tenantId: 't1',
     userId,
@@ -31,7 +31,7 @@ function makeSession(role = 'nigeria_office_staff', userId = 'u1'): Session {
   }
 }
 
-function makeCtx(role = 'nigeria_office_staff'): SessionContextValue {
+function makeCtx(role = 'accounting_staff'): SessionContextValue {
   return {
     session: makeSession(role),
     status: 'authenticated',
@@ -85,7 +85,7 @@ const DISPUTE_STUB = {
   submitted_at: '2026-06-01T10:00:00Z',
 }
 
-function renderPage(role = 'nigeria_office_staff', routeState: object | null = { billing: BILLING_STUB }) {
+function renderPage(role = 'accounting_staff', routeState: object | null = { billing: BILLING_STUB }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
@@ -133,9 +133,16 @@ describe('BillingDetail', () => {
     await waitFor(() => expect(screen.getByText('ACME001')).toBeInTheDocument())
   })
 
-  it('shows Record payment button for nigeria on unpaid billing', async () => {
-    renderPage('nigeria_office_staff')
+  it('shows Record payment button for accounting_staff and hides it for nigeria_office_staff', async () => {
+    renderPage('accounting_staff')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record payment' })).toBeInTheDocument())
+  })
+
+  it('hides Record payment and PaymentClaimsSection for nigeria_office_staff (read-only invoice check)', async () => {
+    renderPage('nigeria_office_staff')
+    await waitFor(() => expect(screen.getByText('ACME001')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Record payment' })).not.toBeInTheDocument()
+    expect(paymentClaimApi.listForBilling).not.toHaveBeenCalled()
   })
 
   it('hides Record payment for china_office_staff', async () => {
@@ -321,8 +328,8 @@ describe('BillingDetail next step (FD-23)', () => {
   const headerOf = async (): Promise<HTMLElement> =>
     (await screen.findByRole('heading', { level: 1 })).closest('[data-page-start]') as HTMLElement
 
-  it('leads with recording a payment while money is owed', async () => {
-    renderPage('nigeria_office_staff', { billing: BILLING_STUB })
+  it('leads with recording a payment while money is owed (Finance)', async () => {
+    renderPage('accounting_staff', { billing: BILLING_STUB })
     expect(within(await headerOf()).getByRole('button', { name: 'Record payment' })).toBeInTheDocument()
   })
 

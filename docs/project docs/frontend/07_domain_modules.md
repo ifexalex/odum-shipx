@@ -2517,3 +2517,15 @@ A customer with multiple packing lists in the same container previously saw one 
 
 - `pages/customer/Account.tsx` (Privacy tab): the "Delete my account" text now says the account can be deleted once goods are collected, invoices paid and claims or refunds closed. A refusal (422 `ACCOUNT_HAS_OPEN_ITEMS`) shows the API's message, which names what is open, in the existing error banner. No wire change beyond the new rule id (it replaces `CUSTOMER_HAS_UNPAID_BALANCE`, which the frontend never matched on).
 - **Tests:** `Account.test.tsx`.
+
+## Implementation notes — Tier 2 Finance Roles & Clean Nigeria Cutover (Phase 1, 2026-12-12)
+
+- **Auth, Tokens & Step-Up:** Added `accounting_staff` and `finance_manager` across `src/auth/{types,permissions,jwt,roleHome,LocalAuthProvider,RoleSwitcher}`, `src/design/{tokens.css,theme,status,contrast.test}`, and `StaffUserList`/`StaffUserDetail` pickers. Widened `src/api/client.ts` step-up header attachment & `403 STEP_UP_REQUIRED` retry from `/v1/platform/` to `/v1/platform/` and `/v1/tenant/` (G4: covers `PUT /v1/tenant/payout-account` and Paystack config updates).
+- **Clean Nigeria UI Cutover:** `Dashboard.tsx` gates `billingApi.stats()` to `tenant_admin` only and removes financial StatCards, `<UnbilledQueue />`, and `"Outstanding invoices"` from the `nigeria_office_staff` dashboard. `BillingList`, `BillingSubNav`, `BillingDetail`, `DisputeCard`, `GenerateReleaseNoteModal`, `ReleaseNoteDetail`, `ClaimDetail`, `MissingItemList`, and `SeizedItemList` strip financial write controls from `nigeria_office_staff` (retaining paid release-note generation, credit-release requests, claim filing/inspection, and non-financial missing/seized investigation).
+- **SoD & Finance-Safe Shared Screens:**
+  - `RefundDetail.tsx` & `refundsRules.ts`: enforce reviewer≠approver and approver≠processor SoD banners/disabled states (G5), HoF threshold on reject (G5), and bank-details lock + FM/TA re-approval warning banner (G2).
+  - `DisputeCard.tsx` / `DisputeDetail.tsx`: hide `Adjust CBM` (`resolved_adjusted`) for non-Finance/Admin roles (G6).
+  - `FileClaimModal.tsx` & `ClaimDetail.tsx`: optional `claimed_amount_ngn` input & display (G10).
+  - `ApprovalsInbox.tsx`: accessible to `finance_manager` (hides announcements, disables Approve with explanation on `requires_tenant_admin` and self-requested credit releases — G11).
+  - `AdminCustomerList.tsx`, `AdminCustomerDetail.tsx`, `TenantReports.tsx`, `ActivityLog.tsx`: Finance-safe read/scoping (hide customer edit/GDPR/merge/invite/signup-link, hide `sla`/`team` & scheduled-email tabs, scope `ActivityLog` to `Money` category).
+- **Tests:** Updated 22 Vitest files (3,412 tests passing) and Playwright E2E specs (`auth.spec.ts`, `claims-and-refunds.spec.ts`, `primary-actions.spec.ts`).

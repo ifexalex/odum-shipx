@@ -159,6 +159,24 @@ describe('buildSession', () => {
     })
     expect(session.roles).toEqual(['tenant_admin'])
   })
+
+  it('parses accounting_staff and finance_manager roles without falling back to customer', () => {
+    const acct = buildSession({
+      sub: 'acct-1',
+      'custom:tenant_id': tenantId,
+      'cognito:groups': `${tenantId}:accounting_staff`,
+    })
+    expect(acct.role).toBe('accounting_staff')
+    expect(acct.roles).toEqual(['accounting_staff'])
+
+    const fm = buildSession({
+      sub: 'fm-1',
+      'custom:tenant_id': tenantId,
+      'cognito:groups': `${tenantId}:finance_manager`,
+    })
+    expect(fm.role).toBe('finance_manager')
+    expect(fm.roles).toEqual(['finance_manager'])
+  })
 })
 
 describe('sessionFromIdToken', () => {

@@ -938,3 +938,8 @@ Three customer events, sent by `services/billing/service._notify_dispute_custome
 | `cbm_dispute_upheld` | resolved with no change, or rejected | "We reviewed your CBM dispute on invoice {invoice_number}. The CBM of {cbm} stays as invoiced." |
 
 Moving to `investigating` or `escalated_china` sends nothing. A correction that leaves the invoice overpaid also sends `refund_awaiting_choice`. Staff resolution notes are never sent. WhatsApp templates: `whatsapp_templates.md` (owner action: submit them).
+
+## Implementation Notes — Multi-Role Bell Fix & Finance Routing (2026-12-12)
+
+- **Multi-role notification bell fix (G9):** `services/notification/repository.py` and `service.py` now query `target_role = ANY(%s)` across all roles in `ctx.roles` (plus `user_id`) instead of matching only `ctx.role` (primary role). Multi-role users (e.g. `nigeria_office_staff` + `accounting_staff`) now see bell notifications targeting any of their assigned roles.
+- **Finance notifications:** Financial operational alerts (unapplied DVA receipts, payment claims, high-value refund/claim approvals, SLA escalations) route to `accounting_staff`, `finance_manager`, and `tenant_admin` rather than `nigeria_office_staff`.

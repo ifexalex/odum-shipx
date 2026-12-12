@@ -99,16 +99,18 @@ describe('pickup codes (UX-09)', () => {
 })
 
 describe('canAllowUnpaidStorage (journey audit JD-4)', () => {
-  it('lets the Nigeria office allow an active note that unpaid storage is stopping', () => {
+  it('lets Finance and Tenant Admin allow an active note that unpaid storage is stopping, blocks Nigeria ops', () => {
     const blocked = _note({ pickup_blocked_by_storage: true })
-    expect(canAllowUnpaidStorage(blocked, 'nigeria_office_staff')).toBe(true)
+    expect(canAllowUnpaidStorage(blocked, 'accounting_staff')).toBe(true)
+    expect(canAllowUnpaidStorage(blocked, 'finance_manager')).toBe(true)
     expect(canAllowUnpaidStorage(blocked, 'tenant_admin')).toBe(true)
+    expect(canAllowUnpaidStorage(blocked, 'nigeria_office_staff')).toBe(false)
   })
 
   it('not the warehouse or a customer, and not when nothing is stopping it', () => {
     expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: true }), 'warehouse_attendant')).toBe(false)
     expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: true }), 'customer')).toBe(false)
-    expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: false }), 'nigeria_office_staff')).toBe(false)
+    expect(canAllowUnpaidStorage(_note({ pickup_blocked_by_storage: false }), 'accounting_staff')).toBe(false)
     expect(canAllowUnpaidStorage(_note({ status: 'picked_up', pickup_blocked_by_storage: true }), 'tenant_admin')).toBe(false)
   })
 })

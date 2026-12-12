@@ -78,6 +78,8 @@
   --color-role-admin: #1c7922;
   --color-role-china: #4f46e5;
   --color-role-nigeria: #9a3412;
+  --color-role-accounting: #0f766e;
+  --color-role-finance: #0369a1;
   --color-role-warehouse: #b45309;
   --color-role-customer: #1a7f26;
   --color-role-platform-soft: #ede9fe; /* purple Badge variant background */
@@ -245,6 +247,8 @@
   /* Role accents — keep hues; lighten the darkest (Nigeria copper) and the
      platform soft fill for dark backgrounds. */
   --color-role-nigeria: #d2693f;
+  --color-role-accounting: #2dd4bf;
+  --color-role-finance: #38bdf8;
   --color-role-platform: #a78bfa;
   --color-role-admin: #5bd069;
   --color-role-china: #8b8cf6;

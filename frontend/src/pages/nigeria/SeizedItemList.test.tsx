@@ -68,17 +68,17 @@ describe('SeizedItemList', () => {
     await waitFor(() => expect(screen.getByText(/No seized items/)).toBeInTheDocument())
   })
 
-  describe('compensation when goods are permanently lost', () => {
-    async function openModal() {
+  describe('compensation when goods are permanently lost (G3 — Finance & Admin)', () => {
+    async function openModal(role = 'tenant_admin') {
       vi.mocked(seizedItemsApi.list).mockResolvedValue({ data: [ITEM_STUB], meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } } })
       vi.mocked(seizedItemsApi.update).mockReset()
       vi.mocked(seizedItemsApi.update).mockResolvedValue({ ...ITEM_STUB, status: 'permanently_lost' } as never)
-      render(<QueryClientProvider client={__qc()}><MemoryRouter><SessionContext.Provider value={makeCtx()}><SeizedItemList /></SessionContext.Provider></MemoryRouter></QueryClientProvider>)
+      render(<QueryClientProvider client={__qc()}><MemoryRouter><SessionContext.Provider value={makeCtx(role)}><SeizedItemList /></SessionContext.Provider></MemoryRouter></QueryClientProvider>)
       await userEvent.click(await screen.findByRole('button', { name: 'Update' }))
     }
 
-    it('offers an amount only for permanently lost, not for recovered', async () => {
-      await openModal()
+    it('offers an amount only for permanently lost for Finance/Admin, and never for nigeria_office_staff', async () => {
+      await openModal('tenant_admin')
       expect(screen.queryByLabelText(/Compensation/)).not.toBeInTheDocument()
       await userEvent.selectOptions(screen.getByRole('combobox'), 'recovered')
       expect(screen.queryByLabelText(/Compensation/)).not.toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('SeizedItemList', () => {
     })
 
     it('sends the amount with the status', async () => {
-      await openModal()
+      await openModal('tenant_admin')
       await userEvent.selectOptions(screen.getByRole('combobox'), 'permanently_lost')
       await userEvent.type(screen.getByLabelText(/Compensation/), '40000')
       await userEvent.click(screen.getByRole('button', { name: 'Save update' }))
@@ -97,7 +97,7 @@ describe('SeizedItemList', () => {
     })
 
     it('blocks an amount that is not greater than zero', async () => {
-      await openModal()
+      await openModal('tenant_admin')
       await userEvent.selectOptions(screen.getByRole('combobox'), 'permanently_lost')
       await userEvent.type(screen.getByLabelText(/Compensation/), '0')
       expect(screen.getByRole('button', { name: 'Save update' })).toBeDisabled()

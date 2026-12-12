@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 _READ_ROLES = (
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
 )
 _VERIFY_ROLES = (

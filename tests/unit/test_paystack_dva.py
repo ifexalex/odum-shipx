@@ -369,7 +369,12 @@ class TestDvaWebhookHandlerRouting:
             resp = pr_handler.lambda_handler(self._signed_event(payload, platform_secret), {})
 
         assert resp["statusCode"] == 200
-        assert mock_notify.call_count == 2
+        assert mock_notify.call_count == 3
+        assert {c.kwargs["target_role"] for c in mock_notify.call_args_list} == {
+            "accounting_staff",
+            "finance_manager",
+            "tenant_admin",
+        }
 
     def test_handler_routes_checkout_bank_transfer_to_checkout_path(self) -> None:
         tenant_secret = "sk_live_tenant_secret_key"

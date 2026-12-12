@@ -134,9 +134,10 @@ async function doFetch(opts: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { ...getAuthHeaders() }
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
-  // Platform routes only: the step-up token proves a recent re-authentication (auth/stepUp.ts).
+  // Platform and high-risk tenant admin routes: the step-up token proves a recent re-authentication (auth/stepUp.ts).
   const platformRoute = opts.path.startsWith('/v1/platform/')
-  const stepUpToken = platformRoute ? getStepUpToken() : null
+  const stepUpRoute = platformRoute || opts.path.startsWith('/v1/tenant/')
+  const stepUpToken = stepUpRoute ? getStepUpToken() : null
   if (stepUpToken) headers[STEP_UP_HEADER] = stepUpToken
   // Tenant routes only, during a support session: which session the admin's own sign-in is reading under
   // (impersonation audit Phase 3, IMD-4 (b)). Platform routes, ending the session included, go as the admin.
@@ -257,8 +258,9 @@ async function fetchWithAuth(opts: RequestOptions): Promise<Response> {
     response = await recoverFrom401(opts, response)
   }
 
-  if (response.status === 403 && opts.path.startsWith('/v1/platform/') && (await hasErrorCode(response, 'STEP_UP_REQUIRED'))) {
-    // A dangerous platform action: re-authenticate once, then send it again with the step-up token.
+  const isStepUpEligible = opts.path.startsWith('/v1/platform/') || opts.path.startsWith('/v1/tenant/')
+  if (response.status === 403 && isStepUpEligible && (await hasErrorCode(response, 'STEP_UP_REQUIRED'))) {
+    // A high-risk platform or tenant admin action: re-authenticate once, then send it again with the step-up token.
     try {
       await requestStepUp()
     } catch {

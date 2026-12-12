@@ -151,13 +151,41 @@ init_tracing()
 
 logger = logging.getLogger(__name__)
 
-# Roles allowed to manage customers (platform_admin must impersonate a tenant_admin)
+# Roles allowed to access tenant staff endpoints (platform_admin must impersonate a tenant_admin)
 _STAFF_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
 )
+_FINANCE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+)
+_FINANCE_APPROVER_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+)
+# Financial entity types visible to Finance roles in /v1/tenant/activity (admin sees all types).
+_FINANCE_ACTIVITY_ENTITY_TYPES = frozenset(
+    {
+        "billing",
+        "payment_record",
+        "payment_claim",
+        "refund_request",
+        "carryover_ledger",
+        "cbm_dispute",
+        "credit_release_request",
+        "misc_charge",
+        "storage_fee",
+        "damage_claim",
+    }
+)
+# Deeper report kinds readable by Finance roles (sla & team remain tenant_admin only).
+_FINANCE_REPORT_KINDS = frozenset({"receivables", "claims_refunds", "storage_fees"})
 
 # POST responses that carry a bearer credential. The idempotency store keeps the response body in the
 # database for replay, so storing one of these would leave a live token at rest and hand it to anyone who
@@ -301,12 +329,7 @@ def _dispatch(
         if section == "tenants":
             # GET /v1/tenants/me/quota — accessible to tenant staff roles only (not customers or platform admin)
             if len(parts) == 4 and parts[2] == "me" and parts[3] == "quota" and method == "GET":
-                ctx.assert_role(
-                    UserRole.TENANT_ADMIN,
-                    UserRole.CHINA_OFFICE_STAFF,
-                    UserRole.NIGERIA_OFFICE_STAFF,
-                    UserRole.WAREHOUSE_ATTENDANT,
-                )
+                ctx.assert_role(*_STAFF_ROLES)
                 if ctx.tenant_id == PLATFORM_TENANT_ID:
                     raise ResourceNotFoundError("tenant", "me")
                 result = service.get_tenant_quota(ctx.tenant_id)
@@ -412,58 +435,42 @@ def _dispatch(
                 return _self_update_profile(event, ctx, request_id, ip_address)
 
             # GET /v1/tenant/dollar-rate and /v1/tenant/cbm-rate are readable by
-            # office staff too (not just tenant_admin): the China packing-list
+            # office and finance staff too (not just tenant_admin): the China packing-list
             # wizard shows a live shipping-price estimate computed from the CBM
-            # rate + FX rate, and Nigeria staff preview the same when billing.
+            # rate + FX rate, and Finance/Nigeria staff view the active rates.
             # Least-privilege read-only widening — writes (PUT) stay tenant_admin
             # only (the blanket assert below still guards every other method/path).
             if len(parts) == 3 and parts[2] in ("dollar-rate", "cbm-rate") and method == "GET":
                 ctx.assert_role(
                     UserRole.TENANT_ADMIN,
+                    UserRole.FINANCE_MANAGER,
+                    UserRole.ACCOUNTING_STAFF,
                     UserRole.CHINA_OFFICE_STAFF,
                     UserRole.NIGERIA_OFFICE_STAFF,
                 )
                 return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
 
             # GET /v1/tenant/config (exact path, read-only) is readable by all
-            # staff roles: printable documents (packing list / release note)
-            # render the tenant's branding_config (company name, footer text),
-            # and warehouse/china/nigeria staff all print them. Also readable
-            # by CUSTOMER — MyBillingDetail.tsx needs the branding and whether
-            # the tenant is accepting payments (paystack_config.enabled). Safe to widen: the
-            # response already masks webhook_config.secret and strips
-            # paystack_config's secret key entirely, and every write plus the
-            # webhook sub-routes stay behind the tenant_admin assert.
+            # staff roles and CUSTOMER (response masks secrets; writes stay tenant_admin only).
             if len(parts) == 3 and parts[2] == "config" and method == "GET":
-                ctx.assert_role(
-                    UserRole.TENANT_ADMIN,
-                    UserRole.CHINA_OFFICE_STAFF,
-                    UserRole.NIGERIA_OFFICE_STAFF,
-                    UserRole.WAREHOUSE_ATTENDANT,
-                    UserRole.CUSTOMER,
-                )
+                ctx.assert_role(*_STAFF_ROLES, UserRole.CUSTOMER)
                 return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
 
             # GET /v1/tenant/users (list only — not create/edit/delete) is
-            # readable by nigeria_office_staff and warehouse_attendant too:
-            # RecordPickupModal needs to let a warehouse attendant pick the
-            # Customer Service Officer / Accounting Officer who co-signed a
-            # pickup, off the paper form's two further named sign-off lines
-            # — a name-only lookup, no secrets in the response. Every other
-            # /v1/tenant/users method/path stays behind the blanket
-            # tenant_admin assert below.
+            # readable by finance, nigeria_office_staff, and warehouse_attendant
+            # as a name-only lookup (no secrets in the response).
             if len(parts) == 3 and parts[2] == "users" and method == "GET":
                 ctx.assert_role(
                     UserRole.TENANT_ADMIN,
+                    UserRole.FINANCE_MANAGER,
+                    UserRole.ACCOUNTING_STAFF,
                     UserRole.NIGERIA_OFFICE_STAFF,
                     UserRole.WAREHOUSE_ATTENDANT,
                 )
                 return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
 
             # GET /v1/tenant/container-capacities (list only) is readable by all
-            # staff roles: the China create-container form and the packing-list
-            # wizard show the capacity presets. Writes (POST/DELETE) stay behind
-            # the tenant_admin assert below.
+            # staff roles: writes (POST/PATCH/DELETE) stay tenant_admin only.
             if len(parts) == 3 and parts[2] == "container-capacities" and method == "GET":
                 ctx.assert_role(*_STAFF_ROLES)
                 return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
@@ -471,6 +478,25 @@ def _dispatch(
             # GET /v1/tenant/permissions — server-served role capability matrix (TC-05).
             if len(parts) == 3 and parts[2] == "permissions" and method == "GET":
                 ctx.assert_role(*_STAFF_ROLES)
+                return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
+
+            # Read-only Finance widening: rates history, charge types (G10), business
+            # policies, financial reports, and Money-only audit activity. Every write
+            # (PUT/POST/DELETE) still falls through to the tenant_admin assert below.
+            if len(parts) == 3 and parts[2] in ("rate-history", "charge-types", "policies", "activity") and method == "GET":
+                ctx.assert_role(*_FINANCE_ROLES)
+                return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
+
+            if parts[2] == "reports" and len(parts) in (3, 4) and method == "GET":
+                report_kind = parts[3] if len(parts) == 4 else None
+                if report_kind is None or report_kind in _FINANCE_REPORT_KINDS:
+                    ctx.assert_role(*_FINANCE_ROLES)
+                    return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
+
+            # GET /v1/tenant/approvals — Finance Manager reviews financial approvals
+            # (credit releases, HoF refunds, high-value claims); announcements stay tenant_admin only.
+            if len(parts) == 3 and parts[2] == "approvals" and method == "GET":
+                ctx.assert_role(*_FINANCE_APPROVER_ROLES)
                 return _tenant_admin_routes(event, parts, method, ctx, request_id, ip_address)
 
             ctx.assert_role(UserRole.TENANT_ADMIN)
@@ -1625,6 +1651,8 @@ def _tenant_admin_routes(
     if resource == "reports" and method == "GET":
         report_kind = parts[3] if len(parts) > 3 else None
         if report_kind:
+            if report_kind not in _FINANCE_REPORT_KINDS:
+                ctx.assert_role(UserRole.TENANT_ADMIN)
             from shared.tier_limits import require_tier_feature
 
             require_tier_feature(tenant_id, "deeper_reports")
@@ -1716,9 +1744,10 @@ def _tenant_admin_routes(
             )
             return success(result, request_id=request_id)
 
-    # GET /v1/tenant/approvals — unified admin approvals inbox read model (Phase 1, TC-02, D5)
+    # GET /v1/tenant/approvals — unified approvals inbox read model (Phase 1, TC-02, D5)
+    # tenant_admin sees all queues; finance_manager sees financial queues only (no announcements).
     if resource == "approvals" and method == "GET":
-        ctx.assert_role(UserRole.TENANT_ADMIN)
+        ctx.assert_role(*_FINANCE_APPROVER_ROLES)
         counts_only = str(_qp(event, "counts_only", "")).lower() in ("1", "true", "yes")
         if not counts_only:
             from shared.tier_limits import require_tier_feature
@@ -1729,6 +1758,7 @@ def _tenant_admin_routes(
             actor_id=ctx.user_id,
             item_type=_qp(event, "type") or None,
             counts_only=counts_only,
+            include_announcements=ctx.has_role(UserRole.TENANT_ADMIN),
         )
         return success(data, request_id=request_id)
 
@@ -1808,12 +1838,20 @@ def _tenant_admin_routes(
     if resource == "activity" and method == "GET":
         cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=20)
         entity_type_param = _qp(event, "entity_type")
+        requested_types = [t for t in entity_type_param.split(",") if t] if entity_type_param else None
+        if not ctx.has_role(UserRole.TENANT_ADMIN):
+            if requested_types is None:
+                requested_types = sorted(_FINANCE_ACTIVITY_ENTITY_TYPES)
+            else:
+                requested_types = [t for t in requested_types if t in _FINANCE_ACTIVITY_ENTITY_TYPES]
+                if not requested_types:
+                    return paginated([], None, False, request_id=request_id)
         page, next_cursor, has_more = service.list_tenant_activity(
             tenant_id,
             limit=limit,
             cursor=cursor,
             actor_id=_qp(event, "actor_id") or None,
-            entity_type=[t for t in entity_type_param.split(",") if t] if entity_type_param else None,
+            entity_type=requested_types,
             action=_qp(event, "action") or None,
             q=_qp(event, "q") or None,
             created_after=_qp(event, "created_after") or None,
@@ -1901,18 +1939,20 @@ def _tenant_admin_routes(
             ctx.assert_role(UserRole.TENANT_ADMIN)
             return success(service.list_nigerian_banks(), request_id=request_id)
 
-        # PUT /v1/tenant/config/payout-account — Option S1 1-step subaccount onboarding (all tiers)
+        # PUT /v1/tenant/config/payout-account — Option S1 1-step subaccount onboarding (all tiers, step-up protected: G4)
         if config_sub == "payout-account" and config_action is None and method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            step_up.require_step_up(event, ctx)
             from .models import PayoutAccountRequest
 
             req_payout = parse_validated(PayoutAccountRequest, _parse_body(event))
             result = service.configure_payout_account(tenant_id, req_payout, actor_id=ctx.user_id, ip_address=ip_address)
             return success(result, request_id=request_id)
 
-        # PUT /v1/tenant/config/paystack — connect/replace this tenant's own key
+        # PUT /v1/tenant/config/paystack — connect/replace this tenant's own key (step-up protected: G4)
         if config_sub == "paystack" and config_action is None and method == "PUT":
             ctx.assert_role(UserRole.TENANT_ADMIN)
+            step_up.require_step_up(event, ctx)
             from shared.tier_limits import require_tier_feature
 
             require_tier_feature(tenant_id, "byo_paystack")
@@ -2199,6 +2239,8 @@ def _customer_routes(
     action = parts[3] if len(parts) > 3 else None
     customer_read_staff = (
         UserRole.TENANT_ADMIN,
+        UserRole.FINANCE_MANAGER,
+        UserRole.ACCOUNTING_STAFF,
         UserRole.CHINA_OFFICE_STAFF,
         UserRole.NIGERIA_OFFICE_STAFF,
         UserRole.WAREHOUSE_ATTENDANT,
@@ -2207,6 +2249,16 @@ def _customer_routes(
         UserRole.TENANT_ADMIN,
         UserRole.CHINA_OFFICE_STAFF,
         UserRole.NIGERIA_OFFICE_STAFF,
+    )
+    customer_note_write_staff = (
+        *customer_write_staff,
+        UserRole.FINANCE_MANAGER,
+        UserRole.ACCOUNTING_STAFF,
+    )
+    customer_finance_read_staff = (
+        UserRole.TENANT_ADMIN,
+        UserRole.FINANCE_MANAGER,
+        UserRole.ACCOUNTING_STAFF,
     )
 
     # POST /v1/customers/merge — preview or execute duplicate customer merge (Phase 3, TC-11)
@@ -2273,11 +2325,13 @@ def _customer_routes(
             # GET /v1/customers/{id}
             if method == "GET":
                 ctx.assert_role(*customer_read_staff, UserRole.CUSTOMER)
+                is_cust = ctx.must_scope_to_customer(*customer_read_staff)
                 result = service.get_customer(
                     tenant_id,
                     customer_id,
                     requesting_user_id=ctx.user_id,
-                    is_customer_role=ctx.must_scope_to_customer(*customer_read_staff),
+                    is_customer_role=is_cust,
+                    include_credit_summary=(not is_cust and ctx.has_role(*customer_finance_read_staff)),
                 )
                 return success(result, request_id=request_id)
 
@@ -2351,13 +2405,13 @@ def _customer_routes(
                 )
                 return success(result, request_id=request_id)
 
-            # GET /v1/customers/{id}/statement — running-balance ledger (Phase 2, TC-07)
+            # GET /v1/customers/{id}/statement — running-balance ledger (Phase 2, TC-07; G7 finance/customer isolation)
             if action == "statement" and len(parts) == 4 and method == "GET":
-                ctx.assert_role(*customer_read_staff, UserRole.CUSTOMER)
+                ctx.assert_role(*customer_finance_read_staff, UserRole.CUSTOMER)
                 from shared.tier_limits import require_tier_feature
 
                 require_tier_feature(tenant_id, "pdf_statements")
-                is_cust = ctx.must_scope_to_customer(*customer_read_staff)
+                is_cust = ctx.must_scope_to_customer(*customer_finance_read_staff)
                 result = service.get_customer_statement(
                     tenant_id,
                     customer_id,
@@ -2374,7 +2428,7 @@ def _customer_routes(
                         ctx.assert_role(*customer_read_staff)
                         return success(service.list_customer_notes(tenant_id, customer_id), request_id=request_id)
                     if method == "POST":
-                        ctx.assert_role(*customer_write_staff)
+                        ctx.assert_role(*customer_note_write_staff)
                         from shared.tier_limits import require_tier_feature
 
                         require_tier_feature(tenant_id, "customer_360_merge")
@@ -2393,7 +2447,7 @@ def _customer_routes(
                             request_id=request_id,
                         )
                 elif method == "DELETE":
-                    ctx.assert_role(*customer_write_staff)
+                    ctx.assert_role(*customer_note_write_staff)
                     from shared.tier_limits import require_tier_feature
 
                     require_tier_feature(tenant_id, "customer_360_merge")

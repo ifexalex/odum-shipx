@@ -441,9 +441,16 @@ class TestSendAnnouncement:
                 actor_role="tenant_admin",
             )
 
-        assert result == {"status": "sent", "audience": "all_staff", "notifications_created": 4}
+        assert result == {"status": "sent", "audience": "all_staff", "notifications_created": 6}
         roles = {c.kwargs["target_role"] for c in mock_create.call_args_list}
-        assert roles == {"tenant_admin", "nigeria_office_staff", "china_office_staff", "warehouse_attendant"}
+        assert roles == {
+            "tenant_admin",
+            "finance_manager",
+            "accounting_staff",
+            "nigeria_office_staff",
+            "china_office_staff",
+            "warehouse_attendant",
+        }
         assert all(c.kwargs["event_type"] == "announcement" for c in mock_create.call_args_list)
         assert all(c.kwargs["banner_active"] is True for c in mock_create.call_args_list)
         group_ids = {c.kwargs["announcement_group_id"] for c in mock_create.call_args_list}
@@ -873,7 +880,14 @@ class TestAnnouncementBanner:
             )
 
         called_roles = set(mock_deactivate.call_args.args[1])
-        assert called_roles == {"tenant_admin", "nigeria_office_staff", "china_office_staff", "warehouse_attendant"}
+        assert called_roles == {
+            "tenant_admin",
+            "finance_manager",
+            "accounting_staff",
+            "nigeria_office_staff",
+            "china_office_staff",
+            "warehouse_attendant",
+        }
 
     def test_get_active_banner_returns_none_when_nothing_is_active(self):
         from services.notification import service

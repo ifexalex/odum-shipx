@@ -1,12 +1,13 @@
 import type { UserRole } from '../auth/types'
 import type { Billing, CBMDispute, UnbilledCustomer } from './billing'
 
-const _PAYMENT_RECORD_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _CANCEL_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _CARRYOVER_APPLY_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _ACKNOWLEDGE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
-const _DISPUTE_RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'china_office_staff', 'tenant_admin']
-const _GENERATE_INVOICE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
+const _PAYMENT_RECORD_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
+const _CANCEL_ROLES: UserRole[] = ['finance_manager', 'tenant_admin']
+const _CARRYOVER_APPLY_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
+const _ACKNOWLEDGE_ROLES: UserRole[] = ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin']
+const _DISPUTE_RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'china_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin']
+const _DISPUTE_REPRICE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
+const _GENERATE_INVOICE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
 
 /** Who may run invoice generation (`POST /v1/billing`) and read the unbilled queue. */
 export function canGenerateInvoices(role: UserRole): boolean {
@@ -67,6 +68,11 @@ export function canAcknowledgeDispute(dispute: CBMDispute, role: UserRole): bool
 export function canResolveDispute(dispute: CBMDispute, role: UserRole): boolean {
   const resolvableStatuses = ['acknowledged', 'investigating', 'escalated_china']
   return _DISPUTE_RESOLVE_ROLES.includes(role) && resolvableStatuses.includes(dispute.status)
+}
+
+/** Whether this role may reprice an invoice via `resolved_adjusted` on a CBM dispute (G6). */
+export function canRepriceDispute(role: UserRole): boolean {
+  return _DISPUTE_REPRICE_ROLES.includes(role)
 }
 
 export function canRejectDispute(dispute: CBMDispute, role: UserRole): boolean {

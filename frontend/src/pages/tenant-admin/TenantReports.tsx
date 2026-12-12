@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type JSX } from 'react'
+import { useContext, useMemo, useState, type JSX } from 'react'
 import { Link, useInRouterContext, useNavigate } from 'react-router-dom'
 import { billingApi } from '../../api/billing'
 import { billingKeys } from '../../api/keys'
 import type { DeeperReportKind } from '../../api/tenantManagement'
+import { sessionHasRole } from '../../auth/permissions'
+import { SessionContext } from '../../auth/SessionContext'
 import { STALE_5_MIN } from '../../lib/queryClient'
 import { Banner, Button, Card, DateRangeFilter, ErrorState, ExportButton, Icon, Mono, StatCard, Table, PageSkeleton, EmptyState } from '../../design/components'
 import { useDateRangeFilter } from '../../hooks/useDateRangeFilter'
@@ -206,6 +208,12 @@ export function TenantReports(): JSX.Element {
 
 function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) | null }): JSX.Element {
   const inRouter = navigate !== null
+  const session = useContext(SessionContext)?.session ?? null
+  const isAdmin = !session || sessionHasRole(session, 'tenant_admin')
+  const visibleTabs = useMemo(
+    () => (isAdmin ? REPORT_TABS : REPORT_TABS.filter((t) => t.key !== 'sla' && t.key !== 'team')),
+    [isAdmin],
+  )
   const [activeTab, setActiveTab] = useState<ReportTab>('revenue')
   const [showSchedule, setShowSchedule] = useState(false)
 
@@ -299,9 +307,11 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
       title="Reports"
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-          <Button variant="secondary" size="sm" icon="mail" onClick={() => setShowSchedule(true)}>
-            Schedule email
-          </Button>
+          {isAdmin && (
+            <Button variant="secondary" size="sm" icon="mail" onClick={() => setShowSchedule(true)}>
+              Schedule email
+            </Button>
+          )}
           <DateRangeFilter label="Period" range={reportRange} />
         </div>
       }
@@ -309,7 +319,7 @@ function TenantReportsContent({ navigate }: { navigate: ((to: string) => void) |
   )
   const tabStrip = (
     <div style={{ marginBottom: 'var(--space-5)' }}>
-      <Tabs items={REPORT_TABS} active={activeTab} onChange={(k) => setActiveTab(k as ReportTab)} />
+      <Tabs items={visibleTabs} active={activeTab} onChange={(k) => setActiveTab(k as ReportTab)} />
     </div>
   )
 

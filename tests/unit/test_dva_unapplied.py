@@ -206,7 +206,11 @@ class TestUnquotedTransfersPayTheOldestInvoices:
         assert books.held["tx-1"]["reason"] == "no_open_invoice"
         assert books.held["tx-1"]["amount_ngn"] == D("51000.00")
         assert books.ledger["tx-1"]["expected_fee_ngn"] == D("0.00"), "no fee on money that paid nothing"
-        assert {c.kwargs["target_role"] for c in books.hold_alert.call_args_list} == {"nigeria_office_staff", "tenant_admin"}
+        assert {c.kwargs["target_role"] for c in books.hold_alert.call_args_list} == {
+            "accounting_staff",
+            "finance_manager",
+            "tenant_admin",
+        }
         books.customer.assert_not_called()
 
     def test_a_transfer_in_dust_band_above_fee_is_held_below_fee_without_billing_tenant(self) -> None:

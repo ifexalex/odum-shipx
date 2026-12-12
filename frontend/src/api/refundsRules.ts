@@ -1,10 +1,12 @@
 import type { UserRole } from '../auth/types'
 import type { ApprovalLevel, Refund, RefundStatus } from './refunds'
 
-// Roles that can review (accounts team step)
-const _REVIEW_ROLES: UserRole[] = ['nigeria_office_staff']
-// Roles that can approve or reject
-const _APPROVE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
+// Roles that can review (accounts team step) — Finance and Tenant Admin
+const _REVIEW_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
+// Roles that can approve, reject, or record payout (SoD enforced per step)
+const _APPROVE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
+// Roles with Head of Finance approval authority
+const _HOF_ROLES: UserRole[] = ['finance_manager', 'tenant_admin']
 
 export const REFUND_STATUS_ORDER: RefundStatus[] = [
   'pending_review',
@@ -24,21 +26,28 @@ export function canReviewRefund(refund: Refund, role: UserRole): boolean {
   return _REVIEW_ROLES.includes(role) && refund.status === 'pending_review'
 }
 
-export function canApproveRefund(refund: Refund, role: UserRole): boolean {
+export function canApproveRefund(refund: Refund, role: UserRole, actorUserId?: string | null): boolean {
   if (!_APPROVE_ROLES.includes(role)) return false
   if (refund.status !== 'pending_approval') return false
-  // head_of_finance level requires tenant_admin
-  if (refund.approval_level === 'head_of_finance' && role !== 'tenant_admin') return false
+  // head_of_finance level requires finance_manager or tenant_admin
+  if (refund.approval_level === 'head_of_finance' && !_HOF_ROLES.includes(role)) return false
+  // Maker-checker SoD (G5): non-admin reviewer cannot approve their own review
+  if (role !== 'tenant_admin' && actorUserId && refund.reviewed_by && refund.reviewed_by === actorUserId) return false
   return true
 }
 
-export function canProcessRefund(refund: Refund, role: UserRole): boolean {
-  return _APPROVE_ROLES.includes(role) && refund.status === 'approved'
+export function canProcessRefund(refund: Refund, role: UserRole, actorUserId?: string | null): boolean {
+  if (!_APPROVE_ROLES.includes(role) || refund.status !== 'approved') return false
+  // Maker-checker SoD (G5): non-admin approver cannot process/disburse their own approval
+  if (role !== 'tenant_admin' && actorUserId && refund.approved_by && refund.approved_by === actorUserId) return false
+  return true
 }
 
 export function canRejectRefund(refund: Refund, role: UserRole): boolean {
   const rejectableStatuses: RefundStatus[] = ['pending_review', 'pending_approval', 'approved']
-  return _APPROVE_ROLES.includes(role) && rejectableStatuses.includes(refund.status)
+  if (!_APPROVE_ROLES.includes(role) || !rejectableStatuses.includes(refund.status)) return false
+  if (refund.approval_level === 'head_of_finance' && !_HOF_ROLES.includes(role)) return false
+  return true
 }
 
 export function approvalLevelLabel(level: ApprovalLevel | null): string {

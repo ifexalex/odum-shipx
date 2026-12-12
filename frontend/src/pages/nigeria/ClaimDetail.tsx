@@ -20,6 +20,7 @@ import {
 } from '../../api/claimsRules'
 import { claimKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
+import { isFinanceOrAdminRole } from '../../auth/permissions'
 import { useSession } from '../../auth/useSession'
 import { Action, Banner, Button, DialogGuard, Field, Kvp, Mono, StatusBadge, Pressable, Select, Stepper, PageSkeleton, ErrorState } from '../../design/components'
 import { EvidenceUploader } from './EvidenceUploader'
@@ -180,7 +181,7 @@ function ResolveClaimModal({ onCancel, onSuccess, claimId, role }: ResolveClaimM
   const needsAmount = resolutionType === 'refund' || resolutionType === 'compensation'
   const needsDiscount = resolutionType === 'discount'
 
-  const isStaff = role === 'nigeria_office_staff'
+  const isStaff = role === 'accounting_staff'
   const enteredAmount = Number(amountNgn)
   const enteredDiscount = Number(discountPct)
   const amountError =
@@ -225,7 +226,7 @@ function ResolveClaimModal({ onCancel, onSuccess, claimId, role }: ResolveClaimM
         {likelyNeedsAdminApproval && (
           <div className={styles.panelBanner}>
             <Banner variant="warning">
-              This amount exceeds the staff approval limit — a tenant admin must resolve refunds above the
+              This amount exceeds the staff approval limit — a Finance Manager or tenant admin must resolve refunds above the
               configured threshold. Submit anyway and the server will enforce the rule.
             </Banner>
           </div>
@@ -455,10 +456,13 @@ export function ClaimDetail(): JSX.Element {
       </Section>
 
       {/* Claim context */}
-      {(claim.description || claim.inspection_method || claim.filed_late) && (
+      {(claim.description || claim.claimed_amount_ngn || claim.inspection_method || claim.filed_late) && (
         <Section title="Claim details">
           {claim.description && (
-            <Kvp label="Description" value={claim.description} divider={!!claim.inspection_method || claim.filed_late} />
+            <Kvp label="Description" value={claim.description} divider={!!claim.claimed_amount_ngn || !!claim.inspection_method || claim.filed_late} />
+          )}
+          {claim.claimed_amount_ngn && (
+            <Kvp label="Claimed value" value={<Mono>{formatNgn(claim.claimed_amount_ngn)}</Mono>} divider={!!claim.inspection_method || claim.filed_late} />
           )}
           {claim.inspection_method && (
             <Kvp label="Inspection method" value={inspectionMethodLabel(claim.inspection_method)} divider={claim.filed_late} />
@@ -492,9 +496,11 @@ export function ClaimDetail(): JSX.Element {
               divider={false}
               value={
                 <span className={styles.refundRow}>
-                  <RecordLink to={`/refunds/${claim.refund.id}`}>
-                    View refund
-                  </RecordLink>
+                  {isFinanceOrAdminRole(r) && (
+                    <RecordLink to={`/refunds/${claim.refund.id}`}>
+                      View refund
+                    </RecordLink>
+                  )}
                   <StatusBadge kind="refund" status={claim.refund.status as RefundStatus} />
                   {claim.refund.amount_ngn !== null && (
                     <Mono>{formatNgn(claim.refund.amount_ngn)}</Mono>

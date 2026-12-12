@@ -53,7 +53,7 @@ function buildSteps(refund: Refund): { steps: StepDef[]; activeIndex: number; is
     {
       label: refund.approval_level === 'head_of_finance' ? 'Head of finance' : 'Manager approval',
       sub: approvalPending && refund.approval_level === 'head_of_finance'
-        ? 'Tenant admin required'
+        ? 'Finance manager or admin required'
         : refund.approved_at
           ? `Approved ${formatDate(refund.approved_at)}`
           : undefined,
@@ -127,7 +127,7 @@ function AccountsReviewModal({ refund, role, onCancel, onSuccess }: AccountsRevi
       : outstandingCarryoverTotal + unpaidBillingTotal
   const hasDebt = totalDebt > 0
   const isCashRefund = refund.customer_choice !== 'credit_next_shipment'
-  const blockedByDebt = hasDebt && isCashRefund && role !== 'tenant_admin'
+  const blockedByDebt = hasDebt && isCashRefund && role !== 'tenant_admin' && role !== 'finance_manager'
 
   const [passed, setPassed] = useState(!blockedByDebt)
   const [notes, setNotes] = useState('')
@@ -186,7 +186,7 @@ function AccountsReviewModal({ refund, role, onCancel, onSuccess }: AccountsRevi
             <Banner variant="warning" title={`Customer has ${formatNgn(totalDebt)} in outstanding debt`}>
               {debtBreakdownParts.join(' and ')}.{' '}
               {blockedByDebt
-                ? 'Cash refunds cannot pass debt check while unpaid debt remains — reject to offset debt or ask an admin.'
+                ? 'Cash refunds cannot pass debt check while unpaid debt remains — reject to offset debt or escalate to a Finance Manager or admin.'
                 : ''}{' '}
               <RecordLink to={`/admin/customers/${refund.customer_id}`}>Review customer account</RecordLink>
             </Banner>
@@ -256,7 +256,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const isStaff = role === 'nigeria_office_staff'
+  const isStaff = role === 'accounting_staff'
   const approvalLevel = refund.approval_level ?? 'manager'
   const enteredAmount = Number(amountApproved)
   const requestedAmount = Number(refund.amount_requested_ngn)
@@ -291,7 +291,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
       onSuccess(updated)
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
-        setError(`Approval limit exceeded. Escalate to tenant admin — staff limit is ${formatNgn(staffLimitNgn)} ($${staffLimitUsd} USD).`)
+        setError(`Approval limit exceeded. Escalate to Finance Manager or tenant admin — staff limit is ${formatNgn(staffLimitNgn)} ($${staffLimitUsd} USD).`)
       } else {
         setError(err instanceof ApiError ? err.message : 'Could not approve refund.')
       }
@@ -329,7 +329,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
 
         {hof_blocked && (
           <Banner variant="error">
-            This refund type requires head-of-finance (tenant admin) approval. You cannot approve it as staff.
+            This refund type requires Head of Finance (Finance Manager or tenant admin) approval. You cannot approve it as accounting staff.
           </Banner>
         )}
 
@@ -407,7 +407,7 @@ function ApproveModal({ refund, role, onCancel, onSuccess }: ApproveModalProps):
             </div>
             {exceedsThreshold && (
               <Banner variant="warning" title="Exceeds staff approval limit">
-                This amount requires escalation to the Head of Finance (tenant admin). You cannot approve it as staff.
+                This amount requires escalation to the Head of Finance (Finance Manager or tenant admin). You cannot approve it as accounting staff.
               </Banner>
             )}
           </div>
@@ -620,6 +620,11 @@ function UpdateBankDetailsModal({ refund, onCancel, onSuccess }: UpdateBankDetai
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
         {error && <Banner variant="error" title="Action failed">{error}</Banner>}
+        {refund.status === 'approved' && (
+          <Banner variant="warning" title="Re-approval required">
+            Changing bank details after approval resets this refund to Pending approval so another approver can verify the new destination account.
+          </Banner>
+        )}
         <Banner variant="info">
           Confirm the customer&apos;s identity through a contact already on file before changing payout details. We will
           send them an SMS/email confirmation naming the bank and the last 4 digits.
@@ -729,14 +734,25 @@ export function RefundDetail(): JSX.Element {
   if (!refund) return <></>
 
   const r = role as Parameters<typeof canReviewRefund>[1]
+  const actorUserId = session?.userId ?? null
   const showReviewBtn = canReviewRefund(refund, r)
-  const showApproveBtn = canApproveRefund(refund, r)
-  const showProcessBtn = canProcessRefund(refund, r)
+  const showApproveBtn = canApproveRefund(refund, r, actorUserId)
+  const showProcessBtn = canProcessRefund(refund, r, actorUserId)
   const showRejectBtn = canRejectRefund(refund, r)
+  const sodBlockedApprove =
+    refund.status === 'pending_approval' &&
+    role !== 'tenant_admin' &&
+    Boolean(actorUserId && refund.reviewed_by && refund.reviewed_by === actorUserId)
+  const sodBlockedProcess =
+    refund.status === 'approved' &&
+    role !== 'tenant_admin' &&
+    Boolean(actorUserId && refund.approved_by && refund.approved_by === actorUserId)
   const canEditBankDetails =
     !isTerminalRefundStatus(refund.status) &&
     refund.customer_choice !== 'credit_next_shipment' &&
-    (role === 'nigeria_office_staff' || role === 'tenant_admin')
+    (role === 'tenant_admin' ||
+      role === 'finance_manager' ||
+      (role === 'accounting_staff' && refund.status !== 'approved'))
 
   const moreActions: Array<{ label: string; icon?: 'x' | 'edit'; tone?: 'danger'; onSelect: () => void }> = []
   if (canEditBankDetails) {
@@ -792,6 +808,22 @@ export function RefundDetail(): JSX.Element {
           <RefundStepper refund={refund} />
         </Card>
       </div>
+
+      {sodBlockedApprove && (
+        <div className={styles.section}>
+          <Banner variant="info" title="Awaiting another approver">
+            You completed the accounts review for this refund. Separation of duties requires another Finance team member or tenant admin to approve it.
+          </Banner>
+        </div>
+      )}
+
+      {sodBlockedProcess && (
+        <div className={styles.section}>
+          <Banner variant="info" title="Awaiting another disburser">
+            You approved this refund. Separation of duties requires another Finance team member or tenant admin to record the payout.
+          </Banner>
+        </div>
+      )}
 
       {/* Rejection detail */}
       {refund.status === 'rejected' && refund.rejection_reason && (

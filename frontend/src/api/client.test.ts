@@ -3,6 +3,7 @@ import { queryClient } from '../lib/queryClient'
 import { registerSessionActions } from '../auth/sessionBridge'
 import { clearTenantBlocked, getTenantBlocked } from '../auth/tenantGate'
 import { clearActiveTokens, setActiveLocalAuth, setActiveTokens, setSupportSession } from '../auth/tokenStore'
+import { clearStepUp, registerStepUpHandler, setStepUpGrant, STEP_UP_HEADER } from '../auth/stepUp'
 import { ApiError, AuthExpiredError, apiDownloadFile, apiRequest, plainErrorMessage } from './client'
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
@@ -211,6 +212,31 @@ describe('apiRequest', () => {
     expect(tenant).toMatchObject({ Authorization: 'Bearer admin-token', 'X-Support-Session': 'sess-1' })
     expect(platform['X-Support-Session']).toBeUndefined()
     expect(platform.Authorization).toBe('Bearer admin-token')
+  })
+
+  it('attaches X-Step-Up-Token and retries STEP_UP_REQUIRED on /v1/tenant/ routes (G4)', async () => {
+    clearStepUp()
+    setActiveTokens({ idToken: 'tenant-admin-token', tokenType: 'cognito' })
+    const unregister = registerStepUpHandler(async () => {
+      setStepUpGrant('stepup-tok-123', Date.now() / 1000 + 300)
+    })
+    try {
+      fetchMock
+        .mockResolvedValueOnce(problemResponse(403, { error_code: 'STEP_UP_REQUIRED' }))
+        .mockResolvedValueOnce(jsonResponse({ data: { enabled: true } }))
+
+      const result = await apiRequest<{ enabled: boolean }>({
+        method: 'PUT',
+        path: '/v1/tenant/config/payout-account',
+        body: { bank_code: '058' },
+      })
+      expect(result).toEqual({ enabled: true })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(capturedRequest(fetchMock, 1).init.headers[STEP_UP_HEADER]).toBe('stepup-tok-123')
+    } finally {
+      unregister()
+      clearStepUp()
+    }
   })
 })
 

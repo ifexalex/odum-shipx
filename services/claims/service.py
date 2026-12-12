@@ -61,6 +61,19 @@ _PRE_ARRIVAL_STATUSES = {"loading", "sealed", "in_transit", "cancelled"}
 _CLOSED_CLAIM_STATUSES = {"resolved", "closed"}
 
 
+_CLAIM_STAFF_READ_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
+_CLAIM_FINANCE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+)
+
+
 def _check_staff_threshold(tenant_id: str, amount_ngn: Decimal, ctx: Any) -> str:
     """Enforce staff USD approval limit (fail-closed) and return approval_level."""
     try:
@@ -81,16 +94,22 @@ def _check_staff_threshold(tenant_id: str, amount_ngn: Decimal, ctx: Any) -> str
 
     amount_usd = amount_ngn / dollar_rate
     if amount_usd > staff_limit_usd:
-        if not ctx.has_role(UserRole.TENANT_ADMIN):
-            raise ApprovalThresholdExceededError(
-                f"Amount of \u20a6{amount_ngn} (~${amount_usd:.2f}) exceeds staff limit of "
-                f"${staff_limit_usd}; tenant_admin approval required",
-                staff_limit_usd=float(staff_limit_usd),
-                staff_limit_ngn=float(staff_limit_usd * dollar_rate),
-                dollar_rate=float(dollar_rate),
-                amount_ngn=float(amount_ngn),
-            )
+        if ctx.has_role(UserRole.TENANT_ADMIN):
+            return "tenant_admin"
+        if ctx.has_role(UserRole.FINANCE_MANAGER):
+            return "head_of_finance"
+        raise ApprovalThresholdExceededError(
+            f"Amount of \u20a6{amount_ngn} (~${amount_usd:.2f}) exceeds staff limit of "
+            f"${staff_limit_usd}; finance_manager or tenant_admin approval required",
+            staff_limit_usd=float(staff_limit_usd),
+            staff_limit_ngn=float(staff_limit_usd * dollar_rate),
+            dollar_rate=float(dollar_rate),
+            amount_ngn=float(amount_ngn),
+        )
+    if ctx.has_role(UserRole.TENANT_ADMIN):
         return "tenant_admin"
+    if ctx.has_role(UserRole.FINANCE_MANAGER):
+        return "head_of_finance"
     return "nigeria_staff"
 
 
@@ -209,6 +228,7 @@ def file_claim(
         tenant_id, customer_id, container_id, is_customer=is_customer, late_reason=getattr(req, "late_reason", None)
     )
 
+    claimed_amount_ngn = getattr(req, "claimed_amount_ngn", None)
     reference = repo.get_next_claim_reference(tenant_id)
     claim = repo.create_damage_claim(
         tenant_id,
@@ -222,6 +242,7 @@ def file_claim(
             "submitted_by": actor_id,
             "reference": reference,
             "late_reason": late_reason,
+            "claimed_amount_ngn": claimed_amount_ngn,
         },
     )
     if claim is None:
@@ -254,7 +275,7 @@ def file_claim(
     )
 
     if is_customer:
-        for role in ("nigeria_office_staff", "tenant_admin"):
+        for role in ("nigeria_office_staff", "accounting_staff", "finance_manager", "tenant_admin"):
             notify_staff(
                 tenant_id=tenant_id,
                 event_type="damage_claim_filed",
@@ -282,7 +303,7 @@ def list_claims(
     sort_field: str = "created_at",
     sort_direction: str = "DESC",
 ) -> tuple[list[dict[str, Any]], str | None, bool]:
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_CLAIM_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
             return [], None, False
@@ -308,7 +329,7 @@ def _claim_for_actor(tenant_id: str, claim_id: str, ctx: Any) -> dict[str, Any]:
     claim = repo.get_damage_claim_by_id(tenant_id, claim_id)
     if not claim:
         raise ResourceNotFoundError("damage_claim", claim_id)
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_CLAIM_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(claim["customer_id"]):
             raise ResourceNotFoundError("damage_claim", claim_id)
@@ -323,7 +344,7 @@ def get_claim(tenant_id: str, claim_id: str, ctx: Any) -> dict[str, Any]:
     """
     claim = _claim_for_actor(tenant_id, claim_id, ctx)
     canonical_id = str(claim["id"])
-    for_customer = ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+    for_customer = ctx.must_scope_to_customer(*_CLAIM_STAFF_READ_ROLES)
     detail = {
         **_fmt_claim(claim),
         "evidence": _evidence_links(tenant_id, canonical_id),
@@ -941,9 +962,24 @@ def update_missing_item(
     if not item:
         raise ResourceNotFoundError("missing_item", item_id)
 
-    # Multi-role safe check: only Nigeria office staff or tenant_admin may decide/compensate.
-    if not ctx.has_role(UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN):
+    # Multi-role safe check: China office may only update investigation/found status (no compensation).
+    # Financial compensation (refund_amount_ngn) is restricted to Finance/Admin.
+    if not ctx.has_role(
+        UserRole.NIGERIA_OFFICE_STAFF,
+        UserRole.TENANT_ADMIN,
+        UserRole.FINANCE_MANAGER,
+        UserRole.ACCOUNTING_STAFF,
+    ):
         _assert_china_may_update(item, status, refund_amount_ngn)
+    elif refund_amount_ngn is not None and not ctx.has_role(*_CLAIM_FINANCE_ROLES):
+        raise InsufficientPermissionsError(
+            "Awarding financial compensation on a missing item requires accounting_staff, finance_manager, or tenant_admin."
+        )
+    elif not ctx.has_role(UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN) and status not in (
+        MissingItemStatus.confirmed_lost,
+        MissingItemStatus.resolved,
+    ):
+        raise InsufficientPermissionsError("Finance roles may only award compensation or resolve confirmed-lost missing items.")
 
     current_status = item["status"]
     if current_status == MissingItemStatus.resolved:
@@ -1122,6 +1158,16 @@ def update_seized_item(
             allowed=[SeizedItemStatus.permanently_lost.value],
         )
 
+    if refund_amount_ngn is not None and not ctx.has_role(*_CLAIM_FINANCE_ROLES):
+        raise InsufficientPermissionsError(
+            "Awarding financial compensation on a seized item requires accounting_staff, finance_manager, or tenant_admin."
+        )
+    if (
+        not ctx.has_role(UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
+        and recovery_status != SeizedItemStatus.permanently_lost
+    ):
+        raise InsufficientPermissionsError("Finance roles may only award compensation on permanently-lost seized items.")
+
     if recovery_status == SeizedItemStatus.permanently_lost and refund_amount_ngn is not None:
         _check_staff_threshold(tenant_id, refund_amount_ngn, ctx)
 
@@ -1273,6 +1319,7 @@ def _fmt_claim(row: dict[str, Any]) -> dict[str, Any]:
         "description": row.get("description"),
         "inspection_method": row.get("inspection_method"),
         "cartons_affected": list(cartons),
+        "claimed_amount_ngn": (Decimal(str(row["claimed_amount_ngn"])) if row.get("claimed_amount_ngn") is not None else None),
         "filed_late": bool(row.get("late_reason")),
         "upload_urls": None,
         "created_at": row.get("created_at"),

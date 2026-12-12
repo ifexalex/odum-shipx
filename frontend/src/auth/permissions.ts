@@ -14,3 +14,20 @@ export function hasRole(roles: readonly UserRole[] | null | undefined, ...allowe
 export function sessionHasRole(session: Session | null | undefined, ...allowed: UserRole[]): boolean {
   return hasRole(session?.roles, ...allowed)
 }
+
+/** Finance roles — accounting staff and finance manager. */
+export const FINANCE_ROLES: readonly UserRole[] = ['accounting_staff', 'finance_manager']
+
+/** Roles authorized for financial writes and tenant-wide financial reads. */
+export const FINANCE_OR_ADMIN_ROLES: readonly UserRole[] = ['tenant_admin', 'finance_manager', 'accounting_staff']
+
+/** Roles with Head of Finance approval authority. */
+export const FINANCE_APPROVER_ROLES: readonly UserRole[] = ['tenant_admin', 'finance_manager']
+
+export function isFinanceOrAdminRole(role: UserRole | null | undefined): boolean {
+  return role != null && FINANCE_OR_ADMIN_ROLES.includes(role)
+}
+
+export function isFinanceApproverRole(role: UserRole | null | undefined): boolean {
+  return role != null && FINANCE_APPROVER_ROLES.includes(role)
+}

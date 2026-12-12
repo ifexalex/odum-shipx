@@ -765,3 +765,8 @@ Both imports (`POST /v1/packing-lists/import`, the manifest import) check the st
 ## Release note PDF — free storage (journey audit Phase 3b, CU-14, 2026-12-10)
 
 When the tenant charges storage, `build_meta_pairs` adds **"Free storage until"**, e.g. "15 Dec 2026, then ₦500.00 per carton per day". `export_release_note_pdf` gets the values from `_release_note_storage_terms`: the chain's start (`payment_release.repository.get_storage_started_at`) and `shared.storage_terms.storage_terms`. A tenant without storage fees prints no line. Tests: `tests/unit/test_storage_notices.py::TestPrintedReleaseNote`.
+
+## Tier 2 Finance Roles — Financial Exports & WhatsApp Share Split (2026-12-12)
+
+- **Clean cutover:** Financial exports (`GET /v1/billing/export`, `GET /v1/billing/receivables/export`, `GET /v1/billing/report/export`) are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin` (`403` for `nigeria_office_staff`).
+- **WhatsApp document sharing separated from financial exports (G8):** `POST /v1/packing-lists/{id}/share-whatsapp` uses its own `_WHATSAPP_SHARE_ROLES` tuple (keeping operational access for China/Nigeria ops and Admin) independent of `_BILLING_EXPORT_ROLES` / `_BILLING_LIST_EXPORT_ROLES`.

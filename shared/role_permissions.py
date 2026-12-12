@@ -18,6 +18,8 @@ TENANT_ROLE_ORDER: tuple[UserRole, ...] = (
     UserRole.TENANT_ADMIN,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.FINANCE_MANAGER,
     UserRole.WAREHOUSE_ATTENDANT,
     UserRole.CUSTOMER,
 )
@@ -41,7 +43,15 @@ CAPABILITIES: tuple[CapabilityDef, ...] = (
         key="containers.view",
         domain="Operations",
         label="View containers and shipping stages",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.CHINA_OFFICE_STAFF, UserRole.NIGERIA_OFFICE_STAFF}),
+        roles=frozenset(
+            {
+                UserRole.TENANT_ADMIN,
+                UserRole.CHINA_OFFICE_STAFF,
+                UserRole.NIGERIA_OFFICE_STAFF,
+                UserRole.ACCOUNTING_STAFF,
+                UserRole.FINANCE_MANAGER,
+            }
+        ),
         handler_binding=("services.tracking.handler", "_CONTAINER_READ_ROLES"),
     ),
     CapabilityDef(
@@ -69,51 +79,81 @@ CAPABILITIES: tuple[CapabilityDef, ...] = (
     CapabilityDef(
         key="billing.read",
         domain="Money",
-        label="View invoices and billing records",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER}),
+        label="View invoices and payment status",
+        roles=frozenset(
+            {
+                UserRole.TENANT_ADMIN,
+                UserRole.FINANCE_MANAGER,
+                UserRole.ACCOUNTING_STAFF,
+                UserRole.NIGERIA_OFFICE_STAFF,
+                UserRole.CUSTOMER,
+            }
+        ),
         handler_binding=("services.billing.handler", "_BILLING_READ_ROLES"),
+    ),
+    CapabilityDef(
+        key="billing.write",
+        domain="Money",
+        label="Generate invoices, add misc charges, and apply carryovers",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF}),
+        handler_binding=("services.billing.handler", "_CHARGE_WRITE_ROLES"),
     ),
     CapabilityDef(
         key="billing.cancel",
         domain="Money",
-        label="Cancel invoices and delete misc charges",
-        roles=frozenset({UserRole.TENANT_ADMIN}),
+        label="Cancel unpaid invoices",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}),
         handler_binding=("services.billing.handler", "_CANCEL_BILLING_ROLES"),
     ),
     CapabilityDef(
         key="carryovers.exempt",
         domain="Money",
         label="Exempt customer debt carryovers",
-        roles=frozenset({UserRole.TENANT_ADMIN}),
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}),
         handler_binding=("services.billing.handler", "_CARRYOVER_EXEMPT_ROLES"),
     ),
     CapabilityDef(
         key="payments.confirm",
         domain="Money",
         label="Record payments and review payment claims",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF}),
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF}),
         handler_binding=("services.payment_release.handler", "_PAYMENT_ROLES"),
     ),
     CapabilityDef(
         key="disputes.resolve",
         domain="Money",
-        label="Investigate and resolve CBM disputes",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.CHINA_OFFICE_STAFF, UserRole.NIGERIA_OFFICE_STAFF}),
+        label="Investigate and resolve CBM disputes (financial repricing restricted to Finance/Admin)",
+        roles=frozenset(
+            {
+                UserRole.TENANT_ADMIN,
+                UserRole.FINANCE_MANAGER,
+                UserRole.ACCOUNTING_STAFF,
+                UserRole.CHINA_OFFICE_STAFF,
+                UserRole.NIGERIA_OFFICE_STAFF,
+            }
+        ),
         handler_binding=("services.billing.handler", "_RESOLVE_ROLES"),
     ),
     # --- Warehouse & Release ---
     CapabilityDef(
         key="release_notes.create",
         domain="Warehouse",
-        label="Generate release notes and request credit releases",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF}),
+        label="Generate paid release notes and request credit releases",
+        roles=frozenset(
+            {
+                UserRole.TENANT_ADMIN,
+                UserRole.FINANCE_MANAGER,
+                UserRole.ACCOUNTING_STAFF,
+                UserRole.NIGERIA_OFFICE_STAFF,
+            }
+        ),
         handler_binding=("services.payment_release.handler", "_RELEASE_CREATE_ROLES"),
     ),
     CapabilityDef(
         key="release_notes.approve_credit",
         domain="Warehouse",
-        label="Approve goods release on credit",
-        roles=frozenset({UserRole.TENANT_ADMIN}),
+        label="Approve goods release on credit (within limit for Finance Manager; all for Admin)",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}),
         handler_binding=("services.payment_release.handler", "_CREDIT_APPROVE_ROLES"),
     ),
     CapabilityDef(
@@ -130,6 +170,8 @@ CAPABILITIES: tuple[CapabilityDef, ...] = (
         roles=frozenset(
             {
                 UserRole.TENANT_ADMIN,
+                UserRole.FINANCE_MANAGER,
+                UserRole.ACCOUNTING_STAFF,
                 UserRole.NIGERIA_OFFICE_STAFF,
                 UserRole.WAREHOUSE_ATTENDANT,
                 UserRole.CUSTOMER,
@@ -141,35 +183,35 @@ CAPABILITIES: tuple[CapabilityDef, ...] = (
     CapabilityDef(
         key="claims.resolve",
         domain="Claims",
-        label="Inspect and resolve damage claims (within threshold for staff)",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF}),
+        label="Resolve damage claims and award compensation (within threshold for Accounting)",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF}),
         handler_binding=("services.claims.handler", "_RESOLVE_ROLES"),
     ),
     CapabilityDef(
         key="refunds.approve_within_limit",
         domain="Claims",
-        label="Review and approve refunds within staff threshold",
-        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF}),
+        label="Review, approve (within threshold), and disburse refunds",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF}),
         handler_binding=("services.refunds.handler", "_APPROVE_ROLES"),
     ),
     CapabilityDef(
         key="refunds.approve_above_limit",
         domain="Claims",
-        label="Approve refunds and claims above the configured limit",
-        roles=frozenset({UserRole.TENANT_ADMIN}),
+        label="Approve refunds, CBM corrections, and claims above the staff limit (Head of Finance)",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}),
     ),
     # --- Admin & Governance ---
     CapabilityDef(
         key="admin.staff_and_config",
         domain="Admin",
-        label="Manage staff users, roles, policies, rates, and tenant settings",
+        label="Manage staff users, roles, policies, rates, payout accounts, and tenant settings",
         roles=frozenset({UserRole.TENANT_ADMIN}),
     ),
     CapabilityDef(
         key="admin.approvals",
         domain="Admin",
-        label="Approve credit releases, announcements, and high-value refunds",
-        roles=frozenset({UserRole.TENANT_ADMIN}),
+        label="Review tenant approvals inbox (financial approvals for Finance Manager; all for Admin)",
+        roles=frozenset({UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}),
     ),
     CapabilityDef(
         key="admin.warehouses",

@@ -74,7 +74,7 @@ const TEXT = [
   '--color-error',
   '--color-info',
 ]
-const ROLE_TEXT = ['platform', 'admin', 'china', 'nigeria', 'warehouse', 'customer'].map((r) => `--color-role-${r}`)
+const ROLE_TEXT = ['platform', 'admin', 'china', 'nigeria', 'accounting', 'finance', 'warehouse', 'customer'].map((r) => `--color-role-${r}`)
 const ON_SOFT: Array<[string, string]> = [
   ['--color-primary-on-soft', '--color-primary-soft'],
   ['--color-accent-on-soft', '--color-accent-soft'],

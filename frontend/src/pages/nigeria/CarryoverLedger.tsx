@@ -88,7 +88,7 @@ export function CarryoverLedger(): JSX.Element {
   const [search, setSearch] = useState('')
   const [exempting, setExempting] = useState<Carryover | null>(null)
 
-  const canExempt = session?.role === 'tenant_admin'
+  const canExempt = session?.role === 'tenant_admin' || session?.role === 'finance_manager'
 
   // The status filter is part of the key, so switching it swaps cached pages
   // instead of refetching into shared state.

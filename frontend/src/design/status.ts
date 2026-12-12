@@ -463,13 +463,22 @@ export function statusSeriesColors<K extends StatusKind>(kind: K, statuses: read
 /** The one colour of a chart series that is not a status (customers ranked by revenue): neutral, so it means nothing. */
 export const NEUTRAL_SERIES_COLOR = 'var(--color-ink-3)'
 
-export type TenantRole = 'tenant_admin' | 'china_office_staff' | 'nigeria_office_staff' | 'warehouse_attendant' | 'customer'
+export type TenantRole =
+  | 'tenant_admin'
+  | 'china_office_staff'
+  | 'nigeria_office_staff'
+  | 'accounting_staff'
+  | 'finance_manager'
+  | 'warehouse_attendant'
+  | 'customer'
 
 /** Roles are not states: their own words, and their own colour as a dot on a neutral badge (`RoleBadge`). */
 const ROLES: Record<TenantRole, { label: string; color: string }> = {
   tenant_admin: { label: 'Admin', color: roleColors.admin },
   china_office_staff: { label: 'China office', color: roleColors.china },
   nigeria_office_staff: { label: 'Nigeria office', color: roleColors.nigeria },
+  accounting_staff: { label: 'Accounting', color: roleColors.accounting },
+  finance_manager: { label: 'Finance manager', color: roleColors.finance },
   warehouse_attendant: { label: 'Warehouse', color: roleColors.warehouse },
   customer: { label: 'Customer', color: roleColors.customer },
 }

@@ -346,10 +346,12 @@ box) — add it manually to a request's headers to test as a multi-role user, e.
 
 | Role | `X-Tenant-ID` header | Access |
 |---|---|---|
-| `nigeria_office_staff` | `{{tenant_id}}` | Create/read most resources, process payments |
-| `tenant_admin` | `{{tenant_id}}` | Full tenant access, approve high-value refunds |
+| `nigeria_office_staff` | `{{tenant_id}}` | Destination ops (containers arrival→warehouse, manifests, claim inspections, release notes, credit-release requests, single-invoice read-only status) |
+| `accounting_staff` | `{{tenant_id}}` | Financial execution (billing, payments, claims financial resolution within cap, refund accounts review & processing, receivables, financial reports & exports) |
+| `finance_manager` | `{{tenant_id}}` | Full financial authority & approvals (within-limit credit releases, high-value claims/refunds with maker-checker SoD, approvals inbox, carryover exemptions) |
+| `tenant_admin` | `{{tenant_id}}` | Full tenant access, pricing/FX/Paystack/payout-bank config (step-up), staff CRUD, over-limit credit overrides, GDPR |
 | `warehouse_attendant` | `{{tenant_id}}` | Record pickups |
-| `china_office_staff` | `{{tenant_id}}` | Create packing lists |
+| `china_office_staff` | `{{tenant_id}}` | Create packing lists, origin container stages |
 | `customer` | `{{tenant_id}}` | Read own shipments and billing |
 | `platform_admin` | `PLATFORM` | Cross-tenant management (suspend/activate tenants, view dashboard) |
 
@@ -993,11 +995,11 @@ The React SPA lives in `frontend/`. It has two auth modes, controlled by `VITE_E
 VITE_ENVIRONMENT=local
 ```
 
-`App.tsx` mounts `LocalAuthProvider`, which skips Cognito for the role-switcher dropdown in the bottom-right — flip between all 6 single-role dev identities **plus one multi-role identity, `nigeria_warehouse`** (`nigeria_office_staff` + `warehouse_attendant`, migration 039 — multi-role staff support), instantly. Auth headers (`X-Tenant-ID`, `X-Role`, `X-Roles`, `X-User-ID`) are set from `tokenStore.ts` and sent on every API request to `local_server.py`; `X-Roles` is only sent when the active dev identity holds more than one role.
+`App.tsx` mounts `LocalAuthProvider`, which skips Cognito for the role-switcher dropdown in the bottom-right — flip between all 8 single-role dev identities (including `accounting_staff` and `finance_manager`) **plus one multi-role identity, `nigeria_warehouse`** (`nigeria_office_staff` + `warehouse_attendant`, migration 039 — multi-role staff support), instantly. Auth headers (`X-Tenant-ID`, `X-Role`, `X-Roles`, `X-User-ID`) are set from `tokenStore.ts` and sent on every API request to `local_server.py`; `X-Roles` is only sent when the active dev identity holds more than one role.
 
 **The real `/login` screen also works here, with no env-var switch** — `LocalAuthProvider.login()` calls real Cognito (via Moto, same `VITE_COGNITO_*` vars as §14.2) and overlays that session on top of the role switcher (found and fixed 2026-09-06: it previously threw unconditionally, so no email/password login — including a customer who'd just claimed a real invite link — could ever succeed here; see `04_auth_and_session.md`'s ground-truth gaps). Use this to test the customer-invite claim → login → portal flow end-to-end without leaving the default dev mode. Switch away from the role switcher back to it any time by logging out.
 
-**Seeded tenant UUIDs are deterministic** — `scripts/seed.py` always inserts Acme Shipping Ltd with `id = 10000000-0000-0000-0000-000000000001` and its staff with matching fixed IDs (`0011`–`0014`, plus `0015` for the multi-role user below). `LocalAuthProvider.tsx`'s `DEMO_TENANT_ID` and `local_server.py`'s `DEFAULT_TENANT_ID` are hardcoded to this value — they survive `make stack` resets without needing manual updates.
+**Seeded tenant UUIDs are deterministic** — `scripts/seed.py` always inserts Acme Shipping Ltd with `id = 10000000-0000-0000-0000-000000000001` and its staff with matching fixed IDs (`0011`–`0014`, plus `0015` for the multi-role user, `0016` for `accounting_staff` Bola Adeyemi, and `0017` for `finance_manager` Folake Ogunleye). `LocalAuthProvider.tsx`'s `DEMO_TENANT_ID` and `local_server.py`'s `DEFAULT_TENANT_ID` are hardcoded to this value — they survive `make stack` resets without needing manual updates.
 
 **Role-switch toggle (multi-role staff, migration 039):** selecting `nigeria_warehouse` in the dev role-switcher logs you in as a dev identity holding both roles. A second, separate control appears in the TopBar user menu (a `<select>` next to the notification bell, only rendered when `session.roles.length > 1`) — this is the *active/display* role toggle a real multi-role user gets, purely client-side (no request, no new token; see `06_routing_rbac_and_navigation.md`). Don't confuse the two: the dev role-switcher picks *which dev user you're logged in as* (changes `X-Role`/`X-Roles` sent to the backend); the TopBar toggle picks *which of that user's roles is active for nav/display* (backend never sees it change).
 
@@ -1063,11 +1065,11 @@ After that, `POST /v1/tenant/users` (authenticated as tenant_admin) can add staf
 
 Every tenant's staff **and** customers share that tenant's own email domain, so you can log in as any specific tenant, role, or customer and know at a glance which company they belong to:
 
-| Tenant | Domain | tenant_admin | china_office_staff | nigeria_office_staff | warehouse_attendant |
-|---|---|---|---|---|---|
-| Acme Shipping Ltd | `acmeshipping.com` | admin@ (Chidi Okafor) | china@ (Li Wei) | lagos@ (Emeka Eze) | warehouse@ (Tunde Bello) |
-| Global Cargo Co | `globalcargo.com` | admin@ (Aisha Suleiman) | china@ (Zhang Wei) | lagos@ (Ade Bankole) | warehouse@ (Ngozi Kalu) |
-| Demo Shipping Ltd | `demoshipping.com` | admin@ (Amara Okafor) | china@ (Kwame Asante) | lagos@ (Fatima Bello) | warehouse@ (Segun Dada) |
+| Tenant | Domain | tenant_admin | china_office_staff | nigeria_office_staff | accounting_staff | finance_manager | warehouse_attendant |
+|---|---|---|---|---|---|---|---|
+| Acme Shipping Ltd | `acmeshipping.com` | admin@ (Chidi Okafor) | china@ (Li Wei) | lagos@ (Emeka Eze) | accounting@ (Bola Adeyemi) | finance@ (Folake Ogunleye) | warehouse@ (Tunde Bello) |
+| Global Cargo Co | `globalcargo.com` | admin@ (Aisha Suleiman) | china@ (Zhang Wei) | lagos@ (Ade Bankole) | — | — | warehouse@ (Ngozi Kalu) |
+| Demo Shipping Ltd | `demoshipping.com` | admin@ (Amara Okafor) | china@ (Kwame Asante) | lagos@ (Fatima Bello) | — | — | warehouse@ (Segun Dada) |
 
 **Multi-role staff (migration 039)** — one additional Acme account exercises real
 Cognito-login multi-role support (the fixed dev identity `nigeria_warehouse` in §14.1

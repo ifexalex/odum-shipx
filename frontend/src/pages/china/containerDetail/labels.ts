@@ -24,6 +24,8 @@ export function humanRole(role: string | null): string {
     tenant_admin: 'Admin',
     china_office_staff: 'China Office',
     nigeria_office_staff: 'Nigeria Office',
+    accounting_staff: 'Accounting',
+    finance_manager: 'Finance Manager',
     warehouse_attendant: 'Warehouse',
     customer: 'Customer',
   }

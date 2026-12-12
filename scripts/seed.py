@@ -441,6 +441,8 @@ ACME_WH_ID = "10000000-0000-0000-0000-000000000014"
 # so the role-switch toggle and Cognito group-sync fix have a real login to
 # exercise beyond the local-only LocalAuthProvider 'nigeria_warehouse' identity.
 ACME_NIGERIA_WH_ID = "10000000-0000-0000-0000-000000000015"
+ACME_ACCOUNTING_ID = "10000000-0000-0000-0000-000000000016"
+ACME_FINANCE_MGR_ID = "10000000-0000-0000-0000-000000000017"
 ACME_CUST1_ID = "10000000-0000-0000-0000-000000000021"
 ACME_CUST2_ID = "10000000-0000-0000-0000-000000000022"
 ACME_CUST3_ID = "10000000-0000-0000-0000-000000000023"
@@ -508,6 +510,12 @@ def seed_tenant_a(cur) -> dict:
     )
     create_user_role(cur, ng_wh_staff["id"], tid, "nigeria_office_staff", is_primary=True, assigned_by=admin["id"])
     create_user_role(cur, ng_wh_staff["id"], tid, "warehouse_attendant", is_primary=False, assigned_by=admin["id"])
+    accounting = create_user(
+        cur, tid, "accounting@acmeshipping.com", "Bola Adeyemi", "accounting_staff", admin["id"], user_id=ACME_ACCOUNTING_ID
+    )
+    finance_mgr = create_user(
+        cur, tid, "finance@acmeshipping.com", "Folake Ogunleye", "finance_manager", admin["id"], user_id=ACME_FINANCE_MGR_ID
+    )
     # 5 customer logins, all @acmeshipping.com — one tenant_user + one linked
     # customer row each (see create_customer below), so every one of them can
     # log in as a customer and see their own portal.
@@ -519,7 +527,8 @@ def seed_tenant_a(cur) -> dict:
         cur, tid, "blessing@acmeshipping.com", "Blessing Nwosu", "customer", admin["id"], user_id=ACME_CUST5_ID
     )
     print(
-        f"  users: {admin['id']} (admin), {china_staff['id']} (china), {ng_staff['id']} (ng), {warehouse['id']} (wh), {ng_wh_staff['id']} (ng+wh multi-role)"
+        f"  users: {admin['id']} (admin), {china_staff['id']} (china), {ng_staff['id']} (ng), {warehouse['id']} (wh), "
+        f"{accounting['id']} (accounting), {finance_mgr['id']} (finance_mgr), {ng_wh_staff['id']} (ng+wh multi-role)"
     )
 
     # Configs

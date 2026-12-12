@@ -33,6 +33,8 @@ const ROLE_DISPLAY: Record<UserRole, string> = {
   tenant_admin: 'Admin',
   china_office_staff: 'China Office Staff',
   nigeria_office_staff: 'Nigeria Office Staff',
+  accounting_staff: 'Accounting Staff',
+  finance_manager: 'Finance Manager',
   warehouse_attendant: 'Warehouse Attendant',
   customer: 'Customer',
 }

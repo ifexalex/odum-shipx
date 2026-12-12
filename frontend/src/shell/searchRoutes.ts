@@ -38,7 +38,9 @@ export function searchResultPath(result: Pick<SearchResult, 'kind' | 'id'>, audi
 // (services/search/service.py `_KINDS`), so a stale entry here misleads but never over-exposes.
 const PLACEHOLDERS: Partial<Record<UserRole, string>> = {
   tenant_admin: 'Search containers, invoices, customers…',
-  nigeria_office_staff: 'Search containers, invoices, customers…',
+  nigeria_office_staff: 'Search containers, shipments, invoices…',
+  accounting_staff: 'Search invoices, customers, containers…',
+  finance_manager: 'Search invoices, customers, containers…',
   china_office_staff: 'Search containers, shipments…',
   warehouse_attendant: 'Search release notes…',
   customer: 'Search shipments, invoices…',

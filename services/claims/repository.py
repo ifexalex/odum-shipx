@@ -202,13 +202,14 @@ def create_damage_claim(tenant_id: str, data: dict[str, Any]) -> dict[str, Any] 
         """
         INSERT INTO damage_claim (
             tenant_id, customer_id, container_id,
-            cartons_affected, description, status, submitted_by, reference, late_reason
+            cartons_affected, description, status, submitted_by, reference, late_reason, claimed_amount_ngn
         ) VALUES (
             %(tenant_id)s, %(customer_id)s, %(container_id)s,
-            %(cartons_affected)s, %(description)s, %(status)s, %(submitted_by)s, %(reference)s, %(late_reason)s
+            %(cartons_affected)s, %(description)s, %(status)s, %(submitted_by)s, %(reference)s, %(late_reason)s,
+            %(claimed_amount_ngn)s
         ) RETURNING *
         """,
-        {"late_reason": None, **data},
+        {"late_reason": None, "claimed_amount_ngn": None, **data},
     )
 
 

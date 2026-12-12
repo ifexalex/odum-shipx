@@ -1,9 +1,10 @@
 import { useMemo, useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
 import { seizedItemsApi, type SeizedItem, type SeizedItemStatus, type UpdateSeizedItemInput } from '../../api/claims'
-import { canUpdateItem } from '../../api/claimsRules'
+import { canCompensateSeizedItem, canUpdateItem, canUpdateSeizedItem, seizedItemStatusesFor } from '../../api/claimsRules'
 import { useSeizedItemList } from '../../hooks/useItems'
 import { useSession } from '../../auth/useSession'
+import type { UserRole } from '../../auth/types'
 import { Banner, Button, Chip, Field, Kvp, ListFooter, Modal, Mono, SearchField, StatusBadge, Table, Select, EmptyState, ErrorState } from '../../design/components'
 import styles from './ItemList.module.css'
 import { formatDate } from '../../lib/format'
@@ -24,19 +25,21 @@ const STATUS_FILTERS: SeizedItemStatus[] = [
 
 interface UpdateModalProps {
   item: SeizedItem
+  role: UserRole
   onCancel: () => void
   onSuccess: (updated: SeizedItem) => void
 }
 
-function UpdateModal({ item, onCancel, onSuccess }: UpdateModalProps): JSX.Element {
-  const [status, setStatus] = useState<SeizedItemStatus>(item.status)
+function UpdateModal({ item, role, onCancel, onSuccess }: UpdateModalProps): JSX.Element {
+  const statuses = seizedItemStatusesFor(role)
+  const [status, setStatus] = useState<SeizedItemStatus>(statuses.includes(item.status) ? item.status : statuses[0]!)
   const [notes, setNotes] = useState('')
   const [compensation, setCompensation] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Compensation is owed when the goods are permanently lost; the other statuses carry none.
-  const offersCompensation = status === 'permanently_lost'
+  // Compensation is owed when the goods are permanently lost, and only Finance/Admin may issue it (G3).
+  const offersCompensation = status === 'permanently_lost' && canCompensateSeizedItem(role)
   const compensationAmount = compensation.trim() === '' ? null : Number(compensation)
   const compensationInvalid =
     offersCompensation && compensationAmount !== null && !(Number.isFinite(compensationAmount) && compensationAmount > 0)
@@ -81,9 +84,14 @@ function UpdateModal({ item, onCancel, onSuccess }: UpdateModalProps): JSX.Eleme
         </div>
         <div className={styles.selectField}>
           <Select label="Recovery status" value={status} onChange={(e) => setStatus(e.target.value as SeizedItemStatus)}>
-            {STATUS_FILTERS.map((s) => <option key={s} value={s}>{statusLabel('seizedItem', s)}</option>)}
+            {statuses.map((s) => <option key={s} value={s}>{statusLabel('seizedItem', s)}</option>)}
           </Select>
         </div>
+        {!canCompensateSeizedItem(role) && (
+          <p className={styles.panelNote}>
+            Record customs recovery status. Financial compensation for permanently lost items is issued by Finance or an admin.
+          </p>
+        )}
         {offersCompensation && (
           <Field label="Compensation (₦)" name="refund_amount_ngn" type="number" optional placeholder="e.g. 25000"
             value={compensation} onChange={(e) => setCompensation(e.target.value)}
@@ -213,9 +221,7 @@ export function SeizedItemList(): JSX.Element {
               <Mono key="tags">{item.carton_tags.join(', ') || '—'}</Mono>,
               <StatusBadge key="status" kind="seizedItem" status={item.status} />,
               <span key="date">{formatDate(item.created_at)}</span>,
-              canUpdateItem(r) &&
-              item.status !== 'recovered' &&
-              item.status !== 'permanently_lost' ? (
+              canUpdateSeizedItem(r, item.status) ? (
                 <Button key="edit" variant="ghost" size="sm" onClick={() => setEditing(item)}>
                   Update
                 </Button>
@@ -242,7 +248,7 @@ export function SeizedItemList(): JSX.Element {
         />
       )}
       {editing && (
-        <UpdateModal item={editing} onCancel={() => setEditing(null)} onSuccess={handleUpdated} />
+        <UpdateModal item={editing} role={r} onCancel={() => setEditing(null)} onSuccess={handleUpdated} />
       )}
     </>
   )

@@ -40,6 +40,8 @@ export const colors = {
   roleAdmin: '#1c7922',
   roleChina: '#4f46e5',
   roleNigeria: '#9a3412',
+  roleAccounting: '#0f766e',
+  roleFinance: '#0369a1',
   roleWarehouse: '#b45309',
   roleCustomer: '#1a7f26',
 } as const satisfies Record<string, string>
@@ -126,6 +128,8 @@ export const roleColors = {
   admin: 'var(--color-role-admin)',
   china: 'var(--color-role-china)',
   nigeria: 'var(--color-role-nigeria)',
+  accounting: 'var(--color-role-accounting)',
+  finance: 'var(--color-role-finance)',
   warehouse: 'var(--color-role-warehouse)',
   customer: 'var(--color-role-customer)',
 } as const satisfies Record<string, string>

@@ -343,21 +343,22 @@ def _warn_if_rate_was_old(
     if age is not None and age <= _rate_max_age_minutes():
         return
     when = f"{age / 60:.0f} hours ago" if age is not None else "at an unknown time"
-    try:
-        notify_staff(
-            tenant_id=tenant_id,
-            event_type="invoice_old_exchange_rate",
-            entity_type="billing",
-            entity_id=billing_id,
-            title="Invoice priced at an old exchange rate",
-            body=(
-                f"Invoice {invoice_number or billing_id} used the last known dollar rate, fetched {when}, because the "
-                "live rate could not be fetched. Check it before the customer pays."
-            ),
-            target_role=str(UserRole.TENANT_ADMIN),
-        )
-    except Exception:
-        logger.exception("Failed to tell tenant admins invoice %s used an old exchange rate", billing_id)
+    for role in (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="invoice_old_exchange_rate",
+                entity_type="billing",
+                entity_id=billing_id,
+                title="Invoice priced at an old exchange rate",
+                body=(
+                    f"Invoice {invoice_number or billing_id} used the last known dollar rate, fetched {when}, because the "
+                    "live rate could not be fetched. Check it before the customer pays."
+                ),
+                target_role=str(role),
+            )
+        except Exception:
+            logger.exception("Failed to tell %s invoice %s used an old exchange rate", role, billing_id)
 
 
 def _credits_to_apply(credits: list[dict[str, Any]], due_ngn: Decimal) -> list[repo.CreditApplication]:
@@ -494,6 +495,24 @@ def get_tenant_report(
     return repo.get_tenant_report(tenant_id, created_after, created_before)
 
 
+_BILLING_STAFF_READ_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
+
+
+def _get_staff_limit_ngn(tenant_id: str, billing: dict[str, Any]) -> Decimal:
+    """Resolve the tenant's accounting_staff financial adjustment cap in NGN."""
+    threshold_cfg = resolve_policy_for_date(tenant_id, "refund_threshold_usd")
+    staff_limit_usd = Decimal(str(threshold_cfg.get("staff_limit", 50)))
+    exchange_rate = Decimal(str(billing.get("exchange_rate_ngn") or 1600))
+    if exchange_rate <= 0:
+        exchange_rate = Decimal("1600")
+    return (staff_limit_usd * exchange_rate).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
 def get_billing(tenant_id: str, billing_id: str, ctx: Any) -> dict[str, Any]:
     """Return one enriched billing record addressed by its own id.
 
@@ -522,7 +541,7 @@ def get_billing(tenant_id: str, billing_id: str, ctx: Any) -> dict[str, Any]:
     if not row:
         raise ResourceNotFoundError("billing", billing_id)
 
-    if ctx is not None and ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx is not None and ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(row.get("customer_id")):
             raise InsufficientPermissionsError("Customers may only view their own billing records")
@@ -548,7 +567,7 @@ def get_billing_for_customer(
 
     CUSTOMER role: verified against ctx.user_id — can only see their own billing.
     """
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != customer_id:
             raise InsufficientPermissionsError("Customers may only view their own billing records")
@@ -572,7 +591,7 @@ def get_customer_billing_summary(tenant_id: str, ctx: Any, customer_id: str | No
     Raises:
         ValidationError: Staff called without ``customer_id``.
     """
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
             return _summary_response({})
@@ -755,6 +774,7 @@ def exempt_carryover(
     notes: str | None,
     actor_id: str,
     ip_address: str | None = None,
+    actor_role: str = str(UserRole.TENANT_ADMIN),
 ) -> dict[str, Any]:
     """Exempt an outstanding carryover; roll debt forward as a new outstanding entry atomically."""
     carryover = repo.get_carryover_by_id(tenant_id, carryover_id)
@@ -798,7 +818,7 @@ def exempt_carryover(
         entity_id=carryover_id,
         action="EXEMPT",
         actor_id=actor_id,
-        actor_role=str(UserRole.TENANT_ADMIN),
+        actor_role=actor_role,
         before_state={"status": "outstanding"},
         after_state={"status": "exempted", "new_carryover_id": str(new_carryover["id"])},
         ip_address=ip_address,
@@ -882,7 +902,7 @@ def list_misc_charges(
     if not billing:
         raise ResourceNotFoundError("billing", billing_id)
 
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(billing["customer_id"]):
             raise InsufficientPermissionsError("Customers may only view charges on their own billing records")
@@ -897,6 +917,7 @@ def delete_misc_charge(
     charge_id: str,
     actor_id: str,
     ip_address: str | None = None,
+    actor_role: str = str(UserRole.TENANT_ADMIN),
 ) -> None:
     billing = repo.get_billing_by_id(tenant_id, billing_id)
     if not billing:
@@ -931,7 +952,7 @@ def delete_misc_charge(
         entity_id=charge_id,
         action="DELETE",
         actor_id=actor_id,
-        actor_role=str(UserRole.TENANT_ADMIN),
+        actor_role=actor_role,
         before_state={"billing_id": billing_id, "amount_ngn": str(amount_ngn)},
         ip_address=ip_address,
     )
@@ -962,7 +983,7 @@ def list_storage_fees(
     if not billing:
         raise ResourceNotFoundError("billing", billing_id)
 
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(billing["customer_id"]):
             raise InsufficientPermissionsError("Customers may only view storage fees on their own billing records")
@@ -978,6 +999,7 @@ def waive_storage_fees(
     actor_id: str,
     ip_address: str = "",
     actor_role: str = "staff",
+    ctx: Any = None,
 ) -> dict[str, Any]:
     """Waive all storage fees currently charged on a billing record.
 
@@ -986,7 +1008,8 @@ def waive_storage_fees(
     a refund request is opened. Fees that accrue after this call are charged as
     normal. Returns the refreshed billing record so the UI can update immediately.
 
-    Roles allowed: tenant_admin, nigeria_office_staff (checked in handler).
+    Roles allowed: tenant_admin, finance_manager (uncapped), accounting_staff (capped at
+    the tenant's ``refund_threshold_usd.staff_limit``).
     """
     clean_reason = reason.strip() if isinstance(reason, str) else ""
     if not clean_reason:
@@ -1002,6 +1025,15 @@ def waive_storage_fees(
             f"Cannot waive storage fees on a billing record with status '{payment_status}'.",
             rule_id="BILLING_NOT_WAIVEABLE",
         )
+
+    if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER):
+        pending_fee = repo.get_storage_fee_total(tenant_id, billing_id)
+        staff_limit_ngn = _get_staff_limit_ngn(tenant_id, billing)
+        if pending_fee > staff_limit_ngn:
+            raise InsufficientPermissionsError(
+                f"Storage fee waiver of NGN {pending_fee:,.2f} exceeds the accounting staff limit "
+                f"(NGN {staff_limit_ngn:,.2f}); finance_manager or tenant_admin approval is required."
+            )
 
     try:
         updated, waived = repo.waive_storage_fees_for_billing(tenant_id, billing_id, clean_reason)
@@ -1070,7 +1102,7 @@ def list_billing(
     — any customer_id they pass is overridden, not merely validated, so
     there's no way to request someone else's records.
     """
-    if ctx is not None and ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx is not None and ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer:
             return [], None, False
@@ -1171,7 +1203,7 @@ def _notify_unbilled(tenant_id: str, container_id: str, container_number: str | 
         f"{len(unbilled)} customer(s) on container {container_number or container_id} have no invoice "
         f"({', '.join(reasons)}). Open the container to generate them."
     )
-    for role in (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    for role in (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF):
         try:
             notify_staff(
                 tenant_id=tenant_id,
@@ -1537,6 +1569,23 @@ def reject_dispute(
             requested_state="rejected",
             allowed=_REJECTABLE_DISPUTE_STATES,
         )
+    # Four-eyes / SoD: non-admin staff cannot reject a dispute they raised themselves.
+    if not ctx.has_role(UserRole.TENANT_ADMIN) and dispute.get("raised_by") and str(dispute["raised_by"]) == str(actor_id):
+        from shared.exceptions import SelfApprovalForbiddenError
+
+        raise SelfApprovalForbiddenError()
+    # China office staff may only reject disputes explicitly escalated to China.
+    if (
+        ctx.has_role(UserRole.CHINA_OFFICE_STAFF)
+        and not ctx.has_role(
+            UserRole.TENANT_ADMIN,
+            UserRole.FINANCE_MANAGER,
+            UserRole.ACCOUNTING_STAFF,
+            UserRole.NIGERIA_OFFICE_STAFF,
+        )
+        and dispute["status"] != "escalated_china"
+    ):
+        raise InsufficientPermissionsError("China office staff can only reject disputes in 'escalated_china' status")
     updated = repo.set_dispute_status(
         tenant_id,
         dispute_id,
@@ -1792,7 +1841,7 @@ def file_cbm_dispute(
         raise ResourceNotFoundError("billing", billing_id)
 
     # CUSTOMER: verify they own this billing
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         customer = repo.get_customer_by_user_id(tenant_id, ctx.user_id)
         if not customer or str(customer["id"]) != str(billing["customer_id"]):
             raise InsufficientPermissionsError("Customers may only dispute their own billing records")
@@ -1832,7 +1881,7 @@ def file_cbm_dispute(
         after_state={"billing_id": billing_id, "status": "submitted"},
         ip_address=ip_address,
     )
-    for role in ("nigeria_office_staff", "tenant_admin"):
+    for role in ("tenant_admin", "finance_manager", "accounting_staff", "nigeria_office_staff"):
         notify_staff(
             tenant_id=tenant_id,
             event_type="cbm_dispute_filed",
@@ -1847,7 +1896,7 @@ def file_cbm_dispute(
 
 def list_billing_disputes(tenant_id: str, billing_id: str, ctx: Any) -> list[dict[str, Any]]:
     """List all disputes for a billing record."""
-    if ctx.must_scope_to_customer(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF):
+    if ctx.must_scope_to_customer(*_BILLING_STAFF_READ_ROLES):
         billing = repo.get_billing_by_id(tenant_id, billing_id)
         if not billing:
             raise ResourceNotFoundError("billing", billing_id)
@@ -1954,6 +2003,8 @@ def resolve_dispute(
         )
 
     is_admin = ctx.has_role(UserRole.TENANT_ADMIN)
+    is_finance_approver = ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
+    is_finance = ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF)
     # Four-eyes / SoD: non-admin staff cannot resolve a dispute they raised themselves.
     if not is_admin and dispute.get("raised_by") and str(dispute["raised_by"]) == str(actor_id):
         from shared.exceptions import SelfApprovalForbiddenError
@@ -1962,7 +2013,12 @@ def resolve_dispute(
     # China office staff may only resolve disputes explicitly escalated to China.
     if (
         ctx.has_role(UserRole.CHINA_OFFICE_STAFF)
-        and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+        and not ctx.has_role(
+            UserRole.TENANT_ADMIN,
+            UserRole.FINANCE_MANAGER,
+            UserRole.ACCOUNTING_STAFF,
+            UserRole.NIGERIA_OFFICE_STAFF,
+        )
         and current != "escalated_china"
     ):
         raise InsufficientPermissionsError("China office staff can only resolve disputes in 'escalated_china' status")
@@ -1978,6 +2034,10 @@ def resolve_dispute(
     is_terminal = target in {"resolved_adjusted", "resolved_no_change"}
 
     if target == "resolved_adjusted":
+        if not is_finance:
+            raise InsufficientPermissionsError(
+                "Financial invoice repricing (resolved_adjusted) requires accounting_staff, finance_manager, or tenant_admin."
+            )
         if not req.corrected_cbm:
             raise BusinessRuleViolationError(
                 "corrected_cbm is required for resolved_adjusted",
@@ -1995,6 +2055,16 @@ def resolve_dispute(
 
         new_cbm = Decimal(str(req.corrected_cbm))
         new_subtotal_usd, new_subtotal_ngn = _reprice_cbm_for_dispute(billing, new_cbm)
+
+        if not is_finance_approver:
+            old_subtotal_ngn = Decimal(str(billing.get("subtotal_ngn") or billing.get("total_ngn") or 0))
+            delta_ngn = abs(old_subtotal_ngn - new_subtotal_ngn)
+            limit_ngn = _get_staff_limit_ngn(tenant_id, billing)
+            pct_cap_ngn = (old_subtotal_ngn * Decimal("0.25")).quantize(Decimal("0.01"), ROUND_HALF_UP)
+            if delta_ngn > limit_ngn or (old_subtotal_ngn > 0 and delta_ngn > pct_cap_ngn):
+                raise InsufficientPermissionsError(
+                    "CBM adjustment exceeds the accounting staff limit; finance_manager or tenant_admin approval is required."
+                )
 
         try:
             # Re-price the invoice, refund any new overpayment, and move the dispute

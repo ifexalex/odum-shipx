@@ -28,6 +28,8 @@ TOTAL_LIMIT = 20
 # Which kinds of record each role may find, in the order they are listed.
 _KINDS: dict[UserRole, tuple[str, ...]] = {
     UserRole.TENANT_ADMIN: ("container", "shipment", "invoice", "release_note", "customer"),
+    UserRole.FINANCE_MANAGER: ("container", "shipment", "invoice", "release_note", "customer"),
+    UserRole.ACCOUNTING_STAFF: ("container", "shipment", "invoice", "release_note", "customer"),
     UserRole.NIGERIA_OFFICE_STAFF: ("container", "shipment", "invoice", "release_note"),
     UserRole.CHINA_OFFICE_STAFF: ("container", "shipment"),
     UserRole.WAREHOUSE_ATTENDANT: ("release_note",),
@@ -35,7 +37,14 @@ _KINDS: dict[UserRole, tuple[str, ...]] = {
 }
 
 # Roles that may find someone by phone number.
-_PHONE_LOOKUP_ROLES = frozenset({UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF})
+_PHONE_LOOKUP_ROLES = frozenset(
+    {
+        UserRole.TENANT_ADMIN,
+        UserRole.FINANCE_MANAGER,
+        UserRole.ACCOUNTING_STAFF,
+        UserRole.NIGERIA_OFFICE_STAFF,
+    }
+)
 _KIND_ORDER = {kind: i for i, kind in enumerate(("container", "shipment", "invoice", "release_note", "customer"))}
 
 

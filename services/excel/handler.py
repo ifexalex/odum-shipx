@@ -60,25 +60,43 @@ logger = logging.getLogger(__name__)
 
 _EXPORT_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.CHINA_OFFICE_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
+# Sharing operational documents to a customer's WhatsApp stays strictly operational + admin (G8).
+_WHATSAPP_SHARE_ROLES = (
+    UserRole.TENANT_ADMIN,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
 )
 _BILLING_EXPORT_ROLES = (
     UserRole.TENANT_ADMIN,
-    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
 )
 # Single-billing-record export doubles as the customer's downloadable
-# invoice (own record only, enforced in export_billing()) — the
-# container-level export above stays staff-only, it would otherwise leak
-# every other customer's billing sharing that container.
-_BILLING_SINGLE_EXPORT_ROLES = (*_BILLING_EXPORT_ROLES, UserRole.CUSTOMER)
-# The whole invoice list, every customer's invoices in one file, is the tenant admin's to export (owner decision,
-# 2026-11-17). Nigeria staff export one invoice or one container's billing.
-_BILLING_LIST_EXPORT_ROLES = (UserRole.TENANT_ADMIN,)
+# invoice (own record only, enforced in export_billing()) — Nigeria keeps
+# single-invoice read-only PDF/export, while container/bulk billing exports
+# stay Finance/Admin only.
+_BILLING_SINGLE_EXPORT_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.CUSTOMER,
+)
+# Customer running-balance financial statements: Finance/Admin + Customer (own only).
+_STATEMENT_PDF_ROLES = (*_BILLING_EXPORT_ROLES, UserRole.CUSTOMER)
+# Whole-list and report billing exports: Finance/Admin.
+_BILLING_LIST_EXPORT_ROLES = _BILLING_EXPORT_ROLES
 _IMPORT_ROLES = (UserRole.CHINA_OFFICE_STAFF,)
 # Everyone who can read a container's events (GET /v1/containers/{id}/events) can export them.
 _EVENT_EXPORT_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
@@ -86,22 +104,22 @@ _EVENT_EXPORT_ROLES = (
 _PL_PDF_ROLES = (
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.CUSTOMER,
 )
 _RELEASE_NOTE_PDF_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.WAREHOUSE_ATTENDANT,
     UserRole.CUSTOMER,
 )
 # Cash receipt PDF — the paying customer may re-download their own receipt;
-# staff who can record a payment can also reprint it.
-_RECEIPT_PDF_ROLES = (
-    UserRole.NIGERIA_OFFICE_STAFF,
-    UserRole.TENANT_ADMIN,
-    UserRole.CUSTOMER,
-)
+# Finance/Admin staff who record payments can also reprint it.
+_RECEIPT_PDF_ROLES = (*_BILLING_EXPORT_ROLES, UserRole.CUSTOMER)
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -280,7 +298,7 @@ def _dispatch(
 
     # POST /v1/packing-lists/{id}/share-whatsapp (ENG-5)
     if resource == "packing-lists" and len(parts) == 4 and parts[3] == "share-whatsapp" and method == "POST":
-        ctx.assert_role(*_EXPORT_ROLES)
+        ctx.assert_role(*_WHATSAPP_SHARE_ROLES)
         body = _parse_body(event)
         req = parse_validated(ShareWhatsAppRequest, body)
         result = service.share_packing_list_document_whatsapp(
@@ -416,11 +434,11 @@ def _dispatch(
 
     # GET /v1/customers/{id}/statement/pdf — customer running-balance statement PDF (Phase 2, TC-07)
     if resource == "customers" and len(parts) == 5 and parts[3] == "statement" and parts[4] == "pdf" and method == "GET":
-        ctx.assert_role(*_BILLING_SINGLE_EXPORT_ROLES)
+        ctx.assert_role(*_STATEMENT_PDF_ROLES)
         from shared.tier_limits import require_tier_feature
 
         require_tier_feature(tenant_id, "pdf_statements")
-        customer_user_id = _customer_user_id(ctx, *_BILLING_SINGLE_EXPORT_ROLES)
+        customer_user_id = _customer_user_id(ctx, *_STATEMENT_PDF_ROLES)
         result = service.export_customer_statement_pdf(
             tenant_id,
             parts[2],

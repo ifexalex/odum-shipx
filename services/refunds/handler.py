@@ -46,21 +46,26 @@ init_tracing()
 
 logger = logging.getLogger(__name__)
 
+_FINANCE_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+)
 # CUSTOMER added here (ground-truth gap found live) — RefundRequest.tsx's
 # self-service "Request a Refund" flow, reachable from every customer's
 # billing page, always 403'd on this check alone. See create_refund()'s
 # docstring in services/refunds/service.py for the full account, including
 # the customer_id-derivation bug that would have hit next.
-_CREATE_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN, UserRole.CUSTOMER)
+_CREATE_ROLES = (*_FINANCE_ROLES, UserRole.CUSTOMER)
 # CUSTOMER sees only their own (force-scoped in service.list_refunds, journey audit CU-09).
-_LIST_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
+_LIST_ROLES = (*_FINANCE_ROLES, UserRole.CUSTOMER)
 # The customer answers a refund opened for them (owner decision JD-3); staff decide it in review instead.
 _CHOICE_ROLES = (UserRole.CUSTOMER,)
-_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
-_REVIEW_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
-_APPROVE_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_PROCESS_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_REJECT_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+_READ_ROLES = (*_FINANCE_ROLES, UserRole.CUSTOMER)
+_REVIEW_ROLES = _FINANCE_ROLES
+_APPROVE_ROLES = _FINANCE_ROLES
+_PROCESS_ROLES = _FINANCE_ROLES
+_REJECT_ROLES = _FINANCE_ROLES
 
 
 # ---------------------------------------------------------------------------

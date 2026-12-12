@@ -517,6 +517,7 @@ if __name__ == "__main__":
 ║                                                              ║
 ║  Valid roles: platform_admin, tenant_admin,                  ║
 ║    china_office_staff, nigeria_office_staff,                 ║
+║    accounting_staff, finance_manager,                        ║
 ║    warehouse_attendant, customer                             ║
 ╚══════════════════════════════════════════════════════════════╝
 """

@@ -29,10 +29,12 @@
  * opens in the same place regardless of which row was clicked and never
  * disturbs the table's scroll position.
  */
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { configApi, type TenantActivityEntry } from '../../api/tenantManagement'
+import { sessionHasRole } from '../../auth/permissions'
+import { SessionContext } from '../../auth/SessionContext'
 import {
   Badge,
   Banner,
@@ -133,6 +135,10 @@ function extractDiffRows(
 
 export function ActivityLog(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams()
+  const session = useContext(SessionContext)?.session ?? null
+  const isAdmin = !session || sessionHasRole(session, 'tenant_admin')
+  const visibleCategories = isAdmin ? CATEGORIES : CATEGORIES.filter((c) => c.label === 'Money')
+  const visibleEntityTypes = isAdmin ? ALL_ENTITY_TYPES : (visibleCategories[0]?.entityTypes ?? [])
   const actorIdFilter = searchParams.get('actor_id') ?? ''
   const actorNameFilter = searchParams.get('actor_name') ?? ''
   const [entries, setEntries] = useState<TenantActivityEntry[]>([])
@@ -163,8 +169,8 @@ export function ActivityLog(): JSX.Element {
 
   // Selecting a category narrows Record-type's options; switching category
   // clears a Record-type selection that no longer belongs to it.
-  const activeCategory = CATEGORIES.find((c) => c.label === category)
-  const entityOptions = activeCategory ? activeCategory.entityTypes : ALL_ENTITY_TYPES
+  const activeCategory = visibleCategories.find((c) => c.label === category)
+  const entityOptions = activeCategory ? activeCategory.entityTypes : visibleEntityTypes
   // Derived, not corrected by an effect: a Record-type selection that no longer
   // belongs to the chosen category is simply not in effect. The old effect
   // cleared it one render late, so the first render after switching category
@@ -278,9 +284,9 @@ export function ActivityLog(): JSX.Element {
             status={
               <>
                 <Chip active={category === ''} onClick={() => setCategory('')}>
-                  All
+                  {isAdmin ? 'All' : 'All financial'}
                 </Chip>
-                {CATEGORIES.map((c) => (
+                {visibleCategories.map((c) => (
                   <Chip
                     key={c.label}
                     active={category === c.label}

@@ -2,6 +2,7 @@ import { useMemo, useState, type JSX } from 'react'
 import { ApiError } from '../../api/client'
 import { missingItemsApi, type MissingItem, type MissingItemStatus, type UpdateMissingItemInput } from '../../api/claims'
 import { canCompensateMissingItem, canUpdateItem, canUpdateMissingItem, missingItemStatusesFor } from '../../api/claimsRules'
+import { isFinanceOrAdminRole } from '../../auth/permissions'
 import { useMissingItemList } from '../../hooks/useItems'
 import { useSession } from '../../auth/useSession'
 import type { UserRole } from '../../auth/types'
@@ -91,7 +92,9 @@ function UpdateModal({ item, role, onCancel, onSuccess }: UpdateModalProps): JSX
         </div>
         {!canCompensateMissingItem(role) && (
           <p className={styles.panelNote}>
-            Record what the supply and loading check found. Deciding an item is lost, and any compensation, is done by the Nigeria office.
+            {role === 'china_office_staff'
+              ? 'Record what the supply and loading check found. Confirming a loss is done by the Nigeria office; financial compensation is issued by Finance.'
+              : 'Record the operational investigation and confirm loss if unrecoverable. Financial compensation is issued by Finance or an admin.'}
           </p>
         )}
         {offersCompensation && (
@@ -226,9 +229,13 @@ export function MissingItemList(): JSX.Element {
               <Mono key="tags">{item.carton_tags.join(', ') || '—'}</Mono>,
               <StatusBadge key="status" kind="missingItem" status={item.status} />,
               item.refund_request_id ? (
-                <RecordLink key="refund" to={`/refunds/${item.refund_request_id}`}>
-                  View refund
-                </RecordLink>
+                isFinanceOrAdminRole(role) ? (
+                  <RecordLink key="refund" to={`/refunds/${item.refund_request_id}`}>
+                    View refund
+                  </RecordLink>
+                ) : (
+                  <span key="refund" style={{ color: 'var(--color-ink-3)' }}>Opened</span>
+                )
               ) : (
                 <span key="refund" style={{ color: 'var(--color-ink-4)' }}>—</span>
               ),
