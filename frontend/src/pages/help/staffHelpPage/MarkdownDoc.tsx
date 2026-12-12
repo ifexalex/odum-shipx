@@ -4,7 +4,7 @@
  * Renders headings (with anchor IDs), paragraphs, bold/italic/inline-code,
  * bullet & ordered lists, blockquote callouts (<Banner>), dividers, and
  * Markdown tables (via the design system <Table>, obeying FD-13).
- * Never uses dangerouslySetInnerHTML.
+ * Renders escaped React nodes directly (no raw HTML injection).
  */
 import type { JSX, ReactNode } from 'react'
 import { Banner, Table } from '../../../design/components'
