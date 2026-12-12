@@ -42,6 +42,7 @@ import { toast } from '../../design/toast'
 import { formatDate, formatDateTime, formatNgn } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { FilterBar } from '../../shell/FilterBar'
+import { ListPage } from '../../shell/ListPage'
 import { PageHeader } from '../../shell/PageHeader'
 import { Tabs } from '../../shell/Tabs'
 import styles from './finance.module.css'
@@ -308,48 +309,105 @@ export function ReconciliationPage(): JSX.Element {
   const unapplied = unappliedQuery.data?.data ?? []
   const reversals = reversalsQuery.data?.data ?? []
 
-  return (
-    <div className={styles.page}>
-      <PageHeader
-        title="Reconciliation"
-        meta="Verify transfer proofs, allocate held DVA receipts, and approve payment reversals."
-        actions={
-          <ExportButton
-            formats={['xlsx', 'csv']}
-            onExport={(fmt) => handleExportCashbook(fmt as 'xlsx' | 'csv')}
-          />
+  const activeFilterBar =
+    tab === 'claims' ? (
+      <FilterBar
+        label="Filter transfer claims"
+        status={
+          <>
+            {[
+              { value: 'pending', label: 'Pending' },
+              { value: 'confirmed', label: 'Confirmed' },
+              { value: 'rejected', label: 'Rejected' },
+              { value: '', label: 'All' },
+            ].map((opt) => (
+              <Chip key={opt.label} active={claimStatus === opt.value} onClick={() => setClaimStatus(opt.value)}>
+                {opt.label}
+              </Chip>
+            ))}
+          </>
         }
       />
-
-      <Tabs
-        active={tab}
-        onChange={(k) => setTab(k as ReconTab)}
-        items={[
-          { key: 'claims', label: 'Transfer claims', count: claims.length },
-          { key: 'unapplied', label: 'Unapplied DVA receipts', count: unapplied.length },
-          { key: 'reversals', label: 'Payment reversals', count: reversals.length },
-        ]}
+    ) : tab === 'unapplied' ? (
+      <FilterBar
+        label="Filter unapplied receipts"
+        status={
+          <>
+            {(
+              [
+                { value: 'open', label: 'Unallocated' },
+                { value: 'allocated', label: 'Allocated' },
+                { value: 'refunded', label: 'Refund opened' },
+                { value: 'dismissed', label: 'Dismissed' },
+                { value: '', label: 'All' },
+              ] as const
+            ).map((opt) => (
+              <Chip
+                key={opt.label}
+                active={unappliedStatus === opt.value}
+                onClick={() => setUnappliedStatus(opt.value)}
+              >
+                {opt.label}
+              </Chip>
+            ))}
+          </>
+        }
       />
+    ) : (
+      <FilterBar
+        label="Filter payment reversals"
+        status={
+          <>
+            {(
+              [
+                { value: 'pending_approval', label: 'Pending approval' },
+                { value: 'approved', label: 'Reversed' },
+                { value: 'rejected', label: 'Rejected' },
+                { value: '', label: 'All' },
+              ] as const
+            ).map((opt) => (
+              <Chip
+                key={opt.label}
+                active={reversalStatus === opt.value}
+                onClick={() => setReversalStatus(opt.value)}
+              >
+                {opt.label}
+              </Chip>
+            ))}
+          </>
+        }
+      />
+    )
 
+  return (
+    <ListPage
+      header={
+        <PageHeader
+          title="Reconciliation"
+          meta="Verify transfer proofs, allocate held DVA receipts, and approve payment reversals."
+          actions={
+            <ExportButton
+              formats={['xlsx', 'csv']}
+              onExport={(fmt) => handleExportCashbook(fmt as 'xlsx' | 'csv')}
+            />
+          }
+        />
+      }
+      tabs={
+        <Tabs
+          active={tab}
+          onChange={(k) => setTab(k as ReconTab)}
+          items={[
+            { key: 'claims', label: 'Transfer claims', count: claims.length },
+            { key: 'unapplied', label: 'Unapplied DVA receipts', count: unapplied.length },
+            { key: 'reversals', label: 'Payment reversals', count: reversals.length },
+          ]}
+        />
+      }
+      filters={activeFilterBar}
+    >
       {tab === 'claims' && (
         <>
-          <FilterBar
-            label="Filter transfer claims"
-            status={
-              <>
-                {[
-                  { value: 'pending', label: 'Pending' },
-                  { value: 'confirmed', label: 'Confirmed' },
-                  { value: 'rejected', label: 'Rejected' },
-                  { value: '', label: 'All' },
-                ].map((opt) => (
-                  <Chip key={opt.label} active={claimStatus === opt.value} onClick={() => setClaimStatus(opt.value)}>
-                    {opt.label}
-                  </Chip>
-                ))}
-              </>
-            }
-          />
           {claimsQuery.error ? (
             <ErrorState compact title="Couldn't load transfer claims" error={claimsQuery.error} onRetry={() => void claimsQuery.refetch()} />
           ) : (
@@ -386,7 +444,7 @@ export function ReconciliationPage(): JSX.Element {
                         </Button>
                         <Button
                           size="sm"
-                          variant="ghost"
+                          variant="danger-ghost"
                           disabled={busyId === c.id}
                           onClick={() => {
                             setModalError(null)
@@ -413,30 +471,6 @@ export function ReconciliationPage(): JSX.Element {
 
       {tab === 'unapplied' && (
         <>
-          <FilterBar
-            label="Filter unapplied receipts"
-            status={
-              <>
-                {(
-                  [
-                    { value: 'open', label: 'Unallocated' },
-                    { value: 'allocated', label: 'Allocated' },
-                    { value: 'refunded', label: 'Refund opened' },
-                    { value: 'dismissed', label: 'Dismissed' },
-                    { value: '', label: 'All' },
-                  ] as const
-                ).map((opt) => (
-                  <Chip
-                    key={opt.label}
-                    active={unappliedStatus === opt.value}
-                    onClick={() => setUnappliedStatus(opt.value)}
-                  >
-                    {opt.label}
-                  </Chip>
-                ))}
-              </>
-            }
-          />
           {unappliedQuery.error ? (
             <ErrorState
               compact
@@ -519,29 +553,6 @@ export function ReconciliationPage(): JSX.Element {
 
       {tab === 'reversals' && (
         <>
-          <FilterBar
-            label="Filter payment reversals"
-            status={
-              <>
-                {(
-                  [
-                    { value: 'pending_approval', label: 'Pending approval' },
-                    { value: 'approved', label: 'Reversed' },
-                    { value: 'rejected', label: 'Rejected' },
-                    { value: '', label: 'All' },
-                  ] as const
-                ).map((opt) => (
-                  <Chip
-                    key={opt.label}
-                    active={reversalStatus === opt.value}
-                    onClick={() => setReversalStatus(opt.value)}
-                  >
-                    {opt.label}
-                  </Chip>
-                ))}
-              </>
-            }
-          />
           {reversalsQuery.error ? (
             <ErrorState
               compact
@@ -594,7 +605,7 @@ export function ReconciliationPage(): JSX.Element {
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="danger-ghost"
                             disabled={busyId === rev.id}
                             onClick={() => {
                               setModalError(null)
@@ -773,6 +784,6 @@ export function ReconciliationPage(): JSX.Element {
           </div>
         </Modal>
       )}
-    </div>
+    </ListPage>
   )
 }

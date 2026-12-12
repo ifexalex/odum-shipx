@@ -146,7 +146,7 @@ export function FinanceRatesPage(): JSX.Element {
           <Table
             columns={[
               { title: 'Name' },
-              { title: 'Default amount', type: 'money' },
+              { title: 'Default amount (₦)', type: 'money' },
               { title: 'Status', type: 'status' },
             ]}
             loading={chargeTypesQuery.isLoading}

@@ -167,7 +167,7 @@ export function CreditRequestsPage(): JSX.Element {
                     </Button>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="danger-ghost"
                       onClick={() => {
                         setModalError(null)
                         setNotes('')
