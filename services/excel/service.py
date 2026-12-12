@@ -1601,6 +1601,147 @@ def export_portfolio_pnl(
     )
 
 
+def export_credit_debit_note_pdf(
+    tenant_id: str,
+    note_id: str,
+    actor_id: str,
+    actor_role: str,
+) -> dict[str, Any]:
+    """Branded Credit Note / Debit Note PDF (Finance Phase 5)."""
+    from services.billing.period_close import get_credit_debit_note_for_pdf
+
+    from .export_credit_debit_note_pdf import generate_credit_debit_note_pdf
+
+    note = get_credit_debit_note_for_pdf(tenant_id, note_id)
+    brand = _brand(tenant_id)
+    buf = generate_credit_debit_note_pdf(brand, dict(note))
+    stem = _stem(brand, str(note.get("note_type") or "note"), note.get("note_number") or note_id)
+    return _publish_pdf(
+        tenant_id,
+        buf,
+        stem,
+        entity_type="credit_debit_note",
+        entity_id=note_id,
+        actor_id=actor_id,
+        actor_role=actor_role,
+    )
+
+
+_ERP_FORMATS = frozenset({"quickbooks", "xero", "sage", "tally", "csv"})
+
+
+def export_erp_pack(
+    tenant_id: str,
+    period_str: str,
+    *,
+    erp_format: str = "quickbooks",
+    actor_id: str | None,
+    actor_role: str,
+) -> dict[str, Any]:
+    """1-click ERP journal export pack (QuickBooks, Xero, Sage, Tally, or generic CSV)."""
+    from services.billing.period_close import build_erp_journal_entries
+
+    from ._tables import Column
+
+    norm_fmt = (erp_format or "quickbooks").strip().lower()
+    if norm_fmt not in _ERP_FORMATS:
+        raise ValidationError(f"Unsupported ERP format '{erp_format}'. Must be one of: quickbooks, xero, sage, tally, csv.")
+
+    entries = build_erp_journal_entries(tenant_id, period_str)
+
+    if norm_fmt == "quickbooks":
+        columns = [
+            Column("journal_no", "JournalNo", "text"),
+            Column("date", "JournalDate", "text"),
+            Column("account_name", "AccountName", "text"),
+            Column("debit", "Debits", "money"),
+            Column("credit", "Credits", "money"),
+            Column("description", "Description", "text"),
+            Column("party", "Name", "text"),
+        ]
+        rows = entries
+    elif norm_fmt == "xero":
+        columns = [
+            Column("date", "*Date", "text"),
+            Column("description", "*Description", "text"),
+            Column("account_code", "*AccountCode", "text"),
+            Column("tax_type", "*TaxType", "text"),
+            Column("signed_amount", "*Amount", "money"),
+            Column("reference", "Reference", "text"),
+        ]
+        rows = [
+            {
+                **e,
+                "tax_type": "Tax Exempt",
+                "signed_amount": str(Decimal(e["debit"]) - Decimal(e["credit"])),
+            }
+            for e in entries
+        ]
+    elif norm_fmt == "sage":
+        columns = [
+            Column("sage_type", "Type", "text"),
+            Column("account_code", "Nominal A/C Ref", "text"),
+            Column("date", "Date", "text"),
+            Column("reference", "Reference", "text"),
+            Column("description", "Details", "text"),
+            Column("net_amount", "Net Amount", "money"),
+        ]
+        rows = [
+            {
+                **e,
+                "sage_type": "JD" if Decimal(e["debit"]) > 0 else "JC",
+                "net_amount": e["debit"] if Decimal(e["debit"]) > 0 else e["credit"],
+            }
+            for e in entries
+        ]
+    elif norm_fmt == "tally":
+        columns = [
+            Column("date", "Voucher Date", "text"),
+            Column("voucher_type", "Voucher Type", "text"),
+            Column("account_name", "Ledger Name", "text"),
+            Column("dr_cr", "Dr/Cr", "text"),
+            Column("amount", "Amount", "money"),
+            Column("description", "Narration", "text"),
+        ]
+        rows = [
+            {
+                **e,
+                "dr_cr": "Dr" if Decimal(e["debit"]) > 0 else "Cr",
+                "amount": e["debit"] if Decimal(e["debit"]) > 0 else e["credit"],
+            }
+            for e in entries
+        ]
+    else:
+        columns = [
+            Column("journal_no", "Journal No", "text"),
+            Column("date", "Date", "text"),
+            Column("voucher_type", "Type", "text"),
+            Column("account_code", "Account Code", "text"),
+            Column("account_name", "Account Name", "text"),
+            Column("debit", "Debit (NGN)", "money"),
+            Column("credit", "Credit (NGN)", "money"),
+            Column("party", "Party", "text"),
+            Column("reference", "Reference", "text"),
+            Column("description", "Description", "text"),
+        ]
+        rows = entries
+
+    return _list_export(
+        tenant_id,
+        entity_type="accounting_period",
+        noun="journal lines",
+        sheet_title=f"ERP Pack ({norm_fmt.title()} {period_str})",
+        columns=columns,
+        rows=rows[:EXPORT_ROW_LIMIT],
+        truncated=len(rows) > EXPORT_ROW_LIMIT,
+        fmt="csv",
+        filters={"period": period_str, "erp_format": norm_fmt},
+        actor_id=actor_id,
+        actor_role=actor_role,
+        stem_noun=f"erp_{norm_fmt}_{period_str}",
+    )
+
+
 _MANIFEST_PDF_VARIANTS = frozenset({"summary", "offload"})
 
 

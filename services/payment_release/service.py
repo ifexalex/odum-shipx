@@ -26,6 +26,7 @@ from shared.exceptions import (
     ServiceUnavailableError,
 )
 from shared.notifications import enqueue_notification, enqueue_notifications
+from shared.period_lock import assert_period_open
 from shared.providers import get_storage_provider
 from shared.staff_notifications import notify_staff
 from shared.storage_terms import NO_STORAGE_RESPONSE, StorageTerms, storage_terms, unpaid_storage_ngn
@@ -239,6 +240,7 @@ def confirm_payment(
     _defer_side_effects: bool = False,
 ) -> dict[str, Any]:
     """Record a payment and update billing status."""
+    assert_period_open(tenant_id)
     billing = repo.get_billing_by_id(tenant_id, billing_id)
     if not billing:
         raise ResourceNotFoundError("billing", billing_id)

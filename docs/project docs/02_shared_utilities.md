@@ -1044,3 +1044,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 
 - **`shared/tenant_policies`**: `POLICY_KEYS` gains `cbm_dispute` (`{paid_window_days: 14}`): how many days after the invoice date a paid invoice can still have its CBM disputed (JD-8). Validated (1–365) in `services/tenant_management/policies.py`; read by `services/billing/service._paid_dispute_window_days`. Migration 114 widens the `policy_key` CHECK.
 - **`shared/notification_consent.OPERATIONAL_EVENTS`** gains `cbm_dispute_acknowledged`, `cbm_dispute_adjusted` and `cbm_dispute_upheld` (CU-16): messages about a dispute the customer filed, sent whatever their marketing preferences. They go through `shared/customer_notifications.notify_customer`.
+
+### Finance Phase 5 — Accounting Period Lock Guard (2026-12-12)
+
+- **`shared/period_lock.py`**: `assert_period_open(tenant_id, effective_date=None)` checks `accounting_period` for `(tenant_id, year, month)` and raises HTTP `422 ACCOUNTING_PERIOD_CLOSED` (`BusinessRuleViolationError`) if the month is closed. Enforced across financial write paths (payments, reversals, refund approval/disbursement, container costing, and Credit/Debit Note issuance).

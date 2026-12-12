@@ -542,3 +542,7 @@ Changed behaviour: container documents no longer accept `application/octet-strea
 - **`shared/tenant_context.py`**: Added `UserRole.ACCOUNTING_STAFF = "accounting_staff"` and `UserRole.FINANCE_MANAGER = "finance_manager"`, plus `FINANCE_ROLES` and `FINANCE_APPROVER_ROLES`.
 - **`shared/role_permissions.py`**: Separated `billing.write` from `billing.read` (`nigeria_office_staff` keeps read-only single-invoice lookup; financial writes belong to Finance/Admin), added `accounting_staff` and `finance_manager` to the canonical permission matrix.
 - **`shared/exceptions.py`**: `SelfApprovalForbiddenError` now accepts an optional custom `message` parameter so billing dispute repricing, credit-release approvals, and refund SoD checks return clear domain-specific error messages (`422 SELF_APPROVAL_FORBIDDEN`).
+
+### Finance Phase 5 — Accounting Period Lock Guard (2026-12-12)
+
+- **`shared/period_lock.py`**: Adds `assert_period_open(tenant_id, effective_date=None)` + `_is_period_closed(tenant_id, year, month)` to enforce closed-period write locks (`422 ACCOUNTING_PERIOD_CLOSED`) across `billing`, `payment_release`, and `refunds`.

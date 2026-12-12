@@ -121,6 +121,12 @@ export const routeTable: RouteDef[] = [
     title: 'Container P&L',
     layout: 'staff',
   },
+  {
+    path: '/finance/close',
+    allow: ['accounting_staff', 'finance_manager', 'tenant_admin'],
+    title: 'Period close',
+    layout: 'staff',
+  },
   // The China office's home: rejected and draft packing lists, unverified manifests, escalated disputes (UX-10).
   { path: '/work-queue', allow: ['china_office_staff'], title: 'Work queue', layout: 'staff' },
   { path: '/admin/users', allow: ['tenant_admin'], title: 'Staff', layout: 'staff', crumb: 'Staff' },

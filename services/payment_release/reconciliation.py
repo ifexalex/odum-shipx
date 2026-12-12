@@ -22,6 +22,7 @@ from shared.exceptions import (
     ResourceNotFoundError,
     SelfApprovalForbiddenError,
 )
+from shared.period_lock import assert_period_open
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 
@@ -501,6 +502,7 @@ def approve_payment_reversal(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Approve a pending payment reversal request with maker-checker SoD and atomic ledger adjustment."""
+    assert_period_open(tenant_id)
     existing = repo.get_payment_reversal_request_by_id(tenant_id, reversal_id)
     if existing is None:
         raise ResourceNotFoundError("payment_reversal_request", reversal_id)

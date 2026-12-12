@@ -23,6 +23,7 @@ from shared.exceptions import (
     ServiceUnavailableError,
 )
 from shared.fx_rate import get_effective_dollar_rate
+from shared.period_lock import assert_period_open
 from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 
@@ -777,6 +778,7 @@ def approve_refund(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Approve a refund request with role-based authority enforcement."""
+    assert_period_open(tenant_id)
     refund = repo.get_refund_request_by_id(tenant_id, refund_id)
     if not refund:
         raise ResourceNotFoundError("refund_request", refund_id)
@@ -935,6 +937,7 @@ def process_refund(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Record bank transfer disbursement for an approved refund (approved -> processed)."""
+    assert_period_open(tenant_id)
     refund = repo.get_refund_request_by_id(tenant_id, refund_id)
     if not refund:
         raise ResourceNotFoundError("refund_request", refund_id)

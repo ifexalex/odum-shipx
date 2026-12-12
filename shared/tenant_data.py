@@ -77,6 +77,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("container_event"),  # → container
     TenantTable("container_document"),  # → container
     TenantTable("container_cost"),  # → container, tenant_user
+    TenantTable("accounting_period"),  # → tenant_user
     TenantTable("customer"),  # → tenant_user
     TenantTable("customer_note"),  # → customer, tenant_user
     TenantTable("customer_invite", omit=frozenset({"token_hash"})),  # → customer
@@ -89,6 +90,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("shipment_tracking"),  # → packing_list_item
     TenantTable("tracking_event", via=("shipment_tracking_id", "shipment_tracking")),
     TenantTable("billing"),  # → customer, container, packing_list
+    TenantTable("credit_debit_note"),  # → billing, customer, tenant_user
     TenantTable("misc_charge", via=("billing_id", "billing")),
     TenantTable("payment_record"),  # → billing
     TenantTable("payment_reversal_request"),  # → payment_record, billing, tenant_user

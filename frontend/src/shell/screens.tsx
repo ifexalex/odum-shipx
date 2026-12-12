@@ -50,6 +50,7 @@ const FinancePnlPage = lazyNamed(financeArea, 'FinancePnlPage')
 const ReconciliationPage = lazyNamed(financeArea, 'ReconciliationPage')
 const CreditRequestsPage = lazyNamed(financeArea, 'CreditRequestsPage')
 const FinanceRatesPage = lazyNamed(financeArea, 'FinanceRatesPage')
+const PeriodClosePage = lazyNamed(financeArea, 'PeriodClosePage')
 const BillingDetail = lazyNamed(nigeriaArea, 'BillingDetail')
 const BillingList = lazyNamed(nigeriaArea, 'BillingList')
 const ClaimDetail = lazyNamed(nigeriaArea, 'ClaimDetail')
@@ -189,6 +190,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/finance/credit-requests': <CreditRequestsPage />,
   '/finance/rates': <FinanceRatesPage />,
   '/finance/pnl': <FinancePnlPage />,
+  '/finance/close': <PeriodClosePage />,
   '/profile': <StaffProfile />,
   '/admin/reports': <TenantReports />,
   '/admin/notifications/log': <NotificationLog />,

@@ -189,6 +189,8 @@ locals {
     "GET /v1/billing/payments/export"      = "excel"
     "GET /v1/refunds/payout-batch/export"  = "excel"
     "GET /v1/finance/pnl/export"           = "excel"
+    "GET /v1/finance/erp-export"           = "excel"
+    "GET /v1/finance/notes/{id}/pdf"       = "excel"
     "GET /v1/customers/{id}/statement/pdf" = "excel"
 
     # --- Finance Phase 4: Container Costing & P&L (9 routes) ----------------
@@ -201,6 +203,14 @@ locals {
     "POST /v1/containers/{id}/costs/{cost-id}/pay"      = "billing"
     "GET /v1/containers/{id}/pnl"                       = "billing"
     "GET /v1/finance/pnl"                               = "billing"
+
+    # --- Finance Phase 5: Period Close, Notes & Tax Summary (6 routes) ------
+    "GET /v1/finance/periods"                  = "billing"
+    "POST /v1/finance/periods/{period}/close"  = "billing"
+    "POST /v1/finance/periods/{period}/reopen" = "billing"
+    "GET /v1/finance/notes"                    = "billing"
+    "POST /v1/finance/notes"                   = "billing"
+    "GET /v1/finance/tax-summary"              = "billing"
 
     # --- Customers (6 routes) -----------------------------------------------
     "POST /v1/customers"            = "tenant_management"

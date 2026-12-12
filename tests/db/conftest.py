@@ -75,6 +75,8 @@ def world(admin):
             "damage_claim",
             "payment_reversal_request",
             "payment_record",
+            "credit_debit_note",
+            "accounting_period",
             "carryover_ledger",
             "cbm_dispute",
             "billing",

@@ -518,6 +518,37 @@ def _dispatch(
         )
         return success(result, request_id=request_id)
 
+    # GET /v1/finance/notes/{id}/pdf — Credit/Debit Note PDF (Finance Phase 5)
+    if resource == "finance" and len(parts) == 5 and parts[2] == "notes" and parts[4] == "pdf" and method == "GET":
+        ctx.assert_role(*_BILLING_EXPORT_ROLES)
+        result = service.export_credit_debit_note_pdf(
+            tenant_id,
+            parts[3],
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
+    # GET /v1/finance/erp-export — 1-Click ERP Export Pack (Finance Phase 5)
+    if resource == "finance" and len(parts) == 3 and parts[2] == "erp-export" and method == "GET":
+        ctx.assert_role(*_BILLING_EXPORT_ROLES)
+        qp = _query_params(event)
+        period_str = str(qp.get("period") or "").strip()
+        if not period_str:
+            from datetime import UTC, datetime
+
+            now = datetime.now(UTC)
+            period_str = f"{now.year:04d}-{now.month:02d}"
+        erp_format = str(qp.get("format") or "quickbooks").strip().lower()
+        result = service.export_erp_pack(
+            tenant_id,
+            period_str,
+            erp_format=erp_format,
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
     # GET /v1/billing/report/export — the reports page's billing by container, every container in its period
     if resource == "billing" and len(parts) == 4 and parts[2] == "report" and parts[3] == "export" and method == "GET":
         ctx.assert_role(*_BILLING_LIST_EXPORT_ROLES)

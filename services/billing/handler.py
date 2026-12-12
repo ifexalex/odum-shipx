@@ -40,7 +40,7 @@ from shared.responses import created, error_response, no_content, paginated, suc
 from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
-from . import container_costs, service
+from . import container_costs, period_close, service
 from .models import (
     CancelBillingRequest,
     ExemptCarryoverRequest,
@@ -781,6 +781,8 @@ def _finance_routes(
     request_id: str,
 ) -> dict[str, Any]:
     """Routes under /v1/finance/... (Finance/Admin only)."""
+    ip_address = client_ip(event)
+
     if len(parts) == 3 and parts[2] == "pnl" and method == "GET":
         ctx.assert_role(*_FINANCE_STAFF_ROLES)
         result = container_costs.get_portfolio_pnl(
@@ -789,4 +791,52 @@ def _finance_routes(
             created_before=_qp(event, "created_before") or None,
         )
         return success(result, request_id=request_id)
+
+    # Phase 5: Accounting periods
+    if len(parts) == 3 and parts[2] == "periods" and method == "GET":
+        ctx.assert_role(*_FINANCE_STAFF_ROLES)
+        raw_year = _qp(event, "year")
+        year = int(raw_year) if raw_year and raw_year.isdigit() else None
+        return success(period_close.list_periods(ctx.tenant_id, year=year), request_id=request_id)
+
+    if len(parts) == 5 and parts[2] == "periods" and parts[4] == "close" and method == "POST":
+        ctx.assert_role(*_FINANCE_APPROVER_ROLES)
+        close_req = parse_validated(period_close.ClosePeriodRequest, _parse_body(event))
+        result = period_close.close_period(ctx.tenant_id, parts[3], close_req, ctx=ctx, ip_address=ip_address)
+        return success(result, request_id=request_id)
+
+    if len(parts) == 5 and parts[2] == "periods" and parts[4] == "reopen" and method == "POST":
+        ctx.assert_role(UserRole.TENANT_ADMIN)
+        reopen_req = parse_validated(period_close.ReopenPeriodRequest, _parse_body(event))
+        result = period_close.reopen_period(ctx.tenant_id, parts[3], reopen_req, ctx=ctx, ip_address=ip_address)
+        return success(result, request_id=request_id)
+
+    # Phase 5: Credit & Debit Notes
+    if len(parts) == 3 and parts[2] == "notes":
+        if method == "GET":
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
+            items = period_close.list_credit_debit_notes(
+                ctx.tenant_id,
+                billing_id=_qp(event, "billing_id") or None,
+                note_type=_qp(event, "note_type") or None,
+                period_str=_qp(event, "period") or None,
+            )
+            return success({"items": items}, request_id=request_id)
+        if method == "POST":
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
+            note_req = parse_validated(period_close.CreateCreditDebitNoteRequest, _parse_body(event))
+            result = period_close.issue_credit_debit_note(ctx.tenant_id, note_req, ctx=ctx, ip_address=ip_address)
+            return created(result, location=f"/v1/finance/notes/{result['id']}", request_id=request_id)
+
+    # Phase 5: Nigeria VAT & WHT Summary
+    if len(parts) == 3 and parts[2] == "tax-summary" and method == "GET":
+        ctx.assert_role(*_FINANCE_STAFF_ROLES)
+        period_str = _qp(event, "period")
+        if not period_str:
+            from datetime import UTC, datetime
+
+            now = datetime.now(UTC)
+            period_str = f"{now.year:04d}-{now.month:02d}"
+        return success(period_close.get_tax_summary(ctx.tenant_id, period_str), request_id=request_id)
+
     raise ResourceNotFoundError("route", "/".join(parts))
