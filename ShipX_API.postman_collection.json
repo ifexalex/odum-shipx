@@ -11361,6 +11361,381 @@
           }
         }
       ]
+    },
+    {
+      "name": "Finance \u2014 Container Costing & P&L (Phase 4)",
+      "item": [
+        {
+          "name": "List Container Costs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Container Cost",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category\": \"ocean_freight\",\n  \"vendor_name\": \"Maersk Line\",\n  \"description\": \"40ft ocean freight Guangzhou -> Apapa\",\n  \"currency\": \"USD\",\n  \"amount_original\": \"2500.00\",\n  \"fx_rate_to_ngn\": \"1550.0000\",\n  \"is_pass_through_duty\": false,\n  \"wht_rate_pct\": \"0\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Cost Receipt Upload URL",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs/receipt-upload-url",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs",
+                "receipt-upload-url"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"maersk-invoice.pdf\",\n  \"content_type\": \"application/pdf\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Draft Container Cost",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs/{{cost_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs",
+                "{{cost_id}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated ocean freight invoice\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Cancel Draft Container Cost",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs/{{cost_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs",
+                "{{cost_id}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve Container Cost (FM/Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs/{{cost_id}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs",
+                "{{cost_id}}",
+                "approve"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pay Approved Container Cost",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/costs/{{cost_id}}/pay",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "costs",
+                "{{cost_id}}",
+                "pay"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payment_reference\": \"NIP-20261212-001\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Single Container P&L",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/containers/{{container_id}}/pnl",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "containers",
+                "{{container_id}}",
+                "pnl"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Portfolio Container P&L",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/finance/pnl?created_after=2026-01-01",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "finance",
+                "pnl"
+              ],
+              "query": [
+                {
+                  "key": "created_after",
+                  "value": "2026-01-01"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Export Portfolio Container P&L",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/finance/pnl/export?format=xlsx",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "finance",
+                "pnl",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "xlsx"
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ]
 }

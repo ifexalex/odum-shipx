@@ -40,7 +40,7 @@ from shared.responses import created, error_response, no_content, paginated, suc
 from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
-from . import service
+from . import container_costs, service
 from .models import (
     CancelBillingRequest,
     ExemptCarryoverRequest,
@@ -66,6 +66,10 @@ _FINANCE_STAFF_ROLES = (
     UserRole.TENANT_ADMIN,
     UserRole.FINANCE_MANAGER,
     UserRole.ACCOUNTING_STAFF,
+)
+_FINANCE_APPROVER_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
 )
 _DISPUTE_READ_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
@@ -237,7 +241,18 @@ def _handle_event(event: dict[str, Any]) -> dict[str, Any]:
 def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_id: str, ip_address: str | None) -> dict[str, Any]:
     parts = path.strip("/").split("/")
 
-    if len(parts) < 2 or parts[0] != "v1" or parts[1] != "billing":
+    if len(parts) < 2 or parts[0] != "v1":
+        raise ResourceNotFoundError("route", path)
+
+    # /v1/containers/{id}/costs[/{cost_id}[/approve|pay]] & /v1/containers/{id}/pnl
+    if parts[1] == "containers":
+        return _container_cost_and_pnl_routes(event, parts, method, ctx, request_id, ip_address)
+
+    # /v1/finance/pnl
+    if parts[1] == "finance":
+        return _finance_routes(event, parts, method, ctx, request_id)
+
+    if parts[1] != "billing":
         raise ResourceNotFoundError("route", path)
 
     segment = parts[2] if len(parts) > 2 else None
@@ -677,3 +692,101 @@ def _health_response(request_id: str) -> dict[str, Any]:
             }
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Container costing (vendor AP) & Container P&L routes
+# ---------------------------------------------------------------------------
+
+
+def _container_cost_and_pnl_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+    ip_address: str | None,
+) -> dict[str, Any]:
+    """Routes under /v1/containers/{id}/costs* and /v1/containers/{id}/pnl (Finance/Admin only)."""
+    if len(parts) < 4:
+        raise ResourceNotFoundError("route", "/".join(parts))
+
+    container_id = parts[2]
+    resource = parts[3]
+
+    if resource == "pnl" and len(parts) == 4 and method == "GET":
+        ctx.assert_role(*_FINANCE_STAFF_ROLES)
+        return success(container_costs.get_container_pnl(ctx.tenant_id, container_id), request_id=request_id)
+
+    if resource == "costs":
+        cost_id = parts[4] if len(parts) > 4 else None
+        action = parts[5] if len(parts) > 5 else None
+
+        if cost_id is None:
+            if method == "GET":
+                ctx.assert_role(*_FINANCE_STAFF_ROLES)
+                return success(container_costs.list_container_costs(ctx.tenant_id, container_id), request_id=request_id)
+            if method == "POST":
+                ctx.assert_role(*_FINANCE_STAFF_ROLES)
+                req = parse_validated(container_costs.CreateContainerCostRequest, _parse_body(event))
+                result = container_costs.create_container_cost(ctx.tenant_id, container_id, req, ctx=ctx, ip_address=ip_address)
+                return created(
+                    result,
+                    location=f"/v1/containers/{container_id}/costs/{result['id']}",
+                    request_id=request_id,
+                )
+
+        if cost_id == "receipt-upload-url" and action is None and method == "POST":
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
+            up_req = parse_validated(container_costs.CostReceiptUploadUrlRequest, _parse_body(event))
+            return success(
+                container_costs.create_cost_receipt_upload_url(ctx.tenant_id, container_id, up_req),
+                request_id=request_id,
+            )
+
+        if cost_id and action is None:
+            if method == "PATCH":
+                ctx.assert_role(*_FINANCE_STAFF_ROLES)
+                upd_req = parse_validated(container_costs.UpdateContainerCostRequest, _parse_body(event))
+                result = container_costs.update_container_cost(
+                    ctx.tenant_id, container_id, cost_id, upd_req, ctx=ctx, ip_address=ip_address
+                )
+                return success(result, request_id=request_id)
+            if method == "DELETE":
+                ctx.assert_role(*_FINANCE_STAFF_ROLES)
+                container_costs.delete_container_cost(ctx.tenant_id, container_id, cost_id, ctx=ctx, ip_address=ip_address)
+                return no_content(request_id=request_id)
+
+        if cost_id and action == "approve" and method == "POST":
+            ctx.assert_role(*_FINANCE_APPROVER_ROLES)
+            result = container_costs.approve_container_cost(ctx.tenant_id, container_id, cost_id, ctx=ctx, ip_address=ip_address)
+            return success(result, request_id=request_id)
+
+        if cost_id and action == "pay" and method == "POST":
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
+            pay_req = parse_validated(container_costs.PayContainerCostRequest, _parse_body(event))
+            result = container_costs.pay_container_cost(
+                ctx.tenant_id, container_id, cost_id, pay_req, ctx=ctx, ip_address=ip_address
+            )
+            return success(result, request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _finance_routes(
+    event: dict[str, Any],
+    parts: list[str],
+    method: str,
+    ctx: Any,
+    request_id: str,
+) -> dict[str, Any]:
+    """Routes under /v1/finance/... (Finance/Admin only)."""
+    if len(parts) == 3 and parts[2] == "pnl" and method == "GET":
+        ctx.assert_role(*_FINANCE_STAFF_ROLES)
+        result = container_costs.get_portfolio_pnl(
+            ctx.tenant_id,
+            created_after=_qp(event, "created_after") or None,
+            created_before=_qp(event, "created_before") or None,
+        )
+        return success(result, request_id=request_id)
+    raise ResourceNotFoundError("route", "/".join(parts))

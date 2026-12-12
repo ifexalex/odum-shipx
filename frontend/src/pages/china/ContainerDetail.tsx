@@ -9,7 +9,9 @@ import { canAdvanceContainerStatus, canCancelContainer, canDeleteContainer, next
 import { containerKeys, packingListKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
 import { containersApi } from '../../api/tracking'
+import { isFinanceOrAdminRole } from '../../auth/permissions'
 import { useSession } from '../../auth/useSession'
+import { ContainerCostsTab } from '../finance/ContainerCostsTab'
 import { useBreadcrumbLabel } from '../../shell/breadcrumbs'
 import { ContainerStepper } from './containerDetail/Timeline'
 import { DetailPage } from '../../shell/DetailPage'
@@ -32,7 +34,8 @@ export function ContainerDetail(): JSX.Element {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { session } = useSession()
-  const [tab, setTab] = useState<'overview' | 'packing-lists' | 'tracking' | 'documents'>('overview')
+  const [tab, setTab] = useState<'overview' | 'packing-lists' | 'tracking' | 'documents' | 'pnl'>('overview')
+  const canViewPnl = Boolean(session && isFinanceOrAdminRole(session.role))
   const [plSearchInit, setPlSearchInit] = useState('')
   // Per-customer invoice outcome from clearing (or the last "Generate missing invoices").
   // Session-local on purpose: it answers "what just happened", and a reload shows the
@@ -253,10 +256,11 @@ export function ContainerDetail(): JSX.Element {
               { key: 'packing-lists', label: 'Packing lists' },
               { key: 'tracking', label: 'Tracking' },
               { key: 'documents', label: 'Documents' },
+              ...(canViewPnl ? [{ key: 'pnl', label: 'Costs & P&L' }] : []),
             ]}
             active={tab}
             onChange={(key) =>
-              setTab(key as 'overview' | 'packing-lists' | 'tracking' | 'documents')
+              setTab(key as 'overview' | 'packing-lists' | 'tracking' | 'documents' | 'pnl')
             }
           />
 
@@ -291,6 +295,8 @@ export function ContainerDetail(): JSX.Element {
           )}
 
           {tab === 'tracking' && <TrackingTab container={container} events={events} />}
+
+          {tab === 'pnl' && canViewPnl && <ContainerCostsTab containerId={container.id} />}
 
           {tab === 'documents' && (
             <DocumentsTab containerId={container.id} containerNumber={container.container_number} />

@@ -188,7 +188,19 @@ locals {
     "GET /v1/billing/receivables/export"   = "excel"
     "GET /v1/billing/payments/export"      = "excel"
     "GET /v1/refunds/payout-batch/export"  = "excel"
+    "GET /v1/finance/pnl/export"           = "excel"
     "GET /v1/customers/{id}/statement/pdf" = "excel"
+
+    # --- Finance Phase 4: Container Costing & P&L (9 routes) ----------------
+    "GET /v1/containers/{id}/costs"                     = "billing"
+    "POST /v1/containers/{id}/costs"                    = "billing"
+    "POST /v1/containers/{id}/costs/receipt-upload-url" = "billing"
+    "PATCH /v1/containers/{id}/costs/{cost-id}"         = "billing"
+    "DELETE /v1/containers/{id}/costs/{cost-id}"        = "billing"
+    "POST /v1/containers/{id}/costs/{cost-id}/approve"  = "billing"
+    "POST /v1/containers/{id}/costs/{cost-id}/pay"      = "billing"
+    "GET /v1/containers/{id}/pnl"                       = "billing"
+    "GET /v1/finance/pnl"                               = "billing"
 
     # --- Customers (6 routes) -----------------------------------------------
     "POST /v1/customers"            = "tenant_management"

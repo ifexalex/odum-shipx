@@ -288,3 +288,6 @@ Two `Suspense` boundaries, both using `SessionLoading` (the session-restore spin
 - **Dedicated Finance Workbench & Reconciliation Routes (2026-12-12, Phase 3):**
   - Registered `/finance` (`FinanceDashboard`), `/finance/reconciliation` (`ReconciliationPage`), `/finance/credit-requests` (`CreditRequestsPage`), and `/finance/rates` (`FinanceRatesPage`) in `routeTable.ts`, `screens.tsx` (lazy `shell/areas/finance.ts` chunk), and `navConfig.ts` (`accounting_staff`, `finance_manager`, `tenant_admin`).
   - Updated `homePathForRole` so `accounting_staff` and `finance_manager` land on `/finance`.
+
+- **Container P&L Portfolio Route (2026-12-12, Phase 4):**
+  - Registered `/finance/pnl` (`FinancePnlPage`, icon `trending` / `layers` unique per role) in `routeTable.ts`, `screens.tsx`, `shell/areas/finance.ts`, and `navConfig.ts` for `accounting_staff`, `finance_manager`, and `tenant_admin`.

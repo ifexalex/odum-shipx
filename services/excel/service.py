@@ -1553,6 +1553,54 @@ def export_refund_payout_batch(
     )
 
 
+def export_portfolio_pnl(
+    tenant_id: str,
+    filters: dict[str, Any],
+    *,
+    fmt: str,
+    actor_id: str | None,
+    actor_role: str,
+) -> dict[str, Any]:
+    """Formula-safe Excel/CSV export of portfolio Container P&L (Finance Phase 4)."""
+    from services.billing.container_costs import get_portfolio_pnl
+
+    from ._tables import Column
+
+    data = get_portfolio_pnl(
+        tenant_id,
+        created_after=filters.get("created_after"),
+        created_before=filters.get("created_before"),
+    )
+    rows = list(data.get("containers") or [])
+    columns = [
+        Column("container_number", "Container", "text"),
+        Column("container_status", "Status", "text"),
+        Column("created_at", "Created", "date"),
+        Column("total_billed_ngn", "Billed Revenue (NGN)", "money"),
+        Column("total_collected_ngn", "Collected (NGN)", "money"),
+        Column("refunds_deducted_ngn", "Refunds (NGN)", "money"),
+        Column("net_revenue_ngn", "Net Revenue (NGN)", "money"),
+        Column("total_costs_ngn", "Total Costs (NGN)", "money"),
+        Column("pass_through_duty_ngn", "Pass-Through Duty (NGN)", "money"),
+        Column("gross_margin_ngn", "Gross Margin (NGN)", "money"),
+        Column("gross_margin_pct", "Gross Margin (%)", "text"),
+    ]
+    return _list_export(
+        tenant_id,
+        entity_type="container_cost",
+        noun="containers",
+        sheet_title="Container P&L",
+        columns=columns,
+        rows=rows[:EXPORT_ROW_LIMIT],
+        truncated=len(rows) > EXPORT_ROW_LIMIT,
+        fmt=fmt,
+        filters=filters,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        stem_noun="container_pnl",
+    )
+
+
 _MANIFEST_PDF_VARIANTS = frozenset({"summary", "offload"})
 
 
