@@ -30,7 +30,7 @@ import {
   ToggleSwitch,
 } from '../../design/components'
 import { toast } from '../../design/toast'
-import { formatDate, formatNgn } from '../../lib/format'
+import { formatAmount, formatDate, formatNgn } from '../../lib/format'
 import { STALE_30S } from '../../lib/queryClient'
 import { SectionHead } from '../../shell/SectionHead'
 import styles from './finance.module.css'
@@ -233,7 +233,7 @@ export function ContainerCostsTab({ containerId }: { containerId: string }): JSX
                   <strong>{c.vendor_name}</strong> — {c.description}
                 </span>,
                 <Mono key="orig">
-                  {c.currency} {Number(c.amount_original).toLocaleString()}
+                  {c.currency} {formatAmount(c.amount_original)}
                 </Mono>,
                 <Mono key="ngn">{formatNgn(c.amount_ngn)}</Mono>,
                 <StatusBadge key="st" kind="containerCost" status={c.status} />,
