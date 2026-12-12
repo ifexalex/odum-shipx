@@ -187,6 +187,7 @@ class TestStatusExtraFieldAllowlist:
             "outstanding_debt_ngn",
             "debt_check_passed",
             "debt_check_notes",
+            "reviewed_by",
             "customer_choice",
             "amount_approved_ngn",
             "approval_level",

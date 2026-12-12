@@ -99,13 +99,15 @@ describe('the API client and STEP_UP_REQUIRED', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('sends a valid token straight away, and only to platform routes', async () => {
+  it('sends a valid token straight away to platform and tenant routes, and not to operational routes', async () => {
     setStepUpGrant('held', NOW() + 300)
     fetchMock.mockImplementation(() => Promise.resolve(json({ data: {} })))
     await apiRequest({ method: 'PUT', path: '/v1/platform/settings', body: {} })
-    await apiRequest({ method: 'PUT', path: '/v1/tenant/config', body: {} })
+    await apiRequest({ method: 'PUT', path: '/v1/tenant/config/payout-account', body: {} })
+    await apiRequest({ method: 'GET', path: '/v1/containers' })
     expect(headersOf(fetchMock, 0)['X-Step-Up-Token']).toBe('held')
-    expect(headersOf(fetchMock, 1)['X-Step-Up-Token']).toBeUndefined()
+    expect(headersOf(fetchMock, 1)['X-Step-Up-Token']).toBe('held')
+    expect(headersOf(fetchMock, 2)['X-Step-Up-Token']).toBeUndefined()
   })
 
   it('leaves other 403s alone', async () => {

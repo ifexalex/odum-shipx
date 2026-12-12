@@ -336,7 +336,7 @@ class TestContainerInvoicingEndToEnd:
             "bale_rate": Decimal("45") if rates else Decimal("0"),
             "effective_from": "",
         }
-        ctx = TenantContext(tenant_id=world["tenant"], user_id=str(uuid.uuid4()), role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=world["tenant"], user_id=str(uuid.uuid4()), role=UserRole.ACCOUNTING_STAFF)
         req = GenerateBillingRequest(container_id=world["containers"][0], customer_id=customer_id)
         with (
             patch.object(service, "get_cbm_rate_config", return_value=config),
@@ -384,7 +384,7 @@ class TestContainerInvoicingEndToEnd:
 
         assert [r["status"] for r in result["results"]] == ["skipped"]
         assert result["results"][0]["reason"] == "RATE_CONFIG_MISSING"
-        assert notify.call_count == 2, "tenant admins and Nigeria staff are both told"
+        assert notify.call_count == 3, "tenant admins and finance staff are all told"
         assert _rows(admin, "SELECT COUNT(*) FROM billing WHERE tenant_id = %s", (world["tenant"],))[0][0] == 0
 
     def test_a_customer_with_no_approved_packing_list_is_refused(self, admin, world):

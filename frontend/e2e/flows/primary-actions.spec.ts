@@ -6,7 +6,7 @@
  *   china_office_staff   create a packing list and submit it for approval (creating the container it needs if none
  *                        is loading, through the wizard's own link)
  *   tenant_admin         approve that packing list
- *   nigeria_office_staff record a payment on an unpaid invoice
+ *   accounting_staff     record a payment on an unpaid invoice
  *   warehouse_attendant  scan a release note and record the pickup, keyboard only
  *   customer             pay an invoice (the Paystack hand-off is stubbed: it leaves the app)
  *   platform_admin       onboard a tenant
@@ -89,8 +89,8 @@ test('tenant admin: approves the packing list from its page header', async ({ pa
   await expect(page.getByText('Approved').first()).toBeVisible()
 })
 
-test('nigeria office: records a payment on an unpaid invoice from its page header', async ({ page }) => {
-  await switchRole(page, 'nigeria_office_staff')
+test('accounting staff: records a payment on an unpaid invoice from its page header', async ({ page }) => {
+  await switchRole(page, 'accounting_staff')
   await goToViaNav(page, /^billing$/i)
   const row = page.locator('table tbody tr').filter({ has: page.getByRole('button', { name: 'Record payment' }) }).first()
   test.skip(!(await row.isVisible().catch(() => false)), 'no unpaid invoice in the seed data')

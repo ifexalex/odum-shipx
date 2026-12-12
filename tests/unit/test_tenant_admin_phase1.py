@@ -261,7 +261,7 @@ class TestTC03CreditReleaseRequests:
         assert captured_insert["customer_credit_limit_ngn"] == Decimal("100000")
         assert captured_insert["due_date"] is not None
         mock_audit.assert_called_once()
-        mock_notify.assert_called_once()
+        assert {c.kwargs["target_role"] for c in mock_notify.call_args_list} == {"tenant_admin", "finance_manager"}
 
     def test_non_admin_cannot_approve_or_reject_credit_request(self) -> None:
         from services.payment_release import service as pr_service

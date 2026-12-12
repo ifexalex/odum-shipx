@@ -36,16 +36,26 @@ function makeClaim(status: Claim['status']): Claim {
 }
 
 describe('canStartInspection', () => {
-  it('allows nigeria on filed claim', () => expect(canStartInspection(makeClaim('filed'), 'nigeria_office_staff')).toBe(true))
+  it('allows nigeria and tenant_admin on filed claim', () => {
+    expect(canStartInspection(makeClaim('filed'), 'nigeria_office_staff')).toBe(true)
+    expect(canStartInspection(makeClaim('filed'), 'tenant_admin')).toBe(true)
+  })
   it('blocks nigeria on under_inspection', () => expect(canStartInspection(makeClaim('under_inspection'), 'nigeria_office_staff')).toBe(false))
-  it('blocks tenant_admin', () => expect(canStartInspection(makeClaim('filed'), 'tenant_admin')).toBe(false))
+  it('blocks finance roles from physical inspection', () => {
+    expect(canStartInspection(makeClaim('filed'), 'accounting_staff')).toBe(false)
+    expect(canStartInspection(makeClaim('filed'), 'finance_manager')).toBe(false)
+  })
 })
 
 describe('canResolveClaim', () => {
-  it('allows nigeria on under_inspection', () => expect(canResolveClaim(makeClaim('under_inspection'), 'nigeria_office_staff')).toBe(true))
-  it('allows tenant_admin on pending_resolution', () => expect(canResolveClaim(makeClaim('pending_resolution'), 'tenant_admin')).toBe(true))
-  it('blocks on filed (not yet inspected)', () => expect(canResolveClaim(makeClaim('filed'), 'nigeria_office_staff')).toBe(false))
-  it('blocks on resolved (terminal)', () => expect(canResolveClaim(makeClaim('resolved'), 'nigeria_office_staff')).toBe(false))
+  it('allows finance roles and tenant_admin on inspected claims, blocks nigeria_office_staff', () => {
+    expect(canResolveClaim(makeClaim('under_inspection'), 'accounting_staff')).toBe(true)
+    expect(canResolveClaim(makeClaim('pending_resolution'), 'finance_manager')).toBe(true)
+    expect(canResolveClaim(makeClaim('pending_resolution'), 'tenant_admin')).toBe(true)
+    expect(canResolveClaim(makeClaim('under_inspection'), 'nigeria_office_staff')).toBe(false)
+  })
+  it('blocks on filed (not yet inspected)', () => expect(canResolveClaim(makeClaim('filed'), 'accounting_staff')).toBe(false))
+  it('blocks on resolved (terminal)', () => expect(canResolveClaim(makeClaim('resolved'), 'finance_manager')).toBe(false))
 })
 
 describe('canFileClaim', () => {
@@ -119,24 +129,31 @@ describe('missing items by office (UX-08)', () => {
     expect(missingItemStatusesFor('nigeria_office_staff')).toHaveLength(5)
   })
 
-  it('lets only the Nigeria office compensate', () => {
-    expect(canCompensateMissingItem('nigeria_office_staff')).toBe(true)
-    for (const role of ['china_office_staff', 'tenant_admin', 'warehouse_attendant', 'customer'] as const) {
+  it('lets only Finance and Tenant Admin compensate (G3)', () => {
+    for (const role of ['accounting_staff', 'finance_manager', 'tenant_admin'] as const) {
+      expect(canCompensateMissingItem(role)).toBe(true)
+    }
+    for (const role of ['nigeria_office_staff', 'china_office_staff', 'warehouse_attendant', 'customer'] as const) {
       expect(canCompensateMissingItem(role)).toBe(false)
     }
   })
 
-  it('stops China at a decision, and Nigeria at resolved', () => {
+  it('stops China at a decision, Nigeria/Admin at resolved, and lets Finance compensate confirmed_lost (G3)', () => {
     expect(canUpdateMissingItem('china_office_staff', 'reported')).toBe(true)
     expect(canUpdateMissingItem('china_office_staff', 'investigating')).toBe(true)
     expect(canUpdateMissingItem('china_office_staff', 'confirmed_lost')).toBe(false)
     expect(canUpdateMissingItem('china_office_staff', 'resolved')).toBe(false)
     expect(canUpdateMissingItem('nigeria_office_staff', 'confirmed_lost')).toBe(true)
     expect(canUpdateMissingItem('nigeria_office_staff', 'resolved')).toBe(false)
+    expect(canUpdateMissingItem('tenant_admin', 'reported')).toBe(true)
+    expect(canUpdateMissingItem('tenant_admin', 'resolved')).toBe(false)
+    expect(canUpdateMissingItem('accounting_staff', 'reported')).toBe(false)
+    expect(canUpdateMissingItem('accounting_staff', 'confirmed_lost')).toBe(true)
+    expect(canUpdateMissingItem('finance_manager', 'confirmed_lost')).toBe(true)
   })
 
   it('offers nobody else an update', () => {
-    for (const role of ['tenant_admin', 'warehouse_attendant', 'customer', 'platform_admin'] as const) {
+    for (const role of ['warehouse_attendant', 'customer', 'platform_admin'] as const) {
       expect(canUpdateMissingItem(role, 'reported')).toBe(false)
     }
   })

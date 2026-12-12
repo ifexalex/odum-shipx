@@ -33,6 +33,7 @@ import { packingListApi, type PackingList } from '../../api/packingList'
 import { customersApi, type Customer } from '../../api/tenantManagement'
 import { billingKeys, claimKeys, customerKeys, packingListKeys } from '../../api/keys'
 import { STALE_30S } from '../../lib/queryClient'
+import { sessionHasRole } from '../../auth/permissions'
 import { useSession } from '../../auth/useSession'
 import { Action, Badge, Banner, Button, Card, Check, ErrorState, Field, Kvp, Modal, Mono, PhoneField, StatCard, StatusBadge, Table, Select, PageSkeleton, EmptyState } from '../../design/components'
 import { SectionHead } from '../../shell/SectionHead'
@@ -217,10 +218,11 @@ interface ProfileTabProps {
   shipments: PackingList[] | null
   billing: Billing[] | null
   claims: Claim[] | null
+  canEdit: boolean
   onSaved: (c: Customer) => void
 }
 
-function ProfileTab({ customer, shipments, billing, claims, onSaved }: ProfileTabProps): JSX.Element {
+function ProfileTab({ customer, shipments, billing, claims, canEdit, onSaved }: ProfileTabProps): JSX.Element {
   const totalBilled = billing?.reduce((s, b) => s + Number(b.total_due_ngn), 0) ?? null
   const outstanding = billing?.reduce((s, b) => s + Number(b.outstanding_ngn), 0) ?? null
   const openClaims = claims?.filter((c) => c.status === 'filed' || c.status === 'under_inspection').length ?? null
@@ -281,7 +283,7 @@ function ProfileTab({ customer, shipments, billing, claims, onSaved }: ProfileTa
             </div>
             <Select label="Message language" hideLabel className={styles.compactSelectField}
               value={customer.locale ?? 'en'}
-              disabled={savingLocale || customer.anonymised_at !== null}
+              disabled={!canEdit || savingLocale || customer.anonymised_at !== null}
               onChange={(e) => void handleLocaleChange(e.target.value as 'en' | 'zh')}
               >
               <option value="en">English</option>
@@ -667,6 +669,8 @@ export function AdminCustomerDetail(): JSX.Element {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { session } = useSession()
+  const isAdmin = sessionHasRole(session, 'tenant_admin')
+  const visibleTabs = isAdmin ? TABS : TABS.filter((t) => t.key !== 'privacy')
   const stateCustomer = (location.state as { customer?: Customer } | null)?.customer ?? null
 
   const qc = useQueryClient()
@@ -683,7 +687,7 @@ export function AdminCustomerDetail(): JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
   const initialTab = searchParams.get('tab')
   const [tab, setTab] = useState(
-    initialTab && TABS.some((t) => t.key === initialTab) ? initialTab : 'profile',
+    initialTab && visibleTabs.some((t) => t.key === initialTab) ? initialTab : 'profile',
   )
   const [showEdit, setShowEdit] = useState(false)
   const [showMerge, setShowMerge] = useState(false)
@@ -814,7 +818,7 @@ export function AdminCustomerDetail(): JSX.Element {
           }
           meta={heroMeta}
           actions={
-            !isAnonymised && (
+            !isAnonymised && isAdmin && (
               <>
                 <Action
                   variant="secondary"
@@ -834,15 +838,13 @@ export function AdminCustomerDetail(): JSX.Element {
                     {customer.pending_invite_expires_at ? 'Resend account invite' : 'Send account invite'}
                   </Action>
                 )}
-                {session?.role === 'tenant_admin' && (
-                  <Action
-                    variant="secondary"
-                    disabled={!!session?.readOnly}
-                    onClick={() => setShowMerge(true)}
-                  >
-                    Merge duplicate
-                  </Action>
-                )}
+                <Action
+                  variant="secondary"
+                  disabled={!!session?.readOnly}
+                  onClick={() => setShowMerge(true)}
+                >
+                  Merge duplicate
+                </Action>
               </>
             )
           }
@@ -890,7 +892,7 @@ export function AdminCustomerDetail(): JSX.Element {
       )}
 
       <Tabs
-        items={TABS.map((t) => ({
+        items={visibleTabs.map((t) => ({
           ...t,
           count:
             t.key === 'shipments'
@@ -911,6 +913,7 @@ export function AdminCustomerDetail(): JSX.Element {
           shipments={shipments}
           billing={billing}
           claims={claims}
+          canEdit={isAdmin}
           onSaved={(updated) => qc.setQueryData(customerKeys.detail(id ?? ''), updated)}
         />
       )}

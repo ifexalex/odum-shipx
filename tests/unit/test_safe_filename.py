@@ -146,7 +146,7 @@ class TestDownloadHeadersAreSafeForLegacyRows:
         from services.payment_release import service
 
         storage = _storage()
-        ctx = TenantContext(tenant_id=TENANT, user_id="user-1", role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=TENANT, user_id="user-1", role=UserRole.ACCOUNTING_STAFF)
         claim = {
             "id": "cl1",
             "billing_id": "b1",

@@ -57,38 +57,59 @@ logger = logging.getLogger(__name__)
 
 _BILLING_READ_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.CUSTOMER,
 )
+_FINANCE_STAFF_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+)
 _DISPUTE_READ_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.CUSTOMER,
 )
 _DISPUTE_CREATE_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.CUSTOMER,
 )
 _DISPUTE_LIST_ALL_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
     UserRole.CHINA_OFFICE_STAFF,
 )
-_ACKNOWLEDGE_ROLES = (UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN)
+_ACKNOWLEDGE_ROLES = (
+    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.TENANT_ADMIN,
+)
 _RESOLVE_ROLES = (
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
 )
-_CARRYOVER_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_CARRYOVER_EXEMPT_ROLES = (UserRole.TENANT_ADMIN,)
-_CARRYOVER_APPLY_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_CHARGE_WRITE_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_CHARGE_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
-_CHARGE_DELETE_ROLES = (UserRole.TENANT_ADMIN,)
-_STORAGE_FEE_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.CUSTOMER)
-_CANCEL_BILLING_ROLES = (UserRole.TENANT_ADMIN,)
+_CARRYOVER_READ_ROLES = _FINANCE_STAFF_ROLES
+_CARRYOVER_EXEMPT_ROLES = (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
+_CARRYOVER_APPLY_ROLES = _FINANCE_STAFF_ROLES
+_CHARGE_WRITE_ROLES = _FINANCE_STAFF_ROLES
+_CHARGE_READ_ROLES = _BILLING_READ_ROLES
+_CHARGE_DELETE_ROLES = _FINANCE_STAFF_ROLES
+_STORAGE_FEE_READ_ROLES = _BILLING_READ_ROLES
+_STORAGE_WAIVE_ROLES = _FINANCE_STAFF_ROLES
+_CANCEL_BILLING_ROLES = (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER)
 
 
 # ---------------------------------------------------------------------------
@@ -276,11 +297,11 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
         raise ResourceNotFoundError("route", path)
 
     # GET /v1/billing/stats — tenant-wide aggregates for the list stats row +
-    # status-chip counts. Staff only (a tenant-wide money summary is not for
-    # the customer role), and computed in SQL so it stays correct at scale.
+    # status-chip counts. Finance/Admin only (tenant-wide revenue figures are not
+    # exposed to operations or customer roles), and computed in SQL.
     if segment == "stats":
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
             return success(service.get_billing_stats(ctx.tenant_id), request_id=request_id)
         raise ResourceNotFoundError("route", path)
 
@@ -296,17 +317,17 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
         raise ResourceNotFoundError("route", path)
 
     # GET /v1/billing/unbilled — customers on cleared containers with CBM to bill and no
-    # invoice (dashboard queue). Staff only; completed by POST /v1/billing {container_id}.
+    # invoice (dashboard queue). Finance/Admin only; completed by POST /v1/billing {container_id}.
     if segment == "unbilled":
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
             return success(service.list_unbilled_customers(ctx.tenant_id), request_id=request_id)
         raise ResourceNotFoundError("route", path)
 
     # GET /v1/billing/receivables — ageing buckets and debtor list (Phase 2, TC-06)
     if segment == "receivables":
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
             from shared.tier_limits import require_tier_feature
 
             require_tier_feature(ctx.tenant_id, "receivables_ageing")
@@ -316,11 +337,10 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
         raise ResourceNotFoundError("route", path)
 
     # GET /v1/billing/report?created_after=&created_before= — period report
-    # aggregates for the TenantReports page (revenue, CBM, by-status, top
-    # customers, per-container billing). Tenant-admin only; SQL-computed.
+    # aggregates for the TenantReports / FinanceReports pages. Finance/Admin only; SQL-computed.
     if segment == "report":
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN)
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
             return success(
                 service.get_tenant_report(
                     ctx.tenant_id,
@@ -340,11 +360,11 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
         return _dispute_action_routes(event, parts, method, ctx, request_id, ip_address)
 
     # GET /v1/billing/payments — recent payments across all billings (§6.1
-    # dashboard feed, P2-5). Staff only — a tenant-wide money feed is not for
-    # the customer role.
+    # dashboard feed, P2-5). Finance/Admin only — a tenant-wide money feed is not
+    # for operations or customer roles.
     if segment == "payments":
         if method == "GET":
-            ctx.assert_role(UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+            ctx.assert_role(*_FINANCE_STAFF_ROLES)
             _, parsed_limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=8)
             limit = min(parsed_limit, 50)
             results = service.list_recent_payments(ctx.tenant_id, limit)
@@ -390,6 +410,7 @@ def _carryover_routes(
             req.notes,
             actor_id=ctx.user_id,
             ip_address=ip_address,
+            actor_role=str(ctx.role),
         )
         return success(result, request_id=request_id)
 
@@ -478,6 +499,7 @@ def _billing_routes(
                     sub_id,
                     actor_id=ctx.user_id,
                     ip_address=ip_address,
+                    actor_role=str(ctx.role),
                 )
                 return no_content(request_id=request_id)
 
@@ -489,7 +511,7 @@ def _billing_routes(
 
         if action == "storage-fees" and sub_id == "waive" and method == "POST":
             # POST /v1/billing/{billing-id}/storage-fees/waive
-            ctx.assert_role(UserRole.TENANT_ADMIN)
+            ctx.assert_role(*_STORAGE_WAIVE_ROLES)
             body = _parse_body(event)
             reason = body.get("reason", "")
             result = service.waive_storage_fees(
@@ -499,6 +521,7 @@ def _billing_routes(
                 actor_id=ctx.user_id,
                 ip_address=ip_address or "",
                 actor_role=str(ctx.role),
+                ctx=ctx,
             )
             return success(result, request_id=request_id)
 

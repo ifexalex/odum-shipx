@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useContext, useEffect, useMemo, useState, type JSX } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import { customerKeys } from '../../api/keys'
 import { customersApi, type Customer } from '../../api/tenantManagement'
+import { sessionHasRole } from '../../auth/permissions'
+import { SessionContext } from '../../auth/SessionContext'
 import { useCustomerList } from '../../hooks/useCustomers'
 import { Badge, Banner, Button, Chip, Field, Mono, PhoneField, Table, ListFooter, DialogGuard, SearchField, CheckboxField, EmptyState } from '../../design/components'
 import { CustomerSignupLink } from './CustomerSignupLink'
@@ -215,6 +217,8 @@ export function AdminCustomerList(): JSX.Element {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const location = useLocation()
+  const session = useContext(SessionContext)?.session ?? null
+  const isAdmin = !session || sessionHasRole(session, 'tenant_admin')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [filter, setFilter] = useState<CustomerFilter>('all')
@@ -264,18 +268,20 @@ export function AdminCustomerList(): JSX.Element {
         header={
           <PageHeader
             title="Customers"
-            meta={'Manage customer profiles and GDPR requests.'}
+            meta={isAdmin ? 'Manage customer profiles and GDPR requests.' : 'Customer accounts, credit standing, and running-balance statements.'}
             primary={
-              <Button variant="primary" icon="plus" onClick={() => setShowAdd(true)}>
-                Add customer
-              </Button>
+              isAdmin && (
+                <Button variant="primary" icon="plus" onClick={() => setShowAdd(true)}>
+                  Add customer
+                </Button>
+              )
             }
           />
         }
         notices={
           <>
             {error && <Banner variant="error">{error.message}</Banner>}
-            <CustomerSignupLink />
+            {isAdmin && <CustomerSignupLink />}
           </>
         }
         filters={

@@ -66,6 +66,8 @@ def _parse_iso_date(value: Any) -> date | None:
 
 _SHIPMENT_STAFF_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,

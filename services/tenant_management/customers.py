@@ -151,6 +151,7 @@ def get_customer(
     customer_id: str,
     requesting_user_id: str | None = None,
     is_customer_role: bool = False,
+    include_credit_summary: bool = True,
 ) -> dict[str, Any]:
     customer = repo.get_customer_by_id(tenant_id, customer_id)
     if not customer:
@@ -158,7 +159,7 @@ def get_customer(
     # Customer role users may only access their own record
     if is_customer_role and (not requesting_user_id or str(customer.get("user_id")) != requesting_user_id):
         raise ResourceNotFoundError("customer", customer_id)
-    if not is_customer_role:
+    if not is_customer_role and include_credit_summary:
         try:
             return {**customer, "credit_summary": build_customer_credit_summary(tenant_id, customer)}
         except Exception:

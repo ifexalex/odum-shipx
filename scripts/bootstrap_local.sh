@@ -230,6 +230,8 @@ create_cognito_user "warehouse@acmeshipping.com" "Tunde Bello"      "warehouse_a
 # role only; both groups below are what actually grant nigeria_office_staff
 # AND warehouse_attendant permissions (see shared/auth.py::_parse_roles).
 create_cognito_user "amaka@acmeshipping.com"     "Amaka Nwachukwu"  "nigeria_office_staff"
+create_cognito_user "accounting@acmeshipping.com" "Bola Adeyemi"    "accounting_staff"
+create_cognito_user "finance@acmeshipping.com"   "Folake Ogunleye"  "finance_manager"
 create_cognito_user "ngozi@acmeshipping.com"     "Ngozi Adeyemi"    "customer"
 create_cognito_user "ibrahim@acmeshipping.com"   "Ibrahim Musa"     "customer"
 create_cognito_user "chioma@acmeshipping.com"    "Chioma Eze"       "customer"
@@ -242,6 +244,8 @@ add_to_group "lagos@acmeshipping.com"     "${TENANT_ID}:nigeria_office_staff"
 add_to_group "warehouse@acmeshipping.com" "${TENANT_ID}:warehouse_attendant"
 add_to_group "amaka@acmeshipping.com"     "${TENANT_ID}:nigeria_office_staff"
 add_to_group "amaka@acmeshipping.com"     "${TENANT_ID}:warehouse_attendant"
+add_to_group "accounting@acmeshipping.com" "${TENANT_ID}:accounting_staff"
+add_to_group "finance@acmeshipping.com"   "${TENANT_ID}:finance_manager"
 add_to_group "ngozi@acmeshipping.com"     "${TENANT_ID}:customer"
 add_to_group "ibrahim@acmeshipping.com"   "${TENANT_ID}:customer"
 add_to_group "chioma@acmeshipping.com"    "${TENANT_ID}:customer"

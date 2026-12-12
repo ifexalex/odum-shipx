@@ -18,7 +18,6 @@ import { useSession } from '../../auth/useSession'
 import {
   useActiveReleaseNotes,
   useOpenDisputes,
-  useOutstandingBilling,
   usePendingManifests,
   usePendingPackingLists,
   useRecentContainers,
@@ -55,6 +54,7 @@ export function Dashboard(): JSX.Element {
   const { data: billingStats } = useQuery({
     queryKey: billingKeys.stats(),
     queryFn: billingApi.stats,
+    enabled: isAdmin,
   })
   const { data: claimStats } = useQuery({
     queryKey: claimKeys.stats(),
@@ -85,8 +85,6 @@ export function Dashboard(): JSX.Element {
     [manifests],
   )
   const openDisputes = useOpenDisputes(isNigeria).data?.data ?? []
-  // Bottom two-column: money to collect (oldest outstanding) + goods to release.
-  const outstanding = useOutstandingBilling(isNigeria).data?.data ?? []
   // One read drives both the "Ready for pickup" stat count and the list.
   const activeNotes = useActiveReleaseNotes(isNigeria).data?.data
   const awaitingPickup = activeNotes ?? []
@@ -176,24 +174,28 @@ export function Dashboard(): JSX.Element {
             onSelect={() => navigate('/release-notes')}
           />
         )}
-        <StatCard
-          label="Unsettled invoices"
-          value={unsettledInvoices ?? '—'}
-          icon="coin"
-          sublabel={
-            billingStats
-              ? `${billingStats.unpaid} unpaid · ${billingStats.partially_paid + billingStats.released_with_outstanding} partial`
-              : undefined
-          }
-          onSelect={() => navigate('/billing?status=unpaid')}
-        />
-        <StatCard
-          label="Outstanding"
-          value={billingStats ? formatNgnCompact(billingStats.outstanding_ngn) : '—'}
-          icon="coin"
-          sublabel="unpaid + partial"
-          onSelect={() => navigate('/billing')}
-        />
+        {isAdmin && (
+          <StatCard
+            label="Unsettled invoices"
+            value={unsettledInvoices ?? '—'}
+            icon="coin"
+            sublabel={
+              billingStats
+                ? `${billingStats.unpaid} unpaid · ${billingStats.partially_paid + billingStats.released_with_outstanding} partial`
+                : undefined
+            }
+            onSelect={() => navigate('/billing?status=unpaid')}
+          />
+        )}
+        {isAdmin && (
+          <StatCard
+            label="Outstanding"
+            value={billingStats ? formatNgnCompact(billingStats.outstanding_ngn) : '—'}
+            icon="coin"
+            sublabel="unpaid + partial"
+            onSelect={() => navigate('/billing')}
+          />
+        )}
         {isAdmin && adminDash && (
           <StatCard
             label="Collected this month"
@@ -325,7 +327,7 @@ export function Dashboard(): JSX.Element {
         </Card>
       )}
 
-      <UnbilledQueue />
+      {isAdmin && <UnbilledQueue />}
 
       {isNigeria && (
         <div style={{ marginTop: 'var(--space-2)', marginBottom: 'var(--space-5)' }}>
@@ -421,33 +423,9 @@ export function Dashboard(): JSX.Element {
             </div>
           )}
 
-          {/* Bottom two-column — what Nigeria ops chases: money in + goods out. */}
-          <div className={styles.dashGrid2} style={{ marginTop: 'var(--space-4)' }}>
-            {outstanding.length > 0 && (
-              <Card padding="none">
-                <div className={styles.cardHeader}>
-                  <SectionHead
-                    title="Outstanding invoices"
-                    sub="Oldest unpaid first — chase these before storage fees mount"
-                    action={<Button variant="secondary" size="sm" trailingIcon="arrowright" onClick={() => navigate('/billing')}>View all</Button>}
-                  />
-                </div>
-                <Table
-                  dense
-                  cardBreakpoint={420}
-                  columns={[{ title: 'Customer' }, { title: 'Container', type: 'reference' }, { title: 'Outstanding (₦)', type: 'money' }]}
-                  rows={outstanding.map((b) => ({
-                    onOpen: () => navigate(`/billing/${b.id}`),
-                    cells: [
-                      <UserCell key="cust" name={b.customer_name ?? '—'} email="" />,
-                      <Mono key="ctn">{b.container_number ?? '—'}</Mono>,
-                      <Mono key="out" color="var(--color-error)">{formatNgn(b.outstanding_ngn)}</Mono>,
-                    ],
-                  }))}
-                />
-              </Card>
-            )}
-            {awaitingPickup.length > 0 && (
+          {/* Goods released and waiting at the warehouse for customer pickup. */}
+          {awaitingPickup.length > 0 && (
+            <div style={{ marginTop: 'var(--space-4)' }}>
               <Card padding="none">
                 <div className={styles.cardHeader}>
                   <SectionHead
@@ -473,8 +451,8 @@ export function Dashboard(): JSX.Element {
                   }))}
                 />
               </Card>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -540,7 +518,7 @@ export function Dashboard(): JSX.Element {
             <QuickActionCard
               icon="users"
               title="Invite staff"
-              sub="Provision a China, Nigeria, or warehouse account"
+              sub="Provision a China, Nigeria, Finance, or warehouse account"
               cta="Invite staff"
               accent
               onAction={() => navigate('/admin/users', { state: { openInvite: true } })}

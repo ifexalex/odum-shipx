@@ -59,6 +59,8 @@ logger = logging.getLogger(__name__)
 # Roles that can read packing lists
 _READ_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.CUSTOMER,

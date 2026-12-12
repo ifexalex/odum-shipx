@@ -178,15 +178,16 @@ def _notify_nigeria_staff(tenant_id: str, dispute: dict[str, Any]) -> None:
 
     # In-app bell, alongside the email above — a breach is exactly the kind
     # of "needs your attention now" moment the staff bell exists for.
-    notify_staff(
-        tenant_id=tenant_id,
-        event_type="cbm_dispute_sla_breach",
-        entity_type="cbm_dispute",
-        entity_id=str(dispute["id"]),
-        title="CBM dispute SLA breach",
-        body=f"Dispute {dispute['id']} has been open over 24h with no action taken.",
-        target_role="nigeria_office_staff",
-    )
+    for role in ("nigeria_office_staff", "accounting_staff", "finance_manager"):
+        notify_staff(
+            tenant_id=tenant_id,
+            event_type="cbm_dispute_sla_breach",
+            entity_type="cbm_dispute",
+            entity_id=str(dispute["id"]),
+            title="CBM dispute SLA breach",
+            body=f"Dispute {dispute['id']} has been open over 24h with no action taken.",
+            target_role=role,
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -78,8 +78,12 @@ class TestTheInvoiceRecordsTheRate:
     def test_an_old_last_known_rate_tells_tenant_admins(self):
         outcome, row, notices = _invoice(_rate("last_known", _ago(26 * 60)))
         assert outcome.status == "created" and row["exchange_rate_source"] == "last_known"
-        notices.assert_called_once()
-        kwargs = notices.call_args.kwargs
+        assert {c.kwargs["target_role"] for c in notices.call_args_list} == {
+            "tenant_admin",
+            "finance_manager",
+            "accounting_staff",
+        }
+        kwargs = notices.call_args_list[0].kwargs
         assert kwargs["event_type"] == "invoice_old_exchange_rate" and kwargs["target_role"] == "tenant_admin"
         assert kwargs["entity_type"] == "billing" and kwargs["entity_id"] == "b1"
         assert "26 hours ago" in kwargs["body"]
@@ -87,7 +91,7 @@ class TestTheInvoiceRecordsTheRate:
     def test_the_age_limit_is_configurable(self, monkeypatch):
         monkeypatch.setenv("FX_RATE_MAX_AGE_MINUTES", "15")
         _, _, notices = _invoice(_rate("last_known", _ago(30)))
-        notices.assert_called_once()
+        assert notices.call_count == 3
 
     @pytest.mark.parametrize("bad", ["0", "-5", "soon"])
     def test_a_nonsense_limit_does_not_break_invoicing(self, monkeypatch, bad):
@@ -118,7 +122,11 @@ class TestTheHardCodedRateIsRefused:
         ):
             rows = service.generate_container_invoices(TENANT, "k1", "ACME001", [{"id": "cu1", "name": "A"}])
         assert rows[0]["reason"] == "RATE_UNAVAILABLE"
-        assert {c.kwargs["target_role"] for c in notices.call_args_list} == {"tenant_admin", "nigeria_office_staff"}
+        assert {c.kwargs["target_role"] for c in notices.call_args_list} == {
+            "tenant_admin",
+            "finance_manager",
+            "accounting_staff",
+        }
         assert "RATE_UNAVAILABLE" in notices.call_args.kwargs["body"]
 
 

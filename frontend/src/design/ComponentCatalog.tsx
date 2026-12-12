@@ -241,7 +241,7 @@ export function ComponentCatalog(): JSX.Element {
           ))}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)' }}>
             <Mono>roles</Mono>
-            {(['tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'warehouse_attendant', 'customer'] as const).map((role) => (
+            {(['tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'warehouse_attendant', 'customer'] as const).map((role) => (
               <RoleBadge key={role} role={role} />
             ))}
           </div>

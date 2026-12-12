@@ -8,6 +8,8 @@ const ALL_ROLES: UserRole[] = [
   'tenant_admin',
   'china_office_staff',
   'nigeria_office_staff',
+  'accounting_staff',
+  'finance_manager',
   'warehouse_attendant',
   'customer',
 ]
@@ -81,6 +83,29 @@ describe('Nigeria office menu', () => {
         expect(roleForPath(item.path, ['nigeria_office_staff'], 'nigeria_office_staff')).toBe('nigeria_office_staff')
       }
     }
+  })
+
+  it('excludes financial menus (Billing, Refunds, Receivables) after clean finance cutover', () => {
+    expect(labels).not.toContain('Billing')
+    expect(labels).not.toContain('Refunds')
+    expect(labels).not.toContain('Receivables')
+  })
+})
+
+describe('Finance menus (accounting_staff and finance_manager)', () => {
+  it('accounting_staff gets Billing, Receivables, Refunds, Reports, Activity log — but not Approvals or Settings', () => {
+    const labels = navConfig.accounting_staff.flatMap((g) => g.items.map((i) => i.label))
+    expect(labels).toEqual(expect.arrayContaining(['Billing', 'Receivables', 'Refunds', 'Reports', 'Activity log']))
+    expect(labels).not.toContain('Approvals')
+    expect(labels).not.toContain('Settings')
+    expect(labels).not.toContain('Staff')
+  })
+
+  it('finance_manager gets Approvals in addition to financial tools, but not Settings or Staff', () => {
+    const labels = navConfig.finance_manager.flatMap((g) => g.items.map((i) => i.label))
+    expect(labels).toEqual(expect.arrayContaining(['Approvals', 'Billing', 'Receivables', 'Refunds', 'Reports']))
+    expect(labels).not.toContain('Settings')
+    expect(labels).not.toContain('Staff')
   })
 })
 

@@ -197,7 +197,7 @@ class TestRefundsDbIsolation:
         from shared.exceptions import ResourceNotFoundError
         from shared.tenant_context import TenantContext, UserRole
 
-        ctx = TenantContext(tenant_id=TENANT_B, user_id="u", role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=TENANT_B, user_id="u", role=UserRole.ACCOUNTING_STAFF)
 
         with patch.object(service.repo, "get_refund_request_by_id", return_value=None):
             with pytest.raises(ResourceNotFoundError):
@@ -207,7 +207,7 @@ class TestRefundsDbIsolation:
         from services.refunds import service
         from shared.tenant_context import TenantContext, UserRole
 
-        ctx = TenantContext(tenant_id=TENANT_A, user_id="u", role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=TENANT_A, user_id="u", role=UserRole.ACCOUNTING_STAFF)
 
         with patch.object(service.repo, "list_refund_requests", return_value=([], None, False)) as mock_list:
             service.list_refunds(TENANT_A, ctx, {}, 20, None)
@@ -228,7 +228,7 @@ class TestPaymentReleaseDbIsolation:
         from services.payment_release.repository import RecordedPayment
         from shared.tenant_context import TenantContext, UserRole
 
-        ctx = TenantContext(tenant_id=TENANT_A, user_id="u", role=UserRole.NIGERIA_OFFICE_STAFF)
+        ctx = TenantContext(tenant_id=TENANT_A, user_id="u", role=UserRole.ACCOUNTING_STAFF)
 
         billing = {
             "id": "billing-001",

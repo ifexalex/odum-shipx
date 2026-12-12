@@ -582,10 +582,10 @@ def _claims_patches():
     )
 
 
-def _staff(world):
+def _staff(world, role=None):
     from shared.tenant_context import TenantContext, UserRole
 
-    return TenantContext(tenant_id=world["tenant"], user_id=world["user"], role=UserRole.NIGERIA_OFFICE_STAFF)
+    return TenantContext(tenant_id=world["tenant"], user_id=world["user"], role=role or UserRole.ACCOUNTING_STAFF)
 
 
 def _worker_resolve_claim(args: tuple) -> str:
@@ -596,7 +596,7 @@ def _worker_resolve_claim(args: tuple) -> str:
     from shared.tenant_context import TenantContext, UserRole
 
     tenant_id, claim_id, user_id, start_at = args
-    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.NIGERIA_OFFICE_STAFF)
+    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.ACCOUNTING_STAFF)
     req = SimpleNamespace(
         resolution_type=SimpleNamespace(value="refund"),
         settlement_amount_usd=None,
@@ -623,7 +623,7 @@ def _worker_compensate_seized(args: tuple) -> str:
     from shared.tenant_context import TenantContext, UserRole
 
     tenant_id, item_id, user_id, start_at = args
-    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.NIGERIA_OFFICE_STAFF)
+    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.ACCOUNTING_STAFF)
     with ExitStack() as stack:
         for p in _claims_patches():
             stack.enter_context(p)
@@ -645,7 +645,7 @@ def _worker_compensate_missing(args: tuple) -> str:
     from shared.tenant_context import TenantContext, UserRole
 
     tenant_id, item_id, user_id, start_at = args
-    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.NIGERIA_OFFICE_STAFF)
+    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, role=UserRole.ACCOUNTING_STAFF)
     with ExitStack() as stack:
         for p in _claims_patches():
             stack.enter_context(p)
@@ -785,6 +785,7 @@ class TestClaims:
         from contextlib import ExitStack
 
         from services.claims import service
+        from shared.tenant_context import UserRole
 
         item_id = self._missing(admin, world)
         with ExitStack() as stack:
@@ -796,7 +797,7 @@ class TestClaims:
                 "found_and_shipping",
                 None,
                 actor_id=world["user"],
-                ctx=_staff(world),
+                ctx=_staff(world, UserRole.TENANT_ADMIN),
                 refund_amount_ngn=Decimal("7500"),
             )
 

@@ -39,10 +39,14 @@ logger = logging.getLogger(__name__)
 _CONTAINER_READ_ROLES = (
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.TENANT_ADMIN,
 )
 _ALL_AUTH_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
@@ -342,6 +346,8 @@ def _container_routes(
             if action == "events" and method == "GET":
                 ctx.assert_role(
                     UserRole.TENANT_ADMIN,
+                    UserRole.FINANCE_MANAGER,
+                    UserRole.ACCOUNTING_STAFF,
                     UserRole.NIGERIA_OFFICE_STAFF,
                     UserRole.CHINA_OFFICE_STAFF,
                     UserRole.WAREHOUSE_ATTENDANT,
@@ -374,21 +380,13 @@ def _container_routes(
 
             # GET /v1/containers/{id}/documents
             if action == "documents" and sub_action is None and method == "GET":
-                ctx.assert_role(
-                    UserRole.CHINA_OFFICE_STAFF,
-                    UserRole.NIGERIA_OFFICE_STAFF,
-                    UserRole.TENANT_ADMIN,
-                )
+                ctx.assert_role(*_CONTAINER_READ_ROLES)
                 result = service.list_container_documents(tenant_id, container_id)
                 return success(result, request_id=request_id)
 
             # GET /v1/containers/{id}/documents/{doc-id}/download
             if action == "documents" and sub_action and download_action == "download" and method == "GET":
-                ctx.assert_role(
-                    UserRole.CHINA_OFFICE_STAFF,
-                    UserRole.NIGERIA_OFFICE_STAFF,
-                    UserRole.TENANT_ADMIN,
-                )
+                ctx.assert_role(*_CONTAINER_READ_ROLES)
                 result = service.get_document_download_url(
                     tenant_id=tenant_id,
                     container_id=container_id,

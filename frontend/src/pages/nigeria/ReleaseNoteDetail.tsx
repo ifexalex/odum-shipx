@@ -7,6 +7,7 @@ import { STALE_30S } from '../../lib/queryClient'
 import { releaseNotesApi, type DelegateIdType, type PickupResult, type ReleaseNote, type RecordPickupInput } from '../../api/releaseNotes'
 import {
   canAllowUnpaidStorage,
+  canCreateReleaseNote,
   canRecordPickup,
   canSendPickupCode,
   canSplitNote,
@@ -540,7 +541,7 @@ export function ReleaseNoteDetail(): JSX.Element {
               note.valid_until && !isExpired && `Valid until ${formatDate(note.valid_until)}`,
             ]}
             primary={
-              isExpired ? (
+              isExpired && canCreateReleaseNote(r) ? (
                 <Action variant="primary" icon="refresh" onClick={() => setShowReissue(true)}>
                   Re-issue release note
                 </Action>
@@ -588,7 +589,7 @@ export function ReleaseNoteDetail(): JSX.Element {
                 The goods cannot be released until the customer pays the storage on this invoice
                 {canAllowUnpaidStorage(note, r)
                   ? ', or you allow the pickup with a reason.'
-                  : ', or the Nigeria office allows the pickup.'}
+                  : ', or Finance or an admin allows the pickup.'}
               </Banner>
             )}
             {note.pickup_code_locked && note.status === 'active' && (

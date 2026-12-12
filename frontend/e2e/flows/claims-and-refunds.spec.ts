@@ -51,11 +51,13 @@ test.describe('claims and refunds', () => {
     await expect(page.getByRole('heading', { name: /claim filed/i })).toBeVisible()
   })
 
-  test('staff inspects and resolves the claim as a refund above the staff limit', async ({ page }) => {
-    // nigeria_office_staff's own limit hint is ₦25,000 (ClaimDetail.tsx's
+  test('ops inspects and accounting resolves the claim as a refund above the staff limit', async ({ page }) => {
+    // accounting_staff's own limit hint is ₦25,000 (ClaimDetail.tsx's
     // _STAFF_LIMIT_HINT_NGN) — this amount is well above it, to check
-    // whether the approval-threshold escalation to tenant_admin is actually
-    // enforced server-side, not just shown as a warning banner client-side.
+    // whether the approval-threshold escalation to finance_manager/tenant_admin
+    // is actually enforced server-side, not just shown as a warning banner client-side.
+    // Under Finance SoD (Phase 1), nigeria_office_staff performs physical inspection
+    // and accounting_staff/finance_manager/tenant_admin perform financial resolution.
     const REFUND_AMOUNT_NGN = '500000'
 
     await switchRole(page, 'nigeria_office_staff')
@@ -74,7 +76,7 @@ test.describe('claims and refunds', () => {
     // step on every earlier run of this test (every claim stayed 'filed').
     await expect(page.getByText('Claim details')).toBeVisible()
 
-    // Start inspection if still 'filed' — resolve requires under_inspection+.
+    // Start inspection as Nigeria ops if still 'filed' — resolve requires under_inspection+.
     const startBtn = page.getByRole('button', { name: /start inspection/i })
     if (await actionAvailable(page, /start inspection/i)) {
       await startBtn.click()
@@ -85,7 +87,17 @@ test.describe('claims and refunds', () => {
       await expect(inspectDialog).not.toBeVisible({ timeout: 10_000 })
     }
 
+    // Switch to accounting_staff for financial resolution.
+    await switchRole(page, 'accounting_staff')
+    await goToViaNav(page, /^damage claims$/i)
+    await page.getByPlaceholder(/claim id, customer, container/i).fill('DC-')
+    await settleNetwork(page)
+    await page.waitForTimeout(300)
+    const acctRow = dataRows(page).filter({ hasText: /under inspection|inspection complete|pending resolution/i }).first()
+    test.skip(!(await hasRows(acctRow)), 'No inspected claim found for financial resolution')
+    await acctRow.getByRole('button').first().click()
     await expect(page.getByText('Claim details')).toBeVisible()
+
     const resolveBtn = page.getByRole('button', { name: /resolve claim/i })
     test.skip(!(await actionAvailable(page, /resolve claim/i)), 'Claim already resolved by a previous run')
     await resolveBtn.click()
@@ -99,21 +111,21 @@ test.describe('claims and refunds', () => {
     // (likelyNeedsAdminApproval), so it only appears once one is typed.
     await resolveDialog.getByLabel(/amount/i).fill(REFUND_AMOUNT_NGN)
     await expect(resolveDialog.getByText(/exceeds the staff approval limit/i)).toBeVisible()
-    await resolveDialog.getByLabel(/reason/i).fill('e2e test — high-value refund as nigeria_office_staff')
+    await resolveDialog.getByLabel(/reason/i).fill('e2e test — high-value refund as accounting_staff')
 
     // Fixed ground-truth gap: resolve_claim's threshold check used to read
     // req.amount_usd, a field the real frontend request never populates
     // (ResolveClaimInput only ever sends amount_ngn) — so this ₦500,000
-    // refund from nigeria_office_staff used to be silently accepted with no
-    // tenant_admin escalation. Fixed by converting amount_ngn via the
+    // refund from junior staff used to be silently accepted with no
+    // senior approval escalation. Fixed by converting amount_ngn via the
     // tenant's dollar rate (services/claims/service.py::resolve_claim).
-    // A staff member submitting this now gets a clean rejection, not a
+    // Accounting staff submitting this now gets a clean rejection, not a
     // silent bypass.
     const submitBtn = resolveDialog.getByRole('button', { name: /^resolve claim$/i })
     await submitBtn.click()
 
     await expect(resolveDialog.getByText(/action failed/i)).toBeVisible({ timeout: 10_000 })
-    await expect(resolveDialog.getByText(/don't have permission|tenant_admin approval required/i)).toBeVisible()
+    await expect(resolveDialog.getByText(/don't have permission|tenant_admin|finance_manager/i)).toBeVisible()
 
     // The assertion above is the point of this test — the rejection message
     // is confirmed. Closing the dialog is just cleanup, not essential: the
@@ -156,7 +168,7 @@ test.describe('claims and refunds', () => {
 
 test.describe('refund review, approve, and reject', () => {
   test('accounts review passes, then tenant_admin approves', async ({ page }) => {
-    await switchRole(page, 'nigeria_office_staff')
+    await switchRole(page, 'accounting_staff')
     await goToViaNav(page, /^refunds$/i)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 
@@ -178,7 +190,7 @@ test.describe('refund review, approve, and reject', () => {
     }
 
     // ₦500,000 exceeds the staff limit — approvalLevel is head_of_finance,
-    // so nigeria_office_staff cannot approve; switch to tenant_admin.
+    // so accounting_staff cannot approve; switch to tenant_admin (maker-checker).
     await switchRole(page, 'tenant_admin')
     await goToViaNav(page, /^refunds$/i)
     const pendingApprovalRow = dataRows(page).filter({ hasText: /pending approval/i }).first()
@@ -201,7 +213,7 @@ test.describe('refund review, approve, and reject', () => {
   })
 
   test('rejecting a refund at accounts review records the reason', async ({ page }) => {
-    await switchRole(page, 'nigeria_office_staff')
+    await switchRole(page, 'finance_manager')
     await goToViaNav(page, /^refunds$/i)
 
     const row = dataRows(page).filter({ hasText: /pending review/i }).first()

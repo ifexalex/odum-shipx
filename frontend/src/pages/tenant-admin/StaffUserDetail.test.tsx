@@ -104,7 +104,14 @@ describe('StaffUserDetail — multi-role editing', () => {
   // since an assigned-but-non-primary role's summary badge (e.g. plain
   // "warehouse attendant", no " · primary" suffix) renders the exact same
   // text as its checkbox-list label and would otherwise collide.
-  const ROLE_INDEX = { tenant_admin: 0, china_office_staff: 1, nigeria_office_staff: 2, warehouse_attendant: 3 }
+  const ROLE_INDEX = {
+    tenant_admin: 0,
+    china_office_staff: 1,
+    nigeria_office_staff: 2,
+    accounting_staff: 3,
+    finance_manager: 4,
+    warehouse_attendant: 5,
+  }
 
   it('opens the role checkbox editor on Change, pre-selecting the current roles and primary', async () => {
     renderPage(user())

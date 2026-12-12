@@ -88,6 +88,8 @@ export interface Claim {
   customer_id: string | null
   customer_name: string | null
   description: string | null
+  /** Optional customer-stated claim value in NGN (G10) for threshold escalation. */
+  claimed_amount_ngn?: string | null
   inspection_method: InspectionMethod | null
   cartons_affected: string[]
   /** Filed after the tenant's claim window; staff accepted it with a reason (journey audit CU-13, JD-5). */
@@ -137,6 +139,8 @@ export interface FileDamageClaimInput {
   description: string
   cartons_affected?: string[]
   customer_id?: string  // staff-only; omitted when customer files own claim
+  /** Optional claimed value in NGN (G10). */
+  claimed_amount_ngn?: string
   /** Staff only: why a claim after the claim window is accepted. The API asks for it (`LATE_REASON_REQUIRED`). */
   late_reason?: string
 }

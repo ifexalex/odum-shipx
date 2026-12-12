@@ -33,6 +33,7 @@ export function FileClaimModal({ onCancel, onSuccess }: FileClaimModalProps): JS
   const [customerId, setCustomerId] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [description, setDescription] = useState('')
+  const [claimedAmount, setClaimedAmount] = useState('')
   const [lateNotice, setLateNotice] = useState<string | null>(null)
   const [lateReason, setLateReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -74,11 +75,15 @@ export function FileClaimModal({ onCancel, onSuccess }: FileClaimModalProps): JS
     return [...tags]
   }, [lists, customerId])
 
+  const parsedClaimedAmount = claimedAmount.trim() === '' ? null : Number(claimedAmount)
+  const claimedAmountInvalid =
+    parsedClaimedAmount !== null && (!Number.isFinite(parsedClaimedAmount) || parsedClaimedAmount <= 0)
   const needsReason = lateNotice !== null
   const canSubmit =
     Boolean(containerId) &&
     Boolean(customerId) &&
     description.trim().length > 0 &&
+    !claimedAmountInvalid &&
     (!needsReason || lateReason.trim().length > 0) &&
     !submitting
 
@@ -102,6 +107,7 @@ export function FileClaimModal({ onCancel, onSuccess }: FileClaimModalProps): JS
           customer_id: customerId,
           description: description.trim(),
           ...(selectedTags.length > 0 ? { cartons_affected: selectedTags } : {}),
+          ...(parsedClaimedAmount !== null ? { claimed_amount_ngn: claimedAmount.trim() } : {}),
           ...(needsReason ? { late_reason: lateReason.trim() } : {}),
         },
         idempotencyKey,
@@ -208,6 +214,18 @@ export function FileClaimModal({ onCancel, onSuccess }: FileClaimModalProps): JS
           placeholder="Describe the damage the customer reported…"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
+        />
+
+        <Field
+          label="Claimed amount (₦)"
+          name="claimed_amount_ngn"
+          type="number"
+          optional
+          placeholder="e.g. 50000"
+          error={claimedAmountInvalid ? 'Enter an amount greater than 0.' : undefined}
+          helper="Estimated value of the damage, used to route high-value claims to Finance Manager."
+          value={claimedAmount}
+          onChange={(e) => setClaimedAmount(e.target.value)}
         />
 
         {needsReason && (

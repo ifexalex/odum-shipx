@@ -1442,9 +1442,9 @@ class TestFileCbmDisputeNotifiesStaff:
                 ctx=_ctx(UserRole.CUSTOMER),
             )
 
-        assert mock_notify.call_count == 2
+        assert mock_notify.call_count == 4
         roles = {c.kwargs["target_role"] for c in mock_notify.call_args_list}
-        assert roles == {"nigeria_office_staff", "tenant_admin"}
+        assert roles == {"nigeria_office_staff", "accounting_staff", "finance_manager", "tenant_admin"}
         assert all(c.kwargs["event_type"] == "cbm_dispute_filed" for c in mock_notify.call_args_list)
         assert all(c.kwargs["entity_id"] == "dispute-1" for c in mock_notify.call_args_list)
 
@@ -1498,9 +1498,9 @@ class TestGenerateContainerInvoices:
         assert rows[1]["reason"] == "GENERATION_ERROR"
         assert rows[0]["invoice_number"] == "INV-1"
         assert rows[2]["reason"] == "NO_CBM"
-        # Admins and Nigeria staff are both told, with the reasons, so an unbilled customer is never silent.
+        # Finance and Admin are told, with the reasons, so an unbilled customer is never silent.
         roles = sorted(c.kwargs["target_role"] for c in mock_notify.call_args_list)
-        assert roles == ["nigeria_office_staff", "tenant_admin"]
+        assert roles == ["accounting_staff", "finance_manager", "tenant_admin"]
         assert "GENERATION_ERROR" in mock_notify.call_args_list[0].kwargs["body"]
 
     def test_everyone_billed_sends_no_staff_notification(self):

@@ -89,10 +89,31 @@ class TestClaimHandlerDispatch:
                         "settlement_amount_usd": "30.00",
                         "notes": "Approved",
                     },
+                    role="accounting_staff",
                 ),
                 {},
             )
         assert resp["statusCode"] == 200
+
+    def test_nigeria_office_staff_cannot_resolve_claim(self, monkeypatch):
+        from services.claims import handler
+
+        monkeypatch.setattr("shared.auth._check_tenant_active", lambda t: None)
+        with patch("shared.metering.record_usage"):
+            resp = handler.lambda_handler(
+                _event(
+                    "PATCH",
+                    "/v1/claims/claim-001/resolve",
+                    body={
+                        "resolution_type": "compensation",
+                        "settlement_amount_usd": "30.00",
+                        "notes": "Attempted by ops",
+                    },
+                    role="nigeria_office_staff",
+                ),
+                {},
+            )
+        assert resp["statusCode"] == 403
 
     def test_warehouse_cannot_file_claim(self, monkeypatch):
         from services.claims import handler
@@ -151,7 +172,7 @@ class TestClaimResolutionCreatesRefund:
                 return_value={
                     "id": "res-001",
                     "resolution_type": "refund",
-                    "approval_level": "nigeria_office_staff",
+                    "approval_level": "accounting_staff",
                     "refund_request_id": "ref-001",
                 },
             ),
@@ -161,9 +182,9 @@ class TestClaimResolutionCreatesRefund:
         ):
             ctx = TenantContext(
                 tenant_id=TENANT_ID,
-                user_id="user-nigeria-reviewer",
-                role=UserRole.NIGERIA_OFFICE_STAFF,
+                user_id="user-accounting-reviewer",
+                role=UserRole.ACCOUNTING_STAFF,
             )
-            service.resolve_claim(TENANT_ID, "claim-001", req, actor_id="user-nigeria-reviewer", ctx=ctx)
+            service.resolve_claim(TENANT_ID, "claim-001", req, actor_id="user-accounting-reviewer", ctx=ctx)
             # A refund request must be created for 'refund' resolution type
             mock_create_refund.assert_called_once()

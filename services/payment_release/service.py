@@ -67,8 +67,14 @@ def _is_note_expired(note: dict[str, Any]) -> bool:
     return vu_date < date.today()
 
 
-_PAYMENT_STAFF_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
-_RELEASE_NOTE_STAFF_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF, UserRole.WAREHOUSE_ATTENDANT)
+_PAYMENT_STAFF_ROLES = (UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER, UserRole.ACCOUNTING_STAFF)
+_RELEASE_NOTE_STAFF_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+    UserRole.WAREHOUSE_ATTENDANT,
+)
 
 
 def _is_customer_only(ctx: Any, *staff_roles: UserRole) -> bool:
@@ -697,31 +703,33 @@ def _send_payment_receipt(
         entity_type="billing",
         entity_id=billing_id,
     )
-    notify_staff(
-        tenant_id=tenant_id,
-        event_type="online_payment_received",
-        entity_type="billing",
-        entity_id=billing_id,
-        title="Payment received online",
-        body=f"NGN {amount} was paid online and applied to {data['invoices']}.",
-        target_role="nigeria_office_staff",
-    )
+    for role in ("accounting_staff", "finance_manager"):
+        notify_staff(
+            tenant_id=tenant_id,
+            event_type="online_payment_received",
+            entity_type="billing",
+            entity_id=billing_id,
+            title="Payment received online",
+            body=f"NGN {amount} was paid online and applied to {data['invoices']}.",
+            target_role=role,
+        )
 
 
 def _report_auto_issue_skipped(tenant_id: str, billing_id: str, invoice_label: str, reason: str | None) -> None:
-    """Ask Nigeria staff to issue a release note the payment should have issued, when only a person can now."""
+    """Ask Nigeria staff and Accounting to issue a release note the payment should have issued."""
     words = _AUTO_ISSUE_STAFF_REASONS.get(reason or "")
     if words is None:
         return
-    notify_staff(
-        tenant_id=tenant_id,
-        event_type="release_note_needs_staff",
-        entity_type="billing",
-        entity_id=billing_id,
-        title=f"Paid online: issue the release note for {invoice_label}",
-        body=f"{invoice_label} is paid, but {words}. Issue the release note from the invoice.",
-        target_role="nigeria_office_staff",
-    )
+    for role in ("nigeria_office_staff", "accounting_staff"):
+        notify_staff(
+            tenant_id=tenant_id,
+            event_type="release_note_needs_staff",
+            entity_type="billing",
+            entity_id=billing_id,
+            title=f"Paid online: issue the release note for {invoice_label}",
+            body=f"{invoice_label} is paid, but {words}. Issue the release note from the invoice.",
+            target_role=role,
+        )
 
 
 def process_webhook_payment(
@@ -911,16 +919,33 @@ def generate_release_note(
     count_released = int(packages_released) if packages_released is not None else 0
 
     if req.release_with_outstanding:
-        if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN):
+        if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER):
             raise InsufficientPermissionsError(
                 action="release_with_outstanding",
-                required_role="tenant_admin",
+                required_role="finance_manager",
             )
         if not req.approval_notes:
             raise BusinessRuleViolationError(
                 "approval_notes is required when releasing with outstanding balance",
                 rule_id="APPROVAL_NOTES_REQUIRED",
             )
+        if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN):
+            from shared.tenant_policies import resolve_policy_for_date
+
+            snap = repo.get_customer_credit_snapshot(tenant_id, str(billing["customer_id"]))
+            defaults = resolve_policy_for_date(tenant_id, "credit_defaults")
+            default_limit = Decimal(str(defaults.get("default_credit_limit_ngn", 0)))
+            effective_limit = (
+                Decimal(str(snap["credit_limit_ngn"])) if snap.get("credit_limit_ngn") is not None else default_limit
+            )
+            current_exposure = Decimal(str(snap.get("unpaid_billing_ngn") or "0")) + Decimal(
+                str(snap.get("active_carryover_ngn") or "0")
+            )
+            if current_exposure > effective_limit:
+                raise InsufficientPermissionsError(
+                    "Customer exposure exceeds their credit limit; tenant_admin approval is required "
+                    "for over-limit credit release."
+                )
 
     requested_warehouse_id = getattr(req, "warehouse_id", None)
     warehouse_row = repo.get_warehouse_by_id(tenant_id, requested_warehouse_id) if requested_warehouse_id else None
@@ -3162,7 +3187,7 @@ def _report_s1_split_overflow(
         )
     except Exception:
         logger.exception("Failed to write ODUM_MANAGED_DVA_SPLIT_OVERFLOW platform alert for %s", gateway_tx_id)
-    for role in ("tenant_admin", "nigeria_office_staff"):
+    for role in ("tenant_admin", "finance_manager", "accounting_staff"):
         try:
             notify_staff(
                 tenant_id=tenant_id,
@@ -3439,20 +3464,21 @@ def _pay_oldest_invoices(transfer: _DvaTransfer, applied: list[dict[str, Any]], 
 
 
 def _report_dva_credit(tenant_id: str, payment: dict[str, Any], credit_ngn: Decimal, payment_reference: str) -> None:
-    """Tell Nigeria staff that part of a bank transfer became customer credit (an overpayment refund to review)."""
+    """Tell Finance staff that part of a bank transfer became customer credit (an overpayment refund to review)."""
     invoice = str(payment.get("invoice_number") or "the last invoice")
-    notify_staff(
-        tenant_id=tenant_id,
-        event_type="dva_transfer_credit",
-        entity_type="billing",
-        entity_id=str(payment["billing_id"]),
-        title=f"NGN {credit_ngn:,.2f} of a bank transfer became credit",
-        body=(
-            f"A transfer (ref {payment_reference}) paid every unpaid invoice; NGN {credit_ngn:,.2f} over {invoice} is "
-            "an overpayment refund set to credit the customer's next invoice. Review it under Refunds."
-        ),
-        target_role="nigeria_office_staff",
-    )
+    for role in ("accounting_staff", "finance_manager"):
+        notify_staff(
+            tenant_id=tenant_id,
+            event_type="dva_transfer_credit",
+            entity_type="billing",
+            entity_id=str(payment["billing_id"]),
+            title=f"NGN {credit_ngn:,.2f} of a bank transfer became credit",
+            body=(
+                f"A transfer (ref {payment_reference}) paid every unpaid invoice; NGN {credit_ngn:,.2f} over {invoice} is "
+                "an overpayment refund set to credit the customer's next invoice. Review it under Refunds."
+            ),
+            target_role=role,
+        )
 
 
 def _settle_dva_quote(
@@ -3561,7 +3587,7 @@ def _hold_unapplied_dva_receipt(
     from shared.staff_notifications import notify_staff
 
     entity_type, entity_id = ("billing", billing_id) if billing_id else ("customer", str(dva_row["customer_id"]))
-    for role in ("nigeria_office_staff", "tenant_admin"):
+    for role in ("accounting_staff", "finance_manager", "tenant_admin"):
         try:
             notify_staff(
                 tenant_id=tenant_id,
@@ -3725,21 +3751,22 @@ def create_credit_release_request(
         ip_address=ip_address,
     )
 
-    try:
-        notify_staff(
-            tenant_id=tenant_id,
-            event_type="credit_release_requested",
-            entity_type="credit_release_request",
-            entity_id=str(created_row["id"]),
-            title="Credit release approval requested",
-            body=(
-                f"{snap.get('customer_name') or 'Customer'} — ₦{outstanding:,.2f} unpaid"
-                + (" (exceeds credit limit)" if exceeds_limit else "")
-            ),
-            target_role="tenant_admin",
-        )
-    except Exception as exc:
-        logger.warning("Failed to notify tenant_admin of credit release request %s: %s", created_row["id"], exc)
+    for role in ("tenant_admin", "finance_manager"):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="credit_release_requested",
+                entity_type="credit_release_request",
+                entity_id=str(created_row["id"]),
+                title="Credit release approval requested",
+                body=(
+                    f"{snap.get('customer_name') or 'Customer'} — ₦{outstanding:,.2f} unpaid"
+                    + (" (exceeds credit limit — tenant admin required)" if exceeds_limit else "")
+                ),
+                target_role=role,
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify %s of credit release request %s: %s", role, created_row["id"], exc)
 
     hydrated = repo.get_credit_release_request_by_id(tenant_id, str(created_row["id"])) or created_row
     return _fmt_credit_request(hydrated)
@@ -3764,13 +3791,18 @@ def approve_credit_release_request(
     request_id: str = "",
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    """Approve a pending credit release request (tenant_admin only) and create the release note."""
+    """Approve a pending credit release request and create the release note.
+
+    ``finance_manager`` may approve requests within the customer's admin-set credit
+    limit and may not self-approve. Over-limit requests always require ``tenant_admin``.
+    """
+    from shared.exceptions import SelfApprovalForbiddenError
     from shared.staff_notifications import notify_staff
 
     from .models import GenerateReleaseNoteRequest
 
-    if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN):
-        raise InsufficientPermissionsError(action="approve_credit_release", required_role="tenant_admin")
+    if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER):
+        raise InsufficientPermissionsError(action="approve_credit_release", required_role="finance_manager")
 
     existing = repo.get_credit_release_request_by_id(tenant_id, credit_request_id)
     if not existing:
@@ -3784,7 +3816,12 @@ def approve_credit_release_request(
         )
 
     notes = (req.decision_notes or "").strip() or existing.get("reason") or "Approved via Approvals inbox"
+    is_admin = ctx is None or ctx.has_role(UserRole.TENANT_ADMIN)
     self_approved = bool(existing.get("requested_by") and str(existing["requested_by"]) == str(actor_id))
+    if self_approved and not is_admin:
+        raise SelfApprovalForbiddenError()
+    if bool(existing.get("exceeds_credit_limit")) and not is_admin:
+        raise InsufficientPermissionsError("Over-limit credit release request requires tenant_admin approval.")
 
     gen_req = GenerateReleaseNoteRequest(
         billing_id=str(existing["billing_id"]),
@@ -3801,7 +3838,7 @@ def approve_credit_release_request(
 
     # Run generate_release_note first: it does PLATFORM-scoped tenant lookup before
     # opening its own tenant_transaction and locks the billing row FOR UPDATE,
-    # preventing duplicate tags or over-release if two admins click concurrently.
+    # preventing duplicate tags or over-release if two approvers click concurrently.
     release_note = generate_release_note(
         tenant_id,
         gen_req,
@@ -3832,7 +3869,7 @@ def approve_credit_release_request(
         entity_id=credit_request_id,
         action="STATUS_CHANGE",
         actor_id=actor_id,
-        actor_role="tenant_admin",
+        actor_role=str(ctx.role) if ctx else "tenant_admin",
         before_state={"status": "pending"},
         after_state={
             "status": "approved",
@@ -3844,18 +3881,19 @@ def approve_credit_release_request(
         ip_address=ip_address,
     )
 
-    try:
-        notify_staff(
-            tenant_id=tenant_id,
-            event_type="credit_release_approved",
-            entity_type="release_note",
-            entity_id=str(release_note["id"]),
-            title="Credit release approved",
-            body=f"Release note {release_note.get('reference_number') or release_note['id']} has been issued.",
-            target_role="nigeria_office_staff",
-        )
-    except Exception as exc:
-        logger.warning("Failed to notify staff of credit release approval %s: %s", credit_request_id, exc)
+    for role in ("nigeria_office_staff", "accounting_staff"):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="credit_release_approved",
+                entity_type="release_note",
+                entity_id=str(release_note["id"]),
+                title="Credit release approved",
+                body=f"Release note {release_note.get('reference_number') or release_note['id']} has been issued.",
+                target_role=role,
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify %s of credit release approval %s: %s", role, credit_request_id, exc)
 
     hydrated = repo.get_credit_release_request_by_id(tenant_id, credit_request_id) or decided
     return {
@@ -3873,11 +3911,11 @@ def reject_credit_release_request(
     request_id: str = "",
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    """Reject a pending credit release request (tenant_admin only) with a required reason."""
+    """Reject a pending credit release request (tenant_admin or finance_manager) with a required reason."""
     from shared.staff_notifications import notify_staff
 
-    if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN):
-        raise InsufficientPermissionsError(action="reject_credit_release", required_role="tenant_admin")
+    if ctx is not None and not ctx.has_role(UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER):
+        raise InsufficientPermissionsError(action="reject_credit_release", required_role="finance_manager")
 
     notes = (req.decision_notes or "").strip()
     if not notes:
@@ -3918,24 +3956,25 @@ def reject_credit_release_request(
         entity_id=credit_request_id,
         action="STATUS_CHANGE",
         actor_id=actor_id,
-        actor_role="tenant_admin",
+        actor_role=str(ctx.role) if ctx else "tenant_admin",
         before_state={"status": "pending"},
         after_state={"status": "rejected", "decision_notes": notes},
         ip_address=ip_address,
     )
 
-    try:
-        notify_staff(
-            tenant_id=tenant_id,
-            event_type="credit_release_rejected",
-            entity_type="credit_release_request",
-            entity_id=credit_request_id,
-            title="Credit release request rejected",
-            body=f"Reason: {notes}",
-            target_role="nigeria_office_staff",
-        )
-    except Exception as exc:
-        logger.warning("Failed to notify staff of credit release rejection %s: %s", credit_request_id, exc)
+    for role in ("nigeria_office_staff", "accounting_staff"):
+        try:
+            notify_staff(
+                tenant_id=tenant_id,
+                event_type="credit_release_rejected",
+                entity_type="credit_release_request",
+                entity_id=credit_request_id,
+                title="Credit release request rejected",
+                body=f"Reason: {notes}",
+                target_role=role,
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify %s of credit release rejection %s: %s", role, credit_request_id, exc)
 
     hydrated = repo.get_credit_release_request_by_id(tenant_id, credit_request_id) or decided
     return _fmt_credit_request(hydrated)

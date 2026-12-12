@@ -233,6 +233,7 @@ class TestBillingHandlerDispatch:
                         "container_id": "11111111-1111-4111-8111-111111111111",
                         "customer_id": "22222222-2222-4222-8222-222222222222",
                     },
+                    role="accounting_staff",
                 ),
                 {},
             )
@@ -248,7 +249,12 @@ class TestBillingHandlerDispatch:
         ):
             mock_svc.generate_billing.return_value = {"container_id": "x", "results": []}
             resp = handler.lambda_handler(
-                self._event("POST", "/v1/billing", body={"container_id": "11111111-1111-4111-8111-111111111111"}),
+                self._event(
+                    "POST",
+                    "/v1/billing",
+                    body={"container_id": "11111111-1111-4111-8111-111111111111"},
+                    role="accounting_staff",
+                ),
                 {},
             )
         assert resp["statusCode"] == 200
@@ -259,7 +265,23 @@ class TestBillingHandlerDispatch:
         monkeypatch.setattr("shared.auth._check_tenant_active", lambda t: None)
         with patch("shared.metering.record_usage"):
             resp = handler.lambda_handler(
-                self._event("POST", "/v1/billing", body={"container_id": "not-a-uuid"}),
+                self._event("POST", "/v1/billing", body={"container_id": "not-a-uuid"}, role="accounting_staff"),
                 {},
             )
         assert resp["statusCode"] == 422
+
+    def test_nigeria_office_staff_cannot_generate_billing(self, monkeypatch):
+        from services.billing import handler
+
+        monkeypatch.setattr("shared.auth._check_tenant_active", lambda t: None)
+        with patch("shared.metering.record_usage"):
+            resp = handler.lambda_handler(
+                self._event(
+                    "POST",
+                    "/v1/billing",
+                    body={"container_id": "11111111-1111-4111-8111-111111111111"},
+                    role="nigeria_office_staff",
+                ),
+                {},
+            )
+        assert resp["statusCode"] == 403

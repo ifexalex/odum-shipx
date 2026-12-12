@@ -53,6 +53,7 @@ _STATUS_EXTRA_FIELDS = frozenset(
         "outstanding_debt_ngn",
         "debt_check_passed",
         "debt_check_notes",
+        "reviewed_by",
         "customer_choice",
         "amount_approved_ngn",
         "approval_level",
@@ -380,13 +381,57 @@ def update_refund_bank_details(
     bank_name: str,
     account_number: str,
     account_name: str,
+    reset_approval: bool = False,
+    billing_id: str | None = None,
+    restore_ngn: Decimal | None = None,
 ) -> dict[str, Any]:
     """Staff-audited bank details update on a pre-processed, non-credit refund.
 
     Encrypts ``account_number`` and ``account_name`` at rest via ``shared.encryption``.
-    Only applies while status is ``pending_review``, ``pending_approval``, or ``approved``
-    and the refund is not chosen as customer credit. Returns ``{}`` when the guard fails.
+    When ``reset_approval`` is True (caller edited an already-approved refund), atomically
+    resets status to ``pending_approval``, clears prior approval metadata, and restores any
+    previously settled overpayment on the linked invoice so re-approval never double-settles.
     """
+    params = {
+        "tenant_id": tenant_id,
+        "id": refund_id,
+        "bank_name": bank_name,
+        "account_number": encrypt_field(account_number),
+        "account_name": encrypt_field(account_name),
+    }
+    if reset_approval:
+        with tenant_transaction(tenant_id):
+            row = execute_write_with_tenant(
+                tenant_id,
+                """
+                UPDATE refund_request
+                   SET customer_choice = 'immediate_refund',
+                       customer_choice_at = COALESCE(customer_choice_at, NOW()),
+                       bank_name = %(bank_name)s,
+                       account_number = %(account_number)s,
+                       account_name = %(account_name)s,
+                       status = 'pending_approval',
+                       approved_by = NULL,
+                       approved_at = NULL,
+                       approval_level = NULL,
+                       settled_billing_ngn = 0,
+                       updated_at = NOW()
+                 WHERE tenant_id = %(tenant_id)s
+                   AND id = %(id)s
+                   AND status = 'approved'
+                   AND COALESCE(customer_choice, 'immediate_refund') <> 'credit_next_shipment'
+                RETURNING *
+                """,
+                params,
+            )
+            if row is None:
+                return {}
+            if restore_ngn and restore_ngn > Decimal("0") and billing_id:
+                restored = restore_overpayment_refund(tenant_id, billing_id, restore_ngn)
+                if restored is None:
+                    raise RuntimeError(f"billing {billing_id} not found in tenant")
+            return _decrypt_refund_row(row)
+
     row = execute_write_with_tenant(
         tenant_id,
         """
@@ -399,17 +444,11 @@ def update_refund_bank_details(
                updated_at = NOW()
          WHERE tenant_id = %(tenant_id)s
            AND id = %(id)s
-           AND status IN ('pending_review', 'pending_approval', 'approved')
+           AND status IN ('pending_review', 'pending_approval')
            AND COALESCE(customer_choice, 'immediate_refund') <> 'credit_next_shipment'
         RETURNING *
         """,
-        {
-            "tenant_id": tenant_id,
-            "id": refund_id,
-            "bank_name": bank_name,
-            "account_number": encrypt_field(account_number),
-            "account_name": encrypt_field(account_name),
-        },
+        params,
     )
     if row is None:
         return {}

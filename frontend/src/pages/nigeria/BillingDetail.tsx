@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { billingApi, carryoverApi, type Billing, type Carryover, type CBMDispute } from '../../api/billing'
 import { canApplyCarryover, canCancelBilling, canRecordPayment, isTerminalDisputeStatus } from '../../api/billingRules'
+import { isFinanceApproverRole, isFinanceOrAdminRole } from '../../auth/permissions'
 import { useSession } from '../../auth/useSession'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { billingKeys, releaseNoteKeys } from '../../api/keys'
@@ -100,7 +101,7 @@ export function BillingDetail(): JSX.Element {
       return () => clearTimeout(timer)
     } else if (
       routeState.openModal === 'release' &&
-      (role === 'nigeria_office_staff' || role === 'tenant_admin') &&
+      (role === 'nigeria_office_staff' || isFinanceOrAdminRole(role)) &&
       (billing.payment_status === 'paid' ||
         billing.payment_status === 'overpaid' ||
         billing.payment_status === 'partially_paid')
@@ -162,20 +163,20 @@ export function BillingDetail(): JSX.Element {
     )
   }
 
+  const isFinanceOrAdmin = isFinanceOrAdminRole(role)
+  const isFinanceApprover = isFinanceApproverRole(role)
   const outstanding = Number(billing.outstanding_ngn)
   const isActionable = canRecordPayment(billing, role)
   const isCarryoverApplicable = canApplyCarryover(billing, role)
   const isCancellable = canCancelBilling(billing, role)
-  const canGenerateRelease = (role === 'nigeria_office_staff' || role === 'tenant_admin') &&
+  const canGenerateRelease = (role === 'nigeria_office_staff' || isFinanceOrAdmin) &&
     (billing.payment_status === 'paid' || billing.payment_status === 'overpaid' ||
      billing.payment_status === 'partially_paid')
-  const canWaiveFees = (role === 'tenant_admin' || role === 'nigeria_office_staff') &&
+  const canWaiveFees = isFinanceOrAdmin &&
     Number(billing.storage_fees_ngn) > 0 &&
     !['cancelled', 'waived'].includes(billing.payment_status)
-  const isStaff = role === 'tenant_admin' || role === 'nigeria_office_staff'
-  // Backend guard: charges can only be removed while the billing is unpaid,
-  // and only by tenant_admin (services/billing/handler.py DELETE route).
-  const canRemoveCharge = role === 'tenant_admin' && billing.payment_status === 'unpaid'
+  // Backend guard: misc charges can only be added by Finance/Admin and removed while unpaid by FM/Admin.
+  const canRemoveCharge = isFinanceApprover && billing.payment_status === 'unpaid'
 
   async function handleWaiveStorageFees(): Promise<void> {
     if (!billing) return
@@ -253,7 +254,7 @@ export function BillingDetail(): JSX.Element {
                 icon: 'file' as const,
                 onSelect: () => void runDocument('the invoice', () => billingApi.invoicePdf(billing.id)),
               },
-              ...(isStaff &&
+              ...(isFinanceOrAdmin &&
               billing.payment_status !== 'cancelled' &&
               billing.payment_status !== 'waived'
                 ? [
@@ -394,12 +395,14 @@ export function BillingDetail(): JSX.Element {
           </>
         }
       >
-        {/* Urgent actionable items first: pending transfer claims & active CBM disputes */}
-        <PaymentClaimsSection
-          billingId={billing.id}
-          isStaff={isStaff}
-          onChanged={invalidateBillingCaches}
-        />
+        {/* Urgent actionable items first: pending transfer claims (Finance/Admin only) & active CBM disputes */}
+        {isFinanceOrAdmin && (
+          <PaymentClaimsSection
+            billingId={billing.id}
+            isStaff={isFinanceOrAdmin}
+            onChanged={invalidateBillingCaches}
+          />
+        )}
         {billing._active_disputes.length > 0 && (
           <Section title="CBM disputes">
             {billing._active_disputes.map((d) => (

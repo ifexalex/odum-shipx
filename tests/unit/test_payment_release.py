@@ -482,7 +482,7 @@ class TestPaymentConfirmIdempotency:
         }
 
     def _ctx(self) -> TenantContext:
-        return TenantContext(tenant_id=TENANT_ID, user_id="user-1", role=UserRole.NIGERIA_OFFICE_STAFF)
+        return TenantContext(tenant_id=TENANT_ID, user_id="user-1", role=UserRole.ACCOUNTING_STAFF)
 
     def test_cached_key_returns_cached_response_without_calling_service(self):
         from services.payment_release import handler
@@ -1103,7 +1103,7 @@ class TestListPaymentClaims:
             patch.object(service.repo, "get_billing_by_id", return_value=billing),
             patch.object(service.repo, "list_payment_claims_for_billing", return_value=[_claim()]),
         ):
-            result = service.list_payment_claims(TENANT_ID, "billing-001", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+            result = service.list_payment_claims(TENANT_ID, "billing-001", _ctx(UserRole.ACCOUNTING_STAFF))
         assert len(result) == 1
 
 
@@ -1430,7 +1430,7 @@ class TestGetPaymentClaimEvidenceUrl:
             patch.object(service.repo, "get_billing_by_id", return_value=_billing()),
             patch.object(service, "get_storage_provider", return_value=storage),
         ):
-            result = service.get_payment_claim_evidence_url(TENANT_ID, "claim-001", ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF))
+            result = service.get_payment_claim_evidence_url(TENANT_ID, "claim-001", ctx=_ctx(UserRole.ACCOUNTING_STAFF))
 
         assert result["url"] == "https://s3.example.com/signed"
         assert storage.presigned_get_url.call_args.args[0] == _claim()["evidence_file_key"]

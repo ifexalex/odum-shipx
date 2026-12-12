@@ -10,6 +10,8 @@ import { searchPlaceholderFor, searchResultPath } from './searchRoutes'
 const KINDS_BY_ROLE: Record<Exclude<UserRole, 'platform_admin'>, SearchResultKind[]> = {
   tenant_admin: ['container', 'shipment', 'invoice', 'release_note', 'customer'],
   nigeria_office_staff: ['container', 'shipment', 'invoice', 'release_note'],
+  accounting_staff: ['container', 'shipment', 'invoice', 'release_note', 'customer'],
+  finance_manager: ['container', 'shipment', 'invoice', 'release_note', 'customer'],
   china_office_staff: ['container', 'shipment'],
   warehouse_attendant: ['release_note'],
   customer: ['shipment', 'invoice', 'release_note'],

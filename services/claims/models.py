@@ -62,6 +62,8 @@ class FileDamageClaimRequest(BaseModel):
     container_id: str
     cartons_affected: int | list[str | int] = Field(default=0)
     description: str = Field(min_length=1)
+    # Optional customer-claimed value in NGN so high-value claims surface in the Approvals inbox.
+    claimed_amount_ngn: Decimal | None = Field(default=None, gt=Decimal("0"))
     # Staff only: why a claim after the tenant's claim window is accepted (JD-5). Ignored for customers and on time.
     late_reason: str | None = Field(default=None, max_length=1000)
 

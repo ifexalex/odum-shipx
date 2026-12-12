@@ -730,3 +730,8 @@ Every path that issues a note (create, split, reissue) set `valid_until = today 
 - Errors: `404`; `422 RELEASE_NOTE_NOT_ACTIVE`; `422 NO_UNPAID_STORAGE` (nothing unpaid, or the invoice is exempt).
 
 **Messages.** The pickup-code SMS and email (`pickup_code_issued`), and `release_note_generated` where pickup codes are not configured, carry `free_storage_until` and `storage_daily_fee_ngn` when the tenant charges storage (`15_api_notifications.md`). The release note PDF prints "Free storage until 15 Dec 2026, then ₦500.00 per carton per day" (`19_excel_import_export.md`).
+
+### Tier 2 Finance Roles & Credit Release SoD (2026-12-12)
+
+- **Clean cutover:** Payment confirmation (`POST /v1/payments`, `PATCH /v1/payments/claims/{id}/confirm|reject`) and unpaid-storage release overrides (`POST /v1/release-notes/{id}/storage-override`) are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin`. `nigeria_office_staff` retains release-note generation for paid/waived invoices, split release, pickup-code resend, and submitting credit-release requests (`POST /v1/release-notes/credit-requests`).
+- **Credit release authorization & SoD (G11):** `finance_manager` and `tenant_admin` can authorize credit releases (`POST /v1/release-notes` with `release_with_outstanding=true`, `PATCH /v1/release-notes/credit-requests/{id}/approve|reject`). Non-admin approvers (`finance_manager`) cannot approve a credit-release request they submitted themselves (`422 SELF_APPROVAL_FORBIDDEN`), and requests flagged `exceeds_credit_limit=true` (customer exposure above their credit limit) remain strictly `tenant_admin`-only (`403 INSUFFICIENT_PERMISSIONS`).

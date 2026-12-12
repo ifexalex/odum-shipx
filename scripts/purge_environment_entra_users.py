@@ -49,7 +49,15 @@ logger = logging.getLogger("shipx_purge_entra")
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 EPHEMERAL_ENVIRONMENTS = frozenset({"dev"})
-TENANT_ROLES = ("tenant_admin", "china_office_staff", "nigeria_office_staff", "warehouse_attendant", "customer")
+TENANT_ROLES = (
+    "tenant_admin",
+    "china_office_staff",
+    "nigeria_office_staff",
+    "accounting_staff",
+    "finance_manager",
+    "warehouse_attendant",
+    "customer",
+)
 _TENANT_GROUP = re.compile(r"^([0-9a-f-]{36}):(" + "|".join(TENANT_ROLES) + r")$")
 
 # (method, path, body) -> parsed JSON ({} for an empty body); raises urllib.error.HTTPError. Injected by tests.

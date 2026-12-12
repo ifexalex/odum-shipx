@@ -27,19 +27,19 @@ const DETAIL: DisputeDetailData = {
   ],
 }
 
-function china(): SessionContextValue {
+function makeSessionCtx(role: Session['role'] = 'china_office_staff'): SessionContextValue {
   const session: Session = {
-    tenantId: 't1', userId: 'u1', name: null, role: 'china_office_staff', roles: ['china_office_staff'],
+    tenantId: 't1', userId: 'u1', name: null, role, roles: [role],
     isPlatformAdmin: false, impersonatedBy: null, sessionId: null, readOnly: false, expiresAt: Date.now() + 60_000, tokenType: 'cognito',
   }
   return { session, status: 'authenticated', login: vi.fn(), logout: vi.fn(), refreshNow: vi.fn(), setActiveRole: vi.fn(), startImpersonation: vi.fn(), exitImpersonation: vi.fn() }
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, role: Session['role'] = 'china_office_staff') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <SessionContext.Provider value={china()}>
+      <SessionContext.Provider value={makeSessionCtx(role)}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/billing/disputes" element={<DisputeList />} />
@@ -58,13 +58,13 @@ const resolveButton = (): HTMLElement => screen.getAllByRole('button', { name: '
 describe('China staff and a CBM dispute (UX-01)', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('can open an escalated dispute from the list, read it, and resolve it', async () => {
+  it('can open an escalated dispute from the list, read it, and confirm no change (cannot reprice — G6)', async () => {
     vi.mocked(disputeApi.list).mockResolvedValue({
       data: [{ id: 'd1', billing_id: 'b1', original_cbm: '2.000', corrected_cbm: null, status: 'escalated_china', submitted_at: '2026-11-01T10:00:00Z' }],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     })
     vi.mocked(disputeApi.get).mockResolvedValue(DETAIL)
-    vi.mocked(disputeApi.resolve).mockResolvedValue({ ...DETAIL, status: 'resolved_adjusted' })
+    vi.mocked(disputeApi.resolve).mockResolvedValue({ ...DETAIL, status: 'resolved_no_change' })
     renderAt('/billing/disputes')
 
     // From the list: opening the row goes to the dispute screen, not the invoice they cannot open.
@@ -80,30 +80,39 @@ describe('China staff and a CBM dispute (UX-01)', () => {
     expect(screen.getByText('50 × 40 × 25')).toBeInTheDocument()
     expect(screen.getByText(/2 lines · 2\.000 CBM/)).toBeInTheDocument()
 
-    // Resolve with a corrected CBM.
-    await userEvent.click(screen.getByRole('button', { name: 'Adjust CBM' }))
-    await userEvent.type(screen.getByLabelText(/Corrected CBM/), '1.8')
-    await userEvent.type(screen.getByLabelText(/Resolution notes/), 'Re-measured: smaller')
+    // China ops cannot reprice an invoice (G6) — Adjust CBM is hidden.
+    expect(screen.queryByRole('button', { name: 'Adjust CBM' })).toBeNull()
+    await userEvent.type(screen.getByLabelText(/Resolution notes/), 'Verified packing list dimensions match')
     await userEvent.click(resolveButton())
+
+    await waitFor(() =>
+      expect(disputeApi.resolve).toHaveBeenCalledWith('d1', {
+        status: 'resolved_no_change', resolution_notes: 'Verified packing list dimensions match',
+      }),
+    )
+  })
+
+  it('lets finance staff adjust CBM and blocks submission without notes or corrected CBM (G6)', async () => {
+    vi.mocked(disputeApi.get).mockResolvedValue(DETAIL)
+    vi.mocked(disputeApi.resolve).mockResolvedValue({ ...DETAIL, status: 'resolved_adjusted' })
+    renderAt('/billing/disputes/d1', 'accounting_staff')
+    await screen.findByRole('heading', { name: 'CBM dispute on MSKU1234567' })
+
+    const resolve = resolveButton()
+    expect(resolve).toBeDisabled()
+    await userEvent.type(screen.getByLabelText(/Resolution notes/), 'Re-measured: smaller')
+    expect(resolve).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Adjust CBM' }))
+    expect(resolve).toBeDisabled()
+    await userEvent.type(screen.getByLabelText(/Corrected CBM/), '1.8')
+    expect(resolve).toBeEnabled()
+    await userEvent.click(resolve)
 
     await waitFor(() =>
       expect(disputeApi.resolve).toHaveBeenCalledWith('d1', {
         status: 'resolved_adjusted', corrected_cbm: '1.8', resolution_notes: 'Re-measured: smaller',
       }),
     )
-  })
-
-  it('cannot resolve without notes, or an adjustment without a corrected CBM', async () => {
-    vi.mocked(disputeApi.get).mockResolvedValue(DETAIL)
-    renderAt('/billing/disputes/d1')
-    await screen.findByRole('heading', { name: 'CBM dispute on MSKU1234567' })
-
-    const resolve = resolveButton()
-    expect(resolve).toBeDisabled()
-    await userEvent.type(screen.getByLabelText(/Resolution notes/), 'Looks right')
-    expect(resolve).toBeEnabled()
-    await userEvent.click(screen.getByRole('button', { name: 'Adjust CBM' }))
-    expect(resolve).toBeDisabled()
   })
 
   it('resolves with no change', async () => {

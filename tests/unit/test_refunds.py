@@ -124,7 +124,7 @@ class TestCreateRefundCustomerFlow:
             patch.object(service.repo, "create_refund_request", return_value=_refund()) as mock_create,
             patch("services.refunds.service.log_audit"),
         ):
-            ctx = _ctx(UserRole.NIGERIA_OFFICE_STAFF)
+            ctx = _ctx(UserRole.ACCOUNTING_STAFF)
             service.create_refund(TENANT_ID, req, actor_id="user-1", ctx=ctx)
 
         assert mock_create.call_args.args[1]["customer_id"] == "staff-provided-customer-001"
@@ -163,7 +163,7 @@ class TestGetRefund:
 
         refund = _refund()
         with patch.object(service.repo, "get_refund_request_by_id", return_value=refund):
-            ctx = _ctx(UserRole.NIGERIA_OFFICE_STAFF)
+            ctx = _ctx(UserRole.ACCOUNTING_STAFF)
             result = service.get_refund(TENANT_ID, "refund-001", ctx)
             assert result["id"] == "refund-001"
 
@@ -221,7 +221,7 @@ class TestGetRefund:
             patch.object(service.repo, "get_refund_threshold_config", return_value={"staff_limit": 50}),
             patch.object(service, "get_effective_dollar_rate", return_value={"rate": Decimal("1600.00")}),
         ):
-            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.ACCOUNTING_STAFF))
         assert result["reason"] == "Damage claim resolution — repeat claimant" and result["approval_level"] == "admin"
 
     def test_customer_cannot_get_other_refund(self):
@@ -257,7 +257,7 @@ class TestGetRefund:
             patch.object(service.repo, "get_refund_threshold_config", return_value={"staff_limit": 50}),
             patch.object(service, "get_effective_dollar_rate", return_value={"rate": Decimal("1600.00")}),
         ):
-            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.ACCOUNTING_STAFF))
 
         assert result["threshold"]["dollar_rate"] == 1600.00
         assert result["threshold"]["staff_limit_ngn"] == 80000.00
@@ -271,7 +271,7 @@ class TestGetRefund:
             patch.object(service.repo, "get_refund_request_by_id", return_value=refund),
             patch.object(service.repo, "get_refund_threshold_config", side_effect=RuntimeError("db down")),
         ):
-            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.NIGERIA_OFFICE_STAFF))
+            result = service.get_refund(TENANT_ID, "refund-001", _ctx(UserRole.ACCOUNTING_STAFF))
 
         assert result["threshold"] is None
 

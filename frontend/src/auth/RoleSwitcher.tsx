@@ -8,6 +8,8 @@ const IDENTITIES: DevIdentityKey[] = [
   'tenant_admin',
   'china_office_staff',
   'nigeria_office_staff',
+  'accounting_staff',
+  'finance_manager',
   'warehouse_attendant',
   'customer',
   'nigeria_warehouse',

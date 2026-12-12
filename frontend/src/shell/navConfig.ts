@@ -22,6 +22,8 @@ const VISUAL_ROLE: Record<UserRole, Role> = {
   tenant_admin: 'admin',
   china_office_staff: 'china',
   nigeria_office_staff: 'nigeria',
+  accounting_staff: 'accounting',
+  finance_manager: 'finance',
   warehouse_attendant: 'warehouse',
   customer: 'customer',
 }
@@ -64,15 +66,33 @@ const OPERATIONS_GROUP: NavLinkGroup = {
   ],
 }
 
-const BILLING_CLAIMS_GROUP: NavLinkGroup = {
-  group: 'Billing and claims',
+const NIGERIA_RELEASE_CLAIMS_GROUP: NavLinkGroup = {
+  group: 'Release and claims',
   items: [
-    { icon: 'coin', label: 'Billing', path: '/billing' },
+    { icon: 'qr', label: 'Release notes', path: '/release-notes' },
+    { icon: 'warn', label: 'CBM disputes', path: '/billing/disputes' },
     { icon: 'alert', label: 'Damage claims', path: '/claims' },
     { icon: 'search', label: 'Missing items', path: '/claims/missing-items' },
     { icon: 'shield', label: 'Seized items', path: '/claims/seized-items' },
+  ],
+}
+
+const FINANCE_MONEY_GROUP: NavLinkGroup = {
+  group: 'Money',
+  items: [
+    { icon: 'coin', label: 'Billing', path: '/billing' },
+    { icon: 'card', label: 'Receivables', path: '/admin/receivables' },
     { icon: 'refresh', label: 'Refunds', path: '/refunds' },
     { icon: 'qr', label: 'Release notes', path: '/release-notes' },
+  ],
+}
+
+const FINANCE_CLAIMS_GROUP: NavLinkGroup = {
+  group: 'Claims',
+  items: [
+    { icon: 'alert', label: 'Damage claims', path: '/claims' },
+    { icon: 'search', label: 'Missing items', path: '/claims/missing-items' },
+    { icon: 'shield', label: 'Seized items', path: '/claims/seized-items' },
   ],
 }
 
@@ -204,11 +224,40 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
         { icon: 'bell', label: 'Announcements', path: '/announcements' },
       ],
     },
-    // Nigeria staff own the arrived -> at_warehouse transitions and are allowed on both pages
-    // (routeTable.ts), but the menu used to offer neither; they reached containers only through
-    // dashboard cards. Manifests comes from this group, so it is no longer listed twice.
+    // Nigeria staff own destination operations (arrived -> at_warehouse, manifests,
+    // physical claim inspections, and release notes). Financial tools belong to Finance roles.
     OPERATIONS_GROUP,
-    BILLING_CLAIMS_GROUP,
+    NIGERIA_RELEASE_CLAIMS_GROUP,
+  ],
+  accounting_staff: [
+    FINANCE_MONEY_GROUP,
+    FINANCE_CLAIMS_GROUP,
+    OPERATIONS_GROUP,
+    {
+      group: 'Finance tools',
+      items: [
+        { icon: 'user', label: 'Customers', path: '/admin/customers' },
+        { icon: 'chart', label: 'Reports', path: '/admin/reports' },
+        { icon: 'clock', label: 'Activity log', path: '/admin/activity-log' },
+      ],
+    },
+  ],
+  finance_manager: [
+    {
+      group: 'Overview',
+      items: [
+        { icon: 'check', label: 'Approvals', path: '/admin/approvals' },
+        { icon: 'chart', label: 'Reports', path: '/admin/reports' },
+        { icon: 'clock', label: 'Activity log', path: '/admin/activity-log' },
+      ],
+    },
+    FINANCE_MONEY_GROUP,
+    FINANCE_CLAIMS_GROUP,
+    OPERATIONS_GROUP,
+    {
+      group: 'People',
+      items: [{ icon: 'user', label: 'Customers', path: '/admin/customers' }],
+    },
   ],
   warehouse_attendant: [
     {

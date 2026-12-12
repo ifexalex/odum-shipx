@@ -1671,7 +1671,7 @@ def list_logs(
 def list_staff_notifications(
     tenant_id: str,
     user_id: str,
-    role: str,
+    role: str | list[str],
     limit: int,
     cursor: dict[str, Any] | None,
     unread_only: bool = False,
@@ -1681,7 +1681,7 @@ def list_staff_notifications(
     return repo.list_staff_notifications(tenant_id, user_id, role, limit, cursor, unread_only)
 
 
-def count_unread_staff_notifications(tenant_id: str, user_id: str, role: str) -> dict[str, int]:
+def count_unread_staff_notifications(tenant_id: str, user_id: str, role: str | list[str]) -> dict[str, int]:
     from . import repository as repo
 
     return {"unread_count": repo.count_unread_staff_notifications(tenant_id, user_id, role)}
@@ -1691,7 +1691,7 @@ def _assert_notification_visible(
     notification: dict[str, Any] | None,
     notification_id: str,
     user_id: str,
-    role: str | None = None,
+    role: str | list[str] | None = None,
 ) -> None:
     from shared.exceptions import ResourceNotFoundError
 
@@ -1702,9 +1702,10 @@ def _assert_notification_visible(
     if target_uid is not None and str(target_uid) != str(user_id):
         raise ResourceNotFoundError("staff_notification", notification_id)
     if role is not None and target_uid is None:
-        if role == "customer" and target_role != "customer":
+        allowed_roles = [role] if isinstance(role, str) else [str(r) for r in role]
+        if allowed_roles == ["customer"] and target_role != "customer":
             raise ResourceNotFoundError("staff_notification", notification_id)
-        if target_role is not None and str(target_role) != role:
+        if target_role is not None and str(target_role) not in allowed_roles:
             raise ResourceNotFoundError("staff_notification", notification_id)
 
 
@@ -1712,7 +1713,7 @@ def mark_staff_notification_read(
     tenant_id: str,
     notification_id: str,
     user_id: str,
-    role: str | None = None,
+    role: str | list[str] | None = None,
 ) -> dict[str, Any]:
     from . import repository as repo
 
@@ -1724,7 +1725,7 @@ def mark_staff_notification_read(
     return dict(row)
 
 
-def mark_all_staff_notifications_read(tenant_id: str, user_id: str, role: str) -> dict[str, int]:
+def mark_all_staff_notifications_read(tenant_id: str, user_id: str, role: str | list[str]) -> dict[str, int]:
     from . import repository as repo
 
     return {"marked_read": repo.mark_all_staff_notifications_read(tenant_id, user_id, role)}
@@ -1734,7 +1735,7 @@ def dismiss_staff_notification(
     tenant_id: str,
     notification_id: str,
     user_id: str,
-    role: str | None = None,
+    role: str | list[str] | None = None,
 ) -> dict[str, Any]:
     from . import repository as repo
 
@@ -1746,7 +1747,7 @@ def dismiss_staff_notification(
     return dict(row)
 
 
-def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str) -> dict[str, int]:
+def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str | list[str]) -> dict[str, int]:
     from . import repository as repo
 
     return {"cleared": repo.dismiss_all_staff_notifications(tenant_id, user_id, role)}
@@ -1755,7 +1756,14 @@ def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str) -> 
 # Every non-customer, non-platform role — mirrors handler.py's
 # _STAFF_NOTIF_ROLES (kept as a separate list here since handler.py imports
 # this module, not the other way around).
-_ALL_STAFF_ROLES = ("tenant_admin", "nigeria_office_staff", "china_office_staff", "warehouse_attendant")
+_ALL_STAFF_ROLES = (
+    "tenant_admin",
+    "finance_manager",
+    "accounting_staff",
+    "nigeria_office_staff",
+    "china_office_staff",
+    "warehouse_attendant",
+)
 
 
 def _create_announcement_notifications(
@@ -2027,7 +2035,7 @@ def reject_announcement_request(
 # ---------------------------------------------------------------------------
 
 
-def get_active_banner(tenant_id: str, user_id: str, role: str) -> dict[str, Any] | None:
+def get_active_banner(tenant_id: str, user_id: str, role: str | list[str]) -> dict[str, Any] | None:
     """The single announcement (if any) this viewer should currently see as
     a page banner, not just a bell entry."""
     from . import repository as repo

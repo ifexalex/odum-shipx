@@ -280,3 +280,12 @@ Staff can still review or settle a refund that waits for the customer. The staff
 - [x] One message per status change (approved, credited, paid with the payout reference, rejected with the reason) in the customer's language, plus a confirmation of bank details
 - [x] The debt check counts each debt once
 - [x] Tests: `tests/unit/test_refund_customer_choice.py` (29), `tests/db/test_refund_customer_choice.py` (4, real Postgres)
+
+## Implementation Notes — Tier 2 Finance Roles & Maker-Checker SoD (2026-12-12)
+
+- **Clean cutover:** All staff refund endpoints (`GET/POST /v1/refunds`, `review`, `approve`, `reject`, `process`, `bank-details`) are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin`. `nigeria_office_staff` receives 403 on all refund routes.
+- **Bank details lock & re-approval reset (G2):** Once a refund reaches `approved`, `accounting_staff` cannot edit bank details (`409 ILLEGAL_TRANSITION`). `finance_manager` and `tenant_admin` may update bank details on an `approved` refund, which atomically resets the refund to `pending_approval`, clears `approved_by`/`approved_at`, restores overpayment balance if needed, and logs an audit snapshot with masked account fields.
+- **Maker-checker SoD & reject threshold (G5):**
+  - Migration 115 adds `refund_request.reviewed_by`; `PATCH /v1/refunds/{id}/review` persists `reviewed_by = ctx.user_id`.
+  - Non-admin approvers (`finance_manager` or `accounting_staff`) cannot approve a refund they reviewed (`reviewed_by == ctx.user_id` → `422 SELF_APPROVAL_FORBIDDEN`) or process a refund they approved (`approved_by == ctx.user_id` → `422 SELF_APPROVAL_FORBIDDEN`). `tenant_admin` retains override authority for small-team tenants.
+  - `PATCH /v1/refunds/{id}/reject` enforces the `head_of_finance` / threshold check in **all** rejectable states (closing the prior gap where `accounting_staff` could reject a high-value refund before it reached `pending_approval`).

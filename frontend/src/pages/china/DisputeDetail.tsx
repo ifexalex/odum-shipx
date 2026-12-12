@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { disputeApi, type DisputeDetail as DisputeDetailData, type ResolveCBMDisputeInput } from '../../api/billing'
-import { canAcknowledgeDispute, canResolveDispute, isTerminalDisputeStatus } from '../../api/billingRules'
+import { canAcknowledgeDispute, canRepriceDispute, canResolveDispute, isTerminalDisputeStatus } from '../../api/billingRules'
 import { ApiError } from '../../api/client'
 import { disputeKeys } from '../../api/keys'
 import { useSession } from '../../auth/useSession'
@@ -75,7 +75,15 @@ function AcknowledgePanel({
   )
 }
 
-function ResolvePanel({ dispute, onResolved }: { dispute: DisputeDetailData; onResolved: () => void }): JSX.Element {
+function ResolvePanel({
+  dispute,
+  canReprice = true,
+  onResolved,
+}: {
+  dispute: DisputeDetailData
+  canReprice?: boolean
+  onResolved: () => void
+}): JSX.Element {
   const [outcome, setOutcome] = useState<'resolved_adjusted' | 'resolved_no_change'>('resolved_no_change')
   const [correctedCbm, setCorrectedCbm] = useState('')
   const [notes, setNotes] = useState('')
@@ -115,10 +123,19 @@ function ResolvePanel({ dispute, onResolved }: { dispute: DisputeDetailData; onR
         <Button variant={outcome === 'resolved_no_change' ? 'primary' : 'secondary'} onClick={() => setOutcome('resolved_no_change')}>
           No change: CBM stands
         </Button>
-        <Button variant={outcome === 'resolved_adjusted' ? 'primary' : 'secondary'} onClick={() => setOutcome('resolved_adjusted')}>
-          Adjust CBM
-        </Button>
+        {canReprice && (
+          <Button variant={outcome === 'resolved_adjusted' ? 'primary' : 'secondary'} onClick={() => setOutcome('resolved_adjusted')}>
+            Adjust CBM
+          </Button>
+        )}
       </div>
+      {!canReprice && (
+        <div style={{ marginBottom: 'var(--space-3)' }}>
+          <Banner variant="info">
+            Only Finance or an admin can adjust CBM and reprice an invoice.
+          </Banner>
+        </div>
+      )}
       {outcome === 'resolved_adjusted' && (
         <>
           <Field
@@ -286,6 +303,7 @@ export function DisputeDetail(): JSX.Element {
         ) : (
           <ResolvePanel
             dispute={dispute}
+            canReprice={role ? canRepriceDispute(role) : true}
             onResolved={() => {
               // The central rule for PATCH /v1/billing/disputes/ refreshes the lists; this page's own read is
               // keyed separately, so refresh it too.

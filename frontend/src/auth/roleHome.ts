@@ -8,6 +8,8 @@ const ROLE_HOME: Record<UserRole, string> = {
   tenant_admin: '/dashboard',
   china_office_staff: '/work-queue',
   nigeria_office_staff: '/dashboard',
+  accounting_staff: '/billing',
+  finance_manager: '/billing',
   warehouse_attendant: '/warehouse',
   customer: '/my-shipments',
 }

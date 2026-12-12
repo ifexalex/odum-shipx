@@ -15,7 +15,7 @@ vi.mock('../../api/billing', () => ({
   carryoverApi: { list: vi.fn(), exempt: vi.fn() },
 }))
 
-function makeSession(role = 'nigeria_office_staff'): Session {
+function makeSession(role = 'accounting_staff'): Session {
   return {
     tenantId: 't1',
     userId: 'u1',
@@ -31,7 +31,7 @@ function makeSession(role = 'nigeria_office_staff'): Session {
   }
 }
 
-function makeCtx(role = 'nigeria_office_staff'): SessionContextValue {
+function makeCtx(role = 'accounting_staff'): SessionContextValue {
   return {
     session: makeSession(role),
     status: 'authenticated',
@@ -72,7 +72,7 @@ function makeBillingRecord(overrides = {}) {
   }
 }
 
-function renderPage(role = 'nigeria_office_staff') {
+function renderPage(role = 'accounting_staff') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
@@ -323,8 +323,8 @@ describe('BillingList — Generate billing', () => {
     ])
   })
 
-  it('opens the container picker for Nigeria staff', async () => {
-    renderWithTopBar('nigeria_office_staff')
+  it('opens the container picker for Finance staff', async () => {
+    renderWithTopBar('accounting_staff')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Generate billing' }))
 
@@ -341,10 +341,11 @@ describe('BillingList — Generate billing', () => {
     expect(screen.queryByRole('dialog', { name: 'Generate billing' })).not.toBeInTheDocument()
   })
 
-  it('is not offered to a role that cannot generate invoices', async () => {
-    renderWithTopBar('china_office_staff')
+  it('is not offered to nigeria_office_staff or china_office_staff', async () => {
+    renderWithTopBar('nigeria_office_staff')
 
     await waitFor(() => expect(billingApi.list).toHaveBeenCalled())
+    expect(billingApi.stats).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Generate billing' })).not.toBeInTheDocument()
   })
 })

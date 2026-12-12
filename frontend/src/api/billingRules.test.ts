@@ -6,6 +6,7 @@ import {
   canGenerateInvoices,
   canRecordPayment,
   canRejectDispute,
+  canRepriceDispute,
   canResolveDispute,
   groupUnbilledByContainer,
   isTerminalDisputeStatus,
@@ -55,24 +56,28 @@ function makeDispute(overrides: Partial<CBMDispute> = {}): CBMDispute {
 }
 
 describe('canRecordPayment', () => {
-  it('allows nigeria on unpaid billing', () => {
-    expect(canRecordPayment(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(true)
+  it('allows accounting_staff and finance_manager on unpaid billing', () => {
+    expect(canRecordPayment(makeBilling({ payment_status: 'unpaid' }), 'accounting_staff')).toBe(true)
+    expect(canRecordPayment(makeBilling({ payment_status: 'unpaid' }), 'finance_manager')).toBe(true)
+  })
+  it('blocks nigeria_office_staff after clean finance cutover', () => {
+    expect(canRecordPayment(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(false)
   })
   it('allows tenant_admin on partially_paid billing', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'partially_paid' }), 'tenant_admin')).toBe(true)
   })
   it('allows recording what is still owed after release (a direct transfer to the tenant, 2026-12-06)', () => {
-    expect(canRecordPayment(makeBilling({ payment_status: 'released_with_outstanding' }), 'nigeria_office_staff')).toBe(true)
+    expect(canRecordPayment(makeBilling({ payment_status: 'released_with_outstanding' }), 'accounting_staff')).toBe(true)
   })
   it('blocks recording on an invoice whose debt a carryover moved: the backend refuses it (CU-08)', () => {
     const moved = makeBilling({
       payment_status: 'released_with_outstanding',
       carried_over_to: { billing_id: 'b2', invoice_number: 'INV-2' },
     })
-    expect(canRecordPayment(moved, 'nigeria_office_staff')).toBe(false)
+    expect(canRecordPayment(moved, 'accounting_staff')).toBe(false)
   })
-  it('blocks nigeria on paid billing', () => {
-    expect(canRecordPayment(makeBilling({ payment_status: 'paid' }), 'nigeria_office_staff')).toBe(false)
+  it('blocks finance on paid billing', () => {
+    expect(canRecordPayment(makeBilling({ payment_status: 'paid' }), 'accounting_staff')).toBe(false)
   })
   it('blocks china_office_staff always', () => {
     expect(canRecordPayment(makeBilling({ payment_status: 'unpaid' }), 'china_office_staff')).toBe(false)
@@ -80,14 +85,25 @@ describe('canRecordPayment', () => {
 })
 
 describe('canCancelBilling', () => {
-  it('allows on unpaid', () => expect(canCancelBilling(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(true))
-  it('blocks on paid', () => expect(canCancelBilling(makeBilling({ payment_status: 'paid' }), 'nigeria_office_staff')).toBe(false))
+  it('allows finance_manager and tenant_admin on unpaid', () => {
+    expect(canCancelBilling(makeBilling({ payment_status: 'unpaid' }), 'finance_manager')).toBe(true)
+    expect(canCancelBilling(makeBilling({ payment_status: 'unpaid' }), 'tenant_admin')).toBe(true)
+  })
+  it('blocks accounting_staff and nigeria_office_staff on unpaid', () => {
+    expect(canCancelBilling(makeBilling({ payment_status: 'unpaid' }), 'accounting_staff')).toBe(false)
+    expect(canCancelBilling(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(false)
+  })
+  it('blocks on paid', () => expect(canCancelBilling(makeBilling({ payment_status: 'paid' }), 'finance_manager')).toBe(false))
   it('blocks on waived', () => expect(canCancelBilling(makeBilling({ payment_status: 'waived' }), 'tenant_admin')).toBe(false))
 })
 
 describe('canApplyCarryover', () => {
-  it('allows on unpaid', () => expect(canApplyCarryover(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(true))
-  it('blocks on cancelled', () => expect(canApplyCarryover(makeBilling({ payment_status: 'cancelled' }), 'nigeria_office_staff')).toBe(false))
+  it('allows finance and admin on unpaid', () => {
+    expect(canApplyCarryover(makeBilling({ payment_status: 'unpaid' }), 'accounting_staff')).toBe(true)
+    expect(canApplyCarryover(makeBilling({ payment_status: 'unpaid' }), 'finance_manager')).toBe(true)
+    expect(canApplyCarryover(makeBilling({ payment_status: 'unpaid' }), 'nigeria_office_staff')).toBe(false)
+  })
+  it('blocks on cancelled', () => expect(canApplyCarryover(makeBilling({ payment_status: 'cancelled' }), 'accounting_staff')).toBe(false))
   it('blocks on waived', () => expect(canApplyCarryover(makeBilling({ payment_status: 'waived' }), 'tenant_admin')).toBe(false))
 })
 
@@ -123,12 +139,21 @@ describe('isTerminalDisputeStatus', () => {
   })
 })
 
+describe('canRepriceDispute (G6)', () => {
+  it.each(['accounting_staff', 'finance_manager', 'tenant_admin'] as const)('allows %s', (role) => {
+    expect(canRepriceDispute(role)).toBe(true)
+  })
+  it.each(['nigeria_office_staff', 'china_office_staff', 'warehouse_attendant', 'customer'] as const)('refuses %s', (role) => {
+    expect(canRepriceDispute(role)).toBe(false)
+  })
+})
+
 describe('canGenerateInvoices', () => {
-  it.each(['nigeria_office_staff', 'tenant_admin'] as const)('allows %s', (role) => {
+  it.each(['accounting_staff', 'finance_manager', 'tenant_admin'] as const)('allows %s', (role) => {
     expect(canGenerateInvoices(role)).toBe(true)
   })
 
-  it.each(['china_office_staff', 'warehouse_attendant', 'customer'] as const)('refuses %s', (role) => {
+  it.each(['nigeria_office_staff', 'china_office_staff', 'warehouse_attendant', 'customer'] as const)('refuses %s', (role) => {
     expect(canGenerateInvoices(role)).toBe(false)
   })
 })

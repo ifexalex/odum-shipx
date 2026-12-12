@@ -4,6 +4,7 @@ import { disputeApi, type CBMDispute, type ResolveCBMDisputeInput } from '../../
 import {
   canAcknowledgeDispute,
   canRejectDispute,
+  canRepriceDispute,
   canResolveDispute,
   isTerminalDisputeStatus,
 } from '../../../api/billingRules'
@@ -121,12 +122,14 @@ export function DisputeSLA({ dispute }: DisputeSLAProps): JSX.Element | null {
 
 export interface ResolveDisputeModalProps {
   dispute: CBMDispute
+  canReprice?: boolean
   onCancel: () => void
   onSuccess: (updated: CBMDispute) => void
 }
 
 export function ResolveDisputeModal({
   dispute,
+  canReprice = true,
   onCancel,
   onSuccess,
 }: ResolveDisputeModalProps): JSX.Element {
@@ -183,13 +186,22 @@ export function ResolveDisputeModal({
           >
             No change — CBM stands
           </Button>
-          <Button
-            variant={outcome === 'resolved_adjusted' ? 'primary' : 'secondary'}
-            onClick={() => setOutcome('resolved_adjusted')}
-          >
-            Adjust CBM
-          </Button>
+          {canReprice && (
+            <Button
+              variant={outcome === 'resolved_adjusted' ? 'primary' : 'secondary'}
+              onClick={() => setOutcome('resolved_adjusted')}
+            >
+              Adjust CBM
+            </Button>
+          )}
         </div>
+        {!canReprice && (
+          <div className={styles.modalBanner}>
+            <Banner variant="info">
+              Only Finance or an admin can adjust CBM and reprice an invoice.
+            </Banner>
+          </div>
+        )}
         {outcome === 'resolved_adjusted' && (
           <Field
             label="Corrected CBM"
@@ -371,6 +383,7 @@ export function DisputeCard({ dispute, role, onUpdated }: DisputeCardProps): JSX
       {showResolve && (
         <ResolveDisputeModal
           dispute={dispute}
+          canReprice={canRepriceDispute(r)}
           onCancel={() => setShowResolve(false)}
           onSuccess={(updated) => {
             setShowResolve(false)

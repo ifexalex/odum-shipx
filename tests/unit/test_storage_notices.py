@@ -162,13 +162,16 @@ class TestOverrideRoute:
         ):
             return handler.lambda_handler(event, None), allow
 
-    @pytest.mark.parametrize("role", [UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN])
+    @pytest.mark.parametrize("role", [UserRole.ACCOUNTING_STAFF, UserRole.FINANCE_MANAGER, UserRole.TENANT_ADMIN])
     def test_the_nigeria_office_can_allow_it(self, role):
         response, allow = self._call(role)
         assert response["statusCode"] == 200
         assert allow.call_args.args[2] == "Paying at the gate"
 
-    @pytest.mark.parametrize("role", [UserRole.WAREHOUSE_ATTENDANT, UserRole.CUSTOMER, UserRole.CHINA_OFFICE_STAFF])
+    @pytest.mark.parametrize(
+        "role",
+        [UserRole.NIGERIA_OFFICE_STAFF, UserRole.WAREHOUSE_ATTENDANT, UserRole.CUSTOMER, UserRole.CHINA_OFFICE_STAFF],
+    )
     def test_nobody_else_can(self, role):
         response, allow = self._call(role)
         assert response["statusCode"] == 403 and not allow.called

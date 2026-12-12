@@ -11,7 +11,7 @@
  * a single source of truth and a complete before/after audit trail.
  */
 import { useQuery } from '@tanstack/react-query'
-import { useState, type JSX } from 'react'
+import { useContext, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { announcementsApi } from '../../api/announcements'
 import { ApiError } from '../../api/client'
@@ -23,6 +23,8 @@ import {
   type TenantApprovalItem,
   type TenantApprovalType,
 } from '../../api/tenantManagement'
+import { sessionHasRole } from '../../auth/permissions'
+import { SessionContext } from '../../auth/SessionContext'
 import {
   Action,
   Badge,
@@ -177,6 +179,8 @@ function DecisionDialog({ item, mode, onClose, onDone }: DecisionDialogProps): J
 
 export function ApprovalsInbox(): JSX.Element {
   const navigate = useNavigate()
+  const session = useContext(SessionContext)?.session ?? null
+  const isAdmin = !session || sessionHasRole(session, 'tenant_admin')
   const { hasFeature } = useQuota()
   const canUseApprovals = hasFeature('approvals_inbox')
   const [filter, setFilter] = useState<TypeFilter>('all')
@@ -225,8 +229,10 @@ export function ApprovalsInbox(): JSX.Element {
             title="Approvals"
             meta={
               data
-                ? `Pending items waiting on a tenant admin. Staff limit: $${data.staff_limit_usd} USD (${formatNgn(data.staff_limit_ngn)}).`
-                : 'Credit releases, high-value refunds and claims, and customer announcements waiting for approval.'
+                ? `${isAdmin ? 'Pending items waiting on an approver.' : 'Financial approvals waiting on Finance Manager.'} Staff limit: $${data.staff_limit_usd} USD (${formatNgn(data.staff_limit_ngn)}).`
+                : isAdmin
+                  ? 'Credit releases, high-value refunds and claims, and customer announcements waiting for approval.'
+                  : 'Credit releases, high-value refunds, and damage claims waiting for Finance Manager approval.'
             }
           />
         }
@@ -248,9 +254,11 @@ export function ApprovalsInbox(): JSX.Element {
                 <Chip active={filter === 'claim'} onClick={() => setFilter('claim')}>
                   Claims ({counts.claim})
                 </Chip>
-                <Chip active={filter === 'announcement'} onClick={() => setFilter('announcement')}>
-                  Announcements ({counts.announcement})
-                </Chip>
+                {isAdmin && (
+                  <Chip active={filter === 'announcement'} onClick={() => setFilter('announcement')}>
+                    Announcements ({counts.announcement})
+                  </Chip>
+                )}
               </>
             }
           />
@@ -272,6 +280,9 @@ export function ApprovalsInbox(): JSX.Element {
                 </Badge>
                 {item.exceeds_credit_limit && (
                   <Badge variant="error">Over credit limit</Badge>
+                )}
+                {item.requires_tenant_admin && !isAdmin && (
+                  <Badge variant="warning">Tenant admin required</Badge>
                 )}
                 {item.self_requested && (
                   <Badge variant="neutral">Self-requested</Badge>
@@ -306,7 +317,12 @@ export function ApprovalsInbox(): JSX.Element {
                     <Button variant="danger-ghost" size="sm" onClick={() => setDeciding({ item, mode: 'reject' })}>
                       Reject
                     </Button>
-                    <Button variant="primary" size="sm" onClick={() => setDeciding({ item, mode: 'approve' })}>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={Boolean((item.requires_tenant_admin || item.self_requested) && !isAdmin)}
+                      onClick={() => setDeciding({ item, mode: 'approve' })}
+                    >
                       Approve
                     </Button>
                   </>

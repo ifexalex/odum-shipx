@@ -261,11 +261,17 @@ def get_customer_contact_for_retry(tenant_id: str, customer_id: str) -> dict[str
 # Staff notifications (in-app bell — migration 046)
 # ---------------------------------------------------------------------------
 
-# "Visible to me": targeted directly at me, or broadcast to my role (with no
-# specific target_user_id), or broadcast to everyone (both columns NULL).
+# "Visible to me": targeted directly at me, or broadcast to any of my roles (with
+# no specific target_user_id), or broadcast to everyone (both columns NULL).
 _STAFF_NOTIFICATION_VISIBILITY = """
     (sn.target_user_id = %(user_id)s)
     OR (sn.target_user_id IS NULL AND sn.target_role = %(role)s)
+    OR (sn.target_user_id IS NULL AND sn.target_role IS NULL)
+"""
+
+_STAFF_MULTI_ROLE_VISIBILITY = """
+    (sn.target_user_id = %(user_id)s)
+    OR (sn.target_user_id IS NULL AND sn.target_role = ANY(%(roles)s))
     OR (sn.target_user_id IS NULL AND sn.target_role IS NULL)
 """
 
@@ -275,17 +281,24 @@ _CUSTOMER_NOTIFICATION_VISIBILITY = """
 """
 
 
-def _visibility_clause(role: str) -> str:
-    """Return SQL visibility clause; customer notifications never match NULL/NULL broadcast rows."""
-    if role == "customer":
-        return _CUSTOMER_NOTIFICATION_VISIBILITY
-    return _STAFF_NOTIFICATION_VISIBILITY
+def _visibility_clause_and_params(role: str | list[str]) -> tuple[str, dict[str, Any]]:
+    """Return SQL visibility clause and role bind params; supports single- and multi-role callers."""
+    if isinstance(role, str):
+        if role == "customer":
+            return _CUSTOMER_NOTIFICATION_VISIBILITY, {"role": role}
+        return _STAFF_NOTIFICATION_VISIBILITY, {"role": role}
+    roles = [str(r) for r in role]
+    if roles == ["customer"]:
+        return _CUSTOMER_NOTIFICATION_VISIBILITY, {"role": "customer"}
+    if len(roles) == 1:
+        return _STAFF_NOTIFICATION_VISIBILITY, {"role": roles[0]}
+    return _STAFF_MULTI_ROLE_VISIBILITY, {"roles": roles}
 
 
 def list_staff_notifications(
     tenant_id: str,
     user_id: str,
-    role: str,
+    role: str | list[str],
     limit: int = 20,
     cursor: dict[str, Any] | None = None,
     unread_only: bool = False,
@@ -296,7 +309,7 @@ def list_staff_notifications(
     affecting what any other recipient sees."""
     from shared.pagination import build_paginated_query, extract_page
 
-    vis = _visibility_clause(role)
+    vis, role_params = _visibility_clause_and_params(role)
     unread_clause = " AND r.notification_id IS NULL" if unread_only else ""
     base = f"""
         SELECT sn.*, (r.notification_id IS NOT NULL) AS is_read
@@ -307,13 +320,13 @@ def list_staff_notifications(
             AND r.dismissed_at IS NULL{unread_clause}
     """
     query, params = build_paginated_query(base, cursor, limit, sort_field="sn.created_at", sort_direction="DESC")
-    params.update({"tenant_id": tenant_id, "user_id": user_id, "role": role})
+    params.update({"tenant_id": tenant_id, "user_id": user_id, **role_params})
     rows = execute_with_tenant(tenant_id, query, params)
     return extract_page(rows, limit)
 
 
-def count_unread_staff_notifications(tenant_id: str, user_id: str, role: str) -> int:
-    vis = _visibility_clause(role)
+def count_unread_staff_notifications(tenant_id: str, user_id: str, role: str | list[str]) -> int:
+    vis, role_params = _visibility_clause_and_params(role)
     rows = execute_with_tenant(
         tenant_id,
         f"""
@@ -324,7 +337,7 @@ def count_unread_staff_notifications(tenant_id: str, user_id: str, role: str) ->
         WHERE sn.tenant_id = %(tenant_id)s AND ({vis})
             AND r.notification_id IS NULL
         """,
-        {"tenant_id": tenant_id, "user_id": user_id, "role": role},
+        {"tenant_id": tenant_id, "user_id": user_id, **role_params},
     )
     return int(rows[0]["cnt"]) if rows else 0
 
@@ -415,10 +428,10 @@ def deactivate_active_banners_for_roles(tenant_id: str, target_roles: list[str])
     return len(rows)
 
 
-def get_active_banner(tenant_id: str, user_id: str, role: str) -> dict[str, Any] | None:
+def get_active_banner(tenant_id: str, user_id: str, role: str | list[str]) -> dict[str, Any] | None:
     """The single announcement (if any) this viewer should currently see as
     a page banner — same visibility scoping as the bell feed."""
-    vis = _visibility_clause(role)
+    vis, role_params = _visibility_clause_and_params(role)
     rows = execute_with_tenant(
         tenant_id,
         f"""
@@ -428,7 +441,7 @@ def get_active_banner(tenant_id: str, user_id: str, role: str) -> dict[str, Any]
         ORDER BY sn.created_at DESC
         LIMIT 1
         """,
-        {"tenant_id": tenant_id, "user_id": user_id, "role": role},
+        {"tenant_id": tenant_id, "user_id": user_id, **role_params},
     )
     return rows[0] if rows else None
 
@@ -502,12 +515,12 @@ def mark_staff_notification_read(tenant_id: str, notification_id: str, user_id: 
     )
 
 
-def mark_all_staff_notifications_read(tenant_id: str, user_id: str, role: str) -> int:
+def mark_all_staff_notifications_read(tenant_id: str, user_id: str, role: str | list[str]) -> int:
     """Marks every currently-unread notification visible to this user as
     read. Returns the number of rows newly marked."""
     from shared.db import execute_write_with_tenant_many
 
-    vis = _visibility_clause(role)
+    vis, role_params = _visibility_clause_and_params(role)
     rows = execute_write_with_tenant_many(
         tenant_id,
         f"""
@@ -521,7 +534,7 @@ def mark_all_staff_notifications_read(tenant_id: str, user_id: str, role: str) -
         ON CONFLICT (notification_id, user_id) DO NOTHING
         RETURNING notification_id
         """,
-        {"tenant_id": tenant_id, "user_id": user_id, "role": role},
+        {"tenant_id": tenant_id, "user_id": user_id, **role_params},
     )
     return len(rows)
 
@@ -546,12 +559,12 @@ def mark_staff_notification_dismissed(tenant_id: str, notification_id: str, user
     )
 
 
-def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str) -> int:
+def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str | list[str]) -> int:
     """Clears every notification currently visible to this user (that isn't
     already cleared). Returns the number of rows newly dismissed."""
     from shared.db import execute_write_with_tenant_many
 
-    vis = _visibility_clause(role)
+    vis, role_params = _visibility_clause_and_params(role)
     rows = execute_write_with_tenant_many(
         tenant_id,
         f"""
@@ -567,7 +580,7 @@ def dismiss_all_staff_notifications(tenant_id: str, user_id: str, role: str) -> 
                 read_at = COALESCE(staff_notification_read.read_at, NOW())
         RETURNING notification_id
         """,
-        {"tenant_id": tenant_id, "user_id": user_id, "role": role},
+        {"tenant_id": tenant_id, "user_id": user_id, **role_params},
     )
     return len(rows)
 

@@ -505,10 +505,14 @@ class TestScheduledLocaleForwarding:
         ):
             _notify_nigeria_staff(TENANT_ID, dispute)
 
-        mock_notify.assert_called_once()
-        assert mock_notify.call_args.kwargs["event_type"] == "cbm_dispute_sla_breach"
-        assert mock_notify.call_args.kwargs["target_role"] == "nigeria_office_staff"
-        assert mock_notify.call_args.kwargs["entity_id"] == "dispute-001"
+        assert mock_notify.call_count == 3
+        assert {c.kwargs["target_role"] for c in mock_notify.call_args_list} == {
+            "nigeria_office_staff",
+            "accounting_staff",
+            "finance_manager",
+        }
+        assert all(c.kwargs["event_type"] == "cbm_dispute_sla_breach" for c in mock_notify.call_args_list)
+        assert all(c.kwargs["entity_id"] == "dispute-001" for c in mock_notify.call_args_list)
 
     def test_customer_contact_query_includes_locale(self):
         """Regression: _get_customer_contact must SELECT locale."""

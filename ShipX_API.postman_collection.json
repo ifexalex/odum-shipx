@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "shipx-local-v1",
     "name": "ShipX Logistics API — Local",
-    "description": "Local development Postman collection for ShipX Logistics Platform.\n\n## Setup\n1. Start local services + bootstrap + migrate + seed: `make stack`\n2. Start API server: `make dev`\n3. Import this collection into Postman\n\n## Auth\nAuth is simulated via request headers (no JWT needed locally):\n- `X-Tenant-ID`: tenant UUID\n- `X-Role`: role name\n- `X-User-ID`: user UUID\n\n## Available Roles\n- `nigeria_office_staff` — back-office staff (default)\n- `tenant_admin` — tenant administrator\n- `warehouse_attendant` — warehouse staff\n- `customer` — customer\n- `china_office_staff` — China-side staff\n- `platform_admin` — platform superadmin\n\n## Workflow\n1. Create a Customer\n2. Create a Container\n3. Create a Packing List for the customer + container\n4. Submit → Approve packing list (manifest auto-created)\n5. Verify manifest\n6. Generate billing → Confirm payment\n7. Generate release note → Record pickup",
+    "description": "Local development Postman collection for ShipX Logistics Platform.\n\n## Setup\n1. Start local services + bootstrap + migrate + seed: `make stack`\n2. Start API server: `make dev`\n3. Import this collection into Postman\n\n## Auth\nAuth is simulated via request headers (no JWT needed locally):\n- `X-Tenant-ID`: tenant UUID\n- `X-Role`: role name\n- `X-User-ID`: user UUID\n\n## Available Roles\n- `nigeria_office_staff` — Nigeria destination ops (containers arrival→warehouse, manifests, inspections, paid release notes)\n- `accounting_staff` — financial execution (billing, payments, claims financial resolution within cap, refund review & payout processing)\n- `finance_manager` — senior finance approvals (within-limit credit releases, high-value claims/refunds with SoD, carryover exemptions)\n- `tenant_admin` — tenant administrator (full access, pricing/FX/Paystack/payout-bank config with step-up, staff CRUD, GDPR)\n- `warehouse_attendant` — warehouse staff\n- `customer` — customer\n- `china_office_staff` — China-side staff\n- `platform_admin` — platform superadmin\n\n## Workflow\n1. Create a Customer\n2. Create a Container\n3. Create a Packing List for the customer + container\n4. Submit → Approve packing list (manifest auto-created)\n5. Verify manifest\n6. Generate billing → Confirm payment (as `accounting_staff` / `finance_manager` / `tenant_admin`)\n7. Generate release note → Record pickup",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -8398,7 +8398,7 @@
                 "unbilled"
               ]
             },
-            "description": "Customers on a cleared container who have CBM to bill and no live invoice (tenant_admin, nigeria_office_staff). Feeds the dashboard queue; complete with POST /v1/billing { container_id }."
+            "description": "Customers on a cleared container who have CBM to bill and no live invoice (accounting_staff, finance_manager, tenant_admin). Feeds the finance/admin dashboard queue; complete with POST /v1/billing { container_id }."
           }
         },
         {
@@ -8474,7 +8474,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"container_id\": \"{{container_id}}\",\n  \"cartons_affected\": [\"SHX-00001\", \"SHX-00002\"],\n  \"description\": \"Both cartons arrived with visible water damage. Outer cardboard soaked through and inner electronics may be affected.\"\n}"
+              "raw": "{\n  \"container_id\": \"{{container_id}}\",\n  \"cartons_affected\": [\"SHX-00001\", \"SHX-00002\"],\n  \"claimed_amount_ngn\": 120000,\n  \"description\": \"Both cartons arrived with visible water damage. Outer cardboard soaked through and inner electronics may be affected.\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/claims",
@@ -9813,7 +9813,7 @@
                 "storage-override"
               ]
             },
-            "description": "tenant_admin, nigeria_office_staff (journey audit JD-4). Lets the warehouse release the goods although storage fees on the invoice are unpaid. `reason` is 1 to 1000 characters. Stores the unpaid storage as the allowance (it covers only that amount: storage charged later stops the pickup again) and audits `allow_unpaid_storage_pickup`. Returns the release note, as GET /v1/release-notes/{id}. 422 RELEASE_NOTE_NOT_ACTIVE, 422 NO_UNPAID_STORAGE. Without an allowance, PATCH .../release refuses 422 STORAGE_FEES_OUTSTANDING while storage is unpaid.",
+            "description": "accounting_staff, finance_manager, tenant_admin (journey audit JD-4; Finance clean cutover). Lets the warehouse release the goods although storage fees on the invoice are unpaid. `reason` is 1 to 1000 characters. Stores the unpaid storage as the allowance (it covers only that amount: storage charged later stops the pickup again) and audits `allow_unpaid_storage_pickup`. Returns the release note, as GET /v1/release-notes/{id}. 422 RELEASE_NOTE_NOT_ACTIVE, 422 NO_UNPAID_STORAGE. Without an allowance, PATCH .../release refuses 422 STORAGE_FEES_OUTSTANDING while storage is unpaid.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"Customer is paying the storage at the counter\"\n}"
@@ -10275,7 +10275,7 @@
                 "reject"
               ]
             },
-            "description": "PATCH /v1/refunds/{id}/reject — reject a pending_review or pending_approval refund (tenant_admin or nigeria_office_staff)"
+            "description": "PATCH /v1/refunds/{id}/reject — reject a pending_review or pending_approval refund (accounting_staff within staff approval limit; finance_manager or tenant_admin for head_of_finance / above-threshold refunds)"
           }
         }
       ]

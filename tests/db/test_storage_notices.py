@@ -104,7 +104,7 @@ def _pickup(world, note_id: str, cartons: int = 1) -> dict:
 
 def _allow(world, note_id: str, reason: str = "Customer paying at the gate") -> dict:
     return pr_service.allow_pickup_with_unpaid_storage(
-        world["tenant"], note_id, reason, actor_id=world["user"], ctx=_staff(world)
+        world["tenant"], note_id, reason, actor_id=world["user"], ctx=_staff(world, UserRole.ACCOUNTING_STAFF)
     )
 
 

@@ -99,8 +99,8 @@ export const routeTable: RouteDef[] = [
   { path: '/work-queue', allow: ['china_office_staff'], title: 'Work queue', layout: 'staff' },
   { path: '/admin/users', allow: ['tenant_admin'], title: 'Staff', layout: 'staff', crumb: 'Staff' },
   { path: '/admin/users/:id', allow: ['tenant_admin'], title: 'Staff member', layout: 'staff', parent: '/admin/users', crumb: 'Staff member' },
-  { path: '/admin/customers', allow: ['tenant_admin'], title: 'Customers', layout: 'staff', crumb: 'Customers' },
-  { path: '/admin/customers/:id', allow: ['tenant_admin'], title: 'Customer', layout: 'staff', parent: '/admin/customers', crumb: 'Customer' },
+  { path: '/admin/customers', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Customers', layout: 'staff', crumb: 'Customers' },
+  { path: '/admin/customers/:id', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Customer', layout: 'staff', parent: '/admin/customers', crumb: 'Customer' },
   { path: '/admin/config', allow: ['tenant_admin'], title: 'Company settings', layout: 'staff', crumb: 'Settings' },
   { path: '/admin/config/dollar-rate', allow: ['tenant_admin'], title: 'Dollar rate', layout: 'staff', parent: '/admin/config', crumb: 'Dollar rate' },
   { path: '/admin/config/cbm-rate', allow: ['tenant_admin'], title: 'CBM rate', layout: 'staff', parent: '/admin/config', crumb: 'CBM rate' },
@@ -114,11 +114,11 @@ export const routeTable: RouteDef[] = [
   { path: '/admin/config/security', allow: ['tenant_admin'], title: 'Security', layout: 'staff', parent: '/admin/config', crumb: 'Security' },
   { path: '/admin/config/data-export', allow: ['tenant_admin'], title: 'Data export', layout: 'staff', parent: '/admin/config', crumb: 'Data export' },
   { path: '/admin/plan', allow: ['tenant_admin'], title: 'Plan & billing', layout: 'staff' },
-  { path: '/admin/approvals', allow: ['tenant_admin'], title: 'Tenant approvals', layout: 'staff' },
-  { path: '/admin/receivables', allow: ['tenant_admin', 'nigeria_office_staff'], title: 'Receivables', layout: 'staff' },
-  { path: '/admin/reports', allow: ['tenant_admin'], title: 'Reports', layout: 'staff' },
-  { path: '/admin/notifications/log', allow: ['tenant_admin'], title: 'Notification log', layout: 'staff' },
-  { path: '/admin/activity-log', allow: ['tenant_admin'], title: 'Activity log', layout: 'staff' },
+  { path: '/admin/approvals', allow: ['tenant_admin', 'finance_manager'], title: 'Tenant approvals', layout: 'staff' },
+  { path: '/admin/receivables', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Receivables', layout: 'staff' },
+  { path: '/admin/reports', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Reports', layout: 'staff' },
+  { path: '/admin/notifications/log', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Notification log', layout: 'staff' },
+  { path: '/admin/activity-log', allow: ['tenant_admin', 'accounting_staff', 'finance_manager'], title: 'Activity log', layout: 'staff' },
   {
     path: '/announcements',
     allow: ['tenant_admin', 'nigeria_office_staff'],
@@ -127,7 +127,7 @@ export const routeTable: RouteDef[] = [
   },
   {
     path: '/profile',
-    allow: ['platform_admin', 'tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'warehouse_attendant'],
+    allow: ['platform_admin', 'tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'warehouse_attendant'],
     title: 'My profile',
     layout: 'staff',
   },
@@ -135,7 +135,7 @@ export const routeTable: RouteDef[] = [
   // Operations — containers, packing lists, manifests
   {
     path: '/containers',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Containers',
     layout: 'staff',
     crumb: 'Containers',
@@ -143,7 +143,7 @@ export const routeTable: RouteDef[] = [
   { path: '/containers/new', allow: ['china_office_staff'], title: 'New container', layout: 'staff', parent: '/containers', crumb: 'New container' },
   {
     path: '/containers/:id',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Container',
     layout: 'staff',
     parent: '/containers',
@@ -151,7 +151,7 @@ export const routeTable: RouteDef[] = [
   },
   {
     path: '/packing-lists',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Packing lists',
     layout: 'staff',
     crumb: 'Packing lists',
@@ -161,7 +161,7 @@ export const routeTable: RouteDef[] = [
   { path: '/packing-lists/import', allow: ['china_office_staff'], title: 'Import packing lists', layout: 'staff', parent: '/packing-lists', crumb: 'Import from Excel' },
   {
     path: '/packing-lists/:id',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Packing list',
     layout: 'staff',
     parent: '/packing-lists',
@@ -169,14 +169,14 @@ export const routeTable: RouteDef[] = [
   },
   {
     path: '/manifests',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Manifests',
     layout: 'staff',
     crumb: 'Manifests',
   },
   {
     path: '/manifests/:id',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Manifest',
     layout: 'staff',
     parent: '/manifests',
@@ -184,7 +184,7 @@ export const routeTable: RouteDef[] = [
   },
   {
     path: '/manifests/:id/customers/:customerId',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Manifest customer',
     layout: 'staff',
     parent: '/manifests/:id',
@@ -192,29 +192,29 @@ export const routeTable: RouteDef[] = [
   },
 
   // Billing & disputes
-  { path: '/billing', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Billing', layout: 'staff', crumb: 'Billing' },
+  { path: '/billing', allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Billing', layout: 'staff', crumb: 'Billing' },
   {
     path: '/billing/disputes',
-    allow: ['nigeria_office_staff', 'tenant_admin', 'china_office_staff'],
+    allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin', 'china_office_staff'],
     title: 'CBM disputes',
     layout: 'staff',
     parent: '/billing',
     crumb: 'CBM disputes',
   },
-  // Nigeria staff and admins manage a dispute inline on BillingDetail (DisputeCard). China staff are asked
-  // to resolve disputes but may not open invoices, so they get this measurement-only screen instead (UX-01).
+  // Finance and admins manage a dispute inline on BillingDetail (DisputeCard). China staff (and Nigeria ops)
+  // can inspect measurements on this screen without financial reprice permissions (UX-01, G6).
   {
     path: '/billing/disputes/:id',
-    allow: ['china_office_staff', 'nigeria_office_staff', 'tenant_admin'],
+    allow: ['china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'CBM dispute',
     layout: 'staff',
     parent: '/billing/disputes',
     crumb: 'Dispute',
   },
-  { path: '/billing/:id', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Invoice', layout: 'staff', parent: '/billing', crumb: 'Invoice' },
+  { path: '/billing/:id', allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Invoice', layout: 'staff', parent: '/billing', crumb: 'Invoice' },
   {
     path: '/billing/carryovers',
-    allow: ['nigeria_office_staff', 'tenant_admin'],
+    allow: ['accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Carryover ledger',
     layout: 'staff',
     parent: '/billing',
@@ -222,35 +222,35 @@ export const routeTable: RouteDef[] = [
   },
 
   // Claims & refunds
-  { path: '/claims', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Damage claims', layout: 'staff', crumb: 'Damage claims' },
-  { path: '/claims/:id', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Damage claim', layout: 'staff', parent: '/claims', crumb: 'Claim' },
+  { path: '/claims', allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Damage claims', layout: 'staff', crumb: 'Damage claims' },
+  { path: '/claims/:id', allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Damage claim', layout: 'staff', parent: '/claims', crumb: 'Claim' },
   {
     path: '/claims/missing-items',
-    // China staff record the supply and loading check on a missing item (UX-08); they get no other claims route.
-    allow: ['nigeria_office_staff', 'tenant_admin', 'china_office_staff'],
+    // China staff record the supply and loading check on a missing item (UX-08); Finance issues loss compensation (G3).
+    allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin', 'china_office_staff'],
     title: 'Missing items',
     layout: 'staff',
   },
   {
     path: '/claims/seized-items',
-    allow: ['nigeria_office_staff', 'tenant_admin'],
+    allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin'],
     title: 'Seized items',
     layout: 'staff',
   },
-  { path: '/refunds', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Refunds', layout: 'staff', crumb: 'Refunds' },
-  { path: '/refunds/:id', allow: ['nigeria_office_staff', 'tenant_admin'], title: 'Refund', layout: 'staff', parent: '/refunds', crumb: 'Refund' },
+  { path: '/refunds', allow: ['accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Refunds', layout: 'staff', crumb: 'Refunds' },
+  { path: '/refunds/:id', allow: ['accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Refund', layout: 'staff', parent: '/refunds', crumb: 'Refund' },
 
   // Release notes & warehouse
   {
     path: '/release-notes',
-    allow: ['nigeria_office_staff', 'tenant_admin', 'warehouse_attendant'],
+    allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin', 'warehouse_attendant'],
     title: 'Release notes',
     layout: 'staff',
     crumb: 'Release notes',
   },
   {
     path: '/release-notes/:id',
-    allow: ['nigeria_office_staff', 'tenant_admin', 'warehouse_attendant'],
+    allow: ['nigeria_office_staff', 'accounting_staff', 'finance_manager', 'tenant_admin', 'warehouse_attendant'],
     title: 'Release note',
     layout: 'staff',
     parent: '/release-notes',

@@ -142,7 +142,7 @@ class TestStaffRecordADirectTransfer:
     tenant has a DVA; it marks the invoice paid like any other payment.
     """
 
-    @pytest.mark.parametrize("role", [UserRole.NIGERIA_OFFICE_STAFF, UserRole.TENANT_ADMIN])
+    @pytest.mark.parametrize("role", [UserRole.ACCOUNTING_STAFF, UserRole.FINANCE_MANAGER, UserRole.TENANT_ADMIN])
     def test_staff_record_it_with_no_dva_set_up(self, role: UserRole) -> None:
         body = {"amount_ngn": "50656.00", "payment_method": "bank_transfer", "payment_reference": "NIP/GTB/001"}
         with (

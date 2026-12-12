@@ -126,7 +126,7 @@ class TestRbacParityDeadlocksAndQuotas:
         assert UserRole.TENANT_ADMIN in claims_handler._INSPECT_ROLES
         assert UserRole.TENANT_ADMIN in claims_handler._STAFF_ROLES
         assert UserRole.TENANT_ADMIN in refunds_handler._REVIEW_ROLES
-        assert billing_handler._CANCEL_BILLING_ROLES == (UserRole.TENANT_ADMIN,)
+        assert set(billing_handler._CANCEL_BILLING_ROLES) == {UserRole.TENANT_ADMIN, UserRole.FINANCE_MANAGER}
 
     def test_promoting_customer_to_staff_enforces_user_seat_quota(self) -> None:
         existing = {"id": "u1", "email": "c@acme.test", "status": "active", "role": "customer", "roles": ["customer"]}

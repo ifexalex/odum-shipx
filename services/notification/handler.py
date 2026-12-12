@@ -438,13 +438,20 @@ def _handle_whatsapp_delivery_status(event: dict[str, Any]) -> dict[str, Any]:
 # HTTP API — notification log
 # ---------------------------------------------------------------------------
 
-_LOG_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.NIGERIA_OFFICE_STAFF)
+_LOG_READ_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
 
 # Every non-customer, non-platform role — the staff bell is for anyone who
 # works inside a tenant (unlike the notification log, which is a
-# compliance/audit view scoped to admin + nigeria office staff only).
+# compliance/audit view scoped to admin, finance, and nigeria office staff).
 _STAFF_NOTIF_ROLES = (
     UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
     UserRole.NIGERIA_OFFICE_STAFF,
     UserRole.CHINA_OFFICE_STAFF,
     UserRole.WAREHOUSE_ATTENDANT,
@@ -601,6 +608,11 @@ def _dispatch_staff_notifications(
     sub = parts[3] if len(parts) > 3 else None
     action = parts[4] if len(parts) > 4 else None
     qp = event.get("queryStringParameters") or {}
+    raw_roles = getattr(ctx, "roles", None)
+    staff_roles = [str(r) for r in raw_roles if r != UserRole.CUSTOMER] if raw_roles else [str(ctx.role)]
+    if not staff_roles:
+        staff_roles = [str(ctx.role)]
+    caller_role_arg: str | list[str] = staff_roles[0] if len(staff_roles) == 1 else staff_roles
 
     # GET /v1/notifications/staff
     if sub is None and method == "GET":
@@ -609,7 +621,7 @@ def _dispatch_staff_notifications(
         page, next_cursor, has_more = service.list_staff_notifications(
             ctx.tenant_id,
             ctx.user_id,
-            str(ctx.role),
+            caller_role_arg,
             limit,
             cursor,
             unread_only=unread_only,
@@ -618,33 +630,33 @@ def _dispatch_staff_notifications(
 
     # GET /v1/notifications/staff/unread-count
     if sub == "unread-count" and method == "GET":
-        result: Any = service.count_unread_staff_notifications(ctx.tenant_id, ctx.user_id, str(ctx.role))
+        result: Any = service.count_unread_staff_notifications(ctx.tenant_id, ctx.user_id, caller_role_arg)
         return success(result, request_id=request_id)
 
     # GET /v1/notifications/staff/banner — the single active announcement to
     # show as a page banner, or null if none is currently active.
     if sub == "banner" and method == "GET":
-        result = service.get_active_banner(ctx.tenant_id, ctx.user_id, str(ctx.role))
+        result = service.get_active_banner(ctx.tenant_id, ctx.user_id, caller_role_arg)
         return success(result, request_id=request_id)
 
     # PATCH /v1/notifications/staff/mark-all-read
     if sub == "mark-all-read" and method == "PATCH":
-        result = service.mark_all_staff_notifications_read(ctx.tenant_id, ctx.user_id, str(ctx.role))
+        result = service.mark_all_staff_notifications_read(ctx.tenant_id, ctx.user_id, caller_role_arg)
         return success(result, request_id=request_id)
 
     # DELETE /v1/notifications/staff/clear-all
     if sub == "clear-all" and method == "DELETE":
-        result = service.dismiss_all_staff_notifications(ctx.tenant_id, ctx.user_id, str(ctx.role))
+        result = service.dismiss_all_staff_notifications(ctx.tenant_id, ctx.user_id, caller_role_arg)
         return success(result, request_id=request_id)
 
     # PATCH /v1/notifications/staff/{id}/read
     if sub and action == "read" and method == "PATCH":
-        result = service.mark_staff_notification_read(ctx.tenant_id, sub, ctx.user_id, role=str(ctx.role))
+        result = service.mark_staff_notification_read(ctx.tenant_id, sub, ctx.user_id, role=caller_role_arg)
         return success(result, request_id=request_id)
 
     # DELETE /v1/notifications/staff/{id} — clear one
     if sub and action is None and method == "DELETE":
-        result = service.dismiss_staff_notification(ctx.tenant_id, sub, ctx.user_id, role=str(ctx.role))
+        result = service.dismiss_staff_notification(ctx.tenant_id, sub, ctx.user_id, role=caller_role_arg)
         return success(result, request_id=request_id)
 
     raise ResourceNotFoundError("route", "/".join(parts))

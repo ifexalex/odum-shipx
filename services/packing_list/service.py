@@ -110,7 +110,13 @@ def _bale_type_for(package_unit: str | None, cbm: Decimal) -> str | None:
     return "BIG BALE" if cbm >= _BIG_BALE_CBM else "SMALL BALE"
 
 
-_PL_STAFF_READ_ROLES = (UserRole.TENANT_ADMIN, UserRole.CHINA_OFFICE_STAFF, UserRole.NIGERIA_OFFICE_STAFF)
+_PL_STAFF_READ_ROLES = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.CHINA_OFFICE_STAFF,
+    UserRole.NIGERIA_OFFICE_STAFF,
+)
 
 
 def _is_customer_only(ctx: Any) -> bool:

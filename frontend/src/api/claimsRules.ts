@@ -1,10 +1,12 @@
 import type { UserRole } from '../auth/types'
-import type { Claim, MissingItemStatus } from './claims'
+import type { Claim, MissingItemStatus, SeizedItemStatus } from './claims'
 
-const _INSPECT_ROLES: UserRole[] = ['nigeria_office_staff']
-const _RESOLVE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
+const _INSPECT_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
+const _RESOLVE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
 const _FILE_CLAIM_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin', 'customer']
 const _ITEM_WRITE_ROLES: UserRole[] = ['nigeria_office_staff', 'tenant_admin']
+const _FINANCE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager']
+const _COMPENSATE_ROLES: UserRole[] = ['accounting_staff', 'finance_manager', 'tenant_admin']
 
 export function canStartInspection(claim: Claim, role: UserRole): boolean {
   return _INSPECT_ROLES.includes(role) && claim.status === 'filed'
@@ -30,8 +32,8 @@ export function canUpdateItem(role: UserRole): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Missing items: what each office may do (audit UX-08). Mirrors services/claims/service.py's
-// `_assert_china_may_update`; the server is the authority, this only decides what the screen offers.
+// Missing & seized items: what each office may do (audit UX-08, G3 SoD).
+// Mirrors services/claims/service.py; the server is the authority.
 // ---------------------------------------------------------------------------
 
 /** Statuses the China office may record: that it is being looked into, or that it has been found. */
@@ -39,23 +41,48 @@ export const CHINA_MISSING_ITEM_STATUSES: MissingItemStatus[] = ['investigating'
 
 const _MISSING_ITEM_DECIDED: MissingItemStatus[] = ['confirmed_lost', 'resolved']
 
-/** May this role update this missing item at all? Nigeria until it is resolved; China until it has been decided. */
+/**
+ * May this role update this missing item?
+ * - Nigeria & Admin: until it is resolved (operational investigation & loss confirmation; Admin may also compensate).
+ * - China: until it has been decided (supply/loading check).
+ * - Finance: on confirmed_lost items to issue financial compensation (G3).
+ */
 export function canUpdateMissingItem(role: UserRole, status: MissingItemStatus): boolean {
-  if (role === 'nigeria_office_staff') return status !== 'resolved'
+  if (role === 'nigeria_office_staff' || role === 'tenant_admin') return status !== 'resolved'
   if (role === 'china_office_staff') return !_MISSING_ITEM_DECIDED.includes(status)
+  if (_FINANCE_ROLES.includes(role)) return status === 'confirmed_lost'
   return false
 }
 
 /** The statuses this role may set on a missing item. */
 export function missingItemStatusesFor(role: UserRole): MissingItemStatus[] {
-  return role === 'china_office_staff'
-    ? CHINA_MISSING_ITEM_STATUSES
-    : ['reported', 'investigating', 'found_and_shipping', 'confirmed_lost', 'resolved']
+  if (role === 'china_office_staff') return CHINA_MISSING_ITEM_STATUSES
+  if (_FINANCE_ROLES.includes(role)) return ['confirmed_lost']
+  return ['reported', 'investigating', 'found_and_shipping', 'confirmed_lost', 'resolved']
 }
 
-/** Only the Nigeria office decides a loss and so owes the customer compensation. */
+/** Only Finance or Tenant Admin may issue financial compensation for a confirmed-lost item (G3). */
 export function canCompensateMissingItem(role: UserRole): boolean {
-  return role === 'nigeria_office_staff'
+  return _COMPENSATE_ROLES.includes(role)
+}
+
+/** May this role update a seized item (ops/admin for recovery tracking; Finance for compensation on permanently_lost). */
+export function canUpdateSeizedItem(role: UserRole, status: SeizedItemStatus): boolean {
+  if (role === 'tenant_admin') return status !== 'recovered'
+  if (role === 'nigeria_office_staff') return status !== 'recovered' && status !== 'permanently_lost'
+  if (_FINANCE_ROLES.includes(role)) return status === 'permanently_lost'
+  return false
+}
+
+/** Statuses this role may pick when updating a seized item. */
+export function seizedItemStatusesFor(role: UserRole): SeizedItemStatus[] {
+  if (_FINANCE_ROLES.includes(role)) return ['permanently_lost']
+  return ['seized', 'recovery_in_progress', 'recovered', 'permanently_lost']
+}
+
+/** Only Finance or Tenant Admin may issue financial compensation for a permanently lost seized item (G3). */
+export function canCompensateSeizedItem(role: UserRole): boolean {
+  return _COMPENSATE_ROLES.includes(role)
 }
 
 export function isTerminalClaimStatus(status: Claim['status']): boolean {

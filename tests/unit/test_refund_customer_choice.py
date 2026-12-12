@@ -85,9 +85,8 @@ class TestChooseRefund:
         assert audit.call_args.kwargs["action"] == "CUSTOMER_CHOICE"
         assert audit.call_args.kwargs["after_state"] == {"customer_choice": "credit_next_shipment"}
         customer.assert_not_called()  # nothing paid out, nothing to check
-        staff.assert_called_once()
-        assert staff.call_args.kwargs["target_role"] == "nigeria_office_staff"
-        assert "credit on their next invoice" in staff.call_args.kwargs["body"]
+        assert {c.kwargs["target_role"] for c in staff.call_args_list} == {"accounting_staff", "finance_manager"}
+        assert "credit on their next invoice" in staff.call_args_list[0].kwargs["body"]
         assert result["awaiting_customer"] is False
 
     def test_a_bank_account_is_masked_in_the_audit_and_confirmed_to_the_customer(self) -> None:
@@ -107,7 +106,7 @@ class TestChooseRefund:
         assert customer.call_args.args[2] == "refund_bank_details_received"
         assert customer.call_args.args[4] == {"amount_ngn": "12,500.00", "bank_name": "Zenith Bank", "account_ending": "6789"}
         assert "0123456789" not in json.dumps(customer.call_args.kwargs) + json.dumps(customer.call_args.args[4])
-        staff.assert_called_once()
+        assert {c.kwargs["target_role"] for c in staff.call_args_list} == {"accounting_staff", "finance_manager"}
 
     def test_the_customer_reads_their_account_number_masked(self) -> None:
         req = CustomerRefundChoiceRequest(customer_choice="immediate_refund", **_BANK)
@@ -307,7 +306,7 @@ class TestAwaitingCustomer:
             patch.object(service.repo, "create_refund_request", return_value=_refund()) as create,
             patch.object(service, "log_audit"),
         ):
-            service.create_refund(TENANT_ID, req, actor_id="staff-1", ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF, "staff-1"))
+            service.create_refund(TENANT_ID, req, actor_id="staff-1", ctx=_ctx(UserRole.ACCOUNTING_STAFF, "staff-1"))
         assert (create.call_args.args[1]["customer_choice_at"] is None) is waits
 
 
@@ -485,29 +484,39 @@ class TestApprovedRejectionAndBankDetailsUpdate:
             patch.object(
                 service.repo,
                 "update_refund_bank_details",
-                return_value={**refund, "bank_name": "GTBank", "account_number": "9876543210", "account_name": "Ngozi Adeyemi"},
+                return_value={
+                    **refund,
+                    "status": "pending_approval",
+                    "bank_name": "GTBank",
+                    "account_number": "9876543210",
+                    "account_name": "Ngozi Adeyemi",
+                },
             ),
             patch.object(service, "log_audit") as audit,
             patch.object(service, "notify_customer") as customer,
+            patch.object(service, "notify_staff") as staff_notify,
         ):
             updated = service.update_bank_details(
                 TENANT_ID,
                 REFUND_UUID,
                 req,
                 actor_id="staff-1",
-                ctx=_ctx(UserRole.NIGERIA_OFFICE_STAFF, "staff-1"),
+                ctx=_ctx(UserRole.FINANCE_MANAGER, "staff-1"),
                 request_id="req-bank-1",
             )
         assert updated["bank_details"]["bank_name"] == "GTBank"
+        assert updated["status"] == "pending_approval"
         assert audit.call_args.kwargs["action"] == "UPDATE_BANK_DETAILS"
         assert audit.call_args.kwargs["after_state"]["account_number"] == "***"
         assert audit.call_args.kwargs["after_state"]["reason"] == new_bank["reason"]
+        assert audit.call_args.kwargs["after_state"]["re_approval_required"] is True
+        assert {c.kwargs["target_role"] for c in staff_notify.call_args_list} == {"tenant_admin", "finance_manager"}
         customer.assert_called_once()
         assert customer.call_args.args[2] == "refund_bank_details_received"
         assert customer.call_args.args[4]["account_ending"] == "3210"
         assert "bell_title_zh" in customer.call_args.kwargs
 
-        # Route rejects customers (403) and admits staff (200).
+        # Route rejects customers & nigeria_office_staff (403) and admits Finance staff (200).
         event = {
             "requestContext": {"http": {"method": "PATCH", "path": f"/v1/refunds/{REFUND_UUID}/bank-details"}},
             "body": json.dumps(new_bank),
@@ -518,7 +527,7 @@ class TestApprovedRejectionAndBankDetailsUpdate:
         ):
             assert handler.lambda_handler(event, None)["statusCode"] == 403
         with (
-            patch("services.refunds.handler.get_tenant_context", return_value=_ctx(UserRole.NIGERIA_OFFICE_STAFF, "staff-1")),
+            patch("services.refunds.handler.get_tenant_context", return_value=_ctx(UserRole.ACCOUNTING_STAFF, "staff-1")),
             patch("services.refunds.handler.record_usage"),
             patch.object(service, "update_bank_details", return_value={"id": REFUND_UUID}),
         ):

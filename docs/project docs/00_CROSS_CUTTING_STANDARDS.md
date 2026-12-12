@@ -94,7 +94,7 @@ Every error code used across all services:
 | `BUSINESS_RULE_VIOLATION` | 422 | all services |
 | `VALIDATION_ERROR` | 422 | all services |
 | `PAYMENT_REQUIRED` | 422 | payment_release |
-| `SELF_APPROVAL_FORBIDDEN` | 422 | packing_list |
+| `SELF_APPROVAL_FORBIDDEN` | 422 | packing_list, billing (dispute repricing), payment_release (credit approval), refunds (reviewer≠approver, approver≠processor) |
 | `APPROVAL_THRESHOLD_EXCEEDED` | 403 | claims, refunds |
 | `USAGE_LIMIT_EXCEEDED` | 429 | metering |
 | `RATE_LIMIT_EXCEEDED` | 429 | `shared/rate_limit.py` (per client address, username, tracking code, tenant), with `Retry-After`; API Gateway for per-route throttles |

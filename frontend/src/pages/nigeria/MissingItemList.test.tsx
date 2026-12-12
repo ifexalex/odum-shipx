@@ -54,11 +54,11 @@ describe('MissingItemList', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument())
   })
 
-  it('hides Update button for tenant_admin', async () => {
+  it('shows Update button for tenant_admin on non-resolved items and hides it for warehouse_attendant', async () => {
     vi.mocked(missingItemsApi.list).mockResolvedValue({ data: [ITEM_STUB], meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } } })
     render(<QueryClientProvider client={__qc()}><MemoryRouter><SessionContext.Provider value={makeCtx('tenant_admin')}><MissingItemList /></SessionContext.Provider></MemoryRouter></QueryClientProvider>)
     await waitFor(() => expect(screen.getByText('Electronic components')).toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument()
   })
 
   it('shows empty state', async () => {
@@ -67,12 +67,12 @@ describe('MissingItemList', () => {
     await waitFor(() => expect(screen.getByText(/No missing items/)).toBeInTheDocument())
   })
 
-  describe('compensation when an item is confirmed lost', () => {
-    async function openUpdateModal() {
+  describe('compensation when an item is confirmed lost (G3 — Finance & Admin)', () => {
+    async function openUpdateModal(role = 'tenant_admin') {
       vi.mocked(missingItemsApi.list).mockResolvedValue({ data: [ITEM_STUB], meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } } })
       vi.mocked(missingItemsApi.update).mockReset()
       vi.mocked(missingItemsApi.update).mockResolvedValue({ ...ITEM_STUB, status: 'confirmed_lost' })
-      render(<QueryClientProvider client={__qc()}><MemoryRouter><SessionContext.Provider value={makeCtx()}><MissingItemList /></SessionContext.Provider></MemoryRouter></QueryClientProvider>)
+      render(<QueryClientProvider client={__qc()}><MemoryRouter><SessionContext.Provider value={makeCtx(role)}><MissingItemList /></SessionContext.Provider></MemoryRouter></QueryClientProvider>)
       await userEvent.click(await screen.findByRole('button', { name: 'Update' }))
       return screen.getByRole('dialog')
     }
@@ -189,11 +189,11 @@ describe('China office view of missing items (UX-08)', () => {
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
   })
 
-  it('leaves the Nigeria office every status and the compensation field', async () => {
+  it('leaves the Nigeria office every operational status without financial compensation (G3)', async () => {
     const dialog = await openUpdate('nigeria_office_staff')
     expect(within(dialog).getAllByRole('option')).toHaveLength(5)
     await userEvent.selectOptions(within(dialog).getByRole('combobox'), 'confirmed_lost')
-    expect(within(dialog).getByText(/Compensation \(₦\)/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Compensation \(₦\)/)).toBeNull()
   })
 })
 

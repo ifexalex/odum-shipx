@@ -20,7 +20,12 @@ import { DetailPage } from '../../shell/DetailPage'
 
 
 const ROLE_OPTIONS: TenantUserRole[] = [
-  'tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'warehouse_attendant',
+  'tenant_admin',
+  'china_office_staff',
+  'nigeria_office_staff',
+  'accounting_staff',
+  'finance_manager',
+  'warehouse_attendant',
 ]
 
 export function StaffUserDetail(): JSX.Element {

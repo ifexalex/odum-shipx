@@ -520,6 +520,19 @@ class E2ERunner:
                 body={"role": "china_office_staff"},
             )
 
+        # Create accounting_staff user for Finance-scoped E2E steps
+        accounting_email = f"accounting_{suffix}@e2etest.com"
+        self._run(
+            "POST create accounting_staff user",
+            "POST",
+            "/v1/tenant/users",
+            201,
+            role="tenant_admin",
+            tenant_id=tid,
+            body={"email": accounting_email, "full_name": "E2E Accounting", "role": "accounting_staff"},
+            capture={"accounting_user_id": "data.id"},
+        )
+
         # Create a throwaway user to test DELETE
         throwaway_email = f"throwaway_{suffix}@e2etest.com"
         self._run(
@@ -984,13 +997,24 @@ class E2ERunner:
             print(_c(YELLOW, "  SKIP: missing customer_id or container_id"))
             return
 
-        # Generate billing
+        # Nigeria ops staff cannot generate billing (stripped to Finance/Admin)
+        self._run(
+            "POST generate billing (nigeria_office_staff forbidden)",
+            "POST",
+            "/v1/billing",
+            403,
+            role="nigeria_office_staff",
+            tenant_id=tid,
+            body={"customer_id": cust_id, "container_id": con_id},
+        )
+
+        # Generate billing (accounting_staff)
         self._run(
             "POST generate billing",
             "POST",
             "/v1/billing",
             201,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={"customer_id": cust_id, "container_id": con_id},
         )
@@ -1038,7 +1062,7 @@ class E2ERunner:
             "POST",
             f"/v1/billing/{billing_id}/charges",
             201,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={"description": "E2E handling fee", "amount_ngn": 3000, "charge_type": "handling"},
             capture={"charge_id": "data.id"},
@@ -1135,7 +1159,7 @@ class E2ERunner:
             "GET",
             "/v1/billing/carryovers",
             200,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             params={"limit": 20},
         )
@@ -1378,7 +1402,7 @@ class E2ERunner:
             "POST",
             f"/v1/payments/{billing_id}/confirm",
             201,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={
                 "amount_ngn": 99999.0,
@@ -1454,7 +1478,7 @@ class E2ERunner:
             "POST",
             "/v1/refunds",
             201,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={
                 "customer_id": cust_id,
@@ -1502,7 +1526,7 @@ class E2ERunner:
             "PATCH",
             f"/v1/refunds/{refund_id}/review",
             200,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={"debt_check_passed": True, "debt_check_notes": "No outstanding debt confirmed"},
         )
@@ -1524,7 +1548,7 @@ class E2ERunner:
             "POST",
             "/v1/refunds",
             201,
-            role="nigeria_office_staff",
+            role="accounting_staff",
             tenant_id=tid,
             body={"customer_id": cust_id, "billing_id": billing_id, "refund_type": "overpayment", "amount_requested_ngn": 1000.0},
             capture={"reject_refund_id": "data.id"},
@@ -1605,7 +1629,7 @@ class E2ERunner:
                 "GET",
                 f"/v1/containers/{con_id}/billing/export",
                 200,
-                role="nigeria_office_staff",
+                role="accounting_staff",
                 tenant_id=tid,
                 assertions=[
                     (lambda d: bool(d) and self._jpath(d, "data.download_url") is not None, "download_url returned"),

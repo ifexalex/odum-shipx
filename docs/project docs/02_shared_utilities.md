@@ -27,7 +27,7 @@ Every Lambda function follows this flow:
 }
 ```
 
-**Roles:** `platform_admin`, `tenant_admin`, `china_office_staff`, `nigeria_office_staff`, `warehouse_attendant`, `customer`
+**Roles:** `platform_admin`, `tenant_admin`, `china_office_staff`, `nigeria_office_staff`, `accounting_staff`, `finance_manager`, `warehouse_attendant`, `customer`
 
 ## Deliverables
 
@@ -45,8 +45,14 @@ class UserRole(str, Enum):
     TENANT_ADMIN = "tenant_admin"
     CHINA_OFFICE_STAFF = "china_office_staff"
     NIGERIA_OFFICE_STAFF = "nigeria_office_staff"
+    ACCOUNTING_STAFF = "accounting_staff"
+    FINANCE_MANAGER = "finance_manager"
     WAREHOUSE_ATTENDANT = "warehouse_attendant"
     CUSTOMER = "customer"
+
+
+FINANCE_ROLES: frozenset[UserRole] = frozenset({UserRole.ACCOUNTING_STAFF, UserRole.FINANCE_MANAGER})
+FINANCE_APPROVER_ROLES: frozenset[UserRole] = frozenset({UserRole.FINANCE_MANAGER, UserRole.TENANT_ADMIN})
 
 
 PLATFORM_TENANT_ID = "PLATFORM"

@@ -294,3 +294,9 @@ The portal told customers "File a damage claim within 7 days of delivery", but `
 - Staff filing never checked that the customer had goods on the container. It does now (`CUSTOMER_NOT_ON_CONTAINER`).
 
 Tests: `tests/unit/test_claim_window_policies.py`, `tests/db/test_claim_window.py` (real schema, migration 112).
+
+### Tier 2 Finance Roles & Missing/Seized Compensation Split (2026-12-12)
+
+- **Damage claims split:** `nigeria_office_staff` retains claim filing (`POST /v1/claims`) and physical inspection (`PATCH /v1/claims/{id}/inspect`). Financial resolution (`PATCH /v1/claims/{id}/resolve`) is restricted to Finance (`accounting_staff` up to `staff_approval_limit_usd`, `finance_manager`, `tenant_admin`). `nigeria_office_staff` receives 403 on `/resolve`.
+- **Optional `claimed_amount_ngn` (G10):** `POST /v1/claims` accepts optional `claimed_amount_ngn` (`>= 0`) so customers and ops staff can record the claimed value alongside the damage description; returned on claim reads.
+- **Missing & seized items deadlock fix (G3):** `nigeria_office_staff` (and `china_office_staff` for missing items) can log and update operational investigation statuses (`reported`, `investigating`, `found_and_shipping`, `confirmed_lost`, `seized`, `clearance_pending`, `released_by_customs`, `forfeited`) but cannot supply `refund_amount_ngn` or `compensation_amount_ngn` (`403 INSUFFICIENT_PERMISSIONS`). Finance (`accounting_staff` within cap, `finance_manager`, `tenant_admin`) can attach financial compensation even after ops marks an item `confirmed_lost` or `forfeited` (closing the prior terminal-state deadlock).

@@ -11,10 +11,10 @@ import { RefundDetail } from './RefundDetail'
 const SESSION: Session = {
   userId: 'u-001',
   tenantId: 't-001',
-  role: 'nigeria_office_staff',
-  roles: ['nigeria_office_staff'],
-  name: 'Staff',
-  email: 'staff@test.com',
+  role: 'accounting_staff',
+  roles: ['accounting_staff'],
+  name: 'Bola',
+  email: 'accounting@test.com',
   isPlatformAdmin: false,
   impersonatedBy: null,
   sessionId: null,
@@ -41,7 +41,8 @@ const REFUND: refundsModule.Refund = {
   created_at: '2026-07-04T00:00:00Z',
 }
 
-function renderPage(refund = REFUND) {
+function renderPage(refund = REFUND, role: Session['role'] = 'accounting_staff') {
+  const session: Session = { ...SESSION, role, roles: [role] }
   vi.spyOn(refundsModule.refundsApi, 'get').mockResolvedValue(refund)
   return render(
     withQuery(
@@ -50,7 +51,7 @@ function renderPage(refund = REFUND) {
           <Route
             path="/refunds/:id"
             element={
-              <SessionContext.Provider value={{ session: SESSION, status: 'authenticated', login: vi.fn(), logout: vi.fn(), refreshNow: vi.fn(), setActiveRole: vi.fn(), startImpersonation: vi.fn(), exitImpersonation: vi.fn() }}>
+              <SessionContext.Provider value={{ session, status: 'authenticated', login: vi.fn(), logout: vi.fn(), refreshNow: vi.fn(), setActiveRole: vi.fn(), startImpersonation: vi.fn(), exitImpersonation: vi.fn() }}>
                 <RefundDetail />
               </SessionContext.Provider>
             }
@@ -110,15 +111,16 @@ describe("RefundDetail customer's choice (JD-3)", () => {
     expect(screen.queryByText(/— \(default/)).toBeNull()
   })
 
-  it('lets staff update bank details with a mandatory reason on a pre-payout refund', async () => {
+  it('lets finance_manager update bank details with a mandatory reason on an approved refund (G2)', async () => {
     const updateSpy = vi.spyOn(refundsModule.refundsApi, 'updateBankDetails').mockResolvedValue({
       ...REFUND,
-      status: 'approved',
+      status: 'pending_approval',
       bank_details: { bank_name: 'GTBank', account_number: '9876543210', account_name: 'Ngozi Adeyemi' },
     })
-    renderPage({ ...REFUND, status: 'approved', bank_details: null })
+    renderPage({ ...REFUND, status: 'approved', bank_details: null }, 'finance_manager')
     await userEvent.click(await screen.findByRole('button', { name: 'More refund actions' }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Add bank details' }))
+    expect(screen.getByText('Re-approval required')).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText(/Bank name/i), 'GTBank')
     await userEvent.type(screen.getByLabelText(/Account number/i), '9876543210')
     await userEvent.type(screen.getByLabelText(/Account name/i), 'Ngozi Adeyemi')
@@ -130,6 +132,13 @@ describe("RefundDetail customer's choice (JD-3)", () => {
       account_name: 'Ngozi Adeyemi',
       reason: 'Verified by phone',
     })
+  })
+
+  it('locks bank details edit for accounting_staff once refund is approved (G2)', async () => {
+    renderPage({ ...REFUND, status: 'approved', bank_details: null }, 'accounting_staff')
+    await screen.findAllByText('Overpayment refund')
+    await userEvent.click(screen.getByRole('button', { name: 'More refund actions' }))
+    expect(screen.queryByRole('menuitem', { name: /bank details/i })).toBeNull()
   })
 
   it('blocks bank-transfer approval in ApproveModal when bank details are missing', async () => {
@@ -195,9 +204,14 @@ describe('RefundDetail', () => {
     expect(isThresholdEnforced).toBe(true)
   })
 
-  it('shows direct Approve when approval_level is manager and role is nigeria_office_staff', async () => {
-    // manager-level refunds ARE within nigeria_office_staff authority.
-    renderPage({ ...REFUND, status: 'pending_approval', approval_level: 'manager' })
+  it('blocks accounting_staff from self-approving their own review (G5)', async () => {
+    renderPage({ ...REFUND, status: 'pending_approval', approval_level: 'manager', reviewed_by: 'u-001' }, 'accounting_staff')
+    expect(await screen.findByText('Awaiting another approver')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull()
+  })
+
+  it('shows direct Approve when approval_level is manager and role is accounting_staff (reviewed by another)', async () => {
+    renderPage({ ...REFUND, status: 'pending_approval', approval_level: 'manager', reviewed_by: 'u-other' })
     expect(await screen.findByRole('button', { name: /approve/i })).toBeTruthy()
   })
 })

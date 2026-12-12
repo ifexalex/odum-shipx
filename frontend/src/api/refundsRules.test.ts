@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { bankDetailsProblem, canApproveRefund, canRejectRefund, canReviewRefund, isTerminalRefundStatus, refundTypeLabel } from './refundsRules'
+import {
+  bankDetailsProblem,
+  canApproveRefund,
+  canProcessRefund,
+  canRejectRefund,
+  canReviewRefund,
+  isTerminalRefundStatus,
+  refundTypeLabel,
+} from './refundsRules'
 import type { Refund } from './refunds'
 
 function _refund(overrides: Partial<Refund> = {}): Refund {
@@ -24,38 +32,69 @@ function _refund(overrides: Partial<Refund> = {}): Refund {
 }
 
 describe('canReviewRefund', () => {
-  it('allows nigeria_office_staff on pending_review', () => {
-    expect(canReviewRefund(_refund(), 'nigeria_office_staff')).toBe(true)
+  it('allows accounting_staff, finance_manager, and tenant_admin on pending_review', () => {
+    expect(canReviewRefund(_refund(), 'accounting_staff')).toBe(true)
+    expect(canReviewRefund(_refund(), 'finance_manager')).toBe(true)
+    expect(canReviewRefund(_refund(), 'tenant_admin')).toBe(true)
   })
-  it('blocks tenant_admin', () => {
-    expect(canReviewRefund(_refund(), 'tenant_admin')).toBe(false)
+  it('blocks nigeria_office_staff after clean finance cutover', () => {
+    expect(canReviewRefund(_refund(), 'nigeria_office_staff')).toBe(false)
   })
   it('blocks when not pending_review', () => {
-    expect(canReviewRefund(_refund({ status: 'pending_approval' }), 'nigeria_office_staff')).toBe(false)
+    expect(canReviewRefund(_refund({ status: 'pending_approval' }), 'accounting_staff')).toBe(false)
   })
 })
 
 describe('canApproveRefund', () => {
-  it('allows nigeria_office_staff on manager-level pending_approval', () => {
-    expect(canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'manager' }), 'nigeria_office_staff')).toBe(true)
+  it('allows accounting_staff on manager-level pending_approval when reviewed by someone else', () => {
+    expect(
+      canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'manager', reviewed_by: 'u-other' }), 'accounting_staff', 'u-me'),
+    ).toBe(true)
   })
-  it('allows tenant_admin on head_of_finance', () => {
+  it('enforces maker-checker SoD for non-admin reviewers (G5)', () => {
+    expect(
+      canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'manager', reviewed_by: 'u-me' }), 'accounting_staff', 'u-me'),
+    ).toBe(false)
+    expect(
+      canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance', reviewed_by: 'u-me' }), 'finance_manager', 'u-me'),
+    ).toBe(false)
+    // tenant_admin retains ultimate solo-tenant override
+    expect(
+      canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance', reviewed_by: 'u-admin' }), 'tenant_admin', 'u-admin'),
+    ).toBe(true)
+  })
+  it('allows finance_manager and tenant_admin on head_of_finance', () => {
+    expect(canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance' }), 'finance_manager')).toBe(true)
     expect(canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance' }), 'tenant_admin')).toBe(true)
   })
-  it('blocks nigeria_office_staff on head_of_finance', () => {
+  it('blocks accounting_staff and nigeria_office_staff on head_of_finance', () => {
+    expect(canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance' }), 'accounting_staff')).toBe(false)
     expect(canApproveRefund(_refund({ status: 'pending_approval', approval_level: 'head_of_finance' }), 'nigeria_office_staff')).toBe(false)
   })
   it('blocks on wrong status', () => {
-    expect(canApproveRefund(_refund({ status: 'pending_review' }), 'nigeria_office_staff')).toBe(false)
+    expect(canApproveRefund(_refund({ status: 'pending_review' }), 'accounting_staff')).toBe(false)
   })
   it('blocks customer role', () => {
     expect(canApproveRefund(_refund({ status: 'pending_approval' }), 'customer')).toBe(false)
   })
 })
 
+describe('canProcessRefund', () => {
+  it('blocks non-admin approver from processing their own approval (G5)', () => {
+    expect(canProcessRefund(_refund({ status: 'approved', approved_by: 'u-me' }), 'finance_manager', 'u-me')).toBe(false)
+    expect(canProcessRefund(_refund({ status: 'approved', approved_by: 'u-other' }), 'accounting_staff', 'u-me')).toBe(true)
+    expect(canProcessRefund(_refund({ status: 'approved', approved_by: 'u-admin' }), 'tenant_admin', 'u-admin')).toBe(true)
+  })
+})
+
 describe('canRejectRefund', () => {
-  it('allows nigeria_office_staff on pending_review', () => {
-    expect(canRejectRefund(_refund({ status: 'pending_review' }), 'nigeria_office_staff')).toBe(true)
+  it('allows finance roles on manager-level pending_review, blocks nigeria_office_staff', () => {
+    expect(canRejectRefund(_refund({ status: 'pending_review' }), 'accounting_staff')).toBe(true)
+    expect(canRejectRefund(_refund({ status: 'pending_review' }), 'nigeria_office_staff')).toBe(false)
+  })
+  it('blocks accounting_staff from rejecting head_of_finance refunds (G5)', () => {
+    expect(canRejectRefund(_refund({ status: 'pending_review', approval_level: 'head_of_finance' }), 'accounting_staff')).toBe(false)
+    expect(canRejectRefund(_refund({ status: 'pending_review', approval_level: 'head_of_finance' }), 'finance_manager')).toBe(true)
   })
   it('allows tenant_admin on pending_approval', () => {
     expect(canRejectRefund(_refund({ status: 'pending_approval' }), 'tenant_admin')).toBe(true)

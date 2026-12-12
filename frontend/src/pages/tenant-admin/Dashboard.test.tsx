@@ -167,21 +167,14 @@ describe('Dashboard (B3)', () => {
     expect(screen.getByText('Open claims')).toBeInTheDocument()
   })
 
-  it('shows the Outstanding invoices card (money to chase) for nigeria staff', async () => {
-    // Replaced the passive "Recent payments" log with the actionable list of
-    // what still needs collecting — oldest unpaid first.
-    vi.mocked(billingApi.list).mockResolvedValue({
-      data: [
-        { id: 'b1', customer_name: 'Ngozi Okonkwo', container_number: 'MSCU1234567', outstanding_ngn: '50000.00', payment_status: 'unpaid' },
-      ],
-      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
-    } as never)
-
+  it('hides financial KPIs, UnbilledQueue, and Outstanding invoices for nigeria staff (clean finance cutover)', async () => {
     renderDashboard('nigeria_office_staff')
     await screen.findByRole('heading', { level: 1, name: 'Dashboard' })
 
-    await waitFor(() => expect(screen.getByText('Outstanding invoices')).toBeInTheDocument())
-    expect(screen.getByText('₦50,000')).toBeInTheDocument()
+    expect(screen.queryByText('Outstanding invoices')).toBeNull()
+    expect(screen.queryByText('Unsettled invoices')).toBeNull()
+    expect(billingApi.stats).not.toHaveBeenCalled()
+    expect(billingApi.list).not.toHaveBeenCalled()
   })
 
   it('renders the recent-containers table for admins', async () => {
@@ -199,8 +192,8 @@ describe('Dashboard (B3)', () => {
     expect(customersApi.list).not.toHaveBeenCalled()
   })
 
-  // P2-5 — §6.1 Nigeria ops action queues
-  it('shows the manifest-verification queue, disputes queue, and outstanding invoices for nigeria staff', async () => {
+  // P2-5 — §6.1 Nigeria ops action queues (operational only after clean finance cutover)
+  it('shows the manifest-verification queue, disputes queue, and pickup queue for nigeria staff', async () => {
     vi.mocked(manifestApi.list).mockResolvedValue({
       data: [
         // Arrived in NG → in the queue
@@ -212,10 +205,6 @@ describe('Dashboard (B3)', () => {
     } as never)
     vi.mocked(disputeApi.list).mockResolvedValue({
       data: [{ id: 'd1', original_cbm: '2.14', status: 'submitted', submitted_at: '2026-07-15T10:00:00Z' }],
-      meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
-    } as never)
-    vi.mocked(billingApi.list).mockResolvedValue({
-      data: [{ id: 'b1', customer_name: 'Ngozi Okonkwo', container_number: 'ACME0001', outstanding_ngn: '50000.00', payment_status: 'partially_paid' }],
       meta: { pagination: { has_more: false, next_cursor: null, total_count: 1 } },
     } as never)
     vi.mocked(releaseNotesApi.list).mockResolvedValue({
@@ -233,8 +222,7 @@ describe('Dashboard (B3)', () => {
     expect(screen.queryByText('HLBU9384712')).toBeNull()
 
     expect(screen.getByText('CBM disputes need response')).toBeInTheDocument()
-    expect(screen.getByText('Outstanding invoices')).toBeInTheDocument()
-    expect(screen.getByText('₦50,000')).toBeInTheDocument()
+    expect(screen.queryByText('Outstanding invoices')).toBeNull()
     expect(screen.getByText('Ready for pickup')).toBeInTheDocument()
   })
 

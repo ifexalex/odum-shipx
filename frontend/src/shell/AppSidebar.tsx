@@ -45,11 +45,12 @@ export function AppSidebar(): JSX.Element | null {
   const navigate = useNavigate()
 
   const isPlatformShell = session?.role === 'platform_admin'
-  const isTenantAdmin = session?.role === 'tenant_admin' && !session.readOnly
+  const canViewApprovals =
+    (session?.role === 'tenant_admin' || session?.role === 'finance_manager') && !session.readOnly
   const { quota, hasFeature } = useQuota()
   // Only poll the Business-tier Approvals inbox counter once quota confirms the
   // tenant has `approvals_inbox` (Starter tenants never fire wasted/403 polls).
-  const approvalsEnabled = isTenantAdmin && Boolean(quota) && hasFeature('approvals_inbox')
+  const approvalsEnabled = canViewApprovals && Boolean(quota) && hasFeature('approvals_inbox')
   // Live pending-lead badge on the platform "Onboarding Requests" entry. The
   // hook short-circuits to a no-op query for every non-platform role, so the
   // call is unconditional (Rules of Hooks) but only fetches for platform admins.

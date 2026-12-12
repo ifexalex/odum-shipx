@@ -1684,3 +1684,13 @@ Wire changes: start response drops `token`, `target_user_id`, `target_user_name`
   `tests/unit/test_customer_claim_signup.py` (identical status and body across five cases; who gets a claim link;
   throttling; failures stay out of the sign-up).
 
+
+### Tier 2 Finance Roles & SoD Phase 1 (2026-12-12)
+
+- **Role enum:** `accounting_staff` and `finance_manager` are now valid roles in `POST /v1/tenant/users`, `PATCH /v1/tenant/users/{id}`, and `PUT /v1/tenant/users/{id}/roles` (migration 115 widens `tenant_user.role` and `tenant_user_role.role` CHECK constraints). `tenant_admin` retains exclusive staff CRUD, pricing/FX/CBM/policy/Paystack/payout-bank writes, GDPR erasure/merge, and ShipX SaaS plan management.
+- **Step-up re-authentication on money-routing config (G4):** `PUT /v1/tenant/payout-account` and `PUT /v1/tenant/config` when modifying `paystack_config` require `X-Step-Up-Token` (`403 STEP_UP_REQUIRED` when absent/expired).
+- **Customer financial visibility (G7):** `GET /v1/customers/{id}/statement` and the `credit_summary` field on `GET /v1/customers/{id}` are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin` (403 for `nigeria_office_staff` on statement; `credit_summary` omitted for non-Finance/Admin callers). Finance roles can read customers and create/delete their own customer notes (`POST/DELETE /v1/customers/{id}/notes`), but cannot mutate customer profiles, merge, or erase.
+- **Charge types read (G10):** `GET /v1/tenant/charge-types` is readable by `accounting_staff` and `finance_manager` (writes remain `tenant_admin`-only).
+- **Activity log scoping:** `GET /v1/tenant/activity` allows Finance roles but force-scopes results to financial entity types (`billing`, `payment_claim`, `payment_record`, `refund_request`, `misc_charge`, `carryover_ledger`, `charge_type`).
+- **Reports scoping:** `GET /v1/tenant/reports` allows Finance roles for financial report kinds (`receivables`, `claims_refunds`, `storage_fees`) and rejects ops/HR kinds (`sla`, `team`) with 403. Scheduled report email delivery remains `tenant_admin`-only.
+- **Approvals inbox (`GET /v1/tenant/approvals`):** Accessible to `finance_manager` and `tenant_admin`. Excludes `announcement` items for `finance_manager`, and tags over-limit credit release requests with `requires_tenant_admin: true` so FM cannot self-bypass the credit-limit ceiling (G11).

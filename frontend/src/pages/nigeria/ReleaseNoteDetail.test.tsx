@@ -31,6 +31,16 @@ const STAFF_SESSION: Session = {
   expiresAt: Date.now() + 60_000,
   tokenType: 'cognito',
 }
+const FINANCE_SESSION: Session = {
+  userId: 'u-acct', tenantId: 't-001', role: 'accounting_staff', roles: ['accounting_staff'],
+  name: 'Bola', email: 'acct@test.com',
+  isPlatformAdmin: false,
+  impersonatedBy: null,
+  sessionId: null,
+  readOnly: false,
+  expiresAt: Date.now() + 60_000,
+  tokenType: 'cognito',
+}
 
 const NOTE: rnModule.ReleaseNote = {
   id: 'rn-001', reference_number: 'ACME-RN-20260704-0001',
@@ -225,19 +235,19 @@ describe('ReleaseNoteDetail — storage (journey audit CU-14, JD-4)', () => {
   it('tells the warehouse unpaid storage stops the pickup, and offers no pickup', async () => {
     renderPage(WAREHOUSE_SESSION, BLOCKED)
     expect(await screen.findByText(/of storage fees unpaid/)).toBeInTheDocument()
-    expect(screen.getByText(/or the Nigeria office allows the pickup/)).toBeInTheDocument()
+    expect(screen.getByText(/or Finance or an admin allows the pickup/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /record pickup/i })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Allow pickup' })).toBeNull()
   })
 
-  it('lets office staff allow the pickup with a reason', async () => {
+  it('lets Finance allow the pickup with a reason, and denies Nigeria ops', async () => {
     const allowed: rnModule.ReleaseNote = {
       ...BLOCKED,
       pickup_blocked_by_storage: false,
-      storage_override: { amount_ngn: '2000.00', by_name: 'Emeka', reason: 'Paying at the counter', at: '2026-07-20T09:00:00Z' },
+      storage_override: { amount_ngn: '2000.00', by_name: 'Bola', reason: 'Paying at the counter', at: '2026-07-20T09:00:00Z' },
     }
     const allow = vi.spyOn(rnModule.releaseNotesApi, 'allowUnpaidStorage').mockResolvedValue(allowed)
-    renderPage(STAFF_SESSION, BLOCKED)
+    renderPage(FINANCE_SESSION, BLOCKED)
     await userEvent.click(await screen.findByRole('button', { name: 'Allow pickup' }))
     // After the allowance the server returns the note with it.
     vi.mocked(rnModule.releaseNotesApi.get).mockResolvedValue(allowed)

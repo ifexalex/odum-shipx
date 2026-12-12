@@ -26,7 +26,7 @@ export function GenerateReleaseNoteModal({
   onSuccess,
 }: GenerateReleaseNoteModalProps): JSX.Element {
   const { session } = useSession()
-  const canAuthoriseCredit = sessionHasRole(session, 'tenant_admin')
+  const canAuthoriseCredit = sessionHasRole(session, 'tenant_admin', 'finance_manager')
   const outstandingBalance = Number(billing.outstanding_ngn ?? 0)
   const hasOutstanding = outstandingBalance > 0
   const availableTags = useMemo(() => {
@@ -95,7 +95,7 @@ export function GenerateReleaseNoteModal({
           'Credit release requested',
           req.exceeds_credit_limit
             ? 'Sent to tenant admin approvals (exceeds customer credit limit).'
-            : 'Sent to tenant admin approvals.',
+            : 'Sent to Finance Manager / admin approvals.',
         )
         onSuccess()
         return
@@ -322,9 +322,9 @@ export function GenerateReleaseNoteModal({
             />
             {requestCreditApproval ? (
               <>
-                <Banner variant="info" title="Requires tenant admin approval">
+                <Banner variant="info" title="Requires credit approval">
                   <strong>{formatNgn(outstandingBalance)}</strong> remains unpaid. Your request will wait in the
-                  tenant admin Approvals inbox until approved.
+                  Approvals inbox until approved by a Finance Manager or tenant admin (over-limit requests require a tenant admin).
                 </Banner>
                 <Field
                   label="Reason for credit release"
@@ -345,7 +345,7 @@ export function GenerateReleaseNoteModal({
               </>
             ) : (
               <Banner variant="info" title="Unpaid balance">
-                <strong>{formatNgn(outstandingBalance)}</strong> remains unpaid. Only a tenant admin can authorise a
+                <strong>{formatNgn(outstandingBalance)}</strong> remains unpaid. Only a Finance Manager or tenant admin can authorise a
                 release on credit.
               </Banner>
             )}

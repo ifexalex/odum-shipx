@@ -87,7 +87,7 @@ describe('ClaimDetail', () => {
         amount_ngn: '30000',
       },
     })
-    renderPage()
+    renderPage('accounting_staff')
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Damage claim DC-20260601-001' })).toBeInTheDocument())
     expect(screen.queryByText('c1')).toBeNull() // titled by its reference, never its database id (FD-17)
     expect(screen.getByText('C001')).toBeInTheDocument()
@@ -126,8 +126,8 @@ describe('ClaimDetail', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start inspection' })).toBeInTheDocument())
   })
 
-  it('hides Start inspection for tenant_admin', async () => {
-    renderPage('tenant_admin')
+  it('hides Start inspection for accounting_staff', async () => {
+    renderPage('accounting_staff')
     await screen.findByRole('heading', { name: 'Damage claim DC-20260601-001' })
     expect(screen.queryByRole('button', { name: 'Start inspection' })).not.toBeInTheDocument()
   })
@@ -143,10 +143,10 @@ describe('ClaimDetail', () => {
     await waitFor(() => expect(claimsApi.startInspection).toHaveBeenCalledWith('c1', { inspection_method: 'delegate_visit' }))
   })
 
-  it('tells staff the customer will read the reason when the claim is closed without a payout, and not otherwise', async () => {
+  it('tells finance staff the customer will read the reason when the claim is closed without a payout, and not otherwise', async () => {
     const pendingClaim = { ...CLAIM_STUB, status: 'pending_resolution' as const }
     vi.mocked(claimsApi.get).mockResolvedValue(pendingClaim)
-    renderPage('nigeria_office_staff', { claim: pendingClaim })
+    renderPage('accounting_staff', { claim: pendingClaim })
     await userEvent.click(await screen.findByRole('button', { name: 'Resolve claim' }))
     const dialog = screen.getByRole('dialog')
     // "No action" is the default pick: the reason goes to the customer, and nothing can be sent without one.

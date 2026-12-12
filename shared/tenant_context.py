@@ -9,8 +9,22 @@ class UserRole(StrEnum):
     TENANT_ADMIN = "tenant_admin"
     CHINA_OFFICE_STAFF = "china_office_staff"
     NIGERIA_OFFICE_STAFF = "nigeria_office_staff"
+    ACCOUNTING_STAFF = "accounting_staff"
+    FINANCE_MANAGER = "finance_manager"
     WAREHOUSE_ATTENDANT = "warehouse_attendant"
     CUSTOMER = "customer"
+
+
+#: Tenant finance roles operating strictly under ``TENANT_ADMIN``.
+FINANCE_ROLES: tuple[UserRole, ...] = (
+    UserRole.ACCOUNTING_STAFF,
+    UserRole.FINANCE_MANAGER,
+)
+#: Roles holding Head-of-Finance approval authority (``FINANCE_MANAGER`` + ``TENANT_ADMIN``).
+FINANCE_APPROVER_ROLES: tuple[UserRole, ...] = (
+    UserRole.TENANT_ADMIN,
+    UserRole.FINANCE_MANAGER,
+)
 
 
 PLATFORM_TENANT_ID = "PLATFORM"

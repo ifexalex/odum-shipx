@@ -257,6 +257,8 @@ export type TenantUserRole =
   | 'tenant_admin'
   | 'china_office_staff'
   | 'nigeria_office_staff'
+  | 'accounting_staff'
+  | 'finance_manager'
   | 'warehouse_attendant'
   | 'customer'
 
@@ -1099,6 +1101,8 @@ export interface TenantApprovalItem {
   customer_outstanding_ngn: string | null
   customer_credit_limit_ngn: string | null
   exceeds_credit_limit: boolean
+  /** True when only tenant_admin (not finance_manager) may approve this item (e.g. over-limit credit release). */
+  requires_tenant_admin?: boolean
   requested_by: string | null
   requested_by_name: string | null
   self_requested: boolean
