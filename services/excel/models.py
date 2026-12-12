@@ -149,6 +149,26 @@ class ReportExportQuery(BaseModel):
         return {key: value for key, value in raw.items() if value}
 
 
+class CashbookExportQuery(ReportExportQuery):
+    """Query string for GET /v1/billing/payments/export (Daily Cashbook)."""
+
+    payment_method: str | None = Field(default=None, pattern=r"^[a-z_]{1,30}$")
+
+    def filters(self) -> dict[str, Any]:
+        base = super().filters()
+        if self.payment_method:
+            base["payment_method"] = self.payment_method
+        return base
+
+
+class PayoutBatchExportQuery(BaseModel):
+    """Query string for GET /v1/refunds/payout-batch/export (default CSV for bank upload)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal["csv", "xlsx"] = "csv"
+
+
 class ContainerListExportQuery(ListExportQuery):
     """The container list adds an ETA window."""
 

@@ -819,3 +819,9 @@ Journey audit Phase 2d, CU-22: a customer's new phone or WhatsApp number waits f
 - **`tenant_policy_history.policy_key`** CHECK also allows `cbm_dispute` (`paid_window_days`, default 14 in `shared.tenant_policies.POLICY_DEFAULTS`; JD-8). No rows are written.
 - No RLS change: `cbm_dispute` keeps its tenant policy.
 - Downgrade deletes `cbm_dispute` rows from `tenant_policy_history` and `tenant_config`, restores the seven-key CHECK and drops the columns.
+
+## Migration 116 — Finance Reconciliation, Unapplied DVA Links & Payment Reversals (2026-12-12)
+
+- **`payment_record.reversal_of_payment_id`:** Nullable `UUID REFERENCES payment_record(id) ON DELETE SET NULL` with partial unique index `idx_payment_record_reversal_of (tenant_id, reversal_of_payment_id) WHERE reversal_of_payment_id IS NOT NULL` so reversing entries stay immutable double-entry ledger rows and a payment can never be reversed twice.
+- **`payment_reversal_request`:** RLS-enabled (`FORCE ROW LEVEL SECURITY`, registered in `shared/tenant_data.py::TENANT_TABLES`), stores `payment_record_id`, `billing_id`, `amount_ngn > 0`, `reason` (3–1000 chars), `status IN ('pending_approval','approved','rejected')`, `requested_by`, `approved_by`, `approved_at`, `rejection_reason`, `reversing_payment_id`, with partial unique index `idx_payment_reversal_one_open_or_approved` blocking duplicate pending/approved requests for the same payment.
+- **`dva_unapplied_receipt`:** Widens `status` CHECK to `('open','allocated','refunded','dismissed','resolved')` (keeping `'open'`/`'resolved'` backward-compatible) and adds `allocated_billing_id`, `allocated_payment_id`, and `refund_request_id` (`ON DELETE SET NULL`).

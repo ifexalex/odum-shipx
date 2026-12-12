@@ -770,3 +770,8 @@ When the tenant charges storage, `build_meta_pairs` adds **"Free storage until"*
 
 - **Clean cutover:** Financial exports (`GET /v1/billing/export`, `GET /v1/billing/receivables/export`, `GET /v1/billing/report/export`) are restricted to Finance (`accounting_staff`, `finance_manager`) and `tenant_admin` (`403` for `nigeria_office_staff`).
 - **WhatsApp document sharing separated from financial exports (G8):** `POST /v1/packing-lists/{id}/share-whatsapp` uses its own `_WHATSAPP_SHARE_ROLES` tuple (keeping operational access for China/Nigeria ops and Admin) independent of `_BILLING_EXPORT_ROLES` / `_BILLING_LIST_EXPORT_ROLES`.
+
+## Finance Phase 2 Exports — Daily Cashbook & Refund Payout Batch (2026-12-12)
+
+- **`GET /v1/billing/payments/export?format=xlsx|csv&created_after=&created_before=&payment_method=`:** Finance/Admin only (`_BILLING_LIST_EXPORT_ROLES`). Formula-safe Daily Cashbook covering all recorded payments and negative reversing entries (`entry_type = Receipt|Reversal`), invoice/container/customer metadata, payment method, reference, and staff recorder.
+- **`GET /v1/refunds/payout-batch/export?format=csv|xlsx`** (default `csv`): Finance/Admin only (`_BILLING_EXPORT_ROLES`, `/v1/refunds/` added to `_EXCEL_EXPORT_PREFIXES` in `shared/http_routing.py`). Formula-safe bulk bank transfer payout batch for `status='approved'` bank refunds with decrypted beneficiary details (`Refund ID`, `Customer Name`, `Bank Name`, `Account Number`, `Account Name`, `Amount (NGN)`, `Narration`, `Refund Type`, `Approved At`).

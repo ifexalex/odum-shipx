@@ -73,6 +73,7 @@ def world(admin):
             "seized_item",
             "refund_request",
             "damage_claim",
+            "payment_reversal_request",
             "payment_record",
             "carryover_ledger",
             "cbm_dispute",

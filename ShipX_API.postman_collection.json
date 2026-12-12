@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "shipx-local-v1",
-    "name": "ShipX Logistics API — Local",
-    "description": "Local development Postman collection for ShipX Logistics Platform.\n\n## Setup\n1. Start local services + bootstrap + migrate + seed: `make stack`\n2. Start API server: `make dev`\n3. Import this collection into Postman\n\n## Auth\nAuth is simulated via request headers (no JWT needed locally):\n- `X-Tenant-ID`: tenant UUID\n- `X-Role`: role name\n- `X-User-ID`: user UUID\n\n## Available Roles\n- `nigeria_office_staff` — Nigeria destination ops (containers arrival→warehouse, manifests, inspections, paid release notes)\n- `accounting_staff` — financial execution (billing, payments, claims financial resolution within cap, refund review & payout processing)\n- `finance_manager` — senior finance approvals (within-limit credit releases, high-value claims/refunds with SoD, carryover exemptions)\n- `tenant_admin` — tenant administrator (full access, pricing/FX/Paystack/payout-bank config with step-up, staff CRUD, GDPR)\n- `warehouse_attendant` — warehouse staff\n- `customer` — customer\n- `china_office_staff` — China-side staff\n- `platform_admin` — platform superadmin\n\n## Workflow\n1. Create a Customer\n2. Create a Container\n3. Create a Packing List for the customer + container\n4. Submit → Approve packing list (manifest auto-created)\n5. Verify manifest\n6. Generate billing → Confirm payment (as `accounting_staff` / `finance_manager` / `tenant_admin`)\n7. Generate release note → Record pickup",
+    "name": "ShipX Logistics API \u2014 Local",
+    "description": "Local development Postman collection for ShipX Logistics Platform.\n\n## Setup\n1. Start local services + bootstrap + migrate + seed: `make stack`\n2. Start API server: `make dev`\n3. Import this collection into Postman\n\n## Auth\nAuth is simulated via request headers (no JWT needed locally):\n- `X-Tenant-ID`: tenant UUID\n- `X-Role`: role name\n- `X-User-ID`: user UUID\n\n## Available Roles\n- `nigeria_office_staff` \u2014 Nigeria destination ops (containers arrival\u2192warehouse, manifests, inspections, paid release notes)\n- `accounting_staff` \u2014 financial execution (billing, payments, claims financial resolution within cap, refund review & payout processing)\n- `finance_manager` \u2014 senior finance approvals (within-limit credit releases, high-value claims/refunds with SoD, carryover exemptions)\n- `tenant_admin` \u2014 tenant administrator (full access, pricing/FX/Paystack/payout-bank config with step-up, staff CRUD, GDPR)\n- `warehouse_attendant` \u2014 warehouse staff\n- `customer` \u2014 customer\n- `china_office_staff` \u2014 China-side staff\n- `platform_admin` \u2014 platform superadmin\n\n## Workflow\n1. Create a Customer\n2. Create a Container\n3. Create a Packing List for the customer + container\n4. Submit \u2192 Approve packing list (manifest auto-created)\n5. Verify manifest\n6. Generate billing \u2192 Confirm payment (as `accounting_staff` / `finance_manager` / `tenant_admin`)\n7. Generate release note \u2192 Record pickup",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -277,7 +277,7 @@
                 "{{tenant_slug}}"
               ]
             },
-            "description": "POST /v1/register/{slug} — public. Always 202 {status: received} with no record, whatever the email or phone: a new customer gets the temporary-password email; an email with a login gets 'you already have an account'; an email or phone on a staff-created record with no login sends that record's contacts the claim invite (throttled, CU-10, 2026-12-09); a phone with a login emails its owner."
+            "description": "POST /v1/register/{slug} \u2014 public. Always 202 {status: received} with no record, whatever the email or phone: a new customer gets the temporary-password email; an email with a login gets 'you already have an account'; an email or phone on a staff-created record with no login sends that record's contacts the claim invite (throttled, CU-10, 2026-12-09); a phone with a login emails its owner."
           }
         },
         {
@@ -374,7 +374,7 @@
           }
         },
         {
-          "name": "Customer invite — preview",
+          "name": "Customer invite \u2014 preview",
           "request": {
             "method": "GET",
             "header": [],
@@ -389,11 +389,11 @@
                 "{{invite_token}}"
               ]
             },
-            "description": "GET /v1/invites/{token} — public preview of an account-creation invite: company name, customer name, expiry only. 404 for an unknown, expired or used token, or a customer who already has a login."
+            "description": "GET /v1/invites/{token} \u2014 public preview of an account-creation invite: company name, customer name, expiry only. 404 for an unknown, expired or used token, or a customer who already has a login."
           }
         },
         {
-          "name": "Customer invite — accept",
+          "name": "Customer invite \u2014 accept",
           "request": {
             "method": "POST",
             "header": [
@@ -418,7 +418,7 @@
                 "accept"
               ]
             },
-            "description": "POST /v1/invites/{token}/accept — public. {email, password}. Creates the login and links the customer. The invited customer's own email is accepted (CU-06, 2026-12-09); 409 only for another customer's email or one with a login anywhere; 404 for an unknown, expired or used token."
+            "description": "POST /v1/invites/{token}/accept \u2014 public. {email, password}. Creates the login and links the customer. The invited customer's own email is accepted (CU-06, 2026-12-09); 409 only for another customer's email or one with a login anywhere; 404 for an unknown, expired or used token."
           }
         }
       ]
@@ -834,7 +834,7 @@
                 "activate"
               ]
             },
-            "description": "Lift a suspension (suspended → active); the open suspension row ends as lifted (Phase 2b)."
+            "description": "Lift a suspension (suspended \u2192 active); the open suspension row ends as lifted (Phase 2b)."
           }
         },
         {
@@ -1080,7 +1080,7 @@
                 "usage"
               ]
             },
-            "description": "GET /v1/platform/tenants/{id}/usage — per-tenant API usage breakdown (platform_admin)"
+            "description": "GET /v1/platform/tenants/{id}/usage \u2014 per-tenant API usage breakdown (platform_admin)"
           }
         },
         {
@@ -1693,7 +1693,7 @@
                 }
               ]
             },
-            "description": "One tenant_metrics_daily column per day, summed across tenants or for ?tenant_id= (Phase 2a). Unknown metric → 422."
+            "description": "One tenant_metrics_daily column per day, summed across tenants or for ?tenant_id= (Phase 2a). Unknown metric \u2192 422."
           }
         },
         {
@@ -3084,7 +3084,7 @@
                 }
               ]
             },
-            "description": "Phase 3c (C-25). Exact email, tracking code, invoice number or release-note reference → the tenant(s) and record types only, never the record. Needs support; 60 per admin per hour; audited masked."
+            "description": "Phase 3c (C-25). Exact email, tracking code, invoice number or release-note reference \u2192 the tenant(s) and record types only, never the record. Needs support; 60 per admin per hour; audited masked."
           }
         },
         {
@@ -3165,7 +3165,7 @@
           }
         },
         {
-          "name": "Update Plan Limits (Settings → Plans)",
+          "name": "Update Plan Limits (Settings \u2192 Plans)",
           "request": {
             "method": "PUT",
             "header": [
@@ -4703,7 +4703,7 @@
           }
         },
         {
-          "name": "Update Tenant Policy — claim window",
+          "name": "Update Tenant Policy \u2014 claim window",
           "request": {
             "method": "PUT",
             "header": [
@@ -4739,11 +4739,11 @@
                 "policies"
               ]
             },
-            "description": "Days after the customer's last collection in which they may file a damage claim (1–365, default 7; CU-13, JD-5)."
+            "description": "Days after the customer's last collection in which they may file a damage claim (1\u2013365, default 7; CU-13, JD-5)."
           }
         },
         {
-          "name": "Update Tenant Policy — release note validity",
+          "name": "Update Tenant Policy \u2014 release note validity",
           "request": {
             "method": "PUT",
             "header": [
@@ -4779,11 +4779,11 @@
                 "policies"
               ]
             },
-            "description": "Days a release note stays valid (1–365), or null to follow storage_fee.grace_period_days (NS-04). effective_date defaults to tomorrow."
+            "description": "Days a release note stays valid (1\u2013365), or null to follow storage_fee.grace_period_days (NS-04). effective_date defaults to tomorrow."
           }
         },
         {
-          "name": "Logo — Presign Upload",
+          "name": "Logo \u2014 Presign Upload",
           "request": {
             "method": "POST",
             "header": [
@@ -4830,7 +4830,7 @@
           }
         },
         {
-          "name": "Logo — Set",
+          "name": "Logo \u2014 Set",
           "request": {
             "method": "PUT",
             "header": [
@@ -4876,7 +4876,7 @@
           }
         },
         {
-          "name": "Logo — Remove",
+          "name": "Logo \u2014 Remove",
           "request": {
             "method": "DELETE",
             "header": [
@@ -5235,7 +5235,7 @@
                 "{{user_mgmt_id}}"
               ]
             },
-            "description": "Update a tenant user's full_name and/or role.\n\nSupported fields:\n- `full_name` (string): display name — synced to Cognito `name` attribute\n- `role` (string): new role — synced to Cognito `custom:role` attribute\n\nEmail cannot be changed (Cognito login username is immutable)."
+            "description": "Update a tenant user's full_name and/or role.\n\nSupported fields:\n- `full_name` (string): display name \u2014 synced to Cognito `name` attribute\n- `role` (string): new role \u2014 synced to Cognito `custom:role` attribute\n\nEmail cannot be changed (Cognito login username is immutable)."
           }
         },
         {
@@ -5597,7 +5597,7 @@
                 "{{charge_type_id}}"
               ]
             },
-            "description": "PUT /v1/tenant/charge-types/{id} — update a charge type (tenant_admin)"
+            "description": "PUT /v1/tenant/charge-types/{id} \u2014 update a charge type (tenant_admin)"
           }
         },
         {
@@ -5630,7 +5630,7 @@
                 "{{charge_type_id}}"
               ]
             },
-            "description": "DELETE /v1/tenant/charge-types/{id} — deactivate a charge type; returns 204 (tenant_admin)"
+            "description": "DELETE /v1/tenant/charge-types/{id} \u2014 deactivate a charge type; returns 204 (tenant_admin)"
           }
         },
         {
@@ -5663,7 +5663,7 @@
                 "{{staff_user_id}}"
               ]
             },
-            "description": "DELETE /v1/tenant/users/{id} — deactivate a tenant user; returns 204 (tenant_admin)"
+            "description": "DELETE /v1/tenant/users/{id} \u2014 deactivate a tenant user; returns 204 (tenant_admin)"
           }
         },
         {
@@ -5705,7 +5705,7 @@
                 "reactivate"
               ]
             },
-            "description": "POST /v1/tenant/users/{id}/reactivate — undo a deactivation; re-enables the identity and sets status back to active, returning the updated row (tenant_admin). 422 if the user is not deactivated; 429 if the tenant is at its tier seat limit."
+            "description": "POST /v1/tenant/users/{id}/reactivate \u2014 undo a deactivation; re-enables the identity and sets status back to active, returning the updated row (tenant_admin). 422 if the user is not deactivated; 429 if the tenant is at its tier seat limit."
           }
         },
         {
@@ -5778,7 +5778,7 @@
           "name": "Pay a ShipX Invoice (Paystack)",
           "request": {
             "method": "POST",
-            "description": "Tenant admin opens a Paystack checkout in ODUM's account for an open naira subscription invoice (migration 099, ADR-013). Returns authorization_url; reference SUB-{invoice_id}.{nonce}. 422 INVOICE_NOT_OPEN / SUBSCRIPTION_INVOICE_NOT_NAIRA / PLATFORM_PAYSTACK_NOT_CONFIGURED / TENANT_EMAIL_MISSING. Take subscription_invoice_id from GET /v1/tenants/me/plan → invoices[].invoice_id.",
+            "description": "Tenant admin opens a Paystack checkout in ODUM's account for an open naira subscription invoice (migration 099, ADR-013). Returns authorization_url; reference SUB-{invoice_id}.{nonce}. 422 INVOICE_NOT_OPEN / SUBSCRIPTION_INVOICE_NOT_NAIRA / PLATFORM_PAYSTACK_NOT_CONFIGURED / TENANT_EMAIL_MISSING. Take subscription_invoice_id from GET /v1/tenants/me/plan \u2192 invoices[].invoice_id.",
             "header": [
               {
                 "key": "X-Tenant-ID",
@@ -6255,7 +6255,7 @@
                 "{{customer_id}}"
               ]
             },
-            "description": "Anonymise a customer record (GDPR Art. 17 — Right to Erasure).\n\nNulls all PII fields (name, email, phone, whatsapp, address, contract_details) and sets `anonymised_at`. The UUID shell is kept for FK integrity.\n\nRequires: `tenant_admin` role.\n\nA customer's own request is refused (422 `ACCOUNT_HAS_OPEN_ITEMS`) while they have an unpaid balance, goods not yet collected, an open damage claim or a refund still being processed; the message names each (journey audit CU-15, JD-7, 2026-12-09). Staff erasure is not blocked."
+            "description": "Anonymise a customer record (GDPR Art. 17 \u2014 Right to Erasure).\n\nNulls all PII fields (name, email, phone, whatsapp, address, contract_details) and sets `anonymised_at`. The UUID shell is kept for FK integrity.\n\nRequires: `tenant_admin` role.\n\nA customer's own request is refused (422 `ACCOUNT_HAS_OPEN_ITEMS`) while they have an unpaid balance, goods not yet collected, an open damage claim or a refund still being processed; the message names each (journey audit CU-15, JD-7, 2026-12-09). Staff erasure is not blocked."
           },
           "response": []
         },
@@ -6289,7 +6289,7 @@
                 "export"
               ]
             },
-            "description": "Export all personal data held for a customer (GDPR Art. 20 — Right to Portability).\n\nReturns a machine-readable JSON object containing:\n- `customer`: profile data\n- `billing_summary`: invoice history\n- `shipments`: shipment tracking records\n- `claims`: damage/missing/seized item claims\n- `exported_at`: ISO timestamp\n\nRequires: `tenant_admin` role."
+            "description": "Export all personal data held for a customer (GDPR Art. 20 \u2014 Right to Portability).\n\nReturns a machine-readable JSON object containing:\n- `customer`: profile data\n- `billing_summary`: invoice history\n- `shipments`: shipment tracking records\n- `claims`: damage/missing/seized item claims\n- `exported_at`: ISO timestamp\n\nRequires: `tenant_admin` role."
           },
           "response": []
         },
@@ -6596,7 +6596,7 @@
           }
         },
         {
-          "name": "Public — Track Shipment",
+          "name": "Public \u2014 Track Shipment",
           "request": {
             "method": "GET",
             "header": [],
@@ -6617,7 +6617,7 @@
                 }
               ]
             },
-            "description": "GET /v1/shipments/{tracking_code}?phone= — public tracking, no JWT; the phone must match the customer's. `current_stage` and every `stage_history[].stage` are TrackingStage values in order: received_china, in_transit, arrived_nigeria, customs_clearance, cleared, ready_for_pickup, picked_up. `stage_history` is oldest first and starts with received_china dated from the tracking row (CU-07, 2026-12-09)."
+            "description": "GET /v1/shipments/{tracking_code}?phone= \u2014 public tracking, no JWT; the phone must match the customer's. `current_stage` and every `stage_history[].stage` are TrackingStage values in order: received_china, in_transit, arrived_nigeria, customs_clearance, cleared, ready_for_pickup, picked_up. `stage_history` is oldest first and starts with received_china dated from the tracking row (CU-07, 2026-12-09)."
           }
         },
         {
@@ -6650,7 +6650,7 @@
                 "documents"
               ]
             },
-            "description": "GET /v1/containers/{id}/documents — china_office_staff, nigeria_office_staff, tenant_admin. Confirmed documents only."
+            "description": "GET /v1/containers/{id}/documents \u2014 china_office_staff, nigeria_office_staff, tenant_admin. Confirmed documents only."
           }
         },
         {
@@ -6697,7 +6697,7 @@
                 "presigned-url"
               ]
             },
-            "description": "POST /v1/containers/{id}/documents/presigned-url — china_office_staff, nigeria_office_staff, tenant_admin. Returns document_id and s3_key."
+            "description": "POST /v1/containers/{id}/documents/presigned-url \u2014 china_office_staff, nigeria_office_staff, tenant_admin. Returns document_id and s3_key."
           }
         },
         {
@@ -6732,7 +6732,7 @@
                 "confirm"
               ]
             },
-            "description": "POST /v1/containers/{id}/documents/{doc-id}/confirm — china_office_staff, nigeria_office_staff, tenant_admin. Call after the PUT to storage. Reads the stored size: over 5 MB → file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded → 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
+            "description": "POST /v1/containers/{id}/documents/{doc-id}/confirm \u2014 china_office_staff, nigeria_office_staff, tenant_admin. Call after the PUT to storage. Reads the stored size: over 5 MB \u2192 file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded \u2192 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
           }
         },
         {
@@ -6767,7 +6767,7 @@
                 "download"
               ]
             },
-            "description": "GET /v1/containers/{id}/documents/{doc-id}/download — 5-minute attachment link. An unconfirmed document is a 404."
+            "description": "GET /v1/containers/{id}/documents/{doc-id}/download \u2014 5-minute attachment link. An unconfirmed document is a 404."
           }
         },
         {
@@ -6807,14 +6807,14 @@
                 }
               ]
             },
-            "description": "GET /v1/containers/{id}/events/export?format=xlsx|csv — tenant_admin, nigeria/china office staff, warehouse_attendant. The tracking tab's event log; returns {filename, download_url, row_count}. PDF → 422."
+            "description": "GET /v1/containers/{id}/events/export?format=xlsx|csv \u2014 tenant_admin, nigeria/china office staff, warehouse_attendant. The tracking tab's event log; returns {filename, download_url, row_count}. PDF \u2192 422."
           }
         }
       ]
     },
     {
       "name": "5. Packing Lists",
-      "description": "Packing list lifecycle: draft → submitted → approved/rejected → manifest auto-created on approval.",
+      "description": "Packing list lifecycle: draft \u2192 submitted \u2192 approved/rejected \u2192 manifest auto-created on approval.",
       "item": [
         {
           "name": "Create Packing List",
@@ -6860,7 +6860,7 @@
           }
         },
         {
-          "name": "Create Packing List — bulk quantity (identical packages)",
+          "name": "Create Packing List \u2014 bulk quantity (identical packages)",
           "request": {
             "method": "POST",
             "header": [
@@ -6904,7 +6904,7 @@
                 "packing-lists"
               ]
             },
-            "description": "One line standing for 100 identical cartons. The server EXPANDS this into 100 item rows, each with its own carton_tag and its own CBM, sharing one batch_ref — it is not stored as quantity=100 on a single row, because nothing downstream multiplies CBM by quantity and the line would otherwise bill as one carton.\n\nidentical_confirmed MUST be true whenever quantity > 1; omitting it returns 422. quantity is capped at 500.\n\nExpect 100 entries in the response's items[], tags running ...-001 to ...-100."
+            "description": "One line standing for 100 identical cartons. The server EXPANDS this into 100 item rows, each with its own carton_tag and its own CBM, sharing one batch_ref \u2014 it is not stored as quantity=100 on a single row, because nothing downstream multiplies CBM by quantity and the line would otherwise bill as one carton.\n\nidentical_confirmed MUST be true whenever quantity > 1; omitting it returns 422. quantity is capped at 500.\n\nExpect 100 entries in the response's items[], tags running ...-001 to ...-100."
           },
           "event": [
             {
@@ -6995,7 +6995,7 @@
                 }
               ]
             },
-            "description": "GET /v1/packing-lists — staff see every status. A customer sees only their own packing lists in `pending_approval` (shown as \"Being checked\") or `approved` (JD-6 A, 2026-12-09); `?status=draft|rejected` returns nothing for them, and each row is the customer view (no staff names, approval comments or internal fields; see 08_api_packing_list.md). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
+            "description": "GET /v1/packing-lists \u2014 staff see every status. A customer sees only their own packing lists in `pending_approval` (shown as \"Being checked\") or `approved` (JD-6 A, 2026-12-09); `?status=draft|rejected` returns nothing for them, and each row is the customer view (no staff names, approval comments or internal fields; see 08_api_packing_list.md). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
           }
         },
         {
@@ -7027,7 +7027,7 @@
                 "{{packing_list_id}}"
               ]
             },
-            "description": "GET /v1/packing-lists/{id} — staff get the full record. A customer gets their own list only if it is `pending_approval` or `approved` (a draft or rejected one is 404), as the customer view: no `approval_comments`, staff names, or item `on_hold`/`hold_reason` (CU-12, 2026-12-09). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
+            "description": "GET /v1/packing-lists/{id} \u2014 staff get the full record. A customer gets their own list only if it is `pending_approval` or `approved` (a draft or rejected one is 404), as the customer view: no `approval_comments`, staff names, or item `on_hold`/`hold_reason` (CU-12, 2026-12-09). Customers also get `customer_stage` (in_transit | awaiting_payment | ready_for_pickup | complete) from their release note and pickups (CU-11)."
           }
         },
         {
@@ -7225,7 +7225,7 @@
                 "reject"
               ]
             },
-            "description": "PATCH /v1/packing-lists/{id}/reject — reject a submitted packing list (tenant_admin); status → rejected"
+            "description": "PATCH /v1/packing-lists/{id}/reject \u2014 reject a submitted packing list (tenant_admin); status \u2192 rejected"
           }
         }
       ]
@@ -7347,7 +7347,7 @@
                 "{{customer_id}}"
               ]
             },
-            "description": "GET /v1/manifests/{id}/customers/{customer_id} — china_office_staff, nigeria_office_staff, tenant_admin. Returns all approved packing lists and combined items for one customer on a manifest."
+            "description": "GET /v1/manifests/{id}/customers/{customer_id} \u2014 china_office_staff, nigeria_office_staff, tenant_admin. Returns all approved packing lists and combined items for one customer on a manifest."
           }
         },
         {
@@ -7391,7 +7391,7 @@
           }
         },
         {
-          "name": "Verify Manifest — With Discrepancies",
+          "name": "Verify Manifest \u2014 With Discrepancies",
           "request": {
             "method": "PATCH",
             "header": [
@@ -7473,7 +7473,7 @@
                 "evidence"
               ]
             },
-            "description": "POST /v1/manifests/{id}/evidence — china_office_staff, nigeria_office_staff. Presigned PUT for a verification photo/doc; returns evidence_id and file_key."
+            "description": "POST /v1/manifests/{id}/evidence \u2014 china_office_staff, nigeria_office_staff. Presigned PUT for a verification photo/doc; returns evidence_id and file_key."
           }
         },
         {
@@ -7508,7 +7508,7 @@
                 "confirm"
               ]
             },
-            "description": "POST /v1/manifests/{id}/evidence/{evidence_id}/confirm — china_office_staff, nigeria_office_staff. Call after the PUT to storage. Reads the stored size: over 5 MB → file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded → 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
+            "description": "POST /v1/manifests/{id}/evidence/{evidence_id}/confirm \u2014 china_office_staff, nigeria_office_staff. Call after the PUT to storage. Reads the stored size: over 5 MB \u2192 file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded \u2192 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
           }
         }
       ]
@@ -7692,7 +7692,7 @@
                 "detail"
               ]
             },
-            "description": "One billing record by its OWN id. Distinct from \"Get Billing for Customer\" above, which takes a *customer* id at the bare /v1/billing/{id} shape — both ids are UUIDs, so the by-id read needs the /detail suffix. Response is byte-identical to the matching row from List Billing Records. Customer role is scoped to its own records (403 otherwise). Billing reads also carry `can_dispute_cbm` (whether the CBM can be disputed now), `cbm_dispute_closes_on` (the last day a paid invoice can be disputed: invoice date + `cbm_dispute.paid_window_days`, default 14) and `dispute_outcome` (the latest decided dispute while none is open: `{dispute_id, status, original_cbm, corrected_cbm, total_before_ngn, total_after_ngn, decided_at, refund}`; staff notes are not included). Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
+            "description": "One billing record by its OWN id. Distinct from \"Get Billing for Customer\" above, which takes a *customer* id at the bare /v1/billing/{id} shape \u2014 both ids are UUIDs, so the by-id read needs the /detail suffix. Response is byte-identical to the matching row from List Billing Records. Customer role is scoped to its own records (403 otherwise). Billing reads also carry `can_dispute_cbm` (whether the CBM can be disputed now), `cbm_dispute_closes_on` (the last day a paid invoice can be disputed: invoice date + `cbm_dispute.paid_window_days`, default 14) and `dispute_outcome` (the latest decided dispute while none is open: `{dispute_id, status, original_cbm, corrected_cbm, total_before_ngn, total_after_ngn, decided_at, refund}`; staff notes are not included). Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
@@ -8274,7 +8274,7 @@
                 "exempt"
               ]
             },
-            "description": "PATCH /v1/billing/carryovers/{id}/exempt — mark a carryover as exempted (tenant_admin)"
+            "description": "PATCH /v1/billing/carryovers/{id}/exempt \u2014 mark a carryover as exempted (tenant_admin)"
           }
         },
         {
@@ -8301,7 +8301,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"billing_id\": \"{{billing_id}}\",\n  \"reason\": \"CBM measurement discrepancy — re-measured at warehouse\",\n  \"customer_measured_cbm\": 0.45\n}",
+              "raw": "{\n  \"billing_id\": \"{{billing_id}}\",\n  \"reason\": \"CBM measurement discrepancy \u2014 re-measured at warehouse\",\n  \"customer_measured_cbm\": 0.45\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -8319,7 +8319,7 @@
                 "disputes"
               ]
             },
-            "description": "POST /v1/billing/disputes — staff-created CBM dispute (billing_id in body; tenant_admin or nigeria_office_staff)"
+            "description": "POST /v1/billing/disputes \u2014 staff-created CBM dispute (billing_id in body; tenant_admin or nigeria_office_staff)"
           }
         },
         {
@@ -8366,11 +8366,11 @@
                 "reject"
               ]
             },
-            "description": "PATCH /v1/billing/disputes/{id}/reject — reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff) Reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff). The customer is sent `cbm_dispute_upheld` (the CBM stays); the reason stays staff-only. The customer may file again. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
+            "description": "PATCH /v1/billing/disputes/{id}/reject \u2014 reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff) Reject a CBM dispute with a reason (tenant_admin or nigeria_office_staff). The customer is sent `cbm_dispute_upheld` (the CBM stays); the reason stays staff-only. The customer may file again. Journey audit Phase 3d (CU-16, JD-8), 2026-12-11."
           }
         },
         {
-          "name": "Billing — customers not invoiced (unbilled queue)",
+          "name": "Billing \u2014 customers not invoiced (unbilled queue)",
           "request": {
             "method": "GET",
             "header": [
@@ -8402,7 +8402,7 @@
           }
         },
         {
-          "name": "Billing — customer totals (summary)",
+          "name": "Billing \u2014 customer totals (summary)",
           "request": {
             "method": "GET",
             "header": [
@@ -8486,11 +8486,11 @@
                 "claims"
               ]
             },
-            "description": "Customer files for their own goods; staff (nigeria_office_staff, tenant_admin) add `customer_id`. Claim window (journey audit CU-13, 2026-12-09): `claims.window_days` (default 7) from the customer's last collection from the container. After it a customer gets 422 `CLAIM_WINDOW_CLOSED`; staff get 422 `LATE_REASON_REQUIRED` unless they send `late_reason` (≤1000 chars), which is stored and shown to staff only. Staff filing for a customer with no goods on the container: 422 `CUSTOMER_NOT_ON_CONTAINER`. Response carries `filed_late`."
+            "description": "Customer files for their own goods; staff (nigeria_office_staff, tenant_admin) add `customer_id`. Claim window (journey audit CU-13, 2026-12-09): `claims.window_days` (default 7) from the customer's last collection from the container. After it a customer gets 422 `CLAIM_WINDOW_CLOSED`; staff get 422 `LATE_REASON_REQUIRED` unless they send `late_reason` (\u22641000 chars), which is stored and shown to staff only. Staff filing for a customer with no goods on the container: 422 `CUSTOMER_NOT_ON_CONTAINER`. Response carries `filed_late`."
           }
         },
         {
-          "name": "File Damage Claim — staff, after the window",
+          "name": "File Damage Claim \u2014 staff, after the window",
           "request": {
             "method": "POST",
             "header": [
@@ -8763,7 +8763,7 @@
           }
         },
         {
-          "name": "Missing Items — List",
+          "name": "Missing Items \u2014 List",
           "request": {
             "method": "GET",
             "header": [
@@ -8816,7 +8816,7 @@
           }
         },
         {
-          "name": "Missing Items — Log",
+          "name": "Missing Items \u2014 Log",
           "request": {
             "method": "POST",
             "header": [
@@ -8855,7 +8855,7 @@
           }
         },
         {
-          "name": "Missing Items — Get",
+          "name": "Missing Items \u2014 Get",
           "request": {
             "method": "GET",
             "header": [
@@ -8888,7 +8888,7 @@
           }
         },
         {
-          "name": "Missing Items — Update",
+          "name": "Missing Items \u2014 Update",
           "request": {
             "method": "PATCH",
             "header": [
@@ -8929,7 +8929,7 @@
           }
         },
         {
-          "name": "Missing Items — Confirm lost (with compensation)",
+          "name": "Missing Items \u2014 Confirm lost (with compensation)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -8970,7 +8970,7 @@
           }
         },
         {
-          "name": "Seized Items — List",
+          "name": "Seized Items \u2014 List",
           "request": {
             "method": "GET",
             "header": [
@@ -9022,7 +9022,7 @@
           }
         },
         {
-          "name": "Seized Items — Log",
+          "name": "Seized Items \u2014 Log",
           "request": {
             "method": "POST",
             "header": [
@@ -9061,7 +9061,7 @@
           }
         },
         {
-          "name": "Seized Items — Get",
+          "name": "Seized Items \u2014 Get",
           "request": {
             "method": "GET",
             "header": [
@@ -9093,7 +9093,7 @@
           }
         },
         {
-          "name": "Seized Items — Update",
+          "name": "Seized Items \u2014 Update",
           "request": {
             "method": "PATCH",
             "header": [
@@ -9174,7 +9174,7 @@
                 "presigned-url"
               ]
             },
-            "description": "POST /v1/uploads/presigned-url — generate an S3 presigned PUT URL for uploading claim evidence photos"
+            "description": "POST /v1/uploads/presigned-url \u2014 generate an S3 presigned PUT URL for uploading claim evidence photos"
           }
         },
         {
@@ -9209,7 +9209,7 @@
                 "confirm"
               ]
             },
-            "description": "POST /v1/claims/{id}/evidence/{evidence_id}/confirm — customer (own claim), nigeria_office_staff. Call after the PUT to storage. Reads the stored size: over 5 MB → file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded → 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
+            "description": "POST /v1/claims/{id}/evidence/{evidence_id}/confirm \u2014 customer (own claim), nigeria_office_staff. Call after the PUT to storage. Reads the stored size: over 5 MB \u2192 file and row deleted, 422 FILE_TOO_LARGE; nothing uploaded \u2192 422 UPLOAD_NOT_FOUND. Unconfirmed uploads are never listed (migration 069)."
           }
         }
       ]
@@ -9379,7 +9379,7 @@
           }
         },
         {
-          "name": "Generate Release Note — Partial (with outstanding)",
+          "name": "Generate Release Note \u2014 Partial (with outstanding)",
           "request": {
             "method": "POST",
             "header": [
@@ -9402,7 +9402,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"billing_id\": \"{{billing_id}}\",\n  \"carton_tags\": [\"SHX-00001\"],\n  \"release_with_outstanding\": true,\n  \"approval_notes\": \"Approved by manager — customer to pay balance within 7 days\",\n  \"credit_granted_by_name\": \"Chidi Okafor\",\n  \"due_date\": \"2026-09-27\"\n}"
+              "raw": "{\n  \"billing_id\": \"{{billing_id}}\",\n  \"carton_tags\": [\"SHX-00001\"],\n  \"release_with_outstanding\": true,\n  \"approval_notes\": \"Approved by manager \u2014 customer to pay balance within 7 days\",\n  \"credit_granted_by_name\": \"Chidi Okafor\",\n  \"due_date\": \"2026-09-27\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/release-notes",
@@ -9489,7 +9489,7 @@
           }
         },
         {
-          "name": "Record Pickup — By Delegate",
+          "name": "Record Pickup \u2014 By Delegate",
           "request": {
             "method": "PATCH",
             "header": [
@@ -9824,7 +9824,7 @@
     },
     {
       "name": "10. Refunds",
-      "description": "Refund request workflow: create → accounts review → approve/reject.\nTypes: overpayment | cbm_correction | damage_or_loss",
+      "description": "Refund request workflow: create \u2192 accounts review \u2192 approve/reject.\nTypes: overpayment | cbm_correction | damage_or_loss",
       "item": [
         {
           "name": "Create Refund Request",
@@ -9850,7 +9850,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"customer_id\": \"{{customer_id}}\",\n  \"billing_id\": \"{{billing_id}}\",\n  \"refund_type\": \"overpayment\",\n  \"amount_requested_ngn\": 15000.00,\n  \"customer_choice\": \"credit_next_shipment\",\n  \"notes\": \"Customer paid ₦265,000 but billing total was ₦250,000\"\n}"
+              "raw": "{\n  \"customer_id\": \"{{customer_id}}\",\n  \"billing_id\": \"{{billing_id}}\",\n  \"refund_type\": \"overpayment\",\n  \"amount_requested_ngn\": 15000.00,\n  \"customer_choice\": \"credit_next_shipment\",\n  \"notes\": \"Customer paid \u20a6265,000 but billing total was \u20a6250,000\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/refunds",
@@ -9865,7 +9865,7 @@
           }
         },
         {
-          "name": "Create Refund — Damage/Loss Claim",
+          "name": "Create Refund \u2014 Damage/Loss Claim",
           "request": {
             "method": "POST",
             "header": [
@@ -9992,7 +9992,7 @@
           }
         },
         {
-          "name": "Refund — customer's choice (credit or bank, once)",
+          "name": "Refund \u2014 customer's choice (credit or bank, once)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -10073,7 +10073,7 @@
           }
         },
         {
-          "name": "Accounts Review — Rejected (has debt)",
+          "name": "Accounts Review \u2014 Rejected (has debt)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -10096,7 +10096,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"debt_check_passed\": false,\n  \"debt_check_notes\": \"Customer has ₦45,000 outstanding carryover from container MSCU9876543\"\n}"
+              "raw": "{\n  \"debt_check_passed\": false,\n  \"debt_check_notes\": \"Customer has \u20a645,000 outstanding carryover from container MSCU9876543\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/v1/refunds/{{refund_id}}/review",
@@ -10153,7 +10153,7 @@
           }
         },
         {
-          "name": "Approve Refund — Head of Finance (CBM/large damage)",
+          "name": "Approve Refund \u2014 Head of Finance (CBM/large damage)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -10256,7 +10256,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reason\": \"Payment amount verified as correct — no overpayment found\"\n}",
+              "raw": "{\n  \"reason\": \"Payment amount verified as correct \u2014 no overpayment found\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -10275,7 +10275,7 @@
                 "reject"
               ]
             },
-            "description": "PATCH /v1/refunds/{id}/reject — reject a pending_review or pending_approval refund (accounting_staff within staff approval limit; finance_manager or tenant_admin for head_of_finance / above-threshold refunds)"
+            "description": "PATCH /v1/refunds/{id}/reject \u2014 reject a pending_review or pending_approval refund (accounting_staff within staff approval limit; finance_manager or tenant_admin for head_of_finance / above-threshold refunds)"
           }
         }
       ]
@@ -10313,7 +10313,7 @@
                 "export"
               ]
             },
-            "description": "GET /v1/packing-lists/{id}/export — generate presigned S3 download URL for packing list XLSX"
+            "description": "GET /v1/packing-lists/{id}/export \u2014 generate presigned S3 download URL for packing list XLSX"
           }
         },
         {
@@ -10346,7 +10346,7 @@
                 "export"
               ]
             },
-            "description": "GET /v1/manifests/{id}/export — generate presigned S3 download URL for manifest XLSX"
+            "description": "GET /v1/manifests/{id}/export \u2014 generate presigned S3 download URL for manifest XLSX"
           }
         },
         {
@@ -10379,7 +10379,7 @@
                 "export"
               ]
             },
-            "description": "GET /v1/billing/{id}/export — generate presigned S3 download URL for billing record XLSX"
+            "description": "GET /v1/billing/{id}/export \u2014 generate presigned S3 download URL for billing record XLSX"
           }
         },
         {
@@ -10489,7 +10489,7 @@
                 }
               ]
             },
-            "description": "GET /v1/manifests/{id}/pdf?variant=offload[&customer_id={uuid}] — branded offload checklist collating every customer's packing-list items alphabetically (or for one customer when customer_id is enabled)."
+            "description": "GET /v1/manifests/{id}/pdf?variant=offload[&customer_id={uuid}] \u2014 branded offload checklist collating every customer's packing-list items alphabetically (or for one customer when customer_id is enabled)."
           }
         },
         {
@@ -10523,7 +10523,7 @@
                 "export"
               ]
             },
-            "description": "GET /v1/containers/{id}/billing/export — export all billing records for a container as XLSX"
+            "description": "GET /v1/containers/{id}/billing/export \u2014 export all billing records for a container as XLSX"
           }
         },
         {
@@ -10568,7 +10568,7 @@
                 "import"
               ]
             },
-            "description": "POST /v1/packing-lists/import — import packing list items from a pre-uploaded S3 XLSX file (china_office_staff)"
+            "description": "POST /v1/packing-lists/import \u2014 import packing list items from a pre-uploaded S3 XLSX file (china_office_staff)"
           }
         },
         {
@@ -10782,7 +10782,7 @@
                 }
               ]
             },
-            "description": "GET /v1/webhooks/whatsapp — Meta webhook verification challenge. Returns hub.challenge on success (200 text/plain)."
+            "description": "GET /v1/webhooks/whatsapp \u2014 Meta webhook verification challenge. Returns hub.challenge on success (200 text/plain)."
           }
         },
         {
@@ -10827,7 +10827,7 @@
                 "whatsapp"
               ]
             },
-            "description": "POST /v1/webhooks/whatsapp — Incoming Meta delivery status webhook. Logs status; always returns 200."
+            "description": "POST /v1/webhooks/whatsapp \u2014 Incoming Meta delivery status webhook. Logs status; always returns 200."
           }
         }
       ]
@@ -10909,7 +10909,7 @@
                 }
               ]
             },
-            "description": "Phone numbers match however they are typed (`0801…`, `+234 801…`, `234801…`) and only for tenant_admin and nigeria_office_staff; other roles match on name only. Needs at least 6 digits."
+            "description": "Phone numbers match however they are typed (`0801\u2026`, `+234 801\u2026`, `234801\u2026`) and only for tenant_admin and nigeria_office_staff; other roles match on name only. Needs at least 6 digits."
           }
         },
         {
@@ -10948,6 +10948,416 @@
               ]
             },
             "description": "A customer finds only their own shipments, invoices and release notes. Every query is pinned to their customer record; staff-only kinds (container, customer) are never returned."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Finance Reconciliation & Exports (Phase 2)",
+      "item": [
+        {
+          "name": "List Pending Payment Claims (Cross-Invoice)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/claims?status=pending",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "claims"
+              ]
+            },
+            "description": "Cross-invoice paginated payment claims queue for Finance/Admin."
+          }
+        },
+        {
+          "name": "List Unapplied DVA Receipts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/unapplied-receipts?status=open",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "unapplied-receipts"
+              ]
+            },
+            "description": "Held DVA transfers awaiting allocation, refund, or dismissal (Finance/Admin)."
+          }
+        },
+        {
+          "name": "Allocate Unapplied DVA Receipt to Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/unapplied-receipts/{{unapplied_receipt_id}}/allocate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "unapplied-receipts",
+                "{{unapplied_receipt_id}}",
+                "allocate"
+              ]
+            },
+            "description": "Atomically records payment against same-customer invoice and marks receipt allocated.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billing_id\": \"{{billing_id}}\",\n  \"notes\": \"Matched to open invoice\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refund Unapplied DVA Receipt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/unapplied-receipts/{{unapplied_receipt_id}}/refund",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "unapplied-receipts",
+                "{{unapplied_receipt_id}}",
+                "refund"
+              ]
+            },
+            "description": "Opens a customer-choice overpayment refund for an unapplied DVA receipt.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notes\": \"No open invoice \\u2014 refund customer\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Dismiss Unapplied DVA Receipt",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/unapplied-receipts/{{unapplied_receipt_id}}/dismiss",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "unapplied-receipts",
+                "{{unapplied_receipt_id}}",
+                "dismiss"
+              ]
+            },
+            "description": "Dismisses an open unapplied DVA receipt with mandatory reason (finance_manager / tenant_admin).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Duplicate transfer alert confirmed with bank\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Request Payment Reversal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/{{payment_id}}/reversal-requests",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "{{payment_id}}",
+                "reversal-requests"
+              ]
+            },
+            "description": "Submits a pending_approval reversal request for a positive payment_record.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Posted against wrong customer invoice\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Payment Reversal Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/reversal-requests?status=pending_approval",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "reversal-requests"
+              ]
+            },
+            "description": "Lists payment reversal requests (Finance/Admin)."
+          }
+        },
+        {
+          "name": "Approve Payment Reversal",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/reversal-requests/{{reversal_id}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "reversal-requests",
+                "{{reversal_id}}",
+                "approve"
+              ]
+            },
+            "description": "Maker-checker approval (non-admin cannot self-approve). Posts negative reversing payment_record and recalculates invoice."
+          }
+        },
+        {
+          "name": "Reject Payment Reversal",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/payments/reversal-requests/{{reversal_id}}/reject",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "payments",
+                "reversal-requests",
+                "{{reversal_id}}",
+                "reject"
+              ]
+            },
+            "description": "Rejects a pending payment reversal request with mandatory reason.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rejection_reason\": \"Payment verified on bank statement\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Export Daily Cashbook (XLSX/CSV)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "accounting_staff"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/billing/payments/export?format=xlsx",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "billing",
+                "payments",
+                "export"
+              ]
+            },
+            "description": "Formula-safe Daily Cashbook export including receipts and negative reversals (Finance/Admin)."
+          }
+        },
+        {
+          "name": "Export Refund Payout Batch (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              },
+              {
+                "key": "X-Role",
+                "value": "finance_manager"
+              },
+              {
+                "key": "X-User-ID",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/refunds/payout-batch/export?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "refunds",
+                "payout-batch",
+                "export"
+              ]
+            },
+            "description": "Bulk Nigerian bank transfer payout CSV for approved bank refunds with decrypted beneficiary details (Finance/Admin)."
           }
         }
       ]

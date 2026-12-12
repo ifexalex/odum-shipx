@@ -44,11 +44,13 @@ from shared.validation import parse_validated
 
 from . import service
 from .models import (
+    CashbookExportQuery,
     ContainerListExportQuery,
     ImportPresignedUrlRequest,
     ImportRequest,
     ListExportQuery,
     ManifestImportRequest,
+    PayoutBatchExportQuery,
     ReportExportQuery,
     ShareWhatsAppRequest,
 )
@@ -473,6 +475,31 @@ def _dispatch(
             fmt=query.format,
             sort_field=query.sort,
             sort_direction=query.direction,
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
+    # GET /v1/billing/payments/export — Daily Cashbook (Finance Phase 2)
+    if resource == "billing" and len(parts) == 4 and parts[2] == "payments" and parts[3] == "export" and method == "GET":
+        ctx.assert_role(*_BILLING_LIST_EXPORT_ROLES)
+        cashbook_query = parse_validated(CashbookExportQuery, _query_params(event))
+        result = service.export_cashbook_payments(
+            tenant_id,
+            cashbook_query.filters(),
+            fmt=cashbook_query.format,
+            actor_id=ctx.user_id,
+            actor_role=str(ctx.role),
+        )
+        return success(result, request_id=request_id)
+
+    # GET /v1/refunds/payout-batch/export — Bulk bank transfer payout CSV/XLSX (Finance Phase 2)
+    if resource == "refunds" and len(parts) == 4 and parts[2] == "payout-batch" and parts[3] == "export" and method == "GET":
+        ctx.assert_role(*_BILLING_EXPORT_ROLES)
+        payout_query = parse_validated(PayoutBatchExportQuery, _query_params(event))
+        result = service.export_refund_payout_batch(
+            tenant_id,
+            fmt=payout_query.format,
             actor_id=ctx.user_id,
             actor_role=str(ctx.role),
         )

@@ -56,7 +56,7 @@ ROUTES: list[tuple[str, str]] = [
 # before the general prefix table. Only packing-lists, manifests, billing, and
 # containers have excel exports; other /export paths (e.g.
 # /v1/customers/{id}/export) belong to their own service handlers.
-_EXCEL_EXPORT_PREFIXES = ("/v1/packing-lists/", "/v1/manifests/", "/v1/billing/", "/v1/containers/")
+_EXCEL_EXPORT_PREFIXES = ("/v1/packing-lists/", "/v1/manifests/", "/v1/billing/", "/v1/containers/", "/v1/refunds/")
 # PDF document generators all live in the excel service, but their paths sit
 # under other resources' prefixes (/v1/release-notes/, /v1/payments/), which
 # ROUTES would otherwise hand to payment_release. Production API Gateway routes

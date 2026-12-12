@@ -2190,3 +2190,532 @@ def decide_credit_release_request(
             "release_note_id": release_note_id,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Finance Reconciliation: cross-invoice payment claims, DVA unapplied
+# receipts, and maker-checker payment reversals.
+# ---------------------------------------------------------------------------
+
+
+def list_all_payment_claims(
+    tenant_id: str,
+    filters: dict[str, Any],
+    limit: int = 50,
+    cursor: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """List customer payment claims across all invoices for Finance reconciliation."""
+    from shared.pagination import encode_cursor
+
+    conditions = ["pc.tenant_id = %(tenant_id)s"]
+    params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit + 1}
+
+    if filters.get("status"):
+        conditions.append("pc.status = %(status)s")
+        params["status"] = filters["status"]
+    if filters.get("customer_id"):
+        conditions.append("pc.customer_id = %(customer_id)s")
+        params["customer_id"] = filters["customer_id"]
+    if filters.get("billing_id"):
+        conditions.append("pc.billing_id = %(billing_id)s")
+        params["billing_id"] = filters["billing_id"]
+
+    if cursor and cursor.get("ts") and cursor.get("id"):
+        conditions.append("(pc.submitted_at, pc.id) < (%(cur_ts)s::timestamptz, %(cur_id)s::uuid)")
+        params["cur_ts"] = cursor["ts"]
+        params["cur_id"] = cursor["id"]
+
+    where_sql = " AND ".join(conditions)
+    rows = execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT pc.*,
+               c.name AS customer_name,
+               c.phone AS customer_phone,
+               b.invoice_number AS invoice_number,
+               b.total_ngn AS billing_total_ngn,
+               b.balance_ngn AS billing_balance_ngn,
+               b.status AS billing_status,
+               u.full_name AS reviewed_by_name
+        FROM payment_claim pc
+        LEFT JOIN customer c ON c.id = pc.customer_id AND c.tenant_id = pc.tenant_id
+        LEFT JOIN billing b ON b.id = pc.billing_id AND b.tenant_id = pc.tenant_id
+        LEFT JOIN tenant_user u ON u.id = pc.reviewed_by AND u.tenant_id = pc.tenant_id
+        WHERE {where_sql}
+        ORDER BY pc.submitted_at DESC, pc.id DESC
+        LIMIT %(limit)s
+        """,
+        params,
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    next_cursor = None
+    if has_more and page:
+        last = page[-1]
+        next_cursor = encode_cursor({"ts": str(last["submitted_at"]), "id": str(last["id"])})
+    return page, next_cursor, has_more
+
+
+def list_dva_unapplied_receipts(
+    tenant_id: str,
+    filters: dict[str, Any],
+    limit: int = 50,
+    cursor: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """List unapplied DVA transfers with customer, DVA account, and resolution metadata."""
+    from shared.pagination import encode_cursor
+
+    conditions = ["r.tenant_id = %(tenant_id)s"]
+    params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit + 1}
+
+    if filters.get("status"):
+        conditions.append("r.status = %(status)s")
+        params["status"] = filters["status"]
+    if filters.get("customer_id"):
+        conditions.append("r.customer_id = %(customer_id)s")
+        params["customer_id"] = filters["customer_id"]
+
+    if cursor and cursor.get("ts") and cursor.get("id"):
+        conditions.append("(r.created_at, r.id) < (%(cur_ts)s::timestamptz, %(cur_id)s::uuid)")
+        params["cur_ts"] = cursor["ts"]
+        params["cur_id"] = cursor["id"]
+
+    where_sql = " AND ".join(conditions)
+    rows = execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT r.*,
+               c.name AS customer_name,
+               c.phone AS customer_phone,
+               dva.account_number AS virtual_account_number,
+               dva.bank_name AS virtual_bank_name,
+               b.invoice_number AS allocated_invoice_number,
+               u.full_name AS resolved_by_name
+        FROM dva_unapplied_receipt r
+        LEFT JOIN customer c ON c.id = r.customer_id AND c.tenant_id = r.tenant_id
+        LEFT JOIN customer_virtual_account dva ON dva.id = r.virtual_account_id AND dva.tenant_id = r.tenant_id
+        LEFT JOIN billing b ON b.id = r.allocated_billing_id AND b.tenant_id = r.tenant_id
+        LEFT JOIN tenant_user u ON u.id = r.resolved_by AND u.tenant_id = r.tenant_id
+        WHERE {where_sql}
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT %(limit)s
+        """,
+        params,
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    next_cursor = None
+    if has_more and page:
+        last = page[-1]
+        next_cursor = encode_cursor({"ts": str(last["created_at"]), "id": str(last["id"])})
+    return page, next_cursor, has_more
+
+
+def get_dva_unapplied_receipt_by_id(tenant_id: str, receipt_id: str) -> dict[str, Any] | None:
+    rows = execute_with_tenant(
+        tenant_id,
+        "SELECT * FROM dva_unapplied_receipt WHERE tenant_id = %s AND id = %s LIMIT 1",
+        (tenant_id, receipt_id),
+    )
+    return rows[0] if rows else None
+
+
+def lock_dva_unapplied_receipt(tenant_id: str, receipt_id: str) -> dict[str, Any] | None:
+    """Lock a dva_unapplied_receipt row FOR UPDATE inside an active tenant_transaction."""
+    rows = execute_with_tenant(
+        tenant_id,
+        "SELECT * FROM dva_unapplied_receipt WHERE tenant_id = %s AND id = %s FOR UPDATE",
+        (tenant_id, receipt_id),
+    )
+    return rows[0] if rows else None
+
+
+def resolve_dva_unapplied_receipt(
+    tenant_id: str,
+    receipt_id: str,
+    *,
+    status: str,
+    resolved_by: str,
+    resolution_note: str | None = None,
+    allocated_billing_id: str | None = None,
+    allocated_payment_id: str | None = None,
+    refund_request_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Transition an open dva_unapplied_receipt row to allocated/refunded/dismissed."""
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE dva_unapplied_receipt
+           SET status               = %(status)s,
+               resolved_by          = %(resolved_by)s,
+               resolved_at          = NOW(),
+               resolution_note      = %(resolution_note)s,
+               allocated_billing_id = COALESCE(%(allocated_billing_id)s, allocated_billing_id),
+               allocated_payment_id = COALESCE(%(allocated_payment_id)s, allocated_payment_id),
+               refund_request_id    = COALESCE(%(refund_request_id)s, refund_request_id),
+               updated_at           = NOW()
+         WHERE tenant_id = %(tenant_id)s
+           AND id = %(id)s
+           AND status = 'open'
+        RETURNING *
+        """,
+        {
+            "tenant_id": tenant_id,
+            "id": receipt_id,
+            "status": status,
+            "resolved_by": resolved_by,
+            "resolution_note": resolution_note,
+            "allocated_billing_id": allocated_billing_id,
+            "allocated_payment_id": allocated_payment_id,
+            "refund_request_id": refund_request_id,
+        },
+    )
+
+
+def create_unapplied_refund_request(
+    tenant_id: str,
+    *,
+    customer_id: str,
+    amount_ngn: Decimal,
+    reason: str,
+    requested_by: str,
+) -> dict[str, Any]:
+    """Open an awaiting-customer overpayment refund for an unapplied DVA receipt."""
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO refund_request (
+            tenant_id, customer_id, billing_id, refund_type,
+            amount_ngn, reason, status, customer_choice, requested_by
+        ) VALUES (
+            %(tenant_id)s, %(customer_id)s, NULL, 'overpayment',
+            %(amount_ngn)s, %(reason)s, 'pending_review', NULL, %(requested_by)s
+        )
+        RETURNING *
+        """,
+        {
+            "tenant_id": tenant_id,
+            "customer_id": customer_id,
+            "amount_ngn": amount_ngn,
+            "reason": reason,
+            "requested_by": requested_by,
+        },
+    )
+    if row is None:
+        raise RuntimeError("Failed to create refund_request for unapplied DVA receipt")
+    return row
+
+
+def get_payment_record_by_id(tenant_id: str, payment_id: str) -> dict[str, Any] | None:
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT pr.*,
+               b.invoice_number AS invoice_number,
+               b.customer_id AS customer_id,
+               b.status AS billing_status,
+               c.name AS customer_name
+        FROM payment_record pr
+        LEFT JOIN billing b ON b.id = pr.billing_id AND b.tenant_id = pr.tenant_id
+        LEFT JOIN customer c ON c.id = b.customer_id AND c.tenant_id = b.tenant_id
+        WHERE pr.tenant_id = %s AND pr.id = %s
+        LIMIT 1
+        """,
+        (tenant_id, payment_id),
+    )
+    return rows[0] if rows else None
+
+
+def has_open_or_approved_reversal(tenant_id: str, payment_id: str) -> bool:
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT 1 FROM payment_reversal_request
+        WHERE tenant_id = %s
+          AND payment_record_id = %s
+          AND status IN ('pending_approval', 'approved')
+        LIMIT 1
+        """,
+        (tenant_id, payment_id),
+    )
+    return bool(rows)
+
+
+def create_payment_reversal_request(tenant_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    row = execute_write_with_tenant(
+        tenant_id,
+        """
+        INSERT INTO payment_reversal_request (
+            tenant_id, payment_record_id, billing_id, amount_ngn, reason,
+            status, requested_by
+        ) VALUES (
+            %(tenant_id)s, %(payment_record_id)s, %(billing_id)s, %(amount_ngn)s, %(reason)s,
+            'pending_approval', %(requested_by)s
+        )
+        RETURNING *
+        """,
+        {"tenant_id": tenant_id, **data},
+    )
+    if row is None:
+        raise RuntimeError("Failed to insert payment_reversal_request")
+    return row
+
+
+def get_payment_reversal_request_by_id(tenant_id: str, reversal_id: str) -> dict[str, Any] | None:
+    rows = execute_with_tenant(
+        tenant_id,
+        """
+        SELECT r.*,
+               b.invoice_number AS invoice_number,
+               b.customer_id AS customer_id,
+               c.name AS customer_name,
+               pr.payment_method AS payment_method,
+               pr.receipt_number AS receipt_number,
+               pr.reference_number AS payment_reference,
+               req_u.full_name AS requested_by_name,
+               app_u.full_name AS approved_by_name
+        FROM payment_reversal_request r
+        LEFT JOIN billing b ON b.id = r.billing_id AND b.tenant_id = r.tenant_id
+        LEFT JOIN customer c ON c.id = b.customer_id AND c.tenant_id = b.tenant_id
+        LEFT JOIN payment_record pr ON pr.id = r.payment_record_id AND pr.tenant_id = r.tenant_id
+        LEFT JOIN tenant_user req_u ON req_u.id = r.requested_by AND req_u.tenant_id = r.tenant_id
+        LEFT JOIN tenant_user app_u ON app_u.id = r.approved_by AND app_u.tenant_id = r.tenant_id
+        WHERE r.tenant_id = %s AND r.id = %s
+        LIMIT 1
+        """,
+        (tenant_id, reversal_id),
+    )
+    return rows[0] if rows else None
+
+
+def list_payment_reversal_requests(
+    tenant_id: str,
+    filters: dict[str, Any],
+    limit: int = 50,
+    cursor: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    from shared.pagination import encode_cursor
+
+    conditions = ["r.tenant_id = %(tenant_id)s"]
+    params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit + 1}
+
+    if filters.get("status"):
+        conditions.append("r.status = %(status)s")
+        params["status"] = filters["status"]
+    if filters.get("billing_id"):
+        conditions.append("r.billing_id = %(billing_id)s")
+        params["billing_id"] = filters["billing_id"]
+    if filters.get("payment_record_id"):
+        conditions.append("r.payment_record_id = %(payment_record_id)s")
+        params["payment_record_id"] = filters["payment_record_id"]
+
+    if cursor and cursor.get("ts") and cursor.get("id"):
+        conditions.append("(r.created_at, r.id) < (%(cur_ts)s::timestamptz, %(cur_id)s::uuid)")
+        params["cur_ts"] = cursor["ts"]
+        params["cur_id"] = cursor["id"]
+
+    where_sql = " AND ".join(conditions)
+    rows = execute_with_tenant(
+        tenant_id,
+        f"""
+        SELECT r.*,
+               b.invoice_number AS invoice_number,
+               b.customer_id AS customer_id,
+               c.name AS customer_name,
+               pr.payment_method AS payment_method,
+               pr.receipt_number AS receipt_number,
+               pr.reference_number AS payment_reference,
+               req_u.full_name AS requested_by_name,
+               app_u.full_name AS approved_by_name
+        FROM payment_reversal_request r
+        LEFT JOIN billing b ON b.id = r.billing_id AND b.tenant_id = r.tenant_id
+        LEFT JOIN customer c ON c.id = b.customer_id AND c.tenant_id = b.tenant_id
+        LEFT JOIN payment_record pr ON pr.id = r.payment_record_id AND pr.tenant_id = r.tenant_id
+        LEFT JOIN tenant_user req_u ON req_u.id = r.requested_by AND req_u.tenant_id = r.tenant_id
+        LEFT JOIN tenant_user app_u ON app_u.id = r.approved_by AND app_u.tenant_id = r.tenant_id
+        WHERE {where_sql}
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT %(limit)s
+        """,
+        params,
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    next_cursor = None
+    if has_more and page:
+        last = page[-1]
+        next_cursor = encode_cursor({"ts": str(last["created_at"]), "id": str(last["id"])})
+    return page, next_cursor, has_more
+
+
+def approve_payment_reversal_atomic(
+    tenant_id: str,
+    reversal_id: str,
+    *,
+    approver_id: str,
+    tolerance: Decimal,
+) -> dict[str, Any] | None:
+    """Atomically approve a pending payment reversal, post the negative ledger row, and recalculate billing.
+
+    Locks the reversal request, original payment_record, and billing row in one transaction so
+    concurrent approvals or payments cannot race. Returns None if the request is no longer
+    ``pending_approval``.
+    """
+    with tenant_transaction(tenant_id) as cur:
+        cur.execute(
+            "SELECT * FROM payment_reversal_request WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (tenant_id, reversal_id),
+        )
+        req_row = cur.fetchone()
+        if req_row is None or req_row["status"] != "pending_approval":
+            return None
+
+        payment_id = str(req_row["payment_record_id"])
+        billing_id = str(req_row["billing_id"])
+        reversal_amount = Decimal(str(req_row["amount_ngn"]))
+
+        cur.execute(
+            "SELECT * FROM payment_record WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (tenant_id, payment_id),
+        )
+        orig_payment = cur.fetchone()
+        if orig_payment is None:
+            raise RuntimeError(f"payment_record {payment_id} not found while approving reversal")
+
+        cur.execute(
+            "SELECT * FROM billing WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (tenant_id, billing_id),
+        )
+        billing_row = cur.fetchone()
+        if billing_row is None:
+            raise RuntimeError(f"billing {billing_id} not found while approving reversal")
+
+        ref_suffix = orig_payment.get("receipt_number") or payment_id[:8]
+        cur.execute(
+            """
+            INSERT INTO payment_record (
+                tenant_id, billing_id, amount_ngn,
+                payment_method, reference_number, payment_date,
+                recorded_by, notes, reversal_of_payment_id
+            ) VALUES (
+                %(tenant_id)s, %(billing_id)s, %(amount_ngn)s,
+                %(payment_method)s, %(reference_number)s, CURRENT_DATE,
+                %(recorded_by)s, %(notes)s, %(reversal_of_payment_id)s
+            )
+            RETURNING *
+            """,
+            {
+                "tenant_id": tenant_id,
+                "billing_id": billing_id,
+                "amount_ngn": -reversal_amount,
+                "payment_method": orig_payment.get("payment_method") or "bank_transfer",
+                "reference_number": f"REV-{ref_suffix}"[:100],
+                "recorded_by": approver_id,
+                "notes": f"Reversal approved: {req_row['reason']}",
+                "reversal_of_payment_id": payment_id,
+            },
+        )
+        rev_payment = cur.fetchone()
+        if rev_payment is None:
+            raise RuntimeError("Failed to insert reversing payment_record")
+
+        total_ngn = Decimal(str(billing_row["total_ngn"]))
+        old_paid = Decimal(str(billing_row.get("amount_paid_ngn") or 0))
+        new_paid = max(Decimal("0.00"), (old_paid - reversal_amount).quantize(Decimal("0.01")))
+        new_balance = (total_ngn - new_paid).quantize(Decimal("0.01"))
+        prior_status = str(billing_row["status"])
+
+        if prior_status in {"cancelled", "waived"}:
+            new_status = prior_status
+        elif new_paid <= Decimal("0.00"):
+            new_status = "released_with_outstanding" if prior_status == "released_with_outstanding" else "unpaid"
+        elif new_paid < total_ngn - tolerance:
+            new_status = "released_with_outstanding" if prior_status == "released_with_outstanding" else "partially_paid"
+        elif abs(new_paid - total_ngn) <= tolerance:
+            new_status = "paid"
+        else:
+            new_status = "overpaid"
+
+        cur.execute(
+            """
+            UPDATE billing
+               SET amount_paid_ngn = %(new_paid)s,
+                   status          = %(new_status)s,
+                   updated_at      = NOW()
+             WHERE tenant_id = %(tenant_id)s AND id = %(billing_id)s
+            RETURNING *
+            """,
+            {
+                "tenant_id": tenant_id,
+                "billing_id": billing_id,
+                "new_paid": new_paid,
+                "new_status": new_status,
+            },
+        )
+        updated_billing = cur.fetchone()
+
+        cur.execute(
+            """
+            UPDATE payment_reversal_request
+               SET status               = 'approved',
+                   approved_by          = %(approver_id)s,
+                   approved_at          = NOW(),
+                   reversing_payment_id = %(reversing_payment_id)s,
+                   updated_at           = NOW()
+             WHERE tenant_id = %(tenant_id)s
+               AND id = %(id)s
+               AND status = 'pending_approval'
+            RETURNING *
+            """,
+            {
+                "tenant_id": tenant_id,
+                "id": reversal_id,
+                "approver_id": approver_id,
+                "reversing_payment_id": str(rev_payment["id"]),
+            },
+        )
+        updated_req = cur.fetchone()
+
+    if updated_req is None:
+        return None
+    return {
+        "reversal": dict(updated_req),
+        "reversing_payment": dict(rev_payment),
+        "billing": {
+            "id": billing_id,
+            "status": str(updated_billing["status"]) if updated_billing else new_status,
+            "amount_paid_ngn": str(new_paid),
+            "balance_ngn": str(new_balance),
+            "prior_status": prior_status,
+        },
+    }
+
+
+def reject_payment_reversal_request(
+    tenant_id: str,
+    reversal_id: str,
+    *,
+    approver_id: str,
+    rejection_reason: str,
+) -> dict[str, Any] | None:
+    return execute_write_with_tenant(
+        tenant_id,
+        """
+        UPDATE payment_reversal_request
+           SET status           = 'rejected',
+               approved_by      = %(approver_id)s,
+               approved_at      = NOW(),
+               rejection_reason = %(rejection_reason)s,
+               updated_at       = NOW()
+         WHERE tenant_id = %(tenant_id)s
+           AND id = %(id)s
+           AND status = 'pending_approval'
+        RETURNING *
+        """,
+        {
+            "tenant_id": tenant_id,
+            "id": reversal_id,
+            "approver_id": approver_id,
+            "rejection_reason": rejection_reason,
+        },
+    )

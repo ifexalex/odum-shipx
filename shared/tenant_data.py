@@ -90,6 +90,7 @@ TENANT_TABLES: tuple[TenantTable, ...] = (
     TenantTable("billing"),  # → customer, container, packing_list
     TenantTable("misc_charge", via=("billing_id", "billing")),
     TenantTable("payment_record"),  # → billing
+    TenantTable("payment_reversal_request"),  # → payment_record, billing, tenant_user
     TenantTable("dva_unapplied_receipt"),  # → customer, customer_virtual_account
     TenantTable("payment_claim"),  # → billing, payment_record
     TenantTable("storage_fee_log"),  # → billing, container, misc_charge

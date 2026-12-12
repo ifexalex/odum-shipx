@@ -246,3 +246,18 @@ targets a service key with no deployed Lambda, or a route key is duplicated.
 **Document routes (FD-39, 2026-11-21):** `GET /v1/billing/{id}/pdf` and `GET /v1/manifests/{id}/pdf` → `excel`. `shared/http_routing._EXCEL_PDF_PREFIXES` gains `/v1/billing/` and `/v1/manifests/` so the local server and the container app route them the same way.
 
 **Manifest customer detail route (2026-12-10):** `GET /v1/manifests/{id}/customers/{customer-id}` → `manifest` (added to `infrastructure/aws/modules/api-gateway/main.tf`; already routed by prefix `/v1/manifests` in `shared/http_routing.py`). `GET /v1/manifests/{id}/pdf` now also supports query params `variant=summary|offload` and optional `customer_id={uuid}` without adding a new API Gateway route.
+
+### Finance Phase 2 Routes — Reconciliation, Unapplied DVA, Reversals & Exports (2026-12-12)
+
+Added 11 routes in `infrastructure/aws/modules/api-gateway/main.tf` (mirrored in `shared/http_routing.py`):
+- `GET /v1/payments/claims` → `payment_release`
+- `GET /v1/payments/unapplied-receipts` → `payment_release`
+- `POST /v1/payments/unapplied-receipts/{id}/allocate` → `payment_release`
+- `POST /v1/payments/unapplied-receipts/{id}/refund` → `payment_release`
+- `PATCH /v1/payments/unapplied-receipts/{id}/dismiss` → `payment_release`
+- `POST /v1/payments/{id}/reversal-requests` → `payment_release`
+- `GET /v1/payments/reversal-requests` → `payment_release`
+- `PATCH /v1/payments/reversal-requests/{id}/approve` → `payment_release`
+- `PATCH /v1/payments/reversal-requests/{id}/reject` → `payment_release`
+- `GET /v1/billing/payments/export` → `excel`
+- `GET /v1/refunds/payout-batch/export` → `excel`

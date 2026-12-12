@@ -49,17 +49,22 @@ from shared.staff_notifications import notify_staff
 from shared.tenant_context import UserRole
 from shared.validation import parse_validated
 
-from . import card_checkout, service
+from . import card_checkout, reconciliation, service
 from . import repository as repo
 from . import webhook as wh
 from .models import (
+    AllocateUnappliedReceiptRequest,
     ConfirmPaymentRequest,
     CreateCreditReleaseRequest,
+    CreatePaymentReversalRequest,
     CreateWarehouseRequest,
     DecideCreditReleaseRequest,
+    DismissUnappliedReceiptRequest,
     GenerateReleaseNoteRequest,
     RecordPickupRequest,
+    RefundUnappliedReceiptRequest,
     RejectPaymentClaimRequest,
+    RejectPaymentReversalRequest,
     SplitReleaseNoteRequest,
     StorageOverrideRequest,
     UpdateWarehouseRequest,
@@ -264,11 +269,17 @@ def _dispatch(event: dict[str, Any], method: str, path: str, ctx: Any, request_i
 def _payment_routes(
     event: dict[str, Any], parts: list[str], method: str, ctx: Any, request_id: str, ip_address: str | None
 ) -> dict[str, Any]:
-    # /v1/payments/claims/... — claim-id-scoped and presigned-url routes,
-    # distinguished from /v1/payments/{billing_id}/... by the literal "claims"
-    # segment (a billing_id is a UUID and can never collide with it).
+    # /v1/payments/claims/... — cross-invoice list + claim-id-scoped routes
     if len(parts) > 2 and parts[2] == "claims":
         return _payment_claim_routes(event, parts, method, ctx, request_id, ip_address)
+
+    # /v1/payments/unapplied-receipts[/{id}/allocate|refund|dismiss]
+    if len(parts) > 2 and parts[2] == "unapplied-receipts":
+        return _unapplied_receipt_routes(event, parts, method, ctx, request_id, ip_address)
+
+    # /v1/payments/reversal-requests[/{id}/approve|reject]
+    if len(parts) > 2 and parts[2] == "reversal-requests":
+        return _payment_reversal_routes(event, parts, method, ctx, request_id, ip_address)
 
     if len(parts) == 3 and parts[2] == "dva-quote" and method == "POST":
         ctx.assert_role(UserRole.CUSTOMER)
@@ -337,15 +348,46 @@ def _payment_routes(
         )
         return created(result, location=f"/v1/payments/{billing_id}/confirm", request_id=request_id)
 
+    # POST /v1/payments/{payment-id}/reversal-requests — Finance/Admin request reversal
+    if billing_id and action == "reversal-requests" and method == "POST":
+        ctx.assert_role(*_PAYMENT_ROLES)
+        rev_req = parse_validated(CreatePaymentReversalRequest, _parse_body(event))
+        rev_result = reconciliation.request_payment_reversal(
+            ctx.tenant_id,
+            billing_id,
+            rev_req,
+            ctx=ctx,
+            request_id=request_id,
+            ip_address=ip_address,
+        )
+        return created(
+            rev_result,
+            location=f"/v1/payments/reversal-requests/{rev_result['id']}",
+            request_id=request_id,
+        )
+
     raise ResourceNotFoundError("route", "/".join(parts))
 
 
 def _payment_claim_routes(
     event: dict[str, Any], parts: list[str], method: str, ctx: Any, request_id: str, ip_address: str | None = None
 ) -> dict[str, Any]:
-    """Routes under /v1/payments/claims/{id}/... — see _payment_routes for the billing-scoped list route."""
+    """Routes under /v1/payments/claims[/{id}/...] — cross-invoice list + single-claim actions."""
     claim_id = parts[3] if len(parts) > 3 else None
     action = parts[4] if len(parts) > 4 else None
+
+    if claim_id is None and method == "GET":
+        ctx.assert_role(*_CLAIM_REVIEW_ROLES)
+        filters: dict[str, Any] = {}
+        if _qp(event, "status"):
+            filters["status"] = _qp(event, "status")
+        if _qp(event, "customer_id"):
+            filters["customer_id"] = _qp(event, "customer_id")
+        if _qp(event, "billing_id"):
+            filters["billing_id"] = _qp(event, "billing_id")
+        cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
+        page, next_cursor, has_more = reconciliation.list_all_payment_claims(ctx.tenant_id, filters, limit, cursor)
+        return paginated(page, next_cursor, has_more, request_id=request_id)
 
     if claim_id and action == "confirm" and method == "PATCH":
         ctx.assert_role(*_CLAIM_REVIEW_ROLES)
@@ -369,6 +411,111 @@ def _payment_claim_routes(
     if claim_id and action == "evidence-url" and method == "GET":
         ctx.assert_role(*_CLAIM_READ_ROLES)
         result = service.get_payment_claim_evidence_url(ctx.tenant_id, claim_id, ctx)
+        return success(result, request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _unapplied_receipt_routes(
+    event: dict[str, Any], parts: list[str], method: str, ctx: Any, request_id: str, ip_address: str | None = None
+) -> dict[str, Any]:
+    """Routes under /v1/payments/unapplied-receipts[/{id}/allocate|refund|dismiss]."""
+    receipt_id = parts[3] if len(parts) > 3 else None
+    action = parts[4] if len(parts) > 4 else None
+
+    if receipt_id is None and method == "GET":
+        ctx.assert_role(*_PAYMENT_ROLES)
+        filters: dict[str, Any] = {}
+        if _qp(event, "status"):
+            filters["status"] = _qp(event, "status")
+        if _qp(event, "customer_id"):
+            filters["customer_id"] = _qp(event, "customer_id")
+        cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
+        page, next_cursor, has_more = reconciliation.list_unapplied_receipts(ctx.tenant_id, filters, limit, cursor)
+        return paginated(page, next_cursor, has_more, request_id=request_id)
+
+    if receipt_id and action == "allocate" and method == "POST":
+        ctx.assert_role(*_PAYMENT_ROLES)
+        alloc_req = parse_validated(AllocateUnappliedReceiptRequest, _parse_body(event))
+        result = reconciliation.allocate_unapplied_receipt(
+            ctx.tenant_id,
+            receipt_id,
+            alloc_req,
+            ctx=ctx,
+            request_id=request_id,
+            ip_address=ip_address,
+        )
+        return success(result, request_id=request_id)
+
+    if receipt_id and action == "refund" and method == "POST":
+        ctx.assert_role(*_PAYMENT_ROLES)
+        refund_req = parse_validated(RefundUnappliedReceiptRequest, _parse_body(event))
+        result = reconciliation.refund_unapplied_receipt(
+            ctx.tenant_id,
+            receipt_id,
+            refund_req,
+            ctx=ctx,
+            request_id=request_id,
+            ip_address=ip_address,
+        )
+        return success(result, request_id=request_id)
+
+    if receipt_id and action == "dismiss" and method == "PATCH":
+        ctx.assert_role(*_CREDIT_APPROVE_ROLES)
+        dismiss_req = parse_validated(DismissUnappliedReceiptRequest, _parse_body(event))
+        result = reconciliation.dismiss_unapplied_receipt(
+            ctx.tenant_id,
+            receipt_id,
+            dismiss_req,
+            ctx=ctx,
+            ip_address=ip_address,
+        )
+        return success(result, request_id=request_id)
+
+    raise ResourceNotFoundError("route", "/".join(parts))
+
+
+def _payment_reversal_routes(
+    event: dict[str, Any], parts: list[str], method: str, ctx: Any, request_id: str, ip_address: str | None = None
+) -> dict[str, Any]:
+    """Routes under /v1/payments/reversal-requests[/{id}/approve|reject]."""
+    reversal_id = parts[3] if len(parts) > 3 else None
+    action = parts[4] if len(parts) > 4 else None
+
+    if reversal_id is None and method == "GET":
+        ctx.assert_role(*_PAYMENT_ROLES)
+        filters: dict[str, Any] = {}
+        if _qp(event, "status"):
+            filters["status"] = _qp(event, "status")
+        if _qp(event, "billing_id"):
+            filters["billing_id"] = _qp(event, "billing_id")
+        if _qp(event, "payment_record_id"):
+            filters["payment_record_id"] = _qp(event, "payment_record_id")
+        cursor, limit = parse_pagination_params(event.get("queryStringParameters"), default_limit=50)
+        page, next_cursor, has_more = reconciliation.list_payment_reversals(ctx.tenant_id, filters, limit, cursor)
+        return paginated(page, next_cursor, has_more, request_id=request_id)
+
+    if reversal_id and action == "approve" and method == "PATCH":
+        ctx.assert_role(*_CREDIT_APPROVE_ROLES)
+        result = reconciliation.approve_payment_reversal(
+            ctx.tenant_id,
+            reversal_id,
+            ctx=ctx,
+            request_id=request_id,
+            ip_address=ip_address,
+        )
+        return success(result, request_id=request_id)
+
+    if reversal_id and action == "reject" and method == "PATCH":
+        ctx.assert_role(*_CREDIT_APPROVE_ROLES)
+        rej_req = parse_validated(RejectPaymentReversalRequest, _parse_body(event))
+        result = reconciliation.reject_payment_reversal(
+            ctx.tenant_id,
+            reversal_id,
+            rej_req,
+            ctx=ctx,
+            ip_address=ip_address,
+        )
         return success(result, request_id=request_id)
 
     raise ResourceNotFoundError("route", "/".join(parts))
