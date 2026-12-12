@@ -11,6 +11,7 @@ import type { RouteDef } from './routeTable'
 const accountScreensArea = () => import('./areas/accountScreens')
 const chinaArea = () => import('./areas/china')
 const customerArea = () => import('./areas/customer')
+const financeArea = () => import('./areas/finance')
 const nigeriaArea = () => import('./areas/nigeria')
 const platformArea = () => import('./areas/platform')
 const tenantAdminArea = () => import('./areas/tenantAdmin')
@@ -44,6 +45,10 @@ const MyShipmentDetail = lazyNamed(customerArea, 'MyShipmentDetail')
 const PaymentFailed = lazyNamed(customerArea, 'PaymentFailed')
 const PaymentSuccess = lazyNamed(customerArea, 'PaymentSuccess')
 const MyRefund = lazyNamed(customerArea, 'MyRefund')
+const FinanceDashboard = lazyNamed(financeArea, 'FinanceDashboard')
+const ReconciliationPage = lazyNamed(financeArea, 'ReconciliationPage')
+const CreditRequestsPage = lazyNamed(financeArea, 'CreditRequestsPage')
+const FinanceRatesPage = lazyNamed(financeArea, 'FinanceRatesPage')
 const BillingDetail = lazyNamed(nigeriaArea, 'BillingDetail')
 const BillingList = lazyNamed(nigeriaArea, 'BillingList')
 const ClaimDetail = lazyNamed(nigeriaArea, 'ClaimDetail')
@@ -178,6 +183,10 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/admin/plan': <TenantPlan />,
   '/admin/approvals': <ApprovalsInbox />,
   '/admin/receivables': <Receivables />,
+  '/finance': <FinanceDashboard />,
+  '/finance/reconciliation': <ReconciliationPage />,
+  '/finance/credit-requests': <CreditRequestsPage />,
+  '/finance/rates': <FinanceRatesPage />,
   '/profile': <StaffProfile />,
   '/admin/reports': <TenantReports />,
   '/admin/notifications/log': <NotificationLog />,

@@ -13,6 +13,8 @@ const PAGES = import.meta.glob(['./**/*.tsx', '!./**/*.test.tsx'], { query: '?ra
 const LIST_PAGES = [
   './china/ContainerList.tsx',
   './china/PackingListList.tsx',
+  './finance/CreditRequestsPage.tsx',
+  './finance/ReconciliationPage.tsx',
   './nigeria/BillingList.tsx',
   './nigeria/CarryoverLedger.tsx',
   './nigeria/ClaimList.tsx',

@@ -19,14 +19,14 @@ test.describe('role-appropriate landing pages', () => {
     await expect(page).toHaveURL(/\/dashboard/)
   })
 
-  test('accounting_staff lands on /billing', async ({ page }) => {
+  test('accounting_staff lands on /finance', async ({ page }) => {
     await switchRole(page, 'accounting_staff')
-    await expect(page).toHaveURL(/\/billing/)
+    await expect(page).toHaveURL(/\/finance/)
   })
 
-  test('finance_manager lands on /billing', async ({ page }) => {
+  test('finance_manager lands on /finance', async ({ page }) => {
     await switchRole(page, 'finance_manager')
-    await expect(page).toHaveURL(/\/billing/)
+    await expect(page).toHaveURL(/\/finance/)
   })
 
   test('tenant_admin lands on /dashboard', async ({ page }) => {

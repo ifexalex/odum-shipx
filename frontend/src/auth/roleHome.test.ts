@@ -8,8 +8,8 @@ describe('homePathForRole', () => {
     ['tenant_admin', '/dashboard'],
     ['china_office_staff', '/work-queue'],
     ['nigeria_office_staff', '/dashboard'],
-    ['accounting_staff', '/billing'],
-    ['finance_manager', '/billing'],
+    ['accounting_staff', '/finance'],
+    ['finance_manager', '/finance'],
     ['warehouse_attendant', '/warehouse'],
     ['customer', '/my-shipments'],
   ] satisfies [UserRole, string][])('maps %s to %s', (role, path) => {

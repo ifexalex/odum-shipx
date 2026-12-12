@@ -95,6 +95,26 @@ export const routeTable: RouteDef[] = [
 
   // Tenant admin
   { path: '/dashboard', allow: ['tenant_admin', 'nigeria_office_staff'], title: 'Dashboard', layout: 'staff' },
+  // Dedicated Finance Workbench & Reconciliation screens (Finance Phase 3)
+  { path: '/finance', allow: ['accounting_staff', 'finance_manager', 'tenant_admin'], title: 'Finance workbench', layout: 'staff' },
+  {
+    path: '/finance/reconciliation',
+    allow: ['accounting_staff', 'finance_manager', 'tenant_admin'],
+    title: 'Reconciliation',
+    layout: 'staff',
+  },
+  {
+    path: '/finance/credit-requests',
+    allow: ['accounting_staff', 'finance_manager', 'tenant_admin'],
+    title: 'Credit release requests',
+    layout: 'staff',
+  },
+  {
+    path: '/finance/rates',
+    allow: ['accounting_staff', 'finance_manager', 'tenant_admin'],
+    title: 'Rates and policies',
+    layout: 'staff',
+  },
   // The China office's home: rejected and draft packing lists, unverified manifests, escalated disputes (UX-10).
   { path: '/work-queue', allow: ['china_office_staff'], title: 'Work queue', layout: 'staff' },
   { path: '/admin/users', allow: ['tenant_admin'], title: 'Staff', layout: 'staff', crumb: 'Staff' },

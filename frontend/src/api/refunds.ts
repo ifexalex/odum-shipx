@@ -15,7 +15,7 @@
  *    covers both; nigeria_office_staff is capped by refund_threshold_usd config.
  */
 
-import { apiRequest, apiRequestList } from './client'
+import { apiDownloadFile, apiRequest, apiRequestList, type ExportFormat } from './client'
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -214,4 +214,8 @@ export const refundsApi = {
 
   reject: (id: string, reason: string) =>
     apiRequest<Refund>({ method: 'PATCH', path: `/v1/refunds/${id}/reject`, body: { reason } }),
+
+  /** Bulk bank transfer payout CSV/XLSX for approved bank refunds (Finance Phase 2). */
+  exportPayoutBatch: (format: Exclude<ExportFormat, 'pdf'> = 'csv') =>
+    apiDownloadFile('/v1/refunds/payout-batch/export', format, `refund-payout-batch.${format}`),
 }

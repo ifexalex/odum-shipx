@@ -167,6 +167,20 @@ const notification = {
   failed: { label: 'Failed', variant: 'error' },
 } as const satisfies Record<NotifStatus, StatusEntry>
 
+const unappliedReceipt = {
+  open: { label: 'Unallocated', variant: 'warning' },
+  allocated: { label: 'Allocated', variant: 'success' },
+  refunded: { label: 'Refund opened', variant: 'info' },
+  dismissed: { label: 'Dismissed', variant: 'neutral' },
+  resolved: { label: 'Resolved', variant: 'success' },
+} as const satisfies Record<'open' | 'allocated' | 'refunded' | 'dismissed' | 'resolved', StatusEntry>
+
+const paymentReversal = {
+  pending_approval: { label: 'Pending approval', variant: 'warning' },
+  approved: { label: 'Reversed', variant: 'error' },
+  rejected: { label: 'Rejected', variant: 'neutral' },
+} as const satisfies Record<'pending_approval' | 'approved' | 'rejected', StatusEntry>
+
 const tenant = {
   active: { label: 'Active', variant: 'success' },
   suspended: { label: 'Suspended', variant: 'error' },
@@ -361,6 +375,8 @@ export const STATUS_REGISTRY = {
   releaseNote,
   carryover,
   paymentClaim,
+  unappliedReceipt,
+  paymentReversal,
   notification,
   tenant,
   onboardingRequest,

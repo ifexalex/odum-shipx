@@ -80,9 +80,20 @@ const NIGERIA_RELEASE_CLAIMS_GROUP: NavLinkGroup = {
 const FINANCE_MONEY_GROUP: NavLinkGroup = {
   group: 'Money',
   items: [
+    { icon: 'filter', label: 'Reconciliation', path: '/finance/reconciliation' },
     { icon: 'coin', label: 'Billing', path: '/billing' },
     { icon: 'card', label: 'Receivables', path: '/admin/receivables' },
     { icon: 'refresh', label: 'Refunds', path: '/refunds' },
+    { icon: 'flag', label: 'Credit requests', path: '/finance/credit-requests' },
+  ],
+}
+
+const FINANCE_OPERATIONS_GROUP: NavLinkGroup = {
+  group: 'Operations',
+  items: [
+    { icon: 'container', label: 'Containers', path: '/containers' },
+    { icon: 'package', label: 'Packing lists', path: '/packing-lists' },
+    { icon: 'file', label: 'Manifests', path: '/manifests' },
     { icon: 'qr', label: 'Release notes', path: '/release-notes' },
   ],
 }
@@ -230,13 +241,18 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
     NIGERIA_RELEASE_CLAIMS_GROUP,
   ],
   accounting_staff: [
+    {
+      group: 'Overview',
+      items: [{ icon: 'grid', label: 'Finance workbench', path: '/finance' }],
+    },
     FINANCE_MONEY_GROUP,
     FINANCE_CLAIMS_GROUP,
-    OPERATIONS_GROUP,
+    FINANCE_OPERATIONS_GROUP,
     {
-      group: 'Finance tools',
+      group: 'Reference and audit',
       items: [
         { icon: 'user', label: 'Customers', path: '/admin/customers' },
+        { icon: 'pie', label: 'Rates and policies', path: '/finance/rates' },
         { icon: 'chart', label: 'Reports', path: '/admin/reports' },
         { icon: 'clock', label: 'Activity log', path: '/admin/activity-log' },
       ],
@@ -246,17 +262,21 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
     {
       group: 'Overview',
       items: [
+        { icon: 'grid', label: 'Finance workbench', path: '/finance' },
         { icon: 'check', label: 'Approvals', path: '/admin/approvals' },
-        { icon: 'chart', label: 'Reports', path: '/admin/reports' },
-        { icon: 'clock', label: 'Activity log', path: '/admin/activity-log' },
       ],
     },
     FINANCE_MONEY_GROUP,
     FINANCE_CLAIMS_GROUP,
-    OPERATIONS_GROUP,
+    FINANCE_OPERATIONS_GROUP,
     {
-      group: 'People',
-      items: [{ icon: 'user', label: 'Customers', path: '/admin/customers' }],
+      group: 'Reference and audit',
+      items: [
+        { icon: 'user', label: 'Customers', path: '/admin/customers' },
+        { icon: 'pie', label: 'Rates and policies', path: '/finance/rates' },
+        { icon: 'chart', label: 'Reports', path: '/admin/reports' },
+        { icon: 'clock', label: 'Activity log', path: '/admin/activity-log' },
+      ],
     },
   ],
   warehouse_attendant: [
