@@ -2529,3 +2529,14 @@ A customer with multiple packing lists in the same container previously saw one 
   - `ApprovalsInbox.tsx`: accessible to `finance_manager` (hides announcements, disables Approve with explanation on `requires_tenant_admin` and self-requested credit releases — G11).
   - `AdminCustomerList.tsx`, `AdminCustomerDetail.tsx`, `TenantReports.tsx`, `ActivityLog.tsx`: Finance-safe read/scoping (hide customer edit/GDPR/merge/invite/signup-link, hide `sla`/`team` & scheduled-email tabs, scope `ActivityLog` to `Money` category).
 - **Tests:** Updated 22 Vitest files (3,412 tests passing) and Playwright E2E specs (`auth.spec.ts`, `claims-and-refunds.spec.ts`, `primary-actions.spec.ts`).
+
+## Implementation notes — Dedicated Finance Workbench & Reconciliation UI (Phase 3, 2026-12-12)
+
+- **API client & status registry:** Added `src/api/reconciliation.ts`, `reconciliationKeys` in `src/api/keys.ts`, `refundsApi.exportPayoutBatch` in `src/api/refunds.ts`, and `unappliedReceipt` + `paymentReversal` specs in `src/design/status.ts`.
+- **Finance Screens (`src/pages/finance/`, lazy `finance` chunk):**
+  - `FinanceDashboard` (`/finance`): Reconciliation Health bar, billing KPIs, `<UnbilledQueue />`, live Recent Payments feed, and Daily Cashbook export.
+  - `ReconciliationPage` (`/finance/reconciliation`): 3-tab queue covering cross-invoice Transfer Claims, Unapplied DVA Receipts (Allocate / Refund / FM-only Dismiss), and Payment Reversals (FM/TA maker-checker SoD).
+  - `CreditRequestsPage` (`/finance/credit-requests`): Credit-release requests queue with `exceeds_credit_limit` admin-only lock and non-admin self-approval guard.
+  - `FinanceRatesPage` (`/finance/rates`): Read-only FX rate, CBM tariff, charge types, and active tenant policies reference.
+- **Enhancements on shared Finance views:** `RefundList` adds the `approved` status filter chip and bulk bank payout export (`ExportButton` → CSV/XLSX); `PaymentsTable` (`BillingDetail`) adds an audited Request Reversal modal on positive payments for Finance/Admin.
+- **Tests:** `FinanceDashboard.test.tsx`, `ReconciliationPage.test.tsx`, `CreditAndRates.test.tsx`, `roleHome.test.ts`, `breadcrumbs.test.tsx`, `navConfig.test.ts`, `e2e/flows/auth.spec.ts`.

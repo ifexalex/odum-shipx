@@ -419,7 +419,11 @@ export function BillingDetail(): JSX.Element {
           onChanged={invalidateBillingCaches}
           onError={setActionError}
         />
-        <PaymentsTable payments={billing.payments} />
+        <PaymentsTable
+          payments={billing.payments}
+          canRequestReversal={isFinanceOrAdminRole(role)}
+          onReversalRequested={invalidateBillingCaches}
+        />
         {storageFees.length > 0 && (
           <Section title="Storage fee accrual log" flush>
             <StorageFeeLog fees={storageFees} />

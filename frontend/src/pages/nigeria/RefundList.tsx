@@ -1,9 +1,10 @@
 import { useMemo, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { type RefundStatus } from '../../api/refunds'
+import { refundsApi, type RefundStatus } from '../../api/refunds'
 import { refundTypeLabel } from '../../api/refundsRules'
 import { useRefundList } from '../../hooks/useRefunds'
-import { Chip, ListFooter, Mono, SearchField, StatusBadge, Table, EmptyState, ErrorState } from '../../design/components'
+import { Chip, ExportButton, ListFooter, Mono, SearchField, StatusBadge, Table, EmptyState, ErrorState } from '../../design/components'
+import { toast } from '../../design/toast'
 import { formatDate, formatNgn } from '../../lib/format'
 import { statusLabel } from '../../design/status'
 import { FilterBar } from '../../shell/FilterBar'
@@ -13,6 +14,7 @@ import { PageHeader } from '../../shell/PageHeader'
 const STATUS_FILTERS: RefundStatus[] = [
   'pending_review',
   'pending_approval',
+  'approved',
   'processed',
   'applied_as_credit',
   'rejected',
@@ -36,12 +38,27 @@ export function RefundList(): JSX.Element {
     )
   }, [refunds, search])
 
+  async function handleExportPayoutBatch(format: 'csv' | 'xlsx'): Promise<void> {
+    try {
+      await refundsApi.exportPayoutBatch(format)
+      toast.success('Payout batch ready', `Downloaded refund-payout-batch.${format}`)
+    } catch {
+      toast.error('Export failed', 'Could not export approved refund payout batch.')
+    }
+  }
+
   return (
     <ListPage
       header={
         <PageHeader
           title="Refunds"
           meta={'Track refund requests across all customers and containers.'}
+          actions={
+            <ExportButton
+              formats={['csv', 'xlsx']}
+              onExport={(fmt) => handleExportPayoutBatch(fmt as 'csv' | 'xlsx')}
+            />
+          }
         />
       }
       notices={

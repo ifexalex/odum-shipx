@@ -284,3 +284,7 @@ Two `Suspense` boundaries, both using `SessionLoading` (the session-restore spin
   - Added `accounting_staff` (`--color-role-accounting`, teal) and `finance_manager` (`--color-role-finance`, ocean blue) to `UserRole`, `VALID_ROLES`, `LocalAuthProvider` / `RoleSwitcher`, `navConfig.ts`, `routeTable.ts`, `roleHome.ts` (landing on `/billing` in Phase 1; moves to `/finance` in Phase 3), and `searchRoutes.ts`.
   - Clean `nigeria_office_staff` sidebar & route cutover: stripped `Billing` and `Refunds` from Nigeria sidebar; removed `nigeria_office_staff` from `/admin/receivables`, `/billing/carryovers`, `/refunds`, and `/refunds/:id` in `routeTable.ts`; kept `/billing` and `/billing/:id` reachable read-only so ops can inspect invoice payment status and generate release notes for paid/waived invoices.
   - `AppSidebar.tsx` polls pending approvals badge for both `tenant_admin` and `finance_manager`.
+
+- **Dedicated Finance Workbench & Reconciliation Routes (2026-12-12, Phase 3):**
+  - Registered `/finance` (`FinanceDashboard`), `/finance/reconciliation` (`ReconciliationPage`), `/finance/credit-requests` (`CreditRequestsPage`), and `/finance/rates` (`FinanceRatesPage`) in `routeTable.ts`, `screens.tsx` (lazy `shell/areas/finance.ts` chunk), and `navConfig.ts` (`accounting_staff`, `finance_manager`, `tenant_admin`).
+  - Updated `homePathForRole` so `accounting_staff` and `finance_manager` land on `/finance`.

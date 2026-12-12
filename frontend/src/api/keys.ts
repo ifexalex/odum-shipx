@@ -56,6 +56,7 @@ export const billingKeys = {
   stats: () => [...billingKeys.all, 'stats'] as const,
   summary: (customerId?: string) => [...billingKeys.all, 'summary', customerId ?? 'me'] as const,
   unbilled: () => [...billingKeys.all, 'unbilled'] as const,
+  recentPayments: (limit = 10) => [...billingKeys.all, 'recent-payments', limit] as const,
   report: (params?: Record<string, unknown>) => [...billingKeys.all, 'report', params ?? {}] as const,
   receivables: () => [...billingKeys.all, 'receivables'] as const,
   detail: (id: string) => [...billingKeys.all, 'detail', id] as const,
@@ -74,6 +75,13 @@ export const billingKeys = {
    * `/my-shipments` then `/my-billing` crashed MyBilling exactly this way.
    */
   lookup: (params?: Record<string, unknown>) => [...billingKeys.all, 'lookup', params ?? {}] as const,
+}
+
+export const reconciliationKeys = {
+  all: ['reconciliation'] as const,
+  claims: (params?: Record<string, unknown>) => [...reconciliationKeys.all, 'claims', params ?? {}] as const,
+  unappliedReceipts: (params?: Record<string, unknown>) => [...reconciliationKeys.all, 'unapplied', params ?? {}] as const,
+  reversals: (params?: Record<string, unknown>) => [...reconciliationKeys.all, 'reversals', params ?? {}] as const,
 }
 
 // ─── Claims ───────────────────────────────────────────────────────────────────
