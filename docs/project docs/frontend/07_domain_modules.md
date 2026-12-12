@@ -2553,3 +2553,12 @@ A customer with multiple packing lists in the same container previously saw one 
 - **API client & status registry:** Added `src/api/financeClose.ts` and `accountingPeriod` (`open`, `closed`) + `creditDebitNote` (`credit_note`, `debit_note`) status specs in `src/design/status.ts`.
 - **Period Close & ERP Export (`src/pages/finance/PeriodClosePage.tsx`, `/finance/close`):** Monthly period selector, Nigeria 7.5% Output VAT & WHT summary KPIs (showing pass-through customs duty excluded from VAT base), 1-click ERP journal export pack selector (`QuickBooks`, `Xero`, `Sage`, `Tally`, `Generic CSV`), Accounting Periods table with Close modal (`finance_manager` / `tenant_admin`) and Reopen modal (`tenant_admin` ONLY with mandatory audit reason), and Credit/Debit Notes tab with Issue modal and branded PDF downloads.
 - **Tests:** `PeriodClosePage.test.tsx`, `navConfig.test.ts`, `breadcrumbs.test.tsx`, `routeTable.test.ts`.
+
+## Implementation notes — Client-Facing Documentation Suite & Role-Scoped Help Center (2026-12-12)
+
+- **Single source of truth (`docs/user-guides/`):** Authored 7 external Markdown guides across 3 audience tiers (`public/product-overview.md`; `staff/{tenant-admin,china-office,nigeria-office,warehouse,finance-team}.md`; `customer/customer-guide.md`) plus `docs/user-guides/README.md` audience/visibility matrix. Bundled directly into the frontend via Vite's `@user-guides` alias (`vite.config.ts`, `tsconfig.app.json`) with zero runtime CMS or extra dependencies.
+- **Role-scoped & white-labeled rendering (`src/pages/help/`):**
+  - `guideCatalog.ts`: enforces role visibility (`tenant_admin` sees all 5 staff handbooks; non-admin staff see only handbook(s) matching their assigned role(s)) and white-label `{{company_name}}` interpolation for customers (falling back to `"your logistics provider"`, never `"ShipX"`).
+  - `staffHelpPage/MarkdownDoc.tsx` & `HelpViewer.tsx`: XSS-safe pure-React Markdown renderer (uses design system `<Table>` and `<Banner>`), instant section search, sticky table of contents, and `@media print` Print / Save PDF support.
+  - Pages: `PublicGuidePage` (`/guide`), `StaffHelpPage` (`/help`), `CustomerHelpPage` (`/my-help`).
+- **Tests:** `PublicGuidePage.test.tsx`, `StaffHelpPage.test.tsx`, `CustomerHelpPage.test.tsx`, plus all design-system and shell guardrail suites.
