@@ -158,19 +158,34 @@ class TestStaffBankDetailsUpdate:
 
         refund_id = _refund(admin, world, _make_invoice(admin, world), status="approved")
         with patch.object(repo, "encrypt_field", side_effect=lambda v: None if v is None else f"enc:{v}"):
+            # Without reset_approval=True, an approved refund is locked against silent bank edits (G2).
+            assert (
+                repo.update_refund_bank_details(
+                    world["tenant"],
+                    refund_id,
+                    bank_name="GTBank",
+                    account_number="9876543210",
+                    account_name="Ngozi Adeyemi",
+                )
+                == {}
+            )
+            # With reset_approval=True (FM/TA), bank details update and status atomically resets to pending_approval.
             updated = repo.update_refund_bank_details(
                 world["tenant"],
                 refund_id,
                 bank_name="GTBank",
                 account_number="9876543210",
                 account_name="Ngozi Adeyemi",
+                reset_approval=True,
             )
         assert updated["bank_name"] == "GTBank"
+        assert updated["status"] == "pending_approval"
         with admin.cursor() as cur:
             cur.execute("SELECT account_number, account_name FROM refund_request WHERE id = %s", (refund_id,))
             stored = cur.fetchone()
         assert stored[0] == "enc:9876543210" and stored[1] == "enc:Ngozi Adeyemi"
 
+        repo.update_refund_status(world["tenant"], refund_id, "approved", expected_status="pending_approval")
         repo.update_refund_status(world["tenant"], refund_id, "processed", expected_status="approved")
         assert (
             repo.update_refund_bank_details(
@@ -179,6 +194,7 @@ class TestStaffBankDetailsUpdate:
                 bank_name="Access Bank",
                 account_number="1111111111",
                 account_name="Other",
+                reset_approval=True,
             )
             == {}
         )

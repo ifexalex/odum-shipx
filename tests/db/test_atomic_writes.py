@@ -582,10 +582,10 @@ def _claims_patches():
     )
 
 
-def _staff(world):
+def _staff(world, role=None):
     from shared.tenant_context import TenantContext, UserRole
 
-    return TenantContext(tenant_id=world["tenant"], user_id=world["user"], role=UserRole.ACCOUNTING_STAFF)
+    return TenantContext(tenant_id=world["tenant"], user_id=world["user"], role=role or UserRole.ACCOUNTING_STAFF)
 
 
 def _worker_resolve_claim(args: tuple) -> str:
@@ -785,6 +785,7 @@ class TestClaims:
         from contextlib import ExitStack
 
         from services.claims import service
+        from shared.tenant_context import UserRole
 
         item_id = self._missing(admin, world)
         with ExitStack() as stack:
@@ -796,7 +797,7 @@ class TestClaims:
                 "found_and_shipping",
                 None,
                 actor_id=world["user"],
-                ctx=_staff(world),
+                ctx=_staff(world, UserRole.TENANT_ADMIN),
                 refund_amount_ngn=Decimal("7500"),
             )
 

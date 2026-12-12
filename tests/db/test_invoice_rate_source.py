@@ -72,12 +72,13 @@ def test_an_invoice_built_during_an_outage_is_flagged_and_staff_are_told(admin, 
         (outcome.billing_id,),
     )
     assert source == "last_known" and fetched_at == fetched and rate == 1500  # tenant has no markup
-    [(title, role, entity)] = _rows(
+    rows = _rows(
         admin,
         "SELECT title, target_role, entity_id FROM staff_notification WHERE tenant_id = %s AND event_type = 'invoice_old_exchange_rate'",
         (billable["tenant"],),
     )
-    assert role == "tenant_admin" and str(entity) == outcome.billing_id and "old exchange rate" in title
+    assert {r[1] for r in rows} == {"tenant_admin", "finance_manager", "accounting_staff"}
+    assert all(str(r[2]) == outcome.billing_id and "old exchange rate" in r[0] for r in rows)
 
     # And staff see it on the invoice.
     from services.billing import service
