@@ -432,3 +432,144 @@ class TestPhase2Exports:
         assert ok["statusCode"] == 200
         assert denied["statusCode"] == 403
         assert mock_exp.call_args.kwargs["fmt"] == "csv"
+
+
+class TestReconciliationServiceAndHandlerCoverage:
+    def test_list_helpers_and_dismiss_and_request_and_reject_reversal(self) -> None:
+        from services.payment_release import reconciliation
+        from services.payment_release.models import (
+            CreatePaymentReversalRequest,
+            DismissUnappliedReceiptRequest,
+            RejectPaymentReversalRequest,
+        )
+
+        with patch.object(reconciliation.repo, "list_all_payment_claims", return_value=([], None, False)) as m1:
+            assert reconciliation.list_all_payment_claims(TENANT_ID, {"status": "pending"}, 25, None) == ([], None, False)
+            m1.assert_called_once()
+
+        with patch.object(reconciliation.repo, "list_dva_unapplied_receipts", return_value=([], None, False)) as m2:
+            assert reconciliation.list_unapplied_receipts(TENANT_ID, {"status": "open"}, 25, None) == ([], None, False)
+            m2.assert_called_once()
+
+        with patch.object(reconciliation.repo, "list_payment_reversal_requests", return_value=([], None, False)) as m3:
+            assert reconciliation.list_payment_reversals(TENANT_ID, {"status": "pending_approval"}, 25, None) == ([], None, False)
+            m3.assert_called_once()
+
+        open_receipt = {"id": RECEIPT_ID, "status": "open", "amount_ngn": Decimal("10000.00")}
+        with (
+            patch.object(reconciliation.repo, "get_dva_unapplied_receipt_by_id", return_value=open_receipt),
+            patch.object(
+                reconciliation.repo, "resolve_dva_unapplied_receipt", return_value={**open_receipt, "status": "dismissed"}
+            ),
+            patch.object(reconciliation, "log_audit"),
+        ):
+            dismissed = reconciliation.dismiss_unapplied_receipt(
+                TENANT_ID,
+                RECEIPT_ID,
+                DismissUnappliedReceiptRequest(reason="Duplicate bank alert verified"),
+                ctx=_ctx(UserRole.FINANCE_MANAGER, user_id=FM_ID),
+            )
+            assert dismissed["status"] == "dismissed"
+
+        pos_payment = {
+            "id": PAYMENT_ID,
+            "billing_id": BILLING_ID,
+            "amount_ngn": Decimal("25000.00"),
+            "reversal_of_payment_id": None,
+        }
+        with (
+            patch.object(reconciliation.repo, "get_payment_record_by_id", return_value=pos_payment),
+            patch.object(reconciliation.repo, "has_open_or_approved_reversal", return_value=False),
+            patch.object(
+                reconciliation.repo,
+                "create_payment_reversal_request",
+                return_value={"id": REVERSAL_ID, "status": "pending_approval", "amount_ngn": Decimal("25000.00")},
+            ),
+            patch.object(reconciliation, "log_audit"),
+            patch.object(reconciliation, "notify_staff"),
+        ):
+            req_row = reconciliation.request_payment_reversal(
+                TENANT_ID,
+                PAYMENT_ID,
+                CreatePaymentReversalRequest(reason="Duplicate payment posted"),
+                ctx=_ctx(UserRole.ACCOUNTING_STAFF),
+            )
+            assert req_row["status"] == "pending_approval"
+
+        pending_rev = {"id": REVERSAL_ID, "payment_record_id": PAYMENT_ID, "billing_id": BILLING_ID, "status": "pending_approval"}
+        with (
+            patch.object(reconciliation.repo, "get_payment_reversal_request_by_id", return_value=pending_rev),
+            patch.object(
+                reconciliation.repo,
+                "reject_payment_reversal_request",
+                return_value={**pending_rev, "status": "rejected"},
+            ),
+            patch.object(reconciliation, "log_audit"),
+        ):
+            rejected = reconciliation.reject_payment_reversal(
+                TENANT_ID,
+                REVERSAL_ID,
+                RejectPaymentReversalRequest(rejection_reason="Verified against bank statement"),
+                ctx=_ctx(UserRole.FINANCE_MANAGER, user_id=FM_ID),
+            )
+            assert rejected["status"] == "rejected"
+
+    def test_handler_dispatches_all_phase2_routes(self, monkeypatch) -> None:
+        from services.payment_release import handler
+
+        monkeypatch.setattr("shared.auth._check_tenant_active", lambda _t: None)
+        with (
+            patch("shared.metering.record_usage"),
+            patch.object(handler.reconciliation, "list_unapplied_receipts", return_value=([], None, False)),
+            patch.object(handler.reconciliation, "allocate_unapplied_receipt", return_value={"receipt": {"status": "allocated"}}),
+            patch.object(handler.reconciliation, "refund_unapplied_receipt", return_value={"receipt": {"status": "refunded"}}),
+            patch.object(handler.reconciliation, "request_payment_reversal", return_value={"id": REVERSAL_ID}),
+            patch.object(handler.reconciliation, "list_payment_reversals", return_value=([], None, False)),
+            patch.object(handler.reconciliation, "approve_payment_reversal", return_value={"reversal": {"status": "approved"}}),
+            patch.object(handler.reconciliation, "reject_payment_reversal", return_value={"status": "rejected"}),
+        ):
+            assert handler.lambda_handler(_event("GET", "/v1/payments/unapplied-receipts"), {})["statusCode"] == 200
+            assert (
+                handler.lambda_handler(
+                    _event("POST", f"/v1/payments/unapplied-receipts/{RECEIPT_ID}/allocate", body={"billing_id": BILLING_ID}),
+                    {},
+                )["statusCode"]
+                == 200
+            )
+            assert (
+                handler.lambda_handler(
+                    _event("POST", f"/v1/payments/unapplied-receipts/{RECEIPT_ID}/refund", body={"notes": "Refund"}),
+                    {},
+                )["statusCode"]
+                == 200
+            )
+            assert (
+                handler.lambda_handler(
+                    _event("POST", f"/v1/payments/{PAYMENT_ID}/reversal-requests", body={"reason": "Duplicate transfer"}),
+                    {},
+                )["statusCode"]
+                == 201
+            )
+            assert handler.lambda_handler(_event("GET", "/v1/payments/reversal-requests"), {})["statusCode"] == 200
+            assert (
+                handler.lambda_handler(
+                    _event(
+                        "PATCH", f"/v1/payments/reversal-requests/{REVERSAL_ID}/approve", role="finance_manager", user_id=FM_ID
+                    ),
+                    {},
+                )["statusCode"]
+                == 200
+            )
+            assert (
+                handler.lambda_handler(
+                    _event(
+                        "PATCH",
+                        f"/v1/payments/reversal-requests/{REVERSAL_ID}/reject",
+                        role="finance_manager",
+                        user_id=FM_ID,
+                        body={"rejection_reason": "Valid receipt"},
+                    ),
+                    {},
+                )["statusCode"]
+                == 200
+            )

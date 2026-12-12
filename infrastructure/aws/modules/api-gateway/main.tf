@@ -131,11 +131,11 @@ locals {
     "POST /v1/payments/{billing-id}/confirm"    = "payment_release"
     # Manual bank-transfer payment claims — customer's "I've made this
     # payment" submission with mandatory evidence, reviewed by staff.
-    "GET /v1/payments/claims"                             = "payment_release"
-    "GET /v1/payments/{billing-id}/claims"                = "payment_release"
-    "PATCH /v1/payments/claims/{id}/confirm"              = "payment_release"
-    "PATCH /v1/payments/claims/{id}/reject"               = "payment_release"
-    "GET /v1/payments/claims/{id}/evidence-url"           = "payment_release"
+    "GET /v1/payments/claims"                   = "payment_release"
+    "GET /v1/payments/{billing-id}/claims"      = "payment_release"
+    "PATCH /v1/payments/claims/{id}/confirm"    = "payment_release"
+    "PATCH /v1/payments/claims/{id}/reject"     = "payment_release"
+    "GET /v1/payments/claims/{id}/evidence-url" = "payment_release"
     # DVA unapplied receipts & maker-checker payment reversals (Finance Phase 2)
     "GET /v1/payments/unapplied-receipts"                 = "payment_release"
     "POST /v1/payments/unapplied-receipts/{id}/allocate"  = "payment_release"
