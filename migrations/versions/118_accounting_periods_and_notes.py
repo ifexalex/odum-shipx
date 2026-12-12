@@ -52,10 +52,22 @@ def upgrade() -> None:
             ON accounting_period (tenant_id, period_year DESC, period_month DESC);
         ALTER TABLE accounting_period ENABLE ROW LEVEL SECURITY;
         ALTER TABLE accounting_period FORCE ROW LEVEL SECURITY;
-        CREATE POLICY tenant_isolation_policy ON accounting_period
-            USING (tenant_id = current_setting('app.current_tenant_id', true)::uuid)
-            WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true)::uuid);
-        GRANT SELECT, INSERT, UPDATE, DELETE ON accounting_period TO logistics_app;
+        CREATE POLICY tenant_isolation ON accounting_period FOR ALL
+            USING (
+                current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
+                OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
+            )
+            WITH CHECK (
+                current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
+                OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
+            );
+        DO $outer$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'logistics_app') THEN
+                GRANT SELECT, INSERT, UPDATE, DELETE ON accounting_period TO logistics_app;
+                REVOKE TRUNCATE ON accounting_period FROM logistics_app;
+            END IF;
+        END $outer$;
         """
     )
 
@@ -89,10 +101,22 @@ def upgrade() -> None:
             ON credit_debit_note (tenant_id, billing_id);
         ALTER TABLE credit_debit_note ENABLE ROW LEVEL SECURITY;
         ALTER TABLE credit_debit_note FORCE ROW LEVEL SECURITY;
-        CREATE POLICY tenant_isolation_policy ON credit_debit_note
-            USING (tenant_id = current_setting('app.current_tenant_id', true)::uuid)
-            WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true)::uuid);
-        GRANT SELECT, INSERT, UPDATE, DELETE ON credit_debit_note TO logistics_app;
+        CREATE POLICY tenant_isolation ON credit_debit_note FOR ALL
+            USING (
+                current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
+                OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
+            )
+            WITH CHECK (
+                current_setting('app.current_tenant_id', TRUE) = 'PLATFORM'
+                OR tenant_id::text = current_setting('app.current_tenant_id', TRUE)
+            );
+        DO $outer$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'logistics_app') THEN
+                GRANT SELECT, INSERT, UPDATE, DELETE ON credit_debit_note TO logistics_app;
+                REVOKE TRUNCATE ON credit_debit_note FROM logistics_app;
+            END IF;
+        END $outer$;
         """
     )
 

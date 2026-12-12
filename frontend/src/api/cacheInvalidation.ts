@@ -241,6 +241,8 @@ const RULES: Rule[] = [
   { test: /^\/v1\/platform\/admins(\/|$)/, roots: [platformAdminKeys.all, platformMeKeys.all, platformAuditKeys.all] },
   // Re-authenticating writes an audit row and changes nothing on screen.
   { test: /^\/v1\/platform\/auth\/step-up$/, roots: [platformAuditKeys.all] },
+  // Finance Phase 5: period close/reopen and Credit/Debit Notes refresh period, tax, notes, and billing views.
+  { test: /^\/v1\/finance\/(periods|notes)(\/|$)/, roots: [['finance'], billingKeys.all] },
   // Ending an impersonation session appends to the platform audit log and changes the session lists (Phase 3c).
   { test: /^\/v1\/platform\/impersonation(\/|$)/, roots: [platformAuditKeys.all, platformSupportKeys.all, platformTenantKeys.all] },
 ]
