@@ -125,6 +125,7 @@ export function StaffLayout({ children }: StaffLayoutProps): JSX.Element | null 
                   )
                 }
                 onProfile={() => navigate('/profile')}
+                onHelp={isPlatformShell ? undefined : () => navigate('/help')}
                 onLogout={logout}
                 roleOptions={roleOptions}
                 activeRole={session.role}

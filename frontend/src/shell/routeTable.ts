@@ -53,6 +53,8 @@ export const routeTable: RouteDef[] = [
   // Shipping-company onboarding request (a lead — NOT customer sign-up; no
   // account is created here). See RequestOnboardingScreen.
   { path: '/get-started', allow: 'public', title: 'Book a demo', layout: 'none' },
+  // Public product & onboarding overview guide (prospective tenants & evaluators).
+  { path: '/guide', allow: 'public', title: 'User guide', layout: 'none' },
   // Entra interactive-login redirect target (BFF auth-code callback).
   { path: '/auth/callback', allow: 'public', title: 'Signing in', layout: 'none' },
 
@@ -161,6 +163,12 @@ export const routeTable: RouteDef[] = [
     path: '/profile',
     allow: ['platform_admin', 'tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'warehouse_attendant'],
     title: 'My profile',
+    layout: 'staff',
+  },
+  {
+    path: '/help',
+    allow: ['tenant_admin', 'china_office_staff', 'nigeria_office_staff', 'accounting_staff', 'finance_manager', 'warehouse_attendant'],
+    title: 'Help & user guide',
     layout: 'staff',
   },
 
@@ -304,4 +312,5 @@ export const routeTable: RouteDef[] = [
   { path: '/my-claims/new', allow: ['customer'], title: 'New claim', layout: 'customer', parent: '/my-claims', crumb: 'New claim' },
   { path: '/my-claims/:id', allow: ['customer'], title: 'Claim', layout: 'customer', parent: '/my-claims', crumb: 'Claim' },
   { path: '/account', allow: ['customer'], title: 'Account', layout: 'customer' },
+  { path: '/my-help', allow: ['customer'], title: 'Help', layout: 'customer' },
 ]

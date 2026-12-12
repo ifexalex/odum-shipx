@@ -317,6 +317,7 @@ export function LandingPage(): JSX.Element {
             <a href="#features">Features</a>
             <a href="#roles">For your team</a>
             <a href="#pricing">Pricing</a>
+            <Link to="/guide">User guide</Link>
             <Link to="/track">Track shipment</Link>
           </nav>
           <div className={styles.navCta}>
@@ -618,6 +619,7 @@ export function LandingPage(): JSX.Element {
               <a href="#features">Features</a>
               <a href="#roles">For your team</a>
               <a href="#pricing">Pricing</a>
+              <Link to="/guide">User guide</Link>
               <Link to="/track">Track a shipment</Link>
               <Link to="/login">Sign in</Link>
             </div>

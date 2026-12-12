@@ -297,6 +297,7 @@ export const navConfig: Record<UserRole, NavLinkGroup[]> = {
         { icon: 'qr', label: 'Release notes', path: '/my-release-notes' },
         { icon: 'alert', label: 'Claims', path: '/my-claims' },
         { icon: 'user', label: 'Account', path: '/account' },
+        { icon: 'info', label: 'Help', path: '/my-help' },
       ],
     },
   ],

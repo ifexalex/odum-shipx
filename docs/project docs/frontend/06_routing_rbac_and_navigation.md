@@ -294,3 +294,6 @@ Two `Suspense` boundaries, both using `SessionLoading` (the session-restore spin
 
 - **Period Close & ERP Export Route (2026-12-12, Phase 5):**
   - Registered `/finance/close` (`PeriodClosePage`, icon `calendar`) in `routeTable.ts`, `screens.tsx`, `shell/areas/finance.ts`, and `navConfig.ts` (`FINANCE_MONEY_GROUP`) for `accounting_staff`, `finance_manager`, and `tenant_admin`.
+
+- **Client-Facing Documentation & Role-Scoped Help Center Routes (2026-12-12):**
+  - Registered `/guide` (`PublicGuidePage`, `allow: 'public'`, `layout: 'none'`, linked from `LandingPage`), `/help` (`StaffHelpPage`, all 6 tenant staff roles, `layout: 'staff'`, accessible from `TopBar` account menu → *Help & user guide*), and `/my-help` (`CustomerHelpPage`, `customer`, `layout: 'customer'`, linked in `navConfig.customer` as *Help* with icon `info`) via lazy `shell/areas/help.ts`. `platform_admin` is deliberately excluded from `/help` to keep internal ops separate from client docs.

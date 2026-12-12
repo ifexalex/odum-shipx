@@ -1,9 +1,15 @@
+import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      '@user-guides': path.resolve(import.meta.dirname, '../docs/user-guides'),
+    },
+  },
   // amazon-cognito-identity-js references the Node global `global`, which
   // browsers don't have — alias it to globalThis so the bundle doesn't crash
   // at module-eval time.
@@ -16,6 +22,9 @@ export default defineConfig({
     assetsInlineLimit: (filePath) => (/\.woff2?$/.test(filePath) ? false : undefined),
   },
   server: {
+    fs: {
+      allow: ['..'],
+    },
     proxy: {
       // Local-dev-only shim for browser uploads to object storage.
       //

@@ -12,6 +12,7 @@ const accountScreensArea = () => import('./areas/accountScreens')
 const chinaArea = () => import('./areas/china')
 const customerArea = () => import('./areas/customer')
 const financeArea = () => import('./areas/finance')
+const helpArea = () => import('./areas/help')
 const nigeriaArea = () => import('./areas/nigeria')
 const platformArea = () => import('./areas/platform')
 const tenantAdminArea = () => import('./areas/tenantAdmin')
@@ -51,6 +52,9 @@ const ReconciliationPage = lazyNamed(financeArea, 'ReconciliationPage')
 const CreditRequestsPage = lazyNamed(financeArea, 'CreditRequestsPage')
 const FinanceRatesPage = lazyNamed(financeArea, 'FinanceRatesPage')
 const PeriodClosePage = lazyNamed(financeArea, 'PeriodClosePage')
+const PublicGuidePage = lazyNamed(helpArea, 'PublicGuidePage')
+const StaffHelpPage = lazyNamed(helpArea, 'StaffHelpPage')
+const CustomerHelpPage = lazyNamed(helpArea, 'CustomerHelpPage')
 const BillingDetail = lazyNamed(nigeriaArea, 'BillingDetail')
 const BillingList = lazyNamed(nigeriaArea, 'BillingList')
 const ClaimDetail = lazyNamed(nigeriaArea, 'ClaimDetail')
@@ -134,6 +138,7 @@ export const PUBLIC_SCREENS: Record<string, JSX.Element> = {
   '/reset-password': <ResetPasswordScreen />,
   '/track': <PublicTrack />,
   '/track/:code': <PublicTrack />,
+  '/guide': <PublicGuidePage />,
 }
 
 export const GUARDED_SCREENS: Record<string, JSX.Element> = {
@@ -192,6 +197,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/finance/pnl': <FinancePnlPage />,
   '/finance/close': <PeriodClosePage />,
   '/profile': <StaffProfile />,
+  '/help': <StaffHelpPage />,
   '/admin/reports': <TenantReports />,
   '/admin/notifications/log': <NotificationLog />,
   '/admin/activity-log': <ActivityLog />,
@@ -240,6 +246,7 @@ export const GUARDED_SCREENS: Record<string, JSX.Element> = {
   '/my-claims/new': <MyClaimsNew />,
   '/my-claims/:id': <MyClaimDetail />,
   '/account': <Account />,
+  '/my-help': <CustomerHelpPage />,
 }
 
 /** The screen a route renders, from the map its guard says it belongs in; undefined if none was registered. */

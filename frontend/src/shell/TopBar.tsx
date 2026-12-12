@@ -31,6 +31,8 @@ export interface TopBarProps {
   onNotificationsClick?: () => void
   /** The account menu's "My profile". */
   onProfile?: () => void
+  /** The account menu's "Help & user guide" (role-scoped handbooks for tenant staff). */
+  onHelp?: () => void
   /** The account menu's "Sign out" (FD-15: the one place to sign out; the sidebar no longer repeats the user). */
   onLogout?: () => void
   /**
@@ -55,6 +57,7 @@ export function TopBar({
   notificationsPanel,
   onNotificationsClick,
   onProfile,
+  onHelp,
   onLogout,
   roleOptions,
   activeRole,
@@ -63,6 +66,7 @@ export function TopBar({
   const drawer = useShellDrawer()
   const accountItems: MenuItem[] = [
     ...(onProfile ? [{ label: 'My profile', icon: 'user' as const, onSelect: onProfile }] : []),
+    ...(onHelp ? [{ label: 'Help & user guide', icon: 'info' as const, onSelect: onHelp }] : []),
     ...(roleOptions && roleOptions.length > 1
       ? roleOptions
           .filter((option) => option.value !== activeRole)
