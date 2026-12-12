@@ -137,3 +137,125 @@ class TestCreditDebitNotePdf:
         raw = buf.getvalue()
         assert raw.startswith(b"%PDF-")
         assert len(raw) > 1000
+
+
+class TestPeriodCloseServiceUnitCoverage:
+    def test_period_lifecycle_tax_summary_and_erp_formats(self) -> None:
+        from services.billing import period_close
+        from shared.tenant_context import TenantContext, UserRole
+
+        fm_ctx = TenantContext(tenant_id=TENANT_ID, user_id=FM_ID, role=UserRole.FINANCE_MANAGER)
+        admin_ctx = TenantContext(tenant_id=TENANT_ID, user_id=ADMIN_ID, role=UserRole.TENANT_ADMIN)
+
+        with patch.object(
+            period_close,
+            "execute_with_tenant",
+            return_value=[{"id": "p1", "period_year": 2026, "period_month": 11, "status": "closed"}],
+        ):
+            listed = period_close.list_periods(TENANT_ID, year=2026)
+            assert listed["items"][0]["period"] == "2026-11"
+
+        with (
+            patch.object(
+                period_close,
+                "execute_with_tenant",
+                side_effect=[
+                    [],
+                    [{"pending_claims": 0, "open_unapplied_receipts": 0, "pending_reversals": 0, "draft_container_costs": 0}],
+                ],
+            ),
+            patch.object(period_close, "execute_write_with_tenant", return_value={"id": "p1", "status": "closed"}),
+            patch.object(period_close, "log_audit"),
+        ):
+            closed = period_close.close_period(TENANT_ID, "2026-11", period_close.ClosePeriodRequest(notes="Done"), ctx=fm_ctx)
+            assert closed["status"] == "closed"
+
+        with (
+            patch.object(period_close, "execute_with_tenant", return_value=[{"id": "p1", "status": "closed"}]),
+            patch.object(period_close, "execute_write_with_tenant", return_value={"id": "p1", "status": "open"}),
+            patch.object(period_close, "log_audit"),
+        ):
+            reopened = period_close.reopen_period(
+                TENANT_ID, "2026-11", period_close.ReopenPeriodRequest(reason="Late clearing receipt"), ctx=admin_ctx
+            )
+            assert reopened["status"] == "open"
+
+        with patch.object(
+            period_close,
+            "execute_with_tenant",
+            side_effect=[
+                [{"gross_service_revenue_ngn": Decimal("2000000"), "invoice_count": 4}],
+                [{"credit_notes_ngn": Decimal("100000"), "debit_notes_ngn": Decimal("0")}],
+                [
+                    {
+                        "category": "customs_duty",
+                        "is_pass_through_duty": True,
+                        "total_ngn": Decimal("400000"),
+                        "wht_ngn": Decimal("0"),
+                    },
+                    {
+                        "category": "clearing_agent",
+                        "is_pass_through_duty": False,
+                        "total_ngn": Decimal("200000"),
+                        "wht_ngn": Decimal("10000"),
+                    },
+                ],
+                [{"status": "open"}],
+            ],
+        ):
+            tax = period_close.get_tax_summary(TENANT_ID, "2026-12")
+            assert tax["taxable_revenue_base_ngn"] == "1500000.00"
+            assert tax["output_vat_ngn"] == "112500.00"
+            assert tax["wht_payable_ngn"] == "10000.00"
+
+        with patch.object(
+            period_close,
+            "execute_with_tenant",
+            side_effect=[
+                [
+                    {
+                        "id": "b1",
+                        "invoice_number": "INV-1",
+                        "total_ngn": Decimal("500000"),
+                        "created_at": "2026-12-01",
+                        "customer_name": "Ada",
+                    }
+                ],
+                [
+                    {
+                        "id": "p1",
+                        "amount_ngn": Decimal("500000"),
+                        "payment_method": "bank_transfer",
+                        "reference_number": "REF-1",
+                        "created_at": "2026-12-02",
+                        "invoice_number": "INV-1",
+                        "customer_name": "Ada",
+                    }
+                ],
+                [
+                    {
+                        "note_number": "ACME-CN-202612-0001",
+                        "note_type": "credit_note",
+                        "amount_ngn": Decimal("50000"),
+                        "reason": "Adjustment",
+                        "issued_at": "2026-12-03",
+                        "customer_name": "Ada",
+                    }
+                ],
+                [
+                    {
+                        "id": "c1",
+                        "category": "clearing_agent",
+                        "vendor_name": "Apapa Ltd",
+                        "description": "Clearing",
+                        "amount_ngn": Decimal("100000"),
+                        "is_pass_through_duty": False,
+                        "wht_rate_pct": Decimal("5"),
+                        "created_at": "2026-12-04",
+                        "container_number": "MSCU1",
+                    }
+                ],
+            ],
+        ):
+            journal = period_close.build_erp_journal_entries(TENANT_ID, "2026-12")
+            assert sum(Decimal(r["debit"]) for r in journal) == sum(Decimal(r["credit"]) for r in journal)
