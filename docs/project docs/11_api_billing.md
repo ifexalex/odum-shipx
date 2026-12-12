@@ -451,3 +451,13 @@ All container costing and P&L endpoints are strictly Finance/Admin only (`accoun
 - **`POST /v1/containers/{id}/costs/receipt-upload-url`:** Generates a cloud-agnostic presigned PUT upload ticket scoped to `{tenant_id}/container-costs/{container_id}/{uuid}.{ext}` (5-minute TTL).
 - **`GET /v1/containers/{id}/pnl`:** Returns single-container P&L (`total_billed_ngn`, `total_collected_ngn`, `total_outstanding_ngn`, `refunds_deducted_ngn`, `net_revenue_ngn`, `total_costs_ngn`, `approved_or_paid_costs_ngn`, `draft_costs_ngn`, `pass_through_duty_ngn`, `operating_costs_ngn`, `gross_margin_ngn`, `gross_margin_pct`, `cash_margin_ngn`, `costs_by_category`, and `costs`).
 - **`GET /v1/finance/pnl?created_after=&created_before=`:** Returns portfolio-wide P&L summary and per-container breakdown across non-cancelled containers.
+
+### Finance Phase 5 — Period Close, Credit/Debit Notes & Nigeria VAT/WHT (2026-12-12)
+
+All endpoints are strictly Finance/Admin only (`403` for ops roles and customers):
+
+- **`GET /v1/finance/periods?year=`:** Lists monthly `accounting_period` statuses (`open`/`closed`) with close and reopen audit metadata.
+- **`POST /v1/finance/periods/{yyyy-mm}/close`:** `finance_manager` / `tenant_admin` only. Captures a close-readiness snapshot (pending claims, open unapplied receipts, pending reversals, draft container costs), locks the month (`status='closed'`), and logs `close_accounting_period`. Subsequent financial writes targeting that month return `422 ACCOUNTING_PERIOD_CLOSED`.
+- **`POST /v1/finance/periods/{yyyy-mm}/reopen`:** **`tenant_admin` ONLY** (governance boundary — Finance Managers cannot unlock closed books). Requires mandatory `reason` (5–1000 chars) and logs `reopen_accounting_period`.
+- **`GET /v1/finance/notes?period=&billing_id=&note_type=` & `POST /v1/finance/notes`:** Lists and issues sequential Credit Notes (`{SLUG}-CN-YYYYMM-0001`) and Debit Notes (`{SLUG}-DN-YYYYMM-0001`) against tenant invoices (respecting period lock).
+- **`GET /v1/finance/tax-summary?period=YYYY-MM`:** Computes Nigerian 7.5% Output VAT and Withholding Tax (WHT) summary for the month, explicitly separating and excluding statutory pass-through customs duties (`container_cost.is_pass_through_duty = TRUE`) from the taxable VAT base.

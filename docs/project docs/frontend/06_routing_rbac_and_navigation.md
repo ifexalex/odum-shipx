@@ -291,3 +291,6 @@ Two `Suspense` boundaries, both using `SessionLoading` (the session-restore spin
 
 - **Container P&L Portfolio Route (2026-12-12, Phase 4):**
   - Registered `/finance/pnl` (`FinancePnlPage`, icon `trending` / `layers` unique per role) in `routeTable.ts`, `screens.tsx`, `shell/areas/finance.ts`, and `navConfig.ts` for `accounting_staff`, `finance_manager`, and `tenant_admin`.
+
+- **Period Close & ERP Export Route (2026-12-12, Phase 5):**
+  - Registered `/finance/close` (`PeriodClosePage`, icon `calendar`) in `routeTable.ts`, `screens.tsx`, `shell/areas/finance.ts`, and `navConfig.ts` (`FINANCE_MONEY_GROUP`) for `accounting_staff`, `finance_manager`, and `tenant_admin`.

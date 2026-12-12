@@ -188,6 +188,16 @@ const containerCost = {
   cancelled: { label: 'Cancelled', variant: 'neutral' },
 } as const satisfies Record<'draft' | 'approved' | 'paid' | 'cancelled', StatusEntry>
 
+const accountingPeriod = {
+  open: { label: 'Open', variant: 'success' },
+  closed: { label: 'Closed', variant: 'neutral' },
+} as const satisfies Record<'open' | 'closed', StatusEntry>
+
+const creditDebitNote = {
+  credit_note: { label: 'Credit note', variant: 'info' },
+  debit_note: { label: 'Debit note', variant: 'warning' },
+} as const satisfies Record<'credit_note' | 'debit_note', StatusEntry>
+
 const tenant = {
   active: { label: 'Active', variant: 'success' },
   suspended: { label: 'Suspended', variant: 'error' },
@@ -385,6 +395,8 @@ export const STATUS_REGISTRY = {
   unappliedReceipt,
   paymentReversal,
   containerCost,
+  accountingPeriod,
+  creditDebitNote,
   notification,
   tenant,
   onboardingRequest,

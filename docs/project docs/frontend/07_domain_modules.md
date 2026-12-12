@@ -2547,3 +2547,9 @@ A customer with multiple packing lists in the same container previously saw one 
 - **Container `Costs & P&L` tab (`src/pages/finance/ContainerCostsTab.tsx`, mounted in `ContainerDetail.tsx`):** Strictly visible only to `accounting_staff`, `finance_manager`, and `tenant_admin` (hidden from China/Nigeria/Warehouse ops). Shows single-container P&L KPIs (Net Revenue, Total Costs, Pass-Through Duty, Gross Margin %), multi-currency Add Expense modal (with live NGN preview, WHT %, pass-through duty switch), FM/TA Approve & Record Payment actions with maker-checker SoD guards, and Draft cancellation.
 - **Portfolio Container P&L (`src/pages/finance/FinancePnlPage.tsx`, `/finance/pnl`):** Portfolio summary KPIs, date range filter, per-container profitability table linking straight into each container, and Excel/CSV export (`GET /v1/finance/pnl/export`).
 - **Tests:** `ContainerPnl.test.tsx`, `ContainerDetail.test.tsx`, `navConfig.test.ts`, `breadcrumbs.test.tsx`.
+
+## Implementation notes — Period Close, Credit/Debit Notes, Nigeria VAT/WHT & ERP Export UI (Phase 5, 2026-12-12)
+
+- **API client & status registry:** Added `src/api/financeClose.ts` and `accountingPeriod` (`open`, `closed`) + `creditDebitNote` (`credit_note`, `debit_note`) status specs in `src/design/status.ts`.
+- **Period Close & ERP Export (`src/pages/finance/PeriodClosePage.tsx`, `/finance/close`):** Monthly period selector, Nigeria 7.5% Output VAT & WHT summary KPIs (showing pass-through customs duty excluded from VAT base), 1-click ERP journal export pack selector (`QuickBooks`, `Xero`, `Sage`, `Tally`, `Generic CSV`), Accounting Periods table with Close modal (`finance_manager` / `tenant_admin`) and Reopen modal (`tenant_admin` ONLY with mandatory audit reason), and Credit/Debit Notes tab with Issue modal and branded PDF downloads.
+- **Tests:** `PeriodClosePage.test.tsx`, `navConfig.test.ts`, `breadcrumbs.test.tsx`, `routeTable.test.ts`.

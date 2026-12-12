@@ -24,6 +24,7 @@ from shared.exceptions import (
     ResourceNotFoundError,
     SelfApprovalForbiddenError,
 )
+from shared.period_lock import assert_period_open
 from shared.providers import get_storage_provider
 from shared.tenant_context import UserRole
 
@@ -223,6 +224,7 @@ def create_container_cost(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Create a new draft container cost item with FX-converted NGN amount."""
+    assert_period_open(tenant_id, req.incurred_date)
     _require_container(tenant_id, container_id)
     receipt_key = _validate_receipt_key(tenant_id, container_id, req.receipt_file_key)
     fx_rate, amount_ngn = _compute_ngn(req.currency, req.amount_original, req.fx_rate_to_ngn)
@@ -415,6 +417,7 @@ def approve_container_cost(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Approve a draft container cost (finance_manager / tenant_admin with maker-checker SoD)."""
+    assert_period_open(tenant_id)
     existing = _get_cost_by_id(tenant_id, container_id, cost_id)
     if existing is None:
         raise ResourceNotFoundError("container_cost", cost_id)
@@ -474,6 +477,7 @@ def pay_container_cost(
     ip_address: str | None = None,
 ) -> dict[str, Any]:
     """Mark an approved container cost as paid (non-admin approver != payer SoD)."""
+    assert_period_open(tenant_id)
     existing = _get_cost_by_id(tenant_id, container_id, cost_id)
     if existing is None:
         raise ResourceNotFoundError("container_cost", cost_id)

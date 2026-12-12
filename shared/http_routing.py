@@ -76,6 +76,7 @@ _EXCEL_PDF_PREFIXES = (
     "/v1/billing/",
     "/v1/manifests/",
     "/v1/customers/",
+    "/v1/finance/",
 )
 
 # Public routes — no JWT required. Mirrors `local.public_routes` in
@@ -143,6 +144,7 @@ def resolve_service(path: str) -> str | None:
 
     if (
         (path_no_qs.endswith("/export") and any(path_no_qs.startswith(p) for p in _EXCEL_EXPORT_PREFIXES))
+        or path_no_qs == "/v1/finance/erp-export"
         or (path_no_qs.endswith("/pdf") and any(path_no_qs.startswith(p) for p in _EXCEL_PDF_PREFIXES))
         or (
             path_no_qs.startswith("/v1/packing-lists/")

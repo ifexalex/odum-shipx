@@ -779,3 +779,8 @@ When the tenant charges storage, `build_meta_pairs` adds **"Free storage until"*
 ## Finance Phase 4 Export — Portfolio Container P&L (2026-12-12)
 
 - **`GET /v1/finance/pnl/export?format=xlsx|csv&created_after=&created_before=`:** Finance/Admin only (`_BILLING_EXPORT_ROLES`, `/v1/finance/` added to `_EXCEL_EXPORT_PREFIXES` in `shared/http_routing.py`). Formula-safe export of portfolio container P&L (`Container`, `Status`, `Created At`, `Billed (NGN)`, `Collected (NGN)`, `Refunds (NGN)`, `Net Revenue (NGN)`, `Total Costs (NGN)`, `Pass-Through Duty (NGN)`, `Gross Margin (NGN)`, `Margin (%)`).
+
+## Finance Phase 5 Exports — Credit/Debit Note PDF & 1-Click ERP Export Pack (2026-12-12)
+
+- **`GET /v1/finance/notes/{id}/pdf`:** Finance/Admin only (`_BILLING_EXPORT_ROLES`). Branded sequential Credit Note / Debit Note PDF rendered via `services/excel/export_credit_debit_note_pdf.py` on `pdf_theme`.
+- **`GET /v1/finance/erp-export?period=YYYY-MM&format=quickbooks|xero|sage|tally|csv`:** Finance/Admin only (`_BILLING_EXPORT_ROLES`). 1-click formula-safe double-entry ERP journal export pack covering sales invoices, customer receipts/reversals, Credit/Debit Notes, and approved/paid container vendor AP (separating statutory customs pass-through `2150` and WHT payable `2210`).

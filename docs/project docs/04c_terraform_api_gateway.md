@@ -275,3 +275,15 @@ Added 10 routes in `infrastructure/aws/modules/api-gateway/main.tf` (mirrored in
 - `GET /v1/containers/{id}/pnl` → `billing`
 - `GET /v1/finance/pnl` → `billing`
 - `GET /v1/finance/pnl/export` → `excel`
+
+### Finance Phase 5 Routes — Period Close, Credit/Debit Notes, Tax Summary & ERP Export (2026-12-12)
+
+Added 8 routes in `infrastructure/aws/modules/api-gateway/main.tf` (mirrored in `shared/http_routing.py`):
+- `GET /v1/finance/periods` → `billing`
+- `POST /v1/finance/periods/{period}/close` → `billing`
+- `POST /v1/finance/periods/{period}/reopen` → `billing`
+- `GET /v1/finance/notes` → `billing`
+- `POST /v1/finance/notes` → `billing`
+- `GET /v1/finance/notes/{id}/pdf` → `excel`
+- `GET /v1/finance/tax-summary` → `billing`
+- `GET /v1/finance/erp-export` → `excel`
